@@ -1,0 +1,146 @@
+package store
+
+const schemaSQL = `
+CREATE TABLE IF NOT EXISTS nodes (
+	id TEXT PRIMARY KEY,
+	kind TEXT NOT NULL,
+	ssh_host TEXT DEFAULT '',
+	ssh_user TEXT DEFAULT '',
+	ssh_port INTEGER DEFAULT 22,
+	auth_mode TEXT DEFAULT 'key',
+	password_enc TEXT DEFAULT '',
+	work_root TEXT NOT NULL,
+	data_dir TEXT NOT NULL,
+	nvidia_smi TEXT DEFAULT 'nvidia-smi',
+	priority INTEGER DEFAULT 0,
+	is_default INTEGER DEFAULT 0,
+	enabled INTEGER DEFAULT 1,
+	paused INTEGER DEFAULT 0,
+	tags_json TEXT DEFAULT '[]',
+	env_json TEXT DEFAULT '{}',
+	token TEXT NOT NULL,
+	worker_port INTEGER DEFAULT 0,
+	status TEXT DEFAULT 'offline',
+	last_error TEXT DEFAULT '',
+	last_seen_at INTEGER DEFAULT 0,
+	gpu_snapshot_json TEXT DEFAULT '[]',
+	cpu_percent REAL DEFAULT 0,
+	mem_used_mb INTEGER DEFAULT 0,
+	mem_total_mb INTEGER DEFAULT 0,
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS batches (
+	id TEXT PRIMARY KEY,
+	project_dir TEXT DEFAULT '',
+	on_failure TEXT DEFAULT 'continue',
+	notify_on TEXT DEFAULT 'smart',
+	notifier_ref TEXT DEFAULT '',
+	notify_debounce_sec INTEGER DEFAULT 30,
+	summary_cursor_at INTEGER DEFAULT 0,
+	archived INTEGER DEFAULT 0,
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS jobs (
+	id TEXT PRIMARY KEY,
+	batch_id TEXT NOT NULL REFERENCES batches(id) ON DELETE CASCADE,
+	name TEXT NOT NULL,
+	command_json TEXT NOT NULL,
+	work_dir TEXT DEFAULT '',
+	node_req TEXT DEFAULT 'auto',
+	require_tags_json TEXT DEFAULT '[]',
+	gpus INTEGER DEFAULT 1,
+	min_vram_mb INTEGER DEFAULT 0,
+	min_disk_gb INTEGER DEFAULT 0,
+	collect_glob TEXT DEFAULT '',
+	env_json TEXT DEFAULT '{}',
+	priority INTEGER DEFAULT 0,
+	status TEXT NOT NULL DEFAULT 'queued',
+	assigned_node TEXT DEFAULT '',
+	assigned_gpus_json TEXT DEFAULT '[]',
+	execution_id TEXT DEFAULT '',
+	attempt INTEGER DEFAULT 0,
+	max_retries INTEGER DEFAULT 1,
+	exit_code INTEGER,
+	failure_reason TEXT DEFAULT '',
+	git_commit TEXT DEFAULT '',
+	git_dirty INTEGER DEFAULT 0,
+	git_diff TEXT DEFAULT '',
+	output_dir TEXT DEFAULT '',
+	artifacts_json TEXT DEFAULT '[]',
+	progress_json TEXT DEFAULT '{}',
+	started_at INTEGER DEFAULT 0,
+	finished_at INTEGER DEFAULT 0,
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL,
+	UNIQUE(batch_id, name)
+);
+
+CREATE INDEX IF NOT EXISTS idx_jobs_batch ON jobs(batch_id);
+CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);
+
+CREATE TABLE IF NOT EXISTS job_deps (
+	job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+	depends_on_job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+	PRIMARY KEY (job_id, depends_on_job_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_job_deps_dep ON job_deps(depends_on_job_id);
+
+CREATE TABLE IF NOT EXISTS job_metrics (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+	step REAL,
+	percent REAL,
+	metrics_json TEXT NOT NULL,
+	created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_job_metrics_job ON job_metrics(job_id, id);
+
+CREATE TABLE IF NOT EXISTS notifiers (
+	name TEXT PRIMARY KEY,
+	kind TEXT NOT NULL,
+	config_json TEXT NOT NULL,
+	enabled INTEGER DEFAULT 1,
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS notification_logs (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	batch_id TEXT DEFAULT '',
+	job_id TEXT DEFAULT '',
+	notifier_name TEXT DEFAULT '',
+	event_type TEXT NOT NULL,
+	status TEXT NOT NULL,
+	payload TEXT DEFAULT '',
+	error TEXT DEFAULT '',
+	created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_notification_logs_batch ON notification_logs(batch_id, id);
+
+CREATE TABLE IF NOT EXISTS node_usage (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	node_id TEXT NOT NULL,
+	cpu_percent REAL DEFAULT 0,
+	mem_used_mb INTEGER DEFAULT 0,
+	mem_total_mb INTEGER DEFAULT 0,
+	gpu_util_avg REAL DEFAULT 0,
+	vram_used_mb INTEGER DEFAULT 0,
+	vram_total_mb INTEGER DEFAULT 0,
+	created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_node_usage_node_time ON node_usage(node_id, created_at);
+
+CREATE TABLE IF NOT EXISTS settings (
+	key TEXT PRIMARY KEY,
+	value TEXT NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+`

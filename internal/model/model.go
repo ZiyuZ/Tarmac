@@ -1,0 +1,376 @@
+package model
+
+import (
+	"encoding/json"
+	"errors"
+	"time"
+)
+
+// Common domain errors.
+var (
+	ErrNotFound      = errors.New("not found")
+	ErrAlreadyExists = errors.New("already exists")
+	ErrConflict      = errors.New("conflict")
+	ErrCycleDetected = errors.New("dependency cycle detected")
+	ErrInvalidInput  = errors.New("invalid input")
+	ErrUnauthorized  = errors.New("unauthorized")
+)
+
+// NodeKind represents how the controller connects to a worker node.
+type NodeKind string
+
+const (
+	NodeKindLocal NodeKind = "local"
+	NodeKindSSH   NodeKind = "ssh"
+)
+
+// AuthMode represents SSH authentication mode.
+type AuthMode string
+
+const (
+	AuthModeKey      AuthMode = "key"
+	AuthModePassword AuthMode = "password"
+)
+
+// NodeStatus represents the runtime status of a node.
+type NodeStatus string
+
+const (
+	NodeStatusOnline   NodeStatus = "online"
+	NodeStatusOffline  NodeStatus = "offline"
+	NodeStatusStarting NodeStatus = "starting"
+	NodeStatusError    NodeStatus = "error"
+)
+
+// JobStatus represents the lifecycle state of a job.
+type JobStatus string
+
+const (
+	JobStatusQueued     JobStatus = "queued"
+	JobStatusSyncing    JobStatus = "syncing"
+	JobStatusRunning    JobStatus = "running"
+	JobStatusCollecting JobStatus = "collecting"
+	JobStatusSucceeded  JobStatus = "succeeded"
+	JobStatusFailed     JobStatus = "failed"
+	JobStatusCancelled  JobStatus = "cancelled"
+	JobStatusBlocked    JobStatus = "blocked"
+)
+
+// IsTerminal reports whether the job status is a final state.
+func (s JobStatus) IsTerminal() bool {
+	switch s {
+	case JobStatusSucceeded, JobStatusFailed, JobStatusCancelled, JobStatusBlocked:
+		return true
+	default:
+		return false
+	}
+}
+
+// BatchFailurePolicy defines what happens to remaining jobs when a job fails.
+type BatchFailurePolicy string
+
+const (
+	OnFailureContinue  BatchFailurePolicy = "continue"
+	OnFailureStopBatch BatchFailurePolicy = "stop_batch"
+)
+
+// NotifyPolicy defines when notifications are emitted for a batch.
+type NotifyPolicy string
+
+const (
+	NotifySmart       NotifyPolicy = "smart"
+	NotifyBatchOnly   NotifyPolicy = "batch_only"
+	NotifyEveryJob    NotifyPolicy = "every_job"
+	NotifyFailureOnly NotifyPolicy = "failure_only"
+	NotifyNone        NotifyPolicy = "none"
+)
+
+// NotifierKind represents the delivery mechanism of a notifier.
+type NotifierKind string
+
+const (
+	NotifierKindCommand NotifierKind = "command"
+	NotifierKindWebhook NotifierKind = "webhook"
+)
+
+// GPUInfo describes a single GPU device reported by nvidia-smi and enriched by worker state.
+type GPUInfo struct {
+	Index         int    `json:"index"`
+	UUID          string `json:"uuid"`
+	Name          string `json:"name"`
+	MemoryTotalMB int    `json:"memory_total_mb"`
+	MemoryFreeMB  int    `json:"memory_free_mb"`
+	MemoryUsedMB  int    `json:"memory_used_mb"`
+	Utilization   int    `json:"utilization"`
+	ExternalBusy  bool   `json:"external_busy"`
+	AssignedJobID string `json:"assigned_job_id,omitempty"`
+}
+
+// Node represents a compute node (local or remote SSH).
+type Node struct {
+	ID            string            `json:"id"`
+	Kind          NodeKind          `json:"kind"`
+	SSHHost       string            `json:"ssh_host,omitempty"`
+	SSHUser       string            `json:"ssh_user,omitempty"`
+	SSHPort       int               `json:"ssh_port"`
+	AuthMode      AuthMode          `json:"auth_mode"`
+	PasswordEnc   string            `json:"-"`
+	WorkRoot      string            `json:"work_root"`
+	DataDir       string            `json:"data_dir"`
+	NvidiaSMI     string            `json:"nvidia_smi"`
+	Priority      int               `json:"priority"`
+	IsDefault     bool              `json:"is_default"`
+	Enabled       bool              `json:"enabled"`
+	Paused        bool              `json:"paused"`
+	Tags          []string          `json:"tags"`
+	Env           map[string]string `json:"env"`
+	Token         string            `json:"-"`
+	WorkerPort    int               `json:"worker_port"`
+	Status        NodeStatus        `json:"status"`
+	LastError     string            `json:"last_error,omitempty"`
+	LastSeenAt    int64             `json:"last_seen_at,omitempty"`
+	GPUSnapshot   []GPUInfo         `json:"gpu_snapshot"`
+	CPUPercent    float64           `json:"cpu_percent"`
+	MemUsedMB     int               `json:"mem_used_mb"`
+	MemTotalMB    int               `json:"mem_total_mb"`
+	CreatedAt     int64             `json:"created_at"`
+	UpdatedAt     int64             `json:"updated_at"`
+}
+
+// NodeUsage records a time-series host & GPU resource snapshot for a node.
+type NodeUsage struct {
+	ID          int64   `json:"id"`
+	NodeID      string  `json:"node_id"`
+	CPUPercent  float64 `json:"cpu_percent"`
+	MemUsedMB   int     `json:"mem_used_mb"`
+	MemTotalMB  int     `json:"mem_total_mb"`
+	GPUUtilAvg  float64 `json:"gpu_util_avg"`
+	VRAMUsedMB  int     `json:"vram_used_mb"`
+	VRAMTotalMB int     `json:"vram_total_mb"`
+	CreatedAt   int64   `json:"created_at"`
+}
+
+// Settings stores configurable Controller runtime settings.
+type Settings struct {
+	UsageSampleIntervalSec   int    `json:"usage_sample_interval_sec"`
+	UsageRetentionHours      int    `json:"usage_retention_hours"`
+	DefaultMaxRetries        int    `json:"default_max_retries"`
+	DefaultOnFailure         string `json:"default_on_failure"`
+	DefaultNotifyOn          string `json:"default_notify_on"`
+	DefaultNotifyDebounceSec int    `json:"default_notify_debounce_sec"`
+	CancelGraceSeconds       int    `json:"cancel_grace_seconds"`
+	ExternalGPUBusyMB        int    `json:"external_gpu_busy_mb"`
+	ArtifactMaxMB            int    `json:"artifact_max_mb"`
+}
+
+// Batch represents a group of related jobs.
+type Batch struct {
+	ID                string             `json:"id"`
+	ProjectDir        string             `json:"project_dir,omitempty"`
+	OnFailure         BatchFailurePolicy `json:"on_failure"`
+	NotifyOn          NotifyPolicy       `json:"notify_on"`
+	NotifierRef       string             `json:"notifier_ref,omitempty"`
+	NotifyDebounceSec int                `json:"notify_debounce_sec"`
+	SummaryCursorAt   int64              `json:"summary_cursor_at"`
+	Archived          bool               `json:"archived"`
+	CreatedAt         int64              `json:"created_at"`
+	UpdatedAt         int64              `json:"updated_at"`
+}
+
+// JobProgress captures the latest step/percent/message reported by a running job.
+type JobProgress struct {
+	Step      *float64           `json:"step,omitempty"`
+	Percent   *float64           `json:"percent,omitempty"`
+	Message   string             `json:"message,omitempty"`
+	Metrics   map[string]float64 `json:"metrics,omitempty"`
+	UpdatedAt int64              `json:"updated_at,omitempty"`
+}
+
+// ArtifactInfo describes a collected artifact file.
+type ArtifactInfo struct {
+	Path      string `json:"path"`
+	SizeBytes int64  `json:"size_bytes"`
+}
+
+// Job represents a single execution task within a batch.
+type Job struct {
+	ID            string            `json:"id"`
+	BatchID       string            `json:"batch_id"`
+	Name          string            `json:"name"`
+	Command       []string          `json:"command"`
+	WorkDir       string            `json:"work_dir,omitempty"`
+	NodeReq       string            `json:"node_req"`
+	RequireTags   []string          `json:"require_tags"`
+	GPUs          int               `json:"gpus"`
+	MinVRAMMB     int               `json:"min_vram_mb"`
+	MinDiskGB     int               `json:"min_disk_gb"`
+	CollectGlob   string            `json:"collect_glob,omitempty"`
+	Env           map[string]string `json:"env"`
+	Priority      int               `json:"priority"`
+	Status        JobStatus         `json:"status"`
+	AssignedNode  string            `json:"assigned_node,omitempty"`
+	AssignedGPUs  []string          `json:"assigned_gpus"`
+	ExecutionID   string            `json:"execution_id,omitempty"`
+	Attempt       int               `json:"attempt"`
+	MaxRetries    int               `json:"max_retries"`
+	ExitCode      *int              `json:"exit_code,omitempty"`
+	FailureReason string            `json:"failure_reason,omitempty"`
+	GitCommit     string            `json:"git_commit,omitempty"`
+	GitDirty      bool              `json:"git_dirty"`
+	GitDiff       string            `json:"git_diff,omitempty"`
+	OutputDir     string            `json:"output_dir,omitempty"`
+	Artifacts     []ArtifactInfo    `json:"artifacts"`
+	Progress      *JobProgress      `json:"progress,omitempty"`
+	DependsOn     []string          `json:"depends_on,omitempty"`
+	StartedAt     int64             `json:"started_at,omitempty"`
+	FinishedAt    int64             `json:"finished_at,omitempty"`
+	CreatedAt     int64             `json:"created_at"`
+	UpdatedAt     int64             `json:"updated_at"`
+}
+
+// JobMetric represents a single time-series metric data point for a job.
+type JobMetric struct {
+	ID        int64              `json:"id"`
+	JobID     string             `json:"job_id"`
+	Step      *float64           `json:"step,omitempty"`
+	Percent   *float64           `json:"percent,omitempty"`
+	Metrics   map[string]float64 `json:"metrics"`
+	CreatedAt int64              `json:"created_at"`
+}
+
+// NotifierConfig stores kind-specific configuration for a notifier.
+type NotifierConfig struct {
+	CommandTemplate string            `json:"command_template,omitempty"`
+	URL             string            `json:"url,omitempty"`
+	Headers         map[string]string `json:"headers,omitempty"`
+	NodeID          string            `json:"node_id,omitempty"`
+}
+
+// Notifier represents a configured notification channel preset.
+type Notifier struct {
+	Name      string          `json:"name"`
+	Kind      NotifierKind    `json:"kind"`
+	Config    NotifierConfig  `json:"config"`
+	RawConfig json.RawMessage `json:"raw_config,omitempty"`
+	Enabled   bool            `json:"enabled"`
+	CreatedAt int64           `json:"created_at"`
+	UpdatedAt int64           `json:"updated_at"`
+}
+
+// NotificationLog records a sent or failed notification attempt.
+type NotificationLog struct {
+	ID           int64  `json:"id"`
+	BatchID      string `json:"batch_id,omitempty"`
+	JobID        string `json:"job_id,omitempty"`
+	NotifierName string `json:"notifier_name,omitempty"`
+	EventType    string `json:"event_type"`
+	Status       string `json:"status"`
+	Payload      string `json:"payload,omitempty"`
+	Error        string `json:"error,omitempty"`
+	CreatedAt    int64  `json:"created_at"`
+}
+
+// --- Worker HTTP Protocol DTOs ---
+
+// WorkerHealthResponse is returned by GET /health.
+type WorkerHealthResponse struct {
+	Version  string `json:"version"`
+	Hostname string `json:"hostname"`
+	Arch     string `json:"arch"`
+	PID      int    `json:"pid"`
+}
+
+// WorkerExecSummary describes a running or completed-unacked execution on the worker.
+type WorkerExecSummary struct {
+	ExecutionID string   `json:"execution_id"`
+	JobID       string   `json:"job_id"`
+	BatchID     string   `json:"batch_id"`
+	JobName     string   `json:"job_name"`
+	GPUs        []string `json:"gpus,omitempty"`
+	Status      string   `json:"status"` // "running" | "completed"
+	StartedAt   int64    `json:"started_at"`
+	FinishedAt  int64    `json:"finished_at,omitempty"`
+	ExitCode    *int     `json:"exit_code,omitempty"`
+	Signal      string   `json:"signal,omitempty"`
+	OOMSuspect  bool     `json:"oom_suspected,omitempty"`
+	Cancelled   bool     `json:"cancelled,omitempty"`
+	OutputDir   string   `json:"output_dir"`
+}
+
+// WorkerStatusResponse is returned by GET /status.
+type WorkerStatusResponse struct {
+	GPUs       []GPUInfo           `json:"gpus"`
+	DiskFreeGB float64             `json:"disk_free_gb"`
+	CPUPercent float64             `json:"cpu_percent"`
+	MemUsedMB  int                 `json:"mem_used_mb"`
+	MemTotalMB int                 `json:"mem_total_mb"`
+	Running    []WorkerExecSummary `json:"running"`
+	Completed  []WorkerExecSummary `json:"completed"`
+}
+
+// WorkerExecRequest is the payload for POST /exec.
+type WorkerExecRequest struct {
+	ExecutionID  string            `json:"execution_id"`
+	JobID        string            `json:"job_id"`
+	BatchID      string            `json:"batch_id"`
+	JobName      string            `json:"job_name"`
+	Command      []string          `json:"command"`
+	WorkDir      string            `json:"work_dir"`
+	Env          map[string]string `json:"env,omitempty"`
+	GPUs         []string          `json:"gpus,omitempty"`
+	OutputDir    string            `json:"output_dir"`
+	ArtifactsDir string            `json:"artifacts_dir,omitempty"`
+}
+
+// WorkerExecResponse is returned by POST /exec.
+type WorkerExecResponse struct {
+	ExecutionID string `json:"execution_id"`
+	PID         int    `json:"pid"`
+	StartedAt   int64  `json:"started_at"`
+}
+
+// WorkerLogsResponse is returned by GET /logs/{exec_id}.
+type WorkerLogsResponse struct {
+	Data       string `json:"data"`
+	NextOffset int64  `json:"next_offset"`
+	EOF        bool   `json:"eof"`
+}
+
+// WorkerFileEntry describes a file or directory in GET /files/{exec_id}?list=1.
+type WorkerFileEntry struct {
+	Name      string `json:"name"`
+	Path      string `json:"path"`
+	IsDir     bool   `json:"is_dir"`
+	SizeBytes int64  `json:"size_bytes"`
+	ModTime   int64  `json:"mod_time"`
+}
+
+// WorkerFilesListResponse is returned by GET /files/{exec_id}?list=1.
+type WorkerFilesListResponse struct {
+	Path    string            `json:"path"`
+	Entries []WorkerFileEntry `json:"entries"`
+}
+
+// WorkerReportRequest is posted by job subprocesses to POST /report/{exec_id}.
+type WorkerReportRequest struct {
+	Step    *float64           `json:"step,omitempty"`
+	Percent *float64           `json:"percent,omitempty"`
+	Message string             `json:"message,omitempty"`
+	Metrics map[string]float64 `json:"metrics,omitempty"`
+}
+
+// WorkerExitInfo is persisted to exit.json upon subprocess completion.
+type WorkerExitInfo struct {
+	ExecutionID  string `json:"execution_id"`
+	ExitCode     int    `json:"exit_code"`
+	Signal       string `json:"signal,omitempty"`
+	OOMSuspected bool   `json:"oom_suspected"`
+	Cancelled    bool   `json:"cancelled"`
+	Error        string `json:"error,omitempty"`
+	FinishedAt   int64  `json:"finished_at"`
+}
+
+// NowUnix returns the current UTC Unix timestamp in seconds.
+func NowUnix() int64 {
+	return time.Now().UTC().Unix()
+}
