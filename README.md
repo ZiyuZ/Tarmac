@@ -1,22 +1,148 @@
-# Tarmac
+<p align="center">
+  <img src="docs/assets/logo.svg" alt="Tarmac" width="64" height="64" />
+</p>
 
-> **单二进制、零容器、彻底语言无关的自托管 GPU 任务队列与跨机调度工具。**
+<h1 align="center">Tarmac</h1>
 
-*Tarmac*（机场停机坪）专为「本地开发机（人工或 AI Agent 改代码）+ 本机/远端 Linux/WSL2 GPU 节点」的科研与实验工作流设计：本地改完代码后，任务在停机坪完成增量同步与整备，排队滑行至目标 GPU 跑道起飞，跑完自动带回轻量产物并通知人或 Coding Agent。
+<p align="center">
+  A lightweight, self-hosted GPU job queue and remote task runner.
+</p>
 
-> **状态**：设计已完成，正在推进 P0 MVP 开发。详细设计见 [docs/README.md](docs/README.md)。
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-zinc.svg" alt="MIT License" /></a>
+  <img src="https://img.shields.io/badge/go-1.24+-00ADD8.svg" alt="Go" />
+</p>
 
-## 核心特性
+<p align="center">
+  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a>
+</p>
 
-* **单二进制、零环境依赖**：Go 静态编译（`CGO_ENABLED=0`），内置纯 Go SQLite 与 `embed.FS` 现代 Web UI，无需 Docker、数据库或外部运行环境。
-* **全托管 Worker（SSH-First）**：在 Web UI 配置节点后一键启动，Controller 自动通过 SSH 分发静态二进制、生成 Token 并以独立会话拉起远端 Worker；隧道支持 Keepalive 自动重连与断连保活。
-* **彻底语言无关**：`uv run ...`、`python ...`、`cargo run ...`、`bash ...` 均作为普通 Shell 子进程组（`Setpgid`）执行，不接管用户环境，取消/超时自动回收整棵进程树。
-* **派发前增量同步（Sync-on-Dispatch）**：内置纯 Go 清单比对与增量传输（**零外部 `rsync` 依赖**），仅在目标节点对应项目空闲、即将派发新任务时同步改动文件，并自动记录 Git Commit / Diff 快照便于复现。
-* **批次、轻量依赖与防刷屏通知**：SQLite 为唯一事实来源，支持纯 CLI 创建与追加批次、轻量 DAG 依赖（`--after`）、`smart` 失败防抖合并通知与可插拔通知渠道（Codex / Paseo / AGY / Webhook）。
-* **零侵入指标与学术风 Web UI**：通过环境变量 `TARMAC_REPORT_URL` 零依赖上报进度与训练指标，内置浅色/深色双主题 Web UI 与基于 **Observable Plot** 的现代学术风指标曲线。
+---
 
-## 文档
+Tarmac lets you queue, dispatch, and monitor shell commands across local and remote Linux/WSL2 GPU machines from a single binary. It is designed for small-scale machine learning and scientific computing workflows where full cluster orchestrators like Slurm or Kubernetes are heavier than needed.
 
-* [设计文档索引](docs/README.md)
-* [架构与核心设计](docs/architecture.md)
-* [功能清单与路线图](docs/features.md)
+<p align="center">
+  <img src="docs/assets/screenshot.webp" alt="Tarmac Web UI" width="100%" />
+</p>
+
+## Features
+
+- **Single binary**: Ships the controller, worker, CLI, SQLite store, and web interface in one executable with no container or database setup required.
+- **Managed SSH workers**: Configure remote Linux/WSL2 nodes in the web UI; Tarmac deploys the worker binary over SSH, maintains the tunnel, and keeps running jobs alive across disconnects.
+- **Incremental workspace sync**: Automatically syncs modified workspace files before dispatching remote jobs while respecting `.gitignore` rules, eliminating manual code copying.
+- **GPU-aware scheduling**: Tracks GPU utilization, VRAM, CPU, memory, and disk space per node, assigns GPUs via `CUDA_VISIBLE_DEVICES`, and avoids GPUs occupied by external processes.
+- **Batches and dependencies**: Group jobs into batches, declare execution dependencies (`--after`), compare train/test metrics side by side, and export or resubmit batch manifests.
+- **Logs, metrics, and artifacts**: Stream live logs, plot training curves, collect lightweight artifacts automatically, and pull remote output files on demand.
+- **Notifications and automation**: Trigger command hooks or webhooks on failure or batch completion, and control everything via CLI (`--json`) or the bundled coding agent skill.
+
+## Installation
+
+Building from source requires Go 1.24+, Node.js, `pnpm`, and [`just`](https://github.com/casey/just):
+
+```bash
+git clone https://github.com/ZiyuZ/Tarmac.git
+cd Tarmac
+just build
+```
+
+This produces a standalone `./tarmac` binary.
+
+## Quick Start
+
+Start the controller and web UI:
+
+```bash
+./tarmac server --listen 127.0.0.1:7700
+```
+
+Open `http://127.0.0.1:7700` to manage nodes, monitor queues, and view metrics. A local worker is registered automatically on first launch; remote SSH nodes can be added and tested directly from the **Nodes** view.
+
+### Common CLI Commands
+
+```bash
+# Check node and queue status
+tarmac status --json
+
+# Submit a GPU job to a batch
+tarmac run --batch exp-v1 --name train-s42 --node gpu-01 --gpus 1 -- \
+  uv run python train.py --seed 42
+
+# Append a dependent CPU evaluation job
+tarmac run --batch exp-v1 --name eval-s42 --after <train_job_id> --gpus 0 -- \
+  uv run python eval.py
+
+# Submit or export a batch manifest
+tarmac submit batch.yaml
+tarmac export exp-v1 --format yaml
+
+# Follow logs, inspect job details, and pull artifacts
+tarmac logs <job_id> -f
+tarmac show <job_id> --json
+tarmac pull <job_id> -o ./artifacts
+
+# Queue and node controls
+tarmac cancel <job_id>
+tarmac retry <job_id>
+tarmac archive <batch_id>
+tarmac node pause gpu-01
+tarmac node resume gpu-01
+```
+
+## Reporting Progress and Metrics
+
+Each job receives `TARMAC_OUTPUT_DIR`, `TARMAC_ARTIFACTS_DIR`, and `TARMAC_REPORT_URL` in its environment. Scripts can post progress and metrics using standard HTTP requests with no external SDK:
+
+```python
+import json
+import os
+import urllib.request
+
+def report_progress(
+    metrics: dict[str, float] | None = None,
+    *,
+    step: float | None = None,
+    percent: float | None = None,
+    message: str = "",
+    phase: str = "train",
+) -> None:
+    url = os.environ.get("TARMAC_REPORT_URL")
+    if not url:
+        return
+    payload: dict[str, object] = {
+        "phase": phase,
+        "message": message,
+        "metrics": metrics or {},
+    }
+    if step is not None:
+        payload["step"] = step
+    if percent is not None:
+        payload["percent"] = percent
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        urllib.request.urlopen(req, timeout=2)
+    except Exception:
+        pass
+
+# Training step metrics (plotted as curves)
+# report_progress({"train_loss": 0.12, "val_mAP": 0.78}, step=epoch, percent=epoch * 100 / total)
+#
+# Final evaluation metrics (shown in summary and batch comparison)
+# report_progress({"test_mAP": 0.874, "test_loss": 0.19}, phase="test")
+```
+
+## Documentation
+
+- [Design & Architecture](docs/README.md)
+- [Coding Agent Skill](skills/tarmac/SKILL.md)
+
+## Acknowledgements
+
+Built with [Go](https://go.dev/), [modernc.org/sqlite](https://gitlab.com/cznic/sqlite), [React](https://react.dev/), [Tailwind CSS](https://tailwindcss.com/), [Radix UI](https://www.radix-ui.com/), [Observable Plot](https://observablehq.com/plot/), and [Lucide](https://lucide.dev/).
+
+## License
+
+[MIT](LICENSE)
