@@ -11,13 +11,16 @@ import {
   Folder,
   FolderSync,
   GitCommit,
+  LineChart,
   RotateCcw,
   Square,
+  Table2,
   Terminal,
   X,
 } from 'lucide-react';
 import { api } from '../api';
 import { interpolate, useI18n } from '../i18n';
+import { cn } from '../lib/utils';
 import type { Job, JobMetric, WorkerFileEntry } from '../types';
 import {
   formatBytes,
@@ -45,6 +48,10 @@ interface JobDetailViewProps {
 }
 
 type DetailTab = 'logs' | 'messages' | 'metrics' | 'files';
+type LogLevelFilter = 'all' | 'warn' | 'error';
+
+const ERROR_LOG_RE = /\b(?:ERROR|FATAL|CRITICAL)\b|Traceback|Exception|[A-Z][A-Za-z0-9]*Error\b/;
+const WARN_LOG_RE = /\b(?:WARN|WARNING)\b/i;
 
 export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewProps) {
   const { t } = useI18n();
@@ -58,10 +65,12 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
   const [rawLogs, setRawLogs] = useState('');
   const [logError, setLogError] = useState('');
   const [autoScroll, setAutoScroll] = useState(true);
+  const [logLevelFilter, setLogLevelFilter] = useState<LogLevelFilter>('all');
   const logContainerRef = useRef<HTMLDivElement>(null);
 
   // Metrics state
   const [metrics, setMetrics] = useState<JobMetric[]>([]);
+  const [metricsView, setMetricsView] = useState<'chart' | 'table'>('chart');
 
   // Files state
   const [currentPath, setCurrentPath] = useState('');
@@ -81,7 +90,9 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
     setRawLogs('');
     setLogError('');
     setAutoScroll(true);
+    setLogLevelFilter('all');
     setMetrics([]);
+    setMetricsView('chart');
     setCurrentPath('');
     setFileEntries([]);
     setFilesError('');
@@ -144,11 +155,20 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
 
   const logLines = useMemo(() => processLogLines(rawLogs), [rawLogs]);
 
+  const filteredLogLines = useMemo(() => {
+    if (logLevelFilter === 'all') return logLines;
+    return logLines.filter((line) => {
+      if (ERROR_LOG_RE.test(line)) return true;
+      if (logLevelFilter === 'warn' && WARN_LOG_RE.test(line)) return true;
+      return false;
+    });
+  }, [logLines, logLevelFilter]);
+
   useEffect(() => {
     if (autoScroll && logContainerRef.current) {
       logContainerRef.current.scrollTop = logContainerRef.current.scrollHeight;
     }
-  }, [logLines, autoScroll]);
+  }, [filteredLogLines, autoScroll]);
 
   const handleLogScroll = () => {
     const el = logContainerRef.current;
@@ -443,7 +463,11 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
 
       {/* Tabs Bar */}
       <div className="shrink-0 border-b border-[var(--border-hairline)] px-5 py-2">
-        <Tabs value={tab} onValueChange={(v) => setTab(v as DetailTab)}>
+        <Tabs
+          value={tab}
+          onValueChange={(v) => setTab(v as DetailTab)}
+          className="flex flex-wrap items-center justify-between gap-2"
+        >
           <TabsList>
             <TabsTrigger value="logs">{t.jobDetail.tabLogs}</TabsTrigger>
             {messageEntries.length > 0 && (
@@ -457,6 +481,82 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
             <TabsTrigger value="metrics">{t.jobDetail.tabMetrics}</TabsTrigger>
             <TabsTrigger value="files">{t.jobDetail.tabFiles}</TabsTrigger>
           </TabsList>
+
+          {/* Contextual right-side tab action bar */}
+          <div className="flex h-8 items-center gap-1">
+            {tab === 'logs' && (
+              <div className="inline-flex h-7 items-center gap-0.5 rounded-lg bg-[var(--bg-subtle)]/70 p-0.5">
+                {(
+                  [
+                    ['all', t.jobDetail.logLevelAll],
+                    ['warn', t.jobDetail.logLevelWarn],
+                    ['error', t.jobDetail.logLevelError],
+                  ] as const
+                ).map(([level, label]) => {
+                  const active = logLevelFilter === level;
+                  return (
+                    <button
+                      key={level}
+                      type="button"
+                      onClick={() => setLogLevelFilter(level)}
+                      className={cn(
+                        'inline-flex h-6 items-center rounded-md px-2 text-[11px] font-medium transition-colors cursor-pointer select-none',
+                        active
+                          ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                          : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]',
+                      )}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {tab === 'metrics' && (
+              <div className="flex items-center gap-1">
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={t.jobDetail.viewChart}
+                      onClick={() => setMetricsView('chart')}
+                      className={cn(
+                        metricsView === 'chart'
+                          ? 'bg-zinc-900 text-zinc-50 hover:bg-zinc-800 hover:text-zinc-50 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 dark:hover:text-zinc-900'
+                          : 'text-[var(--text-muted)]',
+                      )}
+                    >
+                      <LineChart className="h-3.5 w-3.5" />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>{t.jobDetail.viewChart}</TooltipContent>
+                </Tooltip>
+
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={t.jobDetail.viewTable}
+                      onClick={() => setMetricsView('table')}
+                      className={cn(
+                        metricsView === 'table'
+                          ? 'bg-zinc-900 text-zinc-50 hover:bg-zinc-800 hover:text-zinc-50 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 dark:hover:text-zinc-900'
+                          : 'text-[var(--text-muted)]',
+                      )}
+                    >
+                      <Table2 className="h-3.5 w-3.5" />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>{t.jobDetail.viewTable}</TooltipContent>
+                </Tooltip>
+              </div>
+            )}
+          </div>
         </Tabs>
       </div>
 
@@ -478,8 +578,10 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
                 <span className="text-[var(--text-muted)]">
                   {job.execution_id ? t.jobDetail.waitingLogs : t.jobDetail.notStartedLogs}
                 </span>
+              ) : filteredLogLines.length === 0 ? (
+                <span className="text-[var(--text-muted)]">{t.jobDetail.noMatchingLogs}</span>
               ) : (
-                logLines.map((line, i) => (
+                filteredLogLines.map((line, i) => (
                   <div key={i} className="whitespace-pre-wrap break-all">
                     {line || '\u00A0'}
                   </div>
@@ -590,7 +692,7 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
                 </div>
               </div>
             )}
-            <MetricsPlot metrics={curveMetrics} theme={theme} />
+            <MetricsPlot metrics={curveMetrics} theme={theme} viewMode={metricsView} />
           </div>
         )}
 

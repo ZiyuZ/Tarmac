@@ -3,10 +3,9 @@ import * as Plot from '@observablehq/plot';
 import { useI18n } from '../i18n';
 import type { JobMetric } from '../types';
 import { computeEMA } from '../utils';
+import { useChartPrefs } from '../hooks/useChartPrefs';
 import type { Theme } from '../hooks/useTheme';
-import { Button } from './ui/button';
 import { Card } from './ui/card';
-import { Switch } from './ui/switch';
 import {
   Table,
   TableBody,
@@ -30,6 +29,7 @@ const ACADEMIC_PALETTE = [
 interface MetricsPlotProps {
   metrics: JobMetric[];
   theme: Theme;
+  viewMode?: 'chart' | 'table';
 }
 
 interface PlotPoint {
@@ -38,12 +38,17 @@ interface PlotPoint {
   series: string;
 }
 
-export function MetricsPlot({ metrics, theme }: MetricsPlotProps) {
+export function MetricsPlot({ metrics, theme, viewMode = 'chart' }: MetricsPlotProps) {
   const { t } = useI18n();
+  const { prefs: chartPrefs } = useChartPrefs();
+  const emaEnabled = chartPrefs.emaEnabled;
+  const smoothing = chartPrefs.emaAlpha;
+
   const containerRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
 
   useEffect(() => {
+    if (viewMode !== 'chart') return;
     const el = containerRef.current;
     if (!el) return;
     const ro = new ResizeObserver((entries) => {
@@ -52,10 +57,7 @@ export function MetricsPlot({ metrics, theme }: MetricsPlotProps) {
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
-  const [emaEnabled, setEmaEnabled] = useState(true);
-  const [smoothing, setSmoothing] = useState(0.6);
-  const [showTable, setShowTable] = useState(false);
+  }, [viewMode, metrics.length]);
   const [sortKey, setSortKey] = useState<string>('step');
   const [sortAsc, setSortAsc] = useState(false);
   const [selectedMetrics, setSelectedMetrics] = useState<string[] | null>(null);
@@ -108,6 +110,7 @@ export function MetricsPlot({ metrics, theme }: MetricsPlotProps) {
   }, [metrics, activeKeys, emaEnabled, smoothing]);
 
   useEffect(() => {
+    if (viewMode !== 'chart') return;
     const el = containerRef.current;
     if (!el || smoothedPoints.length === 0) return;
 
@@ -198,7 +201,7 @@ export function MetricsPlot({ metrics, theme }: MetricsPlotProps) {
     return () => {
       chart.remove();
     };
-  }, [rawPoints, smoothedPoints, metricKeys, emaEnabled, smoothing, theme, width, t.metrics.step, t.metrics.value]);
+  }, [viewMode, rawPoints, smoothedPoints, metricKeys, emaEnabled, smoothing, theme, width, t.metrics.step, t.metrics.value]);
 
   const toggleMetricKey = (key: string) => {
     setSelectedMetrics((prev) => {
@@ -253,67 +256,54 @@ export function MetricsPlot({ metrics, theme }: MetricsPlotProps) {
     );
   }
 
+  const isFiltered = selectedMetrics !== null && activeKeys.length < metricKeys.length;
+
   return (
     <div className="space-y-3">
-      {/* Controls Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/50 px-3 py-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {metricKeys.map((k, idx) => {
-            const active = activeKeys.includes(k);
-            const color = ACADEMIC_PALETTE[idx % ACADEMIC_PALETTE.length];
-            return (
-              <button
-                key={k}
-                type="button"
-                onClick={() => toggleMetricKey(k)}
-                className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 font-mono text-[11px] transition-colors cursor-pointer ${
-                  active
-                    ? 'border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)]'
-                    : 'border-transparent bg-transparent text-[var(--text-muted)] opacity-60 hover:opacity-100'
-                }`}
-              >
-                <span className="h-2 w-2 rounded-full" style={{ backgroundColor: color }} />
-                {k}
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-3">
-          <label className="inline-flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
-            <Switch checked={emaEnabled} onCheckedChange={setEmaEnabled} />
-            <span>{t.metrics.emaSmoothing}</span>
-          </label>
-          {emaEnabled && (
-            <div className="flex items-center gap-2">
-              <input
-                type="range"
-                min={0}
-                max={0.95}
-                step={0.05}
-                value={smoothing}
-                onChange={(e) => setSmoothing(Number(e.target.value))}
-                className="w-20 accent-[var(--accent)]"
-              />
-              <span className="w-8 tabular-nums font-mono text-[11px] text-[var(--text-muted)]">
-                {smoothing.toFixed(2)}
-              </span>
+      {viewMode === 'chart' ? (
+        <>
+          {/* Series Filter Pills */}
+          {metricKeys.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/50 px-3 py-2">
+              {metricKeys.map((k, idx) => {
+                const active = activeKeys.includes(k);
+                const color = ACADEMIC_PALETTE[idx % ACADEMIC_PALETTE.length];
+                return (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => toggleMetricKey(k)}
+                    className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 font-mono text-[11px] transition-colors cursor-pointer ${
+                      active
+                        ? 'border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)]'
+                        : 'border-transparent bg-transparent text-[var(--text-muted)] opacity-60 hover:opacity-100'
+                    }`}
+                  >
+                    <span className="h-2 w-2 rounded-full" style={{ backgroundColor: color }} />
+                    {k}
+                  </button>
+                );
+              })}
+              {isFiltered && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedMetrics(null)}
+                  className="ml-1 inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  {t.metrics.allSeries}
+                </button>
+              )}
             </div>
           )}
-          <Button size="sm" variant="outline" onClick={() => setShowTable((v) => !v)}>
-            {showTable ? t.metrics.hideTable : t.metrics.rawTable}
-          </Button>
-        </div>
-      </div>
 
-      {/* Observable Plot SVG Container */}
-      <Card className="p-4">
-        <div ref={containerRef} className="tarmac-plot w-full overflow-x-auto" />
-      </Card>
-
-      {/* Sortable Raw Metrics Table */}
-      {showTable && (
-        <Card className="max-h-72 overflow-auto">
+          {/* Observable Plot SVG Container */}
+          <Card className="p-4">
+            <div ref={containerRef} className="tarmac-plot w-full overflow-x-auto" />
+          </Card>
+        </>
+      ) : (
+        /* Sortable Raw Metrics Table */
+        <Card className="max-h-[420px] overflow-auto">
           <Table>
             <TableHeader>
               <TableRow>
