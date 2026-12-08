@@ -118,7 +118,7 @@ parsedGlobal:
 }
 
 func printUsage(w io.Writer) {
-	fmt.Fprintln(w, `Tarmac - Lightweight ML/Experiment Job Runner
+	fmt.Fprintln(w, `Tarmac - Self-hosted GPU job queue and remote task runner
 
 Usage:
   tarmac <command> [flags]

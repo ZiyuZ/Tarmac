@@ -272,9 +272,9 @@ export function NodesView({ nodes, theme, onRefresh }: NodesViewProps) {
                                 </span>
                                 <span className="tabular-nums font-mono text-[var(--text-primary)]">
                                   {(node.disk_total_gb ?? 0) > 0
-                                    ? `${(
-                                        (node.disk_total_gb ?? 0) - node.disk_free_gb
-                                      ).toFixed(0)} / ${(node.disk_total_gb ?? 0).toFixed(0)} GB`
+                                    ? `${interpolate(t.nodes.diskFree, {
+                                        free: node.disk_free_gb.toFixed(0),
+                                      })} / ${(node.disk_total_gb ?? 0).toFixed(0)} GB`
                                     : interpolate(t.nodes.diskFree, {
                                         free: node.disk_free_gb.toFixed(1),
                                       })}

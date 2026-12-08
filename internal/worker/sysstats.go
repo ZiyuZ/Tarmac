@@ -136,9 +136,22 @@ func parseMemInfoMB(content string) (usedMB int, totalMB int) {
 }
 
 func readDiskGB(dir string) (freeGB float64, totalGB float64) {
+	if strings.HasPrefix(dir, "~/") || dir == "~" {
+		if home, err := os.UserHomeDir(); err == nil {
+			if dir == "~" {
+				dir = home
+			} else {
+				dir = home + dir[1:]
+			}
+		}
+	}
 	var stat syscall.Statfs_t
 	if err := syscall.Statfs(dir, &stat); err != nil {
-		return 0, 0
+		if home, herr := os.UserHomeDir(); herr != nil || syscall.Statfs(home, &stat) != nil {
+			if err := syscall.Statfs("/", &stat); err != nil {
+				return 0, 0
+			}
+		}
 	}
 	freeBytes := float64(stat.Bavail) * float64(stat.Bsize)
 	totalBytes := float64(stat.Blocks) * float64(stat.Bsize)

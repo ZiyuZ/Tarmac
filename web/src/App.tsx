@@ -198,16 +198,19 @@ export function App() {
         {/* Brand */}
         <div className="flex h-12 shrink-0 items-center justify-between border-b border-[var(--border-hairline)] px-3">
           <div className="flex min-w-0 items-center gap-2.5">
-            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--text-primary)] font-mono text-xs font-bold text-[var(--bg-surface)]">
-              T
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--text-primary)] text-[var(--bg-surface)]">
+              <svg viewBox="0 0 64 64" fill="none" className="h-5 w-5" aria-hidden="true">
+                <rect x="10" y="12" width="44" height="8" rx="3" fill="currentColor" />
+                <rect x="28" y="25" width="8" height="11" rx="2.5" fill="currentColor" />
+                <rect x="28" y="40" width="8" height="12" rx="2.5" fill="currentColor" />
+                <rect x="12" y="25" width="4" height="27" rx="2" fill="currentColor" opacity="0.35" />
+                <rect x="48" y="25" width="4" height="27" rx="2" fill="currentColor" opacity="0.35" />
+              </svg>
             </div>
             {!sidebarCollapsed && (
               <div className="min-w-0">
                 <div className="truncate text-sm font-semibold leading-none tracking-tight">
                   {t.app.title}
-                </div>
-                <div className="mt-0.5 truncate text-[10px] text-[var(--text-muted)]">
-                  {t.app.subtitle}
                 </div>
               </div>
             )}
