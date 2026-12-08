@@ -243,6 +243,9 @@ func (m *Manager) startSSHNode(ctx context.Context, node *model.Node) (WorkerCli
 		if err := m.uploadBinarySSH(ctx, node, localBin, remoteBin); err != nil {
 			return nil, fmt.Errorf("upload remote binary: %w", err)
 		}
+		// Binary changed: stop any previous worker on remotePort so the new binary takes effect.
+		killCmd := fmt.Sprintf(`pkill -f "tarmac worker --listen 127.0.0.1:%d" 2>/dev/null || true; sleep 0.3`, remotePort)
+		_, _ = m.runSSHCommand(ctx, node, killCmd)
 	}
 
 	// 3. Launch detached remote worker if not already listening.
