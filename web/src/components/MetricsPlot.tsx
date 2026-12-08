@@ -159,12 +159,53 @@ export function MetricsPlot({ metrics, theme, viewMode = 'chart' }: MetricsPlotP
       );
     }
 
+    const fmtVal = (v: number) => {
+      if (Number.isInteger(v)) return String(v);
+      const abs = Math.abs(v);
+      if (abs >= 100) return v.toFixed(2);
+      if (abs >= 1) return v.toFixed(3);
+      return v.toFixed(4);
+    };
+
+    const byX = new Map<number, { x: number; maxVal: number; lines: string[] }>();
+    for (const pt of smoothedPoints) {
+      let bucket = byX.get(pt.x);
+      if (!bucket) {
+        bucket = { x: pt.x, maxVal: pt.value, lines: [] };
+        byX.set(pt.x, bucket);
+      }
+      if (pt.value > bucket.maxVal) bucket.maxVal = pt.value;
+      bucket.lines.push(`${pt.series}: ${fmtVal(pt.value)}`);
+    }
+    const tipData = Array.from(byX.values()).map((b) => ({
+      x: b.x,
+      y: b.maxVal,
+      label: `${t.metrics.step} ${b.x}\n${b.lines.join('\n')}`,
+    }));
+
+    const tipBg = isDark ? '#181b21' : '#ffffff';
+    const tipStroke = isDark ? '#343a46' : '#d0d0ca';
+
     marks.push(
-      Plot.crosshairX(smoothedPoints, {
-        x: 'x',
-        y: 'value',
-        color: 'series',
-      }),
+      Plot.ruleX(
+        tipData,
+        Plot.pointerX({
+          x: 'x',
+          stroke: isDark ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.18)',
+          strokeDasharray: '2,2',
+        }),
+      ),
+      Plot.tip(
+        tipData,
+        Plot.pointerX({
+          x: 'x',
+          y: 'y',
+          title: 'label',
+          fill: tipBg,
+          stroke: tipStroke,
+          fontSize: 11,
+        }),
+      ),
     );
 
     const chart = Plot.plot({

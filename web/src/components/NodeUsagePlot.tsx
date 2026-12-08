@@ -166,12 +166,47 @@ export function NodeUsagePlot({ nodeId, theme }: NodeUsagePlotProps) {
       );
     }
 
+    // Build one summary entry per timestamp so the floating tooltip shows all series cleanly.
+    const byTime = new Map<number, { time: Date; maxVal: number; lines: string[] }>();
+    for (const pt of activeData) {
+      const ts = pt.time.getTime();
+      let bucket = byTime.get(ts);
+      if (!bucket) {
+        bucket = { time: pt.time, maxVal: pt.value, lines: [] };
+        byTime.set(ts, bucket);
+      }
+      if (pt.value > bucket.maxVal) bucket.maxVal = pt.value;
+      bucket.lines.push(`${pt.series}: ${pt.value.toFixed(1)}%`);
+    }
+    const tipData = Array.from(byTime.values()).map((b) => ({
+      time: b.time,
+      y: b.maxVal,
+      label: `${b.time.toLocaleTimeString([], { hour12: false })}\n${b.lines.join('\n')}`,
+    }));
+
+    const tipBg = isDark ? '#181b21' : '#ffffff';
+    const tipStroke = isDark ? '#343a46' : '#d0d0ca';
+
     marks.push(
-      Plot.crosshairX(activeData, {
-        x: 'time',
-        y: 'value',
-        color: 'series',
-      }),
+      Plot.ruleX(
+        tipData,
+        Plot.pointerX({
+          x: 'time',
+          stroke: isDark ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.18)',
+          strokeDasharray: '2,2',
+        }),
+      ),
+      Plot.tip(
+        tipData,
+        Plot.pointerX({
+          x: 'time',
+          y: 'y',
+          title: 'label',
+          fill: tipBg,
+          stroke: tipStroke,
+          fontSize: 11,
+        }),
+      ),
     );
 
     const chart = Plot.plot({
