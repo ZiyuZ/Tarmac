@@ -199,6 +199,8 @@ func (c *Controller) reconcileNodes(ctx context.Context) {
 		node.CPUPercent = status.CPUPercent
 		node.MemUsedMB = status.MemUsedMB
 		node.MemTotalMB = status.MemTotalMB
+		node.DiskFreeGB = status.DiskFreeGB
+		node.DiskTotalGB = status.DiskTotalGB
 		_ = c.store.UpdateNode(ctx, node)
 
 		c.mu.Lock()
@@ -271,6 +273,7 @@ func (c *Controller) reconcileRunningExec(ctx context.Context, client transport.
 	for _, entry := range entries[prevCount:] {
 		_ = c.store.InsertJobMetric(ctx, &model.JobMetric{
 			JobID:     job.ID,
+			Phase:     entry.Phase,
 			Step:      entry.Step,
 			Percent:   entry.Percent,
 			Metrics:   entry.Metrics,
@@ -653,7 +656,11 @@ func (c *Controller) matchNode(
 		}
 
 		st := c.nodeStatuses[node.ID]
-		if st != nil && job.MinDiskGB > 0 && st.DiskFreeGB < float64(job.MinDiskGB) {
+		diskFree := node.DiskFreeGB
+		if st != nil && st.DiskFreeGB > 0 {
+			diskFree = st.DiskFreeGB
+		}
+		if job.MinDiskGB > 0 && diskFree > 0 && diskFree < float64(job.MinDiskGB) {
 			continue
 		}
 

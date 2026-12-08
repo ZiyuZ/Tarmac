@@ -1,21 +1,30 @@
 package controller
 
 import (
+	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
+	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
+	"github.com/ZiyuZ/Tarmac/internal/gpu"
 	"github.com/ZiyuZ/Tarmac/internal/model"
 	"github.com/ZiyuZ/Tarmac/internal/store"
+	"github.com/ZiyuZ/Tarmac/internal/transport"
 )
 
 func (c *Controller) routes() *http.ServeMux {
@@ -24,6 +33,7 @@ func (c *Controller) routes() *http.ServeMux {
 	// Nodes
 	mux.HandleFunc("GET /api/nodes", c.handleListNodes)
 	mux.HandleFunc("POST /api/nodes", c.handleCreateNode)
+	mux.HandleFunc("POST /api/nodes/test", c.handleTestNode)
 	mux.HandleFunc("PUT /api/nodes/{id}", c.handleUpdateNode)
 	mux.HandleFunc("DELETE /api/nodes/{id}", c.handleDeleteNode)
 	mux.HandleFunc("POST /api/nodes/{id}/start", c.handleStartNode)
@@ -35,6 +45,7 @@ func (c *Controller) routes() *http.ServeMux {
 	// Batches
 	mux.HandleFunc("GET /api/batches", c.handleListBatches)
 	mux.HandleFunc("GET /api/batches/{id}", c.handleGetBatch)
+	mux.HandleFunc("GET /api/batches/{id}/metrics-summary", c.handleBatchMetricsSummary)
 	mux.HandleFunc("POST /api/batches/{id}/archive", c.handleArchiveBatch)
 	mux.HandleFunc("POST /api/batches/submit", c.handleSubmitBatch)
 
@@ -52,6 +63,7 @@ func (c *Controller) routes() *http.ServeMux {
 	// Notifiers & Notifications
 	mux.HandleFunc("GET /api/notifiers", c.handleListNotifiers)
 	mux.HandleFunc("POST /api/notifiers", c.handleUpsertNotifier)
+	mux.HandleFunc("POST /api/notifiers/{name}/test", c.handleTestNotifier)
 	mux.HandleFunc("DELETE /api/notifiers/{name}", c.handleDeleteNotifier)
 	mux.HandleFunc("GET /api/notifications", c.handleListNotifications)
 
@@ -295,6 +307,136 @@ func (c *Controller) handleNodeUsage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, usage)
 }
 
+func (c *Controller) handleTestNode(w http.ResponseWriter, r *http.Request) {
+	var req nodePayload
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	start := time.Now()
+
+	type testResult struct {
+		OK         bool    `json:"ok"`
+		Arch       string  `json:"arch,omitempty"`
+		GPUCount   int     `json:"gpu_count"`
+		DiskFreeGB float64 `json:"disk_free_gb"`
+		LatencyMS  int64   `json:"latency_ms"`
+		Error      string  `json:"error,omitempty"`
+	}
+
+	if req.Kind == "" || req.Kind == model.NodeKindLocal {
+		det := gpu.NewDetector(req.NvidiaSMI, 0)
+		gpus, _ := det.Detect(r.Context(), nil)
+		dir := req.DataDir
+		if dir == "" {
+			dir = c.cfg.DataDir
+		}
+		var stat syscall.Statfs_t
+		var diskFree float64
+		if err := syscall.Statfs(dir, &stat); err == nil {
+			freeBytes := float64(stat.Bavail) * float64(stat.Bsize)
+			diskFree = math.Round((freeBytes/(1024*1024*1024))*10) / 10
+		}
+		writeJSON(w, http.StatusOK, testResult{
+			OK:         true,
+			Arch:       runtime.GOARCH,
+			GPUCount:   len(gpus),
+			DiskFreeGB: diskFree,
+			LatencyMS:  time.Since(start).Milliseconds(),
+		})
+		return
+	}
+
+	if req.SSHHost == "" {
+		writeJSON(w, http.StatusOK, testResult{
+			OK:        false,
+			LatencyMS: time.Since(start).Milliseconds(),
+			Error:     "ssh_host is required",
+		})
+		return
+	}
+
+	target := req.SSHHost
+	if req.SSHUser != "" {
+		target = req.SSHUser + "@" + req.SSHHost
+	}
+	args := []string{"-o", "ConnectTimeout=8"}
+	if req.AuthMode != model.AuthModePassword {
+		args = append(args, "-o", "BatchMode=yes")
+	}
+	if req.SSHPort > 0 && req.SSHPort != 22 {
+		args = append(args, "-p", strconv.Itoa(req.SSHPort))
+	}
+	nvidiaBin := req.NvidiaSMI
+	if nvidiaBin == "" {
+		nvidiaBin = "nvidia-smi"
+	}
+	probeDir := req.DataDir
+	if probeDir == "" {
+		probeDir = "$HOME"
+	}
+	probeCmd := fmt.Sprintf(
+		`uname -m; echo "---"; (%s -L 2>/dev/null | wc -l) || echo 0; echo "---"; df -BG --output=avail %s 2>/dev/null | tail -1 || echo 0G`,
+		nvidiaBin, probeDir,
+	)
+	args = append(args, target, probeCmd)
+
+	probeCtx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(probeCtx, "ssh", args...)
+	var cleanup func()
+	if req.AuthMode == model.AuthModePassword && req.Password != "" {
+		selfBin, _ := os.Executable()
+		if extraEnv, cfn, err := transport.PrepareAskpassEnv(selfBin, req.Password); err == nil {
+			cmd.Env = append(os.Environ(), extraEnv...)
+			cleanup = cfn
+		}
+	}
+	if cleanup != nil {
+		defer cleanup()
+	}
+
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		errMsg := strings.TrimSpace(stderr.String())
+		if errMsg == "" {
+			errMsg = err.Error()
+		}
+		writeJSON(w, http.StatusOK, testResult{
+			OK:        false,
+			LatencyMS: time.Since(start).Milliseconds(),
+			Error:     errMsg,
+		})
+		return
+	}
+
+	parts := strings.Split(stdout.String(), "---")
+	var arch string
+	var gpuCount int
+	var diskFree float64
+	if len(parts) >= 1 {
+		arch = strings.TrimSpace(parts[0])
+	}
+	if len(parts) >= 2 {
+		gpuCount, _ = strconv.Atoi(strings.TrimSpace(parts[1]))
+	}
+	if len(parts) >= 3 {
+		dfStr := strings.TrimSpace(parts[2])
+		dfStr = strings.TrimSuffix(dfStr, "G")
+		diskFree, _ = strconv.ParseFloat(strings.TrimSpace(dfStr), 64)
+	}
+
+	writeJSON(w, http.StatusOK, testResult{
+		OK:         true,
+		Arch:       arch,
+		GPUCount:   gpuCount,
+		DiskFreeGB: diskFree,
+		LatencyMS:  time.Since(start).Milliseconds(),
+	})
+}
+
 // --- Batches handlers ---
 
 func (c *Controller) handleListBatches(w http.ResponseWriter, r *http.Request) {
@@ -349,6 +491,76 @@ func (c *Controller) handleArchiveBatch(w http.ResponseWriter, r *http.Request) 
 	}
 	c.events.Publish("batch_updated", batch)
 	writeJSON(w, http.StatusOK, batch)
+}
+
+func (c *Controller) handleBatchMetricsSummary(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if _, err := c.store.GetBatch(r.Context(), id); err != nil {
+		writeErr(w, err)
+		return
+	}
+	jobs, err := c.store.ListJobs(r.Context(), store.JobFilter{BatchID: id})
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+
+	testColSet := make(map[string]bool)
+	latestColSet := make(map[string]bool)
+	rows := make([]model.JobMetricsSummaryRow, 0, len(jobs))
+
+	for _, j := range jobs {
+		metrics, err := c.store.ListJobMetrics(r.Context(), j.ID, 0)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		testMetrics := make(map[string]float64)
+		latestMetrics := make(map[string]float64)
+
+		for _, m := range metrics {
+			phase := strings.ToLower(strings.TrimSpace(m.Phase))
+			if phase == "test" || phase == "summary" {
+				for k, v := range m.Metrics {
+					testMetrics[k] = v
+					testColSet[k] = true
+				}
+			} else if phase == "" || phase == "train" || phase == "val" {
+				for k, v := range m.Metrics {
+					latestMetrics[k] = v
+					latestColSet[k] = true
+				}
+			}
+		}
+
+		rows = append(rows, model.JobMetricsSummaryRow{
+			JobID:         j.ID,
+			JobName:       j.Name,
+			Status:        j.Status,
+			Node:          j.AssignedNode,
+			TestMetrics:   testMetrics,
+			LatestMetrics: latestMetrics,
+		})
+	}
+
+	testCols := make([]string, 0, len(testColSet))
+	for k := range testColSet {
+		testCols = append(testCols, k)
+	}
+	sort.Strings(testCols)
+
+	latestCols := make([]string, 0, len(latestColSet))
+	for k := range latestColSet {
+		latestCols = append(latestCols, k)
+	}
+	sort.Strings(latestCols)
+
+	writeJSON(w, http.StatusOK, model.BatchMetricsSummary{
+		BatchID:       id,
+		TestColumns:   testCols,
+		LatestColumns: latestCols,
+		Rows:          rows,
+	})
 }
 
 // --- Jobs & Batch Submit handlers ---
@@ -1015,6 +1227,20 @@ func (c *Controller) handleDeleteNotifier(w http.ResponseWriter, r *http.Request
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"deleted": name})
+}
+
+func (c *Controller) handleTestNotifier(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	err := c.notify.SendTest(r.Context(), name)
+	if errors.Is(err, model.ErrNotFound) {
+		writeErr(w, err)
+		return
+	}
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func (c *Controller) handleListNotifications(w http.ResponseWriter, r *http.Request) {

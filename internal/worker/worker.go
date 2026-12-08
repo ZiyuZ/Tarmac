@@ -235,14 +235,16 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	memUsedMB, memTotalMB := readMemInfoMB()
+	diskFree, diskTotal := readDiskGB(s.cfg.DataDir)
 	writeJSON(w, http.StatusOK, model.WorkerStatusResponse{
-		GPUs:       gpus,
-		DiskFreeGB: diskFreeGB(s.cfg.DataDir),
-		CPUPercent: s.cpu.Sample(),
-		MemUsedMB:  memUsedMB,
-		MemTotalMB: memTotalMB,
-		Running:    running,
-		Completed:  completed,
+		GPUs:        gpus,
+		DiskFreeGB:  diskFree,
+		DiskTotalGB: diskTotal,
+		CPUPercent:  s.cpu.Sample(),
+		MemUsedMB:   memUsedMB,
+		MemTotalMB:  memTotalMB,
+		Running:     running,
+		Completed:   completed,
 	})
 }
 
@@ -689,14 +691,20 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	phase := strings.TrimSpace(report.Phase)
+	if phase == "" {
+		phase = "train"
+	}
 	record := struct {
 		Timestamp int64              `json:"timestamp"`
+		Phase     string             `json:"phase,omitempty"`
 		Step      *float64           `json:"step,omitempty"`
 		Percent   *float64           `json:"percent,omitempty"`
 		Message   string             `json:"message,omitempty"`
 		Metrics   map[string]float64 `json:"metrics,omitempty"`
 	}{
 		Timestamp: model.NowUnix(),
+		Phase:     phase,
 		Step:      report.Step,
 		Percent:   report.Percent,
 		Message:   report.Message,

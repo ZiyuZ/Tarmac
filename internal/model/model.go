@@ -133,6 +133,8 @@ type Node struct {
 	CPUPercent    float64           `json:"cpu_percent"`
 	MemUsedMB     int               `json:"mem_used_mb"`
 	MemTotalMB    int               `json:"mem_total_mb"`
+	DiskFreeGB    float64           `json:"disk_free_gb"`
+	DiskTotalGB   float64           `json:"disk_total_gb"`
 	CreatedAt     int64             `json:"created_at"`
 	UpdatedAt     int64             `json:"updated_at"`
 }
@@ -240,10 +242,29 @@ type Job struct {
 type JobMetric struct {
 	ID        int64              `json:"id"`
 	JobID     string             `json:"job_id"`
+	Phase     string             `json:"phase,omitempty"`
 	Step      *float64           `json:"step,omitempty"`
 	Percent   *float64           `json:"percent,omitempty"`
 	Metrics   map[string]float64 `json:"metrics"`
 	CreatedAt int64              `json:"created_at"`
+}
+
+// JobMetricsSummaryRow represents one job's test and latest train/val metrics for batch comparison.
+type JobMetricsSummaryRow struct {
+	JobID         string             `json:"job_id"`
+	JobName       string             `json:"job_name"`
+	Status        JobStatus          `json:"status"`
+	Node          string             `json:"node,omitempty"`
+	TestMetrics   map[string]float64 `json:"test_metrics"`
+	LatestMetrics map[string]float64 `json:"latest_metrics"`
+}
+
+// BatchMetricsSummary is returned by GET /api/batches/{id}/metrics-summary.
+type BatchMetricsSummary struct {
+	BatchID       string                 `json:"batch_id"`
+	TestColumns   []string               `json:"test_columns"`
+	LatestColumns []string               `json:"latest_columns"`
+	Rows          []JobMetricsSummaryRow `json:"rows"`
 }
 
 // NotifierConfig stores kind-specific configuration for a notifier.
@@ -307,13 +328,14 @@ type WorkerExecSummary struct {
 
 // WorkerStatusResponse is returned by GET /status.
 type WorkerStatusResponse struct {
-	GPUs       []GPUInfo           `json:"gpus"`
-	DiskFreeGB float64             `json:"disk_free_gb"`
-	CPUPercent float64             `json:"cpu_percent"`
-	MemUsedMB  int                 `json:"mem_used_mb"`
-	MemTotalMB int                 `json:"mem_total_mb"`
-	Running    []WorkerExecSummary `json:"running"`
-	Completed  []WorkerExecSummary `json:"completed"`
+	GPUs        []GPUInfo           `json:"gpus"`
+	DiskFreeGB  float64             `json:"disk_free_gb"`
+	DiskTotalGB float64             `json:"disk_total_gb"`
+	CPUPercent  float64             `json:"cpu_percent"`
+	MemUsedMB   int                 `json:"mem_used_mb"`
+	MemTotalMB  int                 `json:"mem_total_mb"`
+	Running     []WorkerExecSummary `json:"running"`
+	Completed   []WorkerExecSummary `json:"completed"`
 }
 
 // WorkerExecRequest is the payload for POST /exec.
@@ -361,6 +383,7 @@ type WorkerFilesListResponse struct {
 
 // WorkerReportRequest is posted by job subprocesses to POST /report/{exec_id}.
 type WorkerReportRequest struct {
+	Phase   string             `json:"phase,omitempty"`
 	Step    *float64           `json:"step,omitempty"`
 	Percent *float64           `json:"percent,omitempty"`
 	Message string             `json:"message,omitempty"`

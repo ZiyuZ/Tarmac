@@ -626,3 +626,64 @@ func TestSettingsAPI(t *testing.T) {
 		t.Fatalf("expected batch to inherit settings defaults, got %+v err=%v", batch, err)
 	}
 }
+
+func TestBatchMetricsSummaryAndTestEndpoints(t *testing.T) {
+	env := setupTestController(t)
+	ctx := context.Background()
+
+	// 1. Batch metrics-summary with train + test phases.
+	_ = env.store.CreateBatch(ctx, &model.Batch{ID: "sum-b1"})
+	_ = env.store.CreateJob(ctx, &model.Job{ID: "sum-j1", BatchID: "sum-b1", Name: "exp1", Command: []string{"true"}, Status: model.JobStatusSucceeded})
+	_ = env.store.InsertJobMetric(ctx, &model.JobMetric{JobID: "sum-j1", Phase: "train", Metrics: map[string]float64{"loss": 0.5}})
+	_ = env.store.InsertJobMetric(ctx, &model.JobMetric{JobID: "sum-j1", Phase: "train", Metrics: map[string]float64{"loss": 0.2}})
+	_ = env.store.InsertJobMetric(ctx, &model.JobMetric{JobID: "sum-j1", Phase: "test", Metrics: map[string]float64{"acc": 0.94}})
+
+	code, data := doJSONReq(t, "GET", env.baseURL+"/api/batches/sum-b1/metrics-summary", nil)
+	if code != http.StatusOK {
+		t.Fatalf("metrics-summary: %d %s", code, string(data))
+	}
+	var sum model.BatchMetricsSummary
+	if err := json.Unmarshal(data, &sum); err != nil {
+		t.Fatalf("unmarshal metrics-summary: %v", err)
+	}
+	if len(sum.Rows) != 1 || sum.Rows[0].TestMetrics["acc"] != 0.94 || sum.Rows[0].LatestMetrics["loss"] != 0.2 {
+		t.Fatalf("unexpected metrics-summary: %+v", sum)
+	}
+
+	// 2. POST /api/nodes/test (local)
+	tCode, tData := doJSONReq(t, "POST", env.baseURL+"/api/nodes/test", map[string]any{
+		"kind":     "local",
+		"data_dir": env.workerDir,
+	})
+	if tCode != http.StatusOK {
+		t.Fatalf("nodes/test: %d %s", tCode, string(tData))
+	}
+	var nodeTestResp struct {
+		OK         bool    `json:"ok"`
+		Arch       string  `json:"arch"`
+		DiskFreeGB float64 `json:"disk_free_gb"`
+	}
+	_ = json.Unmarshal(tData, &nodeTestResp)
+	if !nodeTestResp.OK || nodeTestResp.Arch == "" || nodeTestResp.DiskFreeGB <= 0 {
+		t.Fatalf("unexpected nodes/test response: %s", string(tData))
+	}
+
+	// 3. POST /api/notifiers/{name}/test
+	outFile := filepath.Join(t.TempDir(), "test_notify.txt")
+	_, _ = doJSONReq(t, "POST", env.baseURL+"/api/notifiers", map[string]any{
+		"name":    "test-cmd",
+		"kind":    "command",
+		"enabled": true,
+		"config": map[string]any{
+			"command_template": "echo '{{.EventType}}' > " + outFile,
+		},
+	})
+	nCode, nData := doJSONReq(t, "POST", env.baseURL+"/api/notifiers/test-cmd/test", nil)
+	if nCode != http.StatusOK || !strings.Contains(string(nData), `"ok":true`) {
+		t.Fatalf("notifiers/test: %d %s", nCode, string(nData))
+	}
+	b, err := os.ReadFile(outFile)
+	if err != nil || strings.TrimSpace(string(b)) != "test" {
+		t.Fatalf("expected test notification output, got err=%v content=%q", err, string(b))
+	}
+}

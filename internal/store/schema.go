@@ -27,6 +27,8 @@ CREATE TABLE IF NOT EXISTS nodes (
 	cpu_percent REAL DEFAULT 0,
 	mem_used_mb INTEGER DEFAULT 0,
 	mem_total_mb INTEGER DEFAULT 0,
+	disk_free_gb REAL DEFAULT 0,
+	disk_total_gb REAL DEFAULT 0,
 	created_at INTEGER NOT NULL,
 	updated_at INTEGER NOT NULL
 );
@@ -94,6 +96,7 @@ CREATE INDEX IF NOT EXISTS idx_job_deps_dep ON job_deps(depends_on_job_id);
 CREATE TABLE IF NOT EXISTS job_metrics (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+	phase TEXT DEFAULT 'train',
 	step REAL,
 	percent REAL,
 	metrics_json TEXT NOT NULL,

@@ -67,7 +67,10 @@ func Open(dbPath string) (*Store, error) {
 		"ALTER TABLE nodes ADD COLUMN cpu_percent REAL DEFAULT 0;",
 		"ALTER TABLE nodes ADD COLUMN mem_used_mb INTEGER DEFAULT 0;",
 		"ALTER TABLE nodes ADD COLUMN mem_total_mb INTEGER DEFAULT 0;",
+		"ALTER TABLE nodes ADD COLUMN disk_free_gb REAL DEFAULT 0;",
+		"ALTER TABLE nodes ADD COLUMN disk_total_gb REAL DEFAULT 0;",
 		"ALTER TABLE jobs ADD COLUMN sync_summary_json TEXT DEFAULT '';",
+		"ALTER TABLE job_metrics ADD COLUMN phase TEXT DEFAULT 'train';",
 	} {
 		_, _ = db.Exec(alter)
 	}
@@ -162,12 +165,12 @@ func (s *Store) CreateNode(ctx context.Context, n *model.Node) error {
 			id, kind, ssh_host, ssh_user, ssh_port, auth_mode, password_enc,
 			work_root, data_dir, nvidia_smi, priority, is_default, enabled, paused,
 			tags_json, env_json, token, worker_port, status, last_error, last_seen_at,
-			gpu_snapshot_json, cpu_percent, mem_used_mb, mem_total_mb, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			gpu_snapshot_json, cpu_percent, mem_used_mb, mem_total_mb, disk_free_gb, disk_total_gb, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		n.ID, string(n.Kind), n.SSHHost, n.SSHUser, n.SSHPort, string(n.AuthMode), n.PasswordEnc,
 		n.WorkRoot, n.DataDir, n.NvidiaSMI, n.Priority, boolToInt(n.IsDefault), boolToInt(n.Enabled), boolToInt(n.Paused),
 		tagsJSON, envJSON, n.Token, n.WorkerPort, string(n.Status), n.LastError, n.LastSeenAt,
-		gpuJSON, n.CPUPercent, n.MemUsedMB, n.MemTotalMB, n.CreatedAt, n.UpdatedAt,
+		gpuJSON, n.CPUPercent, n.MemUsedMB, n.MemTotalMB, n.DiskFreeGB, n.DiskTotalGB, n.CreatedAt, n.UpdatedAt,
 	)
 	if err != nil {
 		if isUniqueConstraintErr(err) {
@@ -184,7 +187,7 @@ func (s *Store) GetNode(ctx context.Context, id string) (*model.Node, error) {
 		SELECT id, kind, ssh_host, ssh_user, ssh_port, auth_mode, password_enc,
 			work_root, data_dir, nvidia_smi, priority, is_default, enabled, paused,
 			tags_json, env_json, token, worker_port, status, last_error, last_seen_at,
-			gpu_snapshot_json, cpu_percent, mem_used_mb, mem_total_mb, created_at, updated_at
+			gpu_snapshot_json, cpu_percent, mem_used_mb, mem_total_mb, disk_free_gb, disk_total_gb, created_at, updated_at
 		FROM nodes WHERE id = ?`, id)
 	n, err := scanNode(row)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -199,7 +202,7 @@ func (s *Store) ListNodes(ctx context.Context) ([]*model.Node, error) {
 		SELECT id, kind, ssh_host, ssh_user, ssh_port, auth_mode, password_enc,
 			work_root, data_dir, nvidia_smi, priority, is_default, enabled, paused,
 			tags_json, env_json, token, worker_port, status, last_error, last_seen_at,
-			gpu_snapshot_json, cpu_percent, mem_used_mb, mem_total_mb, created_at, updated_at
+			gpu_snapshot_json, cpu_percent, mem_used_mb, mem_total_mb, disk_free_gb, disk_total_gb, created_at, updated_at
 		FROM nodes ORDER BY priority DESC, id ASC`)
 	if err != nil {
 		return nil, err
@@ -241,12 +244,12 @@ func (s *Store) UpdateNode(ctx context.Context, n *model.Node) error {
 			kind = ?, ssh_host = ?, ssh_user = ?, ssh_port = ?, auth_mode = ?, password_enc = ?,
 			work_root = ?, data_dir = ?, nvidia_smi = ?, priority = ?, is_default = ?, enabled = ?, paused = ?,
 			tags_json = ?, env_json = ?, token = ?, worker_port = ?, status = ?, last_error = ?, last_seen_at = ?,
-			gpu_snapshot_json = ?, cpu_percent = ?, mem_used_mb = ?, mem_total_mb = ?, updated_at = ?
+			gpu_snapshot_json = ?, cpu_percent = ?, mem_used_mb = ?, mem_total_mb = ?, disk_free_gb = ?, disk_total_gb = ?, updated_at = ?
 		WHERE id = ?`,
 		string(n.Kind), n.SSHHost, n.SSHUser, n.SSHPort, string(n.AuthMode), n.PasswordEnc,
 		n.WorkRoot, n.DataDir, n.NvidiaSMI, n.Priority, boolToInt(n.IsDefault), boolToInt(n.Enabled), boolToInt(n.Paused),
 		tagsJSON, envJSON, n.Token, n.WorkerPort, string(n.Status), n.LastError, n.LastSeenAt,
-		gpuJSON, n.CPUPercent, n.MemUsedMB, n.MemTotalMB, n.UpdatedAt, n.ID,
+		gpuJSON, n.CPUPercent, n.MemUsedMB, n.MemTotalMB, n.DiskFreeGB, n.DiskTotalGB, n.UpdatedAt, n.ID,
 	)
 	if err != nil {
 		return err
@@ -291,7 +294,7 @@ func scanNode(row scanner) (*model.Node, error) {
 		&n.ID, &kind, &n.SSHHost, &n.SSHUser, &n.SSHPort, &authMode, &n.PasswordEnc,
 		&n.WorkRoot, &n.DataDir, &n.NvidiaSMI, &n.Priority, &isDefault, &enabled, &paused,
 		&tagsJSON, &envJSON, &n.Token, &n.WorkerPort, &status, &n.LastError, &n.LastSeenAt,
-		&gpuJSON, &n.CPUPercent, &n.MemUsedMB, &n.MemTotalMB, &n.CreatedAt, &n.UpdatedAt,
+		&gpuJSON, &n.CPUPercent, &n.MemUsedMB, &n.MemTotalMB, &n.DiskFreeGB, &n.DiskTotalGB, &n.CreatedAt, &n.UpdatedAt,
 	)
 	if err != nil {
 		return nil, err
@@ -890,6 +893,9 @@ func (s *Store) InsertJobMetric(ctx context.Context, m *model.JobMetric) error {
 	if m.CreatedAt == 0 {
 		m.CreatedAt = model.NowUnix()
 	}
+	if m.Phase == "" {
+		m.Phase = "train"
+	}
 	metricsJSON, err := marshalJSONOrDefault(m.Metrics, "{}")
 	if err != nil {
 		return err
@@ -904,9 +910,9 @@ func (s *Store) InsertJobMetric(ctx context.Context, m *model.JobMetric) error {
 	}
 
 	res, err := s.db.ExecContext(ctx, `
-		INSERT INTO job_metrics (job_id, step, percent, metrics_json, created_at)
-		VALUES (?, ?, ?, ?, ?)`,
-		m.JobID, step, percent, metricsJSON, m.CreatedAt,
+		INSERT INTO job_metrics (job_id, phase, step, percent, metrics_json, created_at)
+		VALUES (?, ?, ?, ?, ?, ?)`,
+		m.JobID, m.Phase, step, percent, metricsJSON, m.CreatedAt,
 	)
 	if err != nil {
 		return err
@@ -921,7 +927,7 @@ func (s *Store) InsertJobMetric(ctx context.Context, m *model.JobMetric) error {
 // ListJobMetrics returns metric points for a job with id > afterID, ordered by id ASC.
 func (s *Store) ListJobMetrics(ctx context.Context, jobID string, afterID int64) ([]*model.JobMetric, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, job_id, step, percent, metrics_json, created_at
+		SELECT id, job_id, COALESCE(phase, 'train'), step, percent, metrics_json, created_at
 		FROM job_metrics
 		WHERE job_id = ? AND id > ?
 		ORDER BY id ASC`, jobID, afterID)
@@ -935,7 +941,7 @@ func (s *Store) ListJobMetrics(ctx context.Context, jobID string, afterID int64)
 		var m model.JobMetric
 		var step, percent sql.NullFloat64
 		var metricsJSON string
-		if err := rows.Scan(&m.ID, &m.JobID, &step, &percent, &metricsJSON, &m.CreatedAt); err != nil {
+		if err := rows.Scan(&m.ID, &m.JobID, &m.Phase, &step, &percent, &metricsJSON, &m.CreatedAt); err != nil {
 			return nil, err
 		}
 		if step.Valid {

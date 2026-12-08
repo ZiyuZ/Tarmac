@@ -285,6 +285,47 @@ func (e *Engine) send(ctx context.Context, batch *model.Batch, eventType string,
 	_ = e.store.InsertNotificationLog(ctx, logEntry)
 }
 
+// SendTest sends a test notification via the named notifier and logs it to notification_logs.
+func (e *Engine) SendTest(ctx context.Context, notifierName string) error {
+	notifier, err := e.store.GetNotifier(ctx, notifierName)
+	if err != nil {
+		return err
+	}
+
+	payload := Payload{
+		EventType: "test",
+		BatchID:   "test",
+		Message:   fmt.Sprintf("Tarmac test notification for %s", notifier.Name),
+		Jobs:      []*model.Job{},
+		Timestamp: model.NowUnix(),
+	}
+	payloadBytes, _ := json.Marshal(payload)
+
+	var deliverErr error
+	switch notifier.Kind {
+	case model.NotifierKindWebhook:
+		deliverErr = e.deliverWebhook(ctx, notifier.Config, payloadBytes)
+	case model.NotifierKindCommand:
+		deliverErr = e.deliverCommand(ctx, notifier.Config, payload, payloadBytes)
+	default:
+		deliverErr = fmt.Errorf("unsupported notifier kind %q", notifier.Kind)
+	}
+
+	logEntry := &model.NotificationLog{
+		BatchID:      "test",
+		NotifierName: notifier.Name,
+		EventType:    "test",
+		Status:       "sent",
+		Payload:      string(payloadBytes),
+	}
+	if deliverErr != nil {
+		logEntry.Status = "failed"
+		logEntry.Error = deliverErr.Error()
+	}
+	_ = e.store.InsertNotificationLog(ctx, logEntry)
+	return deliverErr
+}
+
 func (e *Engine) deliverWebhook(ctx context.Context, cfg model.NotifierConfig, payloadBytes []byte) error {
 	if cfg.URL == "" {
 		return fmt.Errorf("webhook url is empty")

@@ -209,9 +209,19 @@ jobs:
 	runCLI(t, "cancel", "--server", serverURL, sleeperID)
 	runCLI(t, "archive", "--server", serverURL, "cli-b2")
 
-	// 6. node list --json
-	nodeOut := runCLI(t, "node", "list", "--server", serverURL, "--json")
+	// 6. node list --json (also testing global --server before subcommand)
+	nodeOut := runCLI(t, "--server", serverURL, "node", "list", "--json")
 	if !strings.Contains(nodeOut, `"local"`) {
 		t.Fatalf("unexpected node list: %s", nodeOut)
+	}
+
+	// 7. tarmac export (YAML and JSON) with global --server
+	expYAML := runCLI(t, "--server", serverURL, "export", "cli-b1")
+	if !strings.Contains(expYAML, "batch_id: cli-b1") || !strings.Contains(expYAML, "name: hello") {
+		t.Fatalf("unexpected export yaml: %s", expYAML)
+	}
+	expJSON := runCLI(t, "--server", serverURL, "export", "--format", "json", "cli-b1")
+	if !strings.Contains(expJSON, `"batch_id": "cli-b1"`) {
+		t.Fatalf("unexpected export json: %s", expJSON)
 	}
 }

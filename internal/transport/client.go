@@ -18,6 +18,7 @@ import (
 // WorkerMetricEntry represents a metric point returned by GET /metrics/{exec_id}.
 type WorkerMetricEntry struct {
 	Timestamp int64              `json:"timestamp"`
+	Phase     string             `json:"phase,omitempty"`
 	Step      *float64           `json:"step,omitempty"`
 	Percent   *float64           `json:"percent,omitempty"`
 	Message   string             `json:"message,omitempty"`

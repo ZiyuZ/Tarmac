@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 )
 
 type cpuSampler struct {
@@ -132,4 +133,15 @@ func parseMemInfoMB(content string) (usedMB int, totalMB int) {
 	}
 	usedKB := totalKB - availKB
 	return int(usedKB / 1024), int(totalKB / 1024)
+}
+
+func readDiskGB(dir string) (freeGB float64, totalGB float64) {
+	var stat syscall.Statfs_t
+	if err := syscall.Statfs(dir, &stat); err != nil {
+		return 0, 0
+	}
+	freeBytes := float64(stat.Bavail) * float64(stat.Bsize)
+	totalBytes := float64(stat.Blocks) * float64(stat.Bsize)
+	const gb = 1024 * 1024 * 1024
+	return math.Round((freeBytes/gb)*10) / 10, math.Round((totalBytes/gb)*10) / 10
 }

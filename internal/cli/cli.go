@@ -31,6 +31,28 @@ import (
 
 // Run executes the tarmac CLI with the given arguments and returns an exit code.
 func Run(args []string, stdout, stderr io.Writer) int {
+	var globalServer string
+	for len(args) > 0 {
+		switch {
+		case args[0] == "--server" || args[0] == "-server":
+			if len(args) < 2 {
+				fmt.Fprintln(stderr, "error: --server requires a value")
+				return 1
+			}
+			globalServer = args[1]
+			args = args[2:]
+		case strings.HasPrefix(args[0], "--server="):
+			globalServer = strings.TrimPrefix(args[0], "--server=")
+			args = args[1:]
+		case strings.HasPrefix(args[0], "-server="):
+			globalServer = strings.TrimPrefix(args[0], "-server=")
+			args = args[1:]
+		default:
+			goto parsedGlobal
+		}
+	}
+
+parsedGlobal:
 	if len(args) == 0 {
 		printUsage(stderr)
 		return 1
@@ -38,6 +60,13 @@ func Run(args []string, stdout, stderr io.Writer) int {
 
 	sub := args[0]
 	rest := args[1:]
+	if globalServer != "" && sub != "server" && sub != "worker" && sub != "__askpass" {
+		if sub == "node" && len(rest) >= 1 {
+			rest = append([]string{rest[0], "--server", globalServer}, rest[1:]...)
+		} else {
+			rest = append([]string{"--server", globalServer}, rest...)
+		}
+	}
 
 	var err error
 	switch sub {
@@ -51,6 +80,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		err = cmdRun(rest, stdout, stderr)
 	case "submit":
 		err = cmdSubmit(rest, stdout, stderr)
+	case "export":
+		err = cmdExport(rest, stdout, stderr)
 	case "status":
 		err = cmdStatus(rest, stdout, stderr)
 	case "show":
@@ -97,6 +128,7 @@ Commands:
   worker     Start a Tarmac Worker HTTP server
   run        Submit a single job
   submit     Submit a batch of jobs from JSON/YAML
+  export     Export a batch manifest as YAML or JSON
   status     Show nodes, batches, and jobs
   show       Show details for a job or batch
   logs       View or follow job logs
@@ -295,28 +327,30 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 	return nil
 }
 
+type batchSubmitJobDoc struct {
+	Name        string            `json:"name" yaml:"name"`
+	Command     []string          `json:"command" yaml:"command"`
+	WorkDir     string            `json:"work_dir,omitempty" yaml:"work_dir,omitempty"`
+	NodeReq     string            `json:"node_req,omitempty" yaml:"node_req,omitempty"`
+	RequireTags []string          `json:"require_tags,omitempty" yaml:"require_tags,omitempty"`
+	GPUs        *int              `json:"gpus,omitempty" yaml:"gpus,omitempty"`
+	MinVRAMMB   int               `json:"min_vram_mb,omitempty" yaml:"min_vram_mb,omitempty"`
+	MinDiskGB   int               `json:"min_disk_gb,omitempty" yaml:"min_disk_gb,omitempty"`
+	CollectGlob string            `json:"collect_glob,omitempty" yaml:"collect_glob,omitempty"`
+	Env         map[string]string `json:"env,omitempty" yaml:"env,omitempty"`
+	Priority    int               `json:"priority,omitempty" yaml:"priority,omitempty"`
+	MaxRetries  *int              `json:"max_retries,omitempty" yaml:"max_retries,omitempty"`
+	DependsOn   []string          `json:"depends_on,omitempty" yaml:"depends_on,omitempty"`
+}
+
 type batchSubmitDoc struct {
-	BatchID           string `json:"batch_id" yaml:"batch_id"`
-	ProjectDir        string `json:"project_dir" yaml:"project_dir"`
-	OnFailure         string `json:"on_failure" yaml:"on_failure"`
-	NotifyOn          string `json:"notify_on" yaml:"notify_on"`
-	NotifierRef       string `json:"notifier_ref" yaml:"notifier_ref"`
-	NotifyDebounceSec int    `json:"notify_debounce_sec" yaml:"notify_debounce_sec"`
-	Jobs              []struct {
-		Name        string            `json:"name" yaml:"name"`
-		Command     []string          `json:"command" yaml:"command"`
-		WorkDir     string            `json:"work_dir" yaml:"work_dir"`
-		NodeReq     string            `json:"node_req" yaml:"node_req"`
-		RequireTags []string          `json:"require_tags" yaml:"require_tags"`
-		GPUs        *int              `json:"gpus" yaml:"gpus"`
-		MinVRAMMB   int               `json:"min_vram_mb" yaml:"min_vram_mb"`
-		MinDiskGB   int               `json:"min_disk_gb" yaml:"min_disk_gb"`
-		CollectGlob string            `json:"collect_glob" yaml:"collect_glob"`
-		Env         map[string]string `json:"env" yaml:"env"`
-		Priority    int               `json:"priority" yaml:"priority"`
-		MaxRetries  *int              `json:"max_retries" yaml:"max_retries"`
-		DependsOn   []string          `json:"depends_on" yaml:"depends_on"`
-	} `json:"jobs" yaml:"jobs"`
+	BatchID           string              `json:"batch_id,omitempty" yaml:"batch_id,omitempty"`
+	ProjectDir        string              `json:"project_dir,omitempty" yaml:"project_dir,omitempty"`
+	OnFailure         string              `json:"on_failure,omitempty" yaml:"on_failure,omitempty"`
+	NotifyOn          string              `json:"notify_on,omitempty" yaml:"notify_on,omitempty"`
+	NotifierRef       string              `json:"notifier_ref,omitempty" yaml:"notifier_ref,omitempty"`
+	NotifyDebounceSec int                 `json:"notify_debounce_sec,omitempty" yaml:"notify_debounce_sec,omitempty"`
+	Jobs              []batchSubmitJobDoc `json:"jobs" yaml:"jobs"`
 }
 
 func cmdSubmit(args []string, stdout, stderr io.Writer) error {
@@ -364,6 +398,89 @@ func cmdSubmit(args []string, stdout, stderr io.Writer) error {
 		return nil
 	}
 	fmt.Fprintf(stdout, "Submitted batch %s (%d jobs)\n", resp.BatchID, len(resp.Jobs))
+	return nil
+}
+
+func cmdExport(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("export", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	server := fs.String("server", "", "Controller URL")
+	format := fs.String("format", "yaml", "Output format (yaml|json)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() < 1 {
+		return fmt.Errorf("usage: tarmac export <batch_id> [--format yaml|json]")
+	}
+	batchID := fs.Arg(0)
+
+	client := newAPIClient(*server)
+	var resp struct {
+		Batch model.Batch  `json:"batch"`
+		Jobs  []*model.Job `json:"jobs"`
+	}
+	if _, _, err := client.doJSON(context.Background(), http.MethodGet, "/api/batches/"+url.PathEscape(batchID), nil, &resp); err != nil {
+		return err
+	}
+
+	idToName := make(map[string]string, len(resp.Jobs))
+	for _, j := range resp.Jobs {
+		idToName[j.ID] = j.Name
+	}
+
+	doc := batchSubmitDoc{
+		BatchID:           resp.Batch.ID,
+		ProjectDir:        resp.Batch.ProjectDir,
+		OnFailure:         string(resp.Batch.OnFailure),
+		NotifyOn:          string(resp.Batch.NotifyOn),
+		NotifierRef:       resp.Batch.NotifierRef,
+		NotifyDebounceSec: resp.Batch.NotifyDebounceSec,
+		Jobs:              make([]batchSubmitJobDoc, 0, len(resp.Jobs)),
+	}
+	for _, j := range resp.Jobs {
+		gpus := j.GPUs
+		retries := j.MaxRetries
+		var deps []string
+		for _, depID := range j.DependsOn {
+			if name, ok := idToName[depID]; ok {
+				deps = append(deps, name)
+			} else {
+				deps = append(deps, depID)
+			}
+		}
+		doc.Jobs = append(doc.Jobs, batchSubmitJobDoc{
+			Name:        j.Name,
+			Command:     j.Command,
+			WorkDir:     j.WorkDir,
+			NodeReq:     j.NodeReq,
+			RequireTags: j.RequireTags,
+			GPUs:        &gpus,
+			MinVRAMMB:   j.MinVRAMMB,
+			MinDiskGB:   j.MinDiskGB,
+			CollectGlob: j.CollectGlob,
+			Env:         j.Env,
+			Priority:    j.Priority,
+			MaxRetries:  &retries,
+			DependsOn:   deps,
+		})
+	}
+
+	switch strings.ToLower(*format) {
+	case "json":
+		b, err := json.MarshalIndent(doc, "", "  ")
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(stdout, string(b))
+	case "yaml", "yml":
+		b, err := yaml.Marshal(doc)
+		if err != nil {
+			return err
+		}
+		fmt.Fprint(stdout, string(b))
+	default:
+		return fmt.Errorf("unsupported format %q (expected yaml or json)", *format)
+	}
 	return nil
 }
 
