@@ -1,11 +1,20 @@
 package syncer
 
 import (
+	"archive/tar"
+	"bufio"
 	"bytes"
+	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -14,7 +23,10 @@ import (
 	"github.com/ZiyuZ/Tarmac/internal/transport"
 )
 
-const maxGitDiffBytes = 64 * 1024
+const (
+	maxGitDiffBytes        = 64 * 1024
+	syncDeleteManifestName = "__tarmac_delete__.json"
+)
 
 // TarmacConfig represents optional project-level .tarmac.toml settings.
 type TarmacConfig struct {
@@ -32,12 +44,14 @@ type GitSnapshot struct {
 
 // SyncResult holds the outcome of a Sync-on-Dispatch operation.
 type SyncResult struct {
-	SkippedRSync bool
-	TargetDir    string
-	Git          GitSnapshot
+	SkippedSync   bool
+	TargetDir     string
+	Git           GitSnapshot
+	UploadedFiles int
+	DeletedFiles  int
 }
 
-// Syncer handles Sync-on-Dispatch and Git snapshot capture.
+// Syncer handles pure-Go incremental Sync-on-Dispatch and Git snapshot capture.
 type Syncer struct {
 	SelfBinary string
 }
@@ -109,10 +123,10 @@ func runGit(ctx context.Context, dir string, args ...string) (string, error) {
 	return out.String(), nil
 }
 
-// Sync performs Sync-on-Dispatch for a job and captures its Git snapshot.
-func (s *Syncer) Sync(ctx context.Context, node *model.Node, srcDir, targetDir string) (*SyncResult, error) {
+// Sync performs pure-Go incremental Sync-on-Dispatch over WorkerClient and captures its Git snapshot.
+func (s *Syncer) Sync(ctx context.Context, client transport.WorkerClient, node *model.Node, srcDir, targetDir string) (*SyncResult, error) {
 	if srcDir == "" {
-		return &SyncResult{SkippedRSync: true, TargetDir: targetDir}, nil
+		return &SyncResult{SkippedSync: true, TargetDir: targetDir}, nil
 	}
 	srcAbs, err := filepath.Abs(srcDir)
 	if err != nil {
@@ -121,15 +135,19 @@ func (s *Syncer) Sync(ctx context.Context, node *model.Node, srcDir, targetDir s
 
 	snap := CaptureGitSnapshot(ctx, srcAbs)
 
-	// Local node sharing the exact same workspace path skips rsync.
+	// Local node sharing the exact same workspace path skips sync.
 	if node == nil || node.Kind == model.NodeKindLocal {
 		if targetDir == "" {
-			return &SyncResult{SkippedRSync: true, TargetDir: srcAbs, Git: snap}, nil
+			return &SyncResult{SkippedSync: true, TargetDir: srcAbs, Git: snap}, nil
 		}
 		targetAbs, err := filepath.Abs(targetDir)
 		if err == nil && filepath.Clean(targetAbs) == filepath.Clean(srcAbs) {
-			return &SyncResult{SkippedRSync: true, TargetDir: srcAbs, Git: snap}, nil
+			return &SyncResult{SkippedSync: true, TargetDir: srcAbs, Git: snap}, nil
 		}
+	}
+
+	if client == nil {
+		return nil, fmt.Errorf("worker client is required for sync")
 	}
 
 	cfg, err := LoadTarmacConfig(srcAbs)
@@ -143,73 +161,69 @@ func (s *Syncer) Sync(ctx context.Context, node *model.Node, srcDir, targetDir s
 		}
 	}
 
-	args := []string{"-az", "--delete"}
-	if _, err := os.Stat(filepath.Join(srcAbs, ".gitignore")); err == nil {
-		args = append(args, "--filter=:- .gitignore")
-	}
-	for _, ex := range cfg.SyncExclude {
-		if ex != "" {
-			args = append(args, "--exclude="+ex)
-		}
+	matcher, err := loadIgnoreMatcher(srcAbs, cfg.SyncExclude)
+	if err != nil {
+		return nil, err
 	}
 
-	srcSlash := strings.TrimRight(srcAbs, "/") + "/"
-	var extraEnv []string
-	var cleanup func()
-
-	if node != nil && node.Kind == model.NodeKindSSH {
-		sshCmd, env, cfn, err := transport.BuildSSHArgsForRSync(node, s.SelfBinary)
-		if err != nil {
-			return nil, err
-		}
-		extraEnv = env
-		cleanup = cfn
-
-		// Ensure remote target directory exists before rsync.
-		mkdirArgs := append(strings.Fields(sshCmd)[1:], transport.SSHTarget(node), "mkdir -p "+shellQuote(targetDir))
-		mkdirCmd := exec.CommandContext(ctx, "ssh", mkdirArgs...)
-		if len(extraEnv) > 0 {
-			mkdirCmd.Env = append(os.Environ(), extraEnv...)
-		}
-		if out, err := mkdirCmd.CombinedOutput(); err != nil {
-			if cleanup != nil {
-				cleanup()
-			}
-			return nil, fmt.Errorf("mkdir remote target %s: %w: %s", targetDir, err, strings.TrimSpace(string(out)))
-		}
-
-		args = append(args, "-e", sshCmd, srcSlash, fmt.Sprintf("%s:%s/", transport.SSHTarget(node), strings.TrimRight(targetDir, "/")))
-	} else {
-		if err := os.MkdirAll(targetDir, 0o755); err != nil {
-			return nil, fmt.Errorf("mkdir local target %s: %w", targetDir, err)
-		}
-		args = append(args, srcSlash, strings.TrimRight(targetDir, "/")+"/")
+	files, err := collectSyncFiles(srcAbs, matcher)
+	if err != nil {
+		return nil, fmt.Errorf("scan source dir: %w", err)
 	}
 
-	if cleanup != nil {
-		defer cleanup()
+	plan, err := client.SyncPlan(ctx, model.SyncPlanRequest{
+		DestDir:     targetDir,
+		Files:       files,
+		DeleteExtra: true,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("sync plan: %w", err)
 	}
 
-	rsyncCmd := exec.CommandContext(ctx, "rsync", args...)
-	if len(extraEnv) > 0 {
-		rsyncCmd.Env = append(os.Environ(), extraEnv...)
+	if len(plan.NeedUpload) == 0 && len(plan.ToDelete) == 0 {
+		return &SyncResult{
+			SkippedSync:   false,
+			TargetDir:     targetDir,
+			Git:           snap,
+			UploadedFiles: 0,
+			DeletedFiles:  0,
+		}, nil
 	}
-	var stderr bytes.Buffer
-	rsyncCmd.Stderr = &stderr
-	if err := rsyncCmd.Run(); err != nil {
-		return nil, fmt.Errorf("rsync failed: %w: %s", err, strings.TrimSpace(stderr.String()))
+
+	pr, pw := io.Pipe()
+	writeErrCh := make(chan error, 1)
+	go func() {
+		writeErrCh <- writeTarGzStream(pw, srcAbs, plan.NeedUpload, plan.ToDelete)
+	}()
+
+	applyErr := client.SyncApply(ctx, targetDir, pr)
+	_ = pr.Close()
+	writeErr := <-writeErrCh
+
+	if applyErr != nil {
+		return nil, fmt.Errorf("sync apply: %w", applyErr)
+	}
+	if writeErr != nil {
+		return nil, fmt.Errorf("build sync archive: %w", writeErr)
 	}
 
 	for _, hook := range cfg.PostSync {
 		if node != nil && node.Kind == model.NodeKindSSH {
-			sshCmd, _, _, _ := transport.BuildSSHArgsForRSync(node, s.SelfBinary)
+			sshCmd, extraEnv, cleanup, err := transport.BuildSSHArgsForRSync(node, s.SelfBinary)
+			if err != nil {
+				return nil, err
+			}
 			remoteHook := fmt.Sprintf("cd %s && %s", shellQuote(targetDir), hook)
 			hArgs := append(strings.Fields(sshCmd)[1:], transport.SSHTarget(node), remoteHook)
 			hCmd := exec.CommandContext(ctx, "ssh", hArgs...)
 			if len(extraEnv) > 0 {
 				hCmd.Env = append(os.Environ(), extraEnv...)
 			}
-			if out, err := hCmd.CombinedOutput(); err != nil {
+			out, err := hCmd.CombinedOutput()
+			if cleanup != nil {
+				cleanup()
+			}
+			if err != nil {
 				return nil, fmt.Errorf("post_sync hook %q: %w: %s", hook, err, strings.TrimSpace(string(out)))
 			}
 		} else {
@@ -220,10 +234,232 @@ func (s *Syncer) Sync(ctx context.Context, node *model.Node, srcDir, targetDir s
 	}
 
 	return &SyncResult{
-		SkippedRSync: false,
-		TargetDir:    targetDir,
-		Git:          snap,
+		SkippedSync:   false,
+		TargetDir:     targetDir,
+		Git:           snap,
+		UploadedFiles: len(plan.NeedUpload),
+		DeletedFiles:  len(plan.ToDelete),
 	}, nil
+}
+
+func collectSyncFiles(srcAbs string, matcher *ignoreMatcher) ([]model.SyncFileMeta, error) {
+	var files []model.SyncFileMeta
+	err := filepath.WalkDir(srcAbs, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if p == srcAbs {
+			return nil
+		}
+		relOS, err := filepath.Rel(srcAbs, p)
+		if err != nil {
+			return err
+		}
+		rel := filepath.ToSlash(relOS)
+
+		// Always skip internal/system directories.
+		if d.IsDir() {
+			base := d.Name()
+			if base == ".git" || base == ".tarmac" || base == ".cache" || base == ".local" {
+				return filepath.SkipDir
+			}
+			if matcher.Match(rel, true) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+
+		// Skip symlinks/irregular files; only sync regular files.
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		if matcher.Match(rel, false) {
+			return nil
+		}
+
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		sum, err := fileSHA256Hex(p)
+		if err != nil {
+			return err
+		}
+		files = append(files, model.SyncFileMeta{
+			Path:   rel,
+			Size:   info.Size(),
+			SHA256: sum,
+			Mode:   uint32(info.Mode().Perm()),
+		})
+		return nil
+	})
+	return files, err
+}
+
+func writeTarGzStream(pw *io.PipeWriter, srcAbs string, needUpload, toDelete []string) error {
+	gw := gzip.NewWriter(pw)
+	tw := tar.NewWriter(gw)
+
+	closeWithErr := func(err error) error {
+		_ = tw.Close()
+		_ = gw.Close()
+		_ = pw.CloseWithError(err)
+		return err
+	}
+
+	if len(toDelete) > 0 {
+		data, err := json.Marshal(toDelete)
+		if err != nil {
+			return closeWithErr(err)
+		}
+		hdr := &tar.Header{
+			Name: syncDeleteManifestName,
+			Mode: 0o644,
+			Size: int64(len(data)),
+		}
+		if err := tw.WriteHeader(hdr); err != nil {
+			return closeWithErr(err)
+		}
+		if _, err := tw.Write(data); err != nil {
+			return closeWithErr(err)
+		}
+	}
+
+	for _, rel := range needUpload {
+		full := filepath.Join(srcAbs, filepath.FromSlash(rel))
+		info, err := os.Stat(full)
+		if err != nil {
+			return closeWithErr(err)
+		}
+		f, err := os.Open(full)
+		if err != nil {
+			return closeWithErr(err)
+		}
+		hdr := &tar.Header{
+			Name:    rel,
+			Mode:    int64(info.Mode().Perm()),
+			Size:    info.Size(),
+			ModTime: info.ModTime(),
+		}
+		if err := tw.WriteHeader(hdr); err != nil {
+			_ = f.Close()
+			return closeWithErr(err)
+		}
+		if _, err := io.Copy(tw, f); err != nil {
+			_ = f.Close()
+			return closeWithErr(err)
+		}
+		_ = f.Close()
+	}
+
+	if err := tw.Close(); err != nil {
+		_ = gw.Close()
+		_ = pw.CloseWithError(err)
+		return err
+	}
+	if err := gw.Close(); err != nil {
+		_ = pw.CloseWithError(err)
+		return err
+	}
+	return pw.Close()
+}
+
+type ignoreRule struct {
+	pattern  string
+	negate   bool
+	dirOnly  bool
+	anchored bool
+}
+
+type ignoreMatcher struct {
+	rules []ignoreRule
+}
+
+func loadIgnoreMatcher(srcAbs string, extraExcludes []string) (*ignoreMatcher, error) {
+	m := &ignoreMatcher{}
+	if f, err := os.Open(filepath.Join(srcAbs, ".gitignore")); err == nil {
+		sc := bufio.NewScanner(f)
+		for sc.Scan() {
+			m.addPattern(sc.Text())
+		}
+		_ = f.Close()
+	}
+	for _, ex := range extraExcludes {
+		m.addPattern(ex)
+	}
+	return m, nil
+}
+
+func (m *ignoreMatcher) addPattern(raw string) {
+	line := strings.TrimSpace(raw)
+	if line == "" || strings.HasPrefix(line, "#") {
+		return
+	}
+	var rule ignoreRule
+	if strings.HasPrefix(line, "!") {
+		rule.negate = true
+		line = strings.TrimPrefix(line, "!")
+	}
+	if strings.HasSuffix(line, "/") {
+		rule.dirOnly = true
+		line = strings.TrimSuffix(line, "/")
+	}
+	if strings.HasPrefix(line, "/") {
+		rule.anchored = true
+		line = strings.TrimPrefix(line, "/")
+	} else if strings.Contains(line, "/") {
+		rule.anchored = true
+	}
+	if line == "" {
+		return
+	}
+	rule.pattern = line
+	m.rules = append(m.rules, rule)
+}
+
+func (m *ignoreMatcher) Match(relSlash string, isDir bool) bool {
+	ignored := false
+	base := path.Base(relSlash)
+	for _, r := range m.rules {
+		if r.dirOnly && !isDir {
+			continue
+		}
+		matched := false
+		if r.anchored {
+			matched = matchGlob(r.pattern, relSlash)
+		} else {
+			matched = matchGlob(r.pattern, base) || matchGlob(r.pattern, relSlash)
+		}
+		if matched {
+			ignored = !r.negate
+		}
+	}
+	return ignored
+}
+
+func matchGlob(pattern, target string) bool {
+	if strings.HasPrefix(pattern, "**/") {
+		sub := strings.TrimPrefix(pattern, "**/")
+		if ok, _ := path.Match(sub, target); ok {
+			return true
+		}
+		return matchGlob(sub, path.Base(target))
+	}
+	ok, err := path.Match(pattern, target)
+	return err == nil && ok
+}
+
+func fileSHA256Hex(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func runLocalHook(ctx context.Context, dir, hook string) error {

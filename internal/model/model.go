@@ -370,6 +370,27 @@ type WorkerExitInfo struct {
 	FinishedAt   int64  `json:"finished_at"`
 }
 
+// SyncFileMeta describes a single file's metadata for incremental workspace sync.
+type SyncFileMeta struct {
+	Path   string `json:"path"`
+	Size   int64  `json:"size"`
+	SHA256 string `json:"sha256"`
+	Mode   uint32 `json:"mode"`
+}
+
+// SyncPlanRequest is sent to POST /sync/plan.
+type SyncPlanRequest struct {
+	DestDir     string         `json:"dest_dir"`
+	Files       []SyncFileMeta `json:"files"`
+	DeleteExtra bool           `json:"delete_extra"`
+}
+
+// SyncPlanResponse is returned by POST /sync/plan.
+type SyncPlanResponse struct {
+	NeedUpload []string `json:"need_upload"`
+	ToDelete   []string `json:"to_delete"`
+}
+
 // NowUnix returns the current UTC Unix timestamp in seconds.
 func NowUnix() int64 {
 	return time.Now().UTC().Unix()

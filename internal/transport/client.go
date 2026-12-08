@@ -36,6 +36,8 @@ type WorkerClient interface {
 	FilesList(ctx context.Context, execID, relPath string) (*model.WorkerFilesListResponse, error)
 	DownloadFile(ctx context.Context, execID, relPath string, dst io.Writer) (int64, error)
 	Ack(ctx context.Context, execID string) error
+	SyncPlan(ctx context.Context, req model.SyncPlanRequest) (*model.SyncPlanResponse, error)
+	SyncApply(ctx context.Context, destDir string, tarGz io.Reader) error
 }
 
 // HTTPStatusError represents a non-2xx HTTP response from a Worker.
@@ -158,6 +160,38 @@ func (c *HTTPWorkerClient) DownloadFile(ctx context.Context, execID, relPath str
 
 func (c *HTTPWorkerClient) Ack(ctx context.Context, execID string) error {
 	return c.doJSON(ctx, http.MethodPost, "/ack/"+url.PathEscape(execID), nil, nil)
+}
+
+func (c *HTTPWorkerClient) SyncPlan(ctx context.Context, req model.SyncPlanRequest) (*model.SyncPlanResponse, error) {
+	var out model.SyncPlanResponse
+	if err := c.doJSON(ctx, http.MethodPost, "/sync/plan", req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (c *HTTPWorkerClient) SyncApply(ctx context.Context, destDir string, tarGz io.Reader) error {
+	q := url.Values{}
+	q.Set("dest_dir", destDir)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/sync/apply?"+q.Encode(), tarGz)
+	if err != nil {
+		return err
+	}
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	req.Header.Set("Content-Type", "application/gzip")
+
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return &HTTPStatusError{StatusCode: resp.StatusCode, Body: strings.TrimSpace(string(b))}
+	}
+	return nil
 }
 
 func (c *HTTPWorkerClient) doJSON(ctx context.Context, method, path string, reqBody any, respBody any) error {

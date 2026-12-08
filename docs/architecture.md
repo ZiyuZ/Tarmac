@@ -55,8 +55,12 @@ Tarmac 在逻辑上划分三个角色，支持灵活合并或分离：
 
 为彻底避免“同步覆盖正在运行的任务代码”和 `git worktree` 的额外复杂度，采用 **派发前按需同步**：
 
-* **触发时机**：不维护后台常驻同步进程，也不做空闲轮询同步；仅在 **Controller 即将向远端 Worker 派发新任务，且该 Worker 上没有同项目任务正在运行** 时执行一次增量 `rsync`。
-* **排队串行保护**：如果远端 Worker 正在执行任务 A，新提交的任务 B 留在队列中等待；任务 A 结束后，派发任务 B 前再执行一次 `rsync`，保证任务 B 拿到最新代码且不干扰任务 A。
+* **触发时机**：不维护后台常驻同步进程，也不做空闲轮询同步；仅在 **Controller 即将向远端 Worker 派发新任务，且该 Worker 上没有同项目任务正在运行** 时执行一次内置纯 Go 增量同步（零外部 `rsync` 依赖）。
+* **内置纯 Go 增量同步协议**：直接复用 Controller ↔ Worker 现有的 HTTP over SSH 隧道：
+  1. Controller 扫描本地工作区（按 `.gitignore` 与 `.tarmac.toml` 过滤），生成 `{path, size, sha256, mode}` 清单发往 Worker `POST /sync/plan`；
+  2. Worker 对比目标目录返回需要上传的差异文件列表与待清理多余文件；
+  3. Controller 仅将变化文件流式打包为 `tar.gz` 发往 `POST /sync/apply`，Worker 解压并保留文件权限，实现全平台（Linux / WSL2 / Windows / macOS）零外部依赖同步。
+* **排队串行保护**：如果远端 Worker 正在执行任务 A，新提交的任务 B 留在队列中等待；任务 A 结束后，派发任务 B 前再执行一次增量同步，保证任务 B 拿到最新代码且不干扰任务 A。
 * **过滤规则与钩子**：自动读取项目 `.gitignore`，并支持项目根目录可选 `.tarmac.toml` 补充 `sync_exclude`、`pre_sync` / `post_sync` 钩子（如锁文件变化时触发环境同步）。
 * **实验代码快照（零负担可复现）**：每次派发同步时，Controller 自动记录当前工作区的 `git rev-parse HEAD` 与 `git status --short`；若有未提交改动，顺手将轻量 `git diff` 文本快照（通常几 KB）存入该 Job 记录，便于事后回溯与 AI Agent 分析实验差异。
 * **本机跳过**：本机 Worker 与 Controller 共享同一工作区路径时，直接跳过同步步骤（但仍记录 Git 快照）。

@@ -7,9 +7,48 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ZiyuZ/Tarmac/internal/model"
+	"github.com/ZiyuZ/Tarmac/internal/transport"
+	"github.com/ZiyuZ/Tarmac/internal/worker"
 )
+
+func startSyncTestWorker(t *testing.T) transport.WorkerClient {
+	t.Helper()
+	srv, err := worker.NewServer(worker.Config{
+		ListenAddr: "127.0.0.1:0",
+		Token:      "sync-tok",
+		DataDir:    t.TempDir(),
+		NvidiaSMI:  "/nonexistent",
+	})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	errCh := make(chan error, 1)
+	go func() { errCh <- srv.Start(ctx) }()
+
+	var addr string
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		a := srv.ListenAddr()
+		if a != "" && !strings.HasSuffix(a, ":0") {
+			addr = a
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if addr == "" {
+		cancel()
+		t.Fatalf("worker server failed to bind")
+	}
+	t.Cleanup(func() {
+		cancel()
+		<-errCh
+	})
+	return transport.NewHTTPWorkerClient("http://"+addr, "sync-tok", nil)
+}
 
 func TestCaptureGitSnapshot(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
@@ -40,7 +79,6 @@ func TestCaptureGitSnapshot(t *testing.T) {
 		t.Fatalf("unexpected clean snapshot: %+v", snapClean)
 	}
 
-	// Modify tracked file to produce dirty state + diff.
 	if err := os.WriteFile(filepath.Join(dir, "main.py"), []byte("print('v2')\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -50,62 +88,126 @@ func TestCaptureGitSnapshot(t *testing.T) {
 	}
 }
 
-func TestSyncLocalSkipAndRSyncWithFilters(t *testing.T) {
+func TestPureGoIncrementalSync(t *testing.T) {
+	client := startSyncTestWorker(t)
+	ctx := context.Background()
+
 	src := t.TempDir()
-	if err := os.WriteFile(filepath.Join(src, ".gitignore"), []byte("*.ignored\n"), 0o644); err != nil {
+	dst := t.TempDir()
+
+	// Create .gitignore, .tarmac.toml, regular files, executable script, and ignored files.
+	if err := os.WriteFile(filepath.Join(src, ".gitignore"), []byte("*.ignored\nignored_dir/\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(src, ".tarmac.toml"), []byte(`
-sync_exclude = ["*.ckpt"]
-post_sync = ["touch .synced_ok"]
-`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(src, ".tarmac.toml"), []byte("sync_exclude = [\"*.ckpt\"]\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(src, "train.py"), []byte("ok\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(src, "train.py"), []byte("print('v1')\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "run.sh"), []byte("#!/bin/sh\necho ok\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(src, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "sub", "helper.py"), []byte("def f(): pass\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(src, "secret.ignored"), []byte("skip\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.MkdirAll(filepath.Join(src, "ignored_dir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "ignored_dir", "a.txt"), []byte("skip\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(src, "model.ckpt"), []byte("skip\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(src, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
 	s := New("")
 	localNode := &model.Node{ID: "local", Kind: model.NodeKindLocal}
 
-	// Same path -> skips rsync.
-	resSame, err := s.Sync(context.Background(), localNode, src, src)
+	// 0. Same path -> skips sync.
+	resSame, err := s.Sync(ctx, client, localNode, src, src)
 	if err != nil {
 		t.Fatalf("Sync same path: %v", err)
 	}
-	if !resSame.SkippedRSync {
-		t.Fatalf("expected SkippedRSync=true when src == target")
+	if !resSame.SkippedSync {
+		t.Fatalf("expected SkippedSync=true when src == target")
 	}
 
-	if _, err := exec.LookPath("rsync"); err != nil {
-		t.Skip("rsync not installed")
-	}
-
-	// Different target path -> runs rsync respecting .gitignore, .tarmac.toml, and post_sync.
-	dst := t.TempDir()
-	resDiff, err := s.Sync(context.Background(), localNode, src, dst)
+	// 1. Initial sync to dst.
+	res1, err := s.Sync(ctx, client, localNode, src, dst)
 	if err != nil {
-		t.Fatalf("Sync diff path: %v", err)
+		t.Fatalf("initial Sync: %v", err)
 	}
-	if resDiff.SkippedRSync {
-		t.Fatalf("expected SkippedRSync=false")
-	}
-	if _, err := os.Stat(filepath.Join(dst, "train.py")); err != nil {
-		t.Fatalf("expected train.py in dst: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(dst, ".synced_ok")); err != nil {
-		t.Fatalf("expected post_sync marker .synced_ok in dst: %v", err)
+	if res1.SkippedSync || res1.UploadedFiles != 5 {
+		// .gitignore, .tarmac.toml, train.py, run.sh, sub/helper.py = 5 files
+		t.Fatalf("expected 5 uploaded files, got %+v", res1)
 	}
 	if _, err := os.Stat(filepath.Join(dst, "secret.ignored")); !os.IsNotExist(err) {
 		t.Fatalf("expected secret.ignored to be excluded")
 	}
+	if _, err := os.Stat(filepath.Join(dst, "ignored_dir", "a.txt")); !os.IsNotExist(err) {
+		t.Fatalf("expected ignored_dir to be excluded")
+	}
 	if _, err := os.Stat(filepath.Join(dst, "model.ckpt")); !os.IsNotExist(err) {
 		t.Fatalf("expected model.ckpt to be excluded")
+	}
+	if _, err := os.Stat(filepath.Join(dst, ".git", "HEAD")); !os.IsNotExist(err) {
+		t.Fatalf("expected .git to be excluded")
+	}
+	runInfo, err := os.Stat(filepath.Join(dst, "run.sh"))
+	if err != nil || runInfo.Mode().Perm() != 0o755 {
+		t.Fatalf("expected run.sh mode 0755, got %v (err=%v)", runInfo.Mode().Perm(), err)
+	}
+
+	// 2. No-op second sync -> 0 uploads, 0 deletes.
+	res2, err := s.Sync(ctx, client, localNode, src, dst)
+	if err != nil {
+		t.Fatalf("no-op Sync: %v", err)
+	}
+	if res2.UploadedFiles != 0 || res2.DeletedFiles != 0 {
+		t.Fatalf("expected 0 uploads and 0 deletes on no-op sync, got %+v", res2)
+	}
+
+	// 3. Modify single file -> incremental upload of 1 file.
+	if err := os.WriteFile(filepath.Join(src, "train.py"), []byte("print('v2')\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res3, err := s.Sync(ctx, client, localNode, src, dst)
+	if err != nil {
+		t.Fatalf("incremental Sync: %v", err)
+	}
+	if res3.UploadedFiles != 1 || res3.DeletedFiles != 0 {
+		t.Fatalf("expected 1 upload and 0 deletes, got %+v", res3)
+	}
+	b, err := os.ReadFile(filepath.Join(dst, "train.py"))
+	if err != nil || string(b) != "print('v2')\n" {
+		t.Fatalf("unexpected train.py content: %q (err=%v)", string(b), err)
+	}
+
+	// 4. Delete sub/helper.py -> deleted on dst and empty sub/ pruned.
+	if err := os.Remove(filepath.Join(src, "sub", "helper.py")); err != nil {
+		t.Fatal(err)
+	}
+	res4, err := s.Sync(ctx, client, localNode, src, dst)
+	if err != nil {
+		t.Fatalf("delete Sync: %v", err)
+	}
+	if res4.UploadedFiles != 0 || res4.DeletedFiles != 1 {
+		t.Fatalf("expected 0 uploads and 1 delete, got %+v", res4)
+	}
+	if _, err := os.Stat(filepath.Join(dst, "sub")); !os.IsNotExist(err) {
+		t.Fatalf("expected empty dst/sub dir to be pruned, got err=%v", err)
 	}
 }

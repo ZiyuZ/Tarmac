@@ -170,6 +170,8 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("GET /files/{exec_id}", s.withAuth(s.handleFiles))
 	mux.HandleFunc("GET /metrics/{exec_id}", s.withAuth(s.handleGetMetrics))
 	mux.HandleFunc("POST /ack/{exec_id}", s.withAuth(s.handleAck))
+	mux.HandleFunc("POST /sync/plan", s.withAuth(s.handleSyncPlan))
+	mux.HandleFunc("POST /sync/apply", s.withAuth(s.handleSyncApply))
 
 	// /report/{exec_id} is intentionally unauthenticated for local job subprocesses.
 	mux.HandleFunc("POST /report/{exec_id}", s.handleReport)

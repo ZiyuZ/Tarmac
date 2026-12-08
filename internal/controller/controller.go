@@ -708,7 +708,7 @@ func (c *Controller) dispatchJob(ctx context.Context, job *model.Job, node *mode
 	_ = c.store.UpdateJob(ctx, job)
 	c.events.Publish("job_updated", job)
 
-	syncRes, err := c.syncer.Sync(ctx, node, job.WorkDir, targetWorkDir)
+	syncRes, err := c.syncer.Sync(ctx, client, node, job.WorkDir, targetWorkDir)
 	if err != nil {
 		job.Status = model.JobStatusFailed
 		job.FailureReason = fmt.Sprintf("sync failed: %v", err)

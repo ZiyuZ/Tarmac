@@ -22,7 +22,7 @@
 - [ ] 全部查询命令原生支持 `--json` 输出，并配套提供面向 Coding Agent 的 `SKILL.md`。
 
 ### 3. 派发前同步与执行隔离
-- [ ] **Sync-on-Dispatch**：远端节点同项目无在跑任务时，派发前执行一次增量 `rsync`（自动叠加 `.gitignore` 与可选 `.tarmac.toml` 排除规则及 `pre_sync`/`post_sync` 钩子）；自动记录 `git rev-parse HEAD`、dirty 状态及轻量 `git diff` 快照到 Job 记录。
+- [ ] **Sync-on-Dispatch（纯 Go 内置增量同步，零 `rsync` 依赖）**：远端节点同项目无在跑任务时，派发前复用现有 SSH 隧道执行纯 Go 清单比对 + `tar.gz` 增量同步（自动叠加 `.gitignore` 与可选 `.tarmac.toml` 排除规则及 `pre_sync`/`post_sync` 钩子）；自动记录 `git rev-parse HEAD`、dirty 状态及轻量 `git diff` 快照到 Job 记录。
 - [ ] 纯 Shell 子进程执行（登录环境加载 `uv`/`conda` PATH，默认注入 `PYTHONUNBUFFERED=1`）+ `Setpgid` 进程组隔离 + `SIGTERM` 优雅退出转 `killpg` 强杀。
 - [ ] 区分业务失败（消耗重试次数）、系统 OOM / `SIGKILL`（exit 137 明确标注）与维护停机/Ctrl+C（自动重排、不扣重试、不告警）。
 
