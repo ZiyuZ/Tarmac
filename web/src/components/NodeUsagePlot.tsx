@@ -135,6 +135,7 @@ export function NodeUsagePlot({ nodeId, theme }: NodeUsagePlotProps) {
         Plot.lineY(plotData, {
           x: 'time',
           y: 'value',
+          z: 'series',
           stroke: 'series',
           strokeWidth: 1,
           strokeOpacity: 0.22,
@@ -146,6 +147,7 @@ export function NodeUsagePlot({ nodeId, theme }: NodeUsagePlotProps) {
       Plot.lineY(activeData, {
         x: 'time',
         y: 'value',
+        z: 'series',
         stroke: 'series',
         strokeWidth: 1.75,
       }),

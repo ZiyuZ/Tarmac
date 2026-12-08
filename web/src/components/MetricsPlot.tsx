@@ -128,6 +128,7 @@ export function MetricsPlot({ metrics, theme, viewMode = 'chart' }: MetricsPlotP
         Plot.lineY(rawPoints, {
           x: 'x',
           y: 'value',
+          z: 'series',
           stroke: 'series',
           strokeWidth: 1.25,
           strokeOpacity: 0.2,
@@ -139,6 +140,7 @@ export function MetricsPlot({ metrics, theme, viewMode = 'chart' }: MetricsPlotP
       Plot.lineY(smoothedPoints, {
         x: 'x',
         y: 'value',
+        z: 'series',
         stroke: 'series',
         strokeWidth: 2,
       }),
