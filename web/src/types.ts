@@ -197,6 +197,7 @@ export interface JobMetric {
   phase?: string;
   step?: number;
   percent?: number;
+  message?: string;
   metrics: Record<string, number>;
   created_at: number;
 }

@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
-import { Bell, Check, Cpu, Globe, Info, Minus, Moon, Plus, Sliders, Sun } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Bell, Check, Cpu, Globe, Info, Minus, Moon, Plus, Sliders, Sun, WifiOff } from 'lucide-react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
+import { cn } from '../lib/utils';
 import type { BatchFailurePolicy, NotifyPolicy, SystemSettings } from '../types';
 import type { Theme } from '../hooks/useTheme';
 import { Button } from './ui/button';
@@ -12,6 +13,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip';
 interface SettingsViewProps {
   theme: Theme;
   onSetTheme: (theme: Theme) => void;
+  connected: boolean;
 }
 
 const DEFAULT_SETTINGS: SystemSettings = {
@@ -33,10 +35,11 @@ interface UnitNumberInputProps {
   min: number;
   max: number;
   unit: string;
+  disabled?: boolean;
   onCommit: (next: number) => void;
 }
 
-function UnitNumberInput({ value, min, max, unit, onCommit }: UnitNumberInputProps) {
+function UnitNumberInput({ value, min, max, unit, disabled, onCommit }: UnitNumberInputProps) {
   const [draft, setDraft] = useState(String(value));
   const debounceRef = useRef<number | null>(null);
 
@@ -51,6 +54,7 @@ function UnitNumberInput({ value, min, max, unit, onCommit }: UnitNumberInputPro
   }, []);
 
   const commit = (raw: string) => {
+    if (disabled) return;
     if (debounceRef.current !== null) {
       window.clearTimeout(debounceRef.current);
       debounceRef.current = null;
@@ -74,7 +78,9 @@ function UnitNumberInput({ value, min, max, unit, onCommit }: UnitNumberInputPro
         min={min}
         max={max}
         value={draft}
+        disabled={disabled}
         onChange={(e) => {
+          if (disabled) return;
           const val = e.target.value;
           setDraft(val);
           if (debounceRef.current !== null) window.clearTimeout(debounceRef.current);
@@ -105,11 +111,13 @@ function NumericStepper({
   value,
   min,
   max,
+  disabled,
   onChange,
 }: {
   value: number;
   min: number;
   max: number;
+  disabled?: boolean;
   onChange: (next: number) => void;
 }) {
   return (
@@ -118,7 +126,7 @@ function NumericStepper({
         type="button"
         variant="ghost"
         size="icon-sm"
-        disabled={value <= min}
+        disabled={disabled || value <= min}
         onClick={() => onChange(Math.max(min, value - 1))}
         className="h-7 w-7 rounded-md"
       >
@@ -131,7 +139,7 @@ function NumericStepper({
         type="button"
         variant="ghost"
         size="icon-sm"
-        disabled={value >= max}
+        disabled={disabled || value >= max}
         onClick={() => onChange(Math.min(max, value + 1))}
         className="h-7 w-7 rounded-md"
       >
@@ -141,24 +149,39 @@ function NumericStepper({
   );
 }
 
-export function SettingsView({ theme, onSetTheme }: SettingsViewProps) {
+export function SettingsView({ theme, onSetTheme, connected }: SettingsViewProps) {
   const { lang, setLang, t } = useI18n();
   const [settings, setSettings] = useState<SystemSettings>(DEFAULT_SETTINGS);
+  const [fetchFailed, setFetchFailed] = useState(false);
   const [savedSection, setSavedSection] = useState<SectionKey | null>(null);
   const [error, setError] = useState('');
   const fadeTimerRef = useRef<number | null>(null);
+  const hasFetchedRef = useRef(false);
 
-  useEffect(() => {
+  const backendDisabled = !connected || fetchFailed;
+
+  const fetchSettings = useCallback(() => {
     api
       .getSettings()
       .then((s) => {
+        setFetchFailed(false);
         if (s) {
           setSettings((prev) => ({ ...prev, ...s }));
         }
       })
       .catch(() => {
-        // Keep defaults if backend hasn't persisted custom settings yet
+        setFetchFailed(true);
       });
+  }, []);
+
+  useEffect(() => {
+    if (connected || !hasFetchedRef.current) {
+      hasFetchedRef.current = true;
+      fetchSettings();
+    }
+  }, [connected, fetchSettings]);
+
+  useEffect(() => {
     return () => {
       if (fadeTimerRef.current !== null) window.clearTimeout(fadeTimerRef.current);
     };
@@ -169,6 +192,7 @@ export function SettingsView({ theme, onSetTheme }: SettingsViewProps) {
     key: K,
     value: SystemSettings[K],
   ) => {
+    if (backendDisabled) return;
     const next = { ...settings, [key]: value };
     setSettings(next);
     setError('');
@@ -284,6 +308,18 @@ export function SettingsView({ theme, onSetTheme }: SettingsViewProps) {
           </div>
         </Card>
 
+        {/* Offline Notice + Backend Settings Cards */}
+        {backendDisabled && (
+          <div className="flex items-center gap-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-800 dark:text-amber-300">
+            <WifiOff className="h-3.5 w-3.5 shrink-0" />
+            <span>{t.settings.offlineNotice}</span>
+          </div>
+        )}
+
+        <div
+          className={cn('space-y-4 transition-opacity', backendDisabled && 'pointer-events-none opacity-60')}
+          aria-disabled={backendDisabled}
+        >
         {/* 2. Scheduling & Execution */}
         <Card className="divide-y divide-[var(--border-hairline)] overflow-hidden">
           <div className="flex items-center justify-between gap-3 bg-[var(--bg-subtle)]/40 px-4 py-3">
@@ -315,6 +351,7 @@ export function SettingsView({ theme, onSetTheme }: SettingsViewProps) {
               value={settings.default_max_retries}
               min={0}
               max={10}
+              disabled={backendDisabled}
               onChange={(v) => updateSetting('scheduling', 'default_max_retries', v)}
             />
           </div>
@@ -335,8 +372,8 @@ export function SettingsView({ theme, onSetTheme }: SettingsViewProps) {
               }
             >
               <TabsList>
-                <TabsTrigger value="continue">{t.policies.continue}</TabsTrigger>
-                <TabsTrigger value="stop_batch">{t.policies.stop_batch}</TabsTrigger>
+                <TabsTrigger value="continue" disabled={backendDisabled}>{t.policies.continue}</TabsTrigger>
+                <TabsTrigger value="stop_batch" disabled={backendDisabled}>{t.policies.stop_batch}</TabsTrigger>
               </TabsList>
             </Tabs>
           </div>
@@ -356,6 +393,7 @@ export function SettingsView({ theme, onSetTheme }: SettingsViewProps) {
               min={1}
               max={120}
               unit={t.policies.secUnit}
+              disabled={backendDisabled}
               onCommit={(v) => updateSetting('scheduling', 'cancel_grace_seconds', v)}
             />
           </div>
@@ -375,6 +413,7 @@ export function SettingsView({ theme, onSetTheme }: SettingsViewProps) {
               min={0}
               max={65536}
               unit="MB"
+              disabled={backendDisabled}
               onCommit={(v) => updateSetting('scheduling', 'external_gpu_busy_mb', v)}
             />
           </div>
@@ -414,10 +453,10 @@ export function SettingsView({ theme, onSetTheme }: SettingsViewProps) {
               }
             >
               <TabsList className="tabular-nums">
-                <TabsTrigger value="5">5s</TabsTrigger>
-                <TabsTrigger value="10">10s</TabsTrigger>
-                <TabsTrigger value="30">30s</TabsTrigger>
-                <TabsTrigger value="60">60s</TabsTrigger>
+                <TabsTrigger value="5" disabled={backendDisabled}>5s</TabsTrigger>
+                <TabsTrigger value="10" disabled={backendDisabled}>10s</TabsTrigger>
+                <TabsTrigger value="30" disabled={backendDisabled}>30s</TabsTrigger>
+                <TabsTrigger value="60" disabled={backendDisabled}>60s</TabsTrigger>
               </TabsList>
             </Tabs>
           </div>
@@ -437,6 +476,7 @@ export function SettingsView({ theme, onSetTheme }: SettingsViewProps) {
               min={1}
               max={720}
               unit={t.policies.hourUnit}
+              disabled={backendDisabled}
               onCommit={(v) => updateSetting('monitoring', 'usage_retention_hours', v)}
             />
           </div>
@@ -475,19 +515,19 @@ export function SettingsView({ theme, onSetTheme }: SettingsViewProps) {
               }
             >
               <TabsList className="h-auto min-h-8 flex-wrap">
-                <TabsTrigger value="smart" className="py-1.5">
+                <TabsTrigger value="smart" className="py-1.5" disabled={backendDisabled}>
                   {t.policies.smart}
                 </TabsTrigger>
-                <TabsTrigger value="batch_only" className="py-1.5">
+                <TabsTrigger value="batch_only" className="py-1.5" disabled={backendDisabled}>
                   {t.policies.batch_only}
                 </TabsTrigger>
-                <TabsTrigger value="every_job" className="py-1.5">
+                <TabsTrigger value="every_job" className="py-1.5" disabled={backendDisabled}>
                   {t.policies.every_job}
                 </TabsTrigger>
-                <TabsTrigger value="failure_only" className="py-1.5">
+                <TabsTrigger value="failure_only" className="py-1.5" disabled={backendDisabled}>
                   {t.policies.failure_only}
                 </TabsTrigger>
-                <TabsTrigger value="none" className="py-1.5">
+                <TabsTrigger value="none" className="py-1.5" disabled={backendDisabled}>
                   {t.policies.none}
                 </TabsTrigger>
               </TabsList>
@@ -509,6 +549,7 @@ export function SettingsView({ theme, onSetTheme }: SettingsViewProps) {
               min={0}
               max={600}
               unit={t.policies.secUnit}
+              disabled={backendDisabled}
               onCommit={(v) => updateSetting('notifications', 'default_notify_debounce_sec', v)}
             />
           </div>
@@ -528,10 +569,12 @@ export function SettingsView({ theme, onSetTheme }: SettingsViewProps) {
               min={1}
               max={2048}
               unit="MB"
+              disabled={backendDisabled}
               onCommit={(v) => updateSetting('notifications', 'artifact_max_mb', v)}
             />
           </div>
         </Card>
+        </div>
         </div>
       </div>
     </div>

@@ -569,7 +569,7 @@ export function App() {
               )}
 
               {nav === 'settings' && (
-                <SettingsView theme={theme} onSetTheme={setTheme} />
+                <SettingsView theme={theme} onSetTheme={setTheme} connected={connected} />
               )}
             </div>
           )}
