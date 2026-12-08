@@ -52,11 +52,49 @@ jobs:
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="${LDFLAGS}" -o dist/tarmac-windows-amd64.exe ./cmd/tarmac
           (cd dist && sha256sum tarmac-* > checksums.txt)
 
+      - name: Prepare Release Notes
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          VERSION="${GITHUB_REF_NAME}"
+          SHA_LINUX_AMD64="$(awk '$2 == "tarmac-linux-amd64" {print $1}' dist/checksums.txt)"
+          SHA_LINUX_ARM64="$(awk '$2 == "tarmac-linux-arm64" {print $1}' dist/checksums.txt)"
+          SHA_WIN_AMD64="$(awk '$2 == "tarmac-windows-amd64.exe" {print $1}' dist/checksums.txt)"
+          cat > dist/release-notes.md <<EOF
+          ## Install or Upgrade
+
+          **Linux / WSL2**
+          \`\`\`sh
+          curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/install.sh | sh
+          \`\`\`
+
+          **Windows (PowerShell)**
+          \`\`\`powershell
+          irm https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/install.ps1 | iex
+          \`\`\`
+
+          **Already installed?** Upgrade in place with:
+          \`\`\`sh
+          tarmac update
+          \`\`\`
+
+          ## Binaries & Checksums (\`${VERSION}\`)
+
+          | Platform | Architecture | Binary | SHA-256 |
+          | :--- | :--- | :--- | :--- |
+          | Linux / WSL2 | \`amd64\` | [\`tarmac-linux-amd64\`](https://github.com/${GITHUB_REPOSITORY}/releases/download/${VERSION}/tarmac-linux-amd64) | \`${SHA_LINUX_AMD64}\` |
+          | Linux / WSL2 | \`arm64\` | [\`tarmac-linux-arm64\`](https://github.com/${GITHUB_REPOSITORY}/releases/download/${VERSION}/tarmac-linux-arm64) | \`${SHA_LINUX_ARM64}\` |
+          | Windows | \`amd64\` | [\`tarmac-windows-amd64.exe\`](https://github.com/${GITHUB_REPOSITORY}/releases/download/${VERSION}/tarmac-windows-amd64.exe) | \`${SHA_WIN_AMD64}\` |
+
+          ---
+
+          EOF
+
       - name: Create Draft GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
           draft: true
+          body_path: dist/release-notes.md
           generate_release_notes: true
           files: |
             dist/tarmac-linux-amd64

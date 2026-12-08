@@ -34,6 +34,7 @@ var Version = "dev"
 
 // Run executes the tarmac CLI with the given arguments and returns an exit code.
 func Run(args []string, stdout, stderr io.Writer) int {
+	cleanupOldExecutable()
 	var globalServer string
 	for len(args) > 0 {
 		switch {
@@ -63,7 +64,7 @@ parsedGlobal:
 
 	sub := args[0]
 	rest := args[1:]
-	if globalServer != "" && sub != "server" && sub != "worker" && sub != "__askpass" {
+	if globalServer != "" && sub != "server" && sub != "worker" && sub != "__askpass" && sub != "update" {
 		if sub == "node" && len(rest) >= 1 {
 			rest = append([]string{rest[0], "--server", globalServer}, rest[1:]...)
 		} else {
@@ -101,6 +102,8 @@ parsedGlobal:
 		err = cmdArchive(rest, stdout, stderr)
 	case "node":
 		err = cmdNode(rest, stdout, stderr)
+	case "update":
+		err = cmdUpdate(rest, stdout, stderr)
 	case "version", "--version", "-v":
 		fmt.Fprintf(stdout, "tarmac %s\n", Version)
 		return 0
@@ -143,6 +146,7 @@ Commands:
   retry      Retry a job
   archive    Archive a batch
   node       Manage compute nodes (list, add, start, stop, pause, resume)
+  update     Check for and install the latest tarmac release
   version    Print tarmac version`)
 }
 

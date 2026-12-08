@@ -4,21 +4,36 @@ $Repo = "ZiyuZ/Tarmac"
 $InstallDir = if ($env:TARMAC_INSTALL_DIR) { $env:TARMAC_INSTALL_DIR } else { Join-Path $env:USERPROFILE ".local\bin" }
 $Dest = Join-Path $InstallDir "tarmac.exe"
 
-# Resolve latest release tag via HTTP redirect (avoids GitHub API rate limits).
+function Write-Step($Msg) { Write-Host "  -> " -ForegroundColor Cyan -NoNewline; Write-Host $Msg }
+function Write-Ok($Msg)   { Write-Host "  [ok] " -ForegroundColor Green -NoNewline; Write-Host $Msg }
+function Write-Warn($Msg) { Write-Host "  [!] " -ForegroundColor Yellow -NoNewline; Write-Host $Msg }
+
+Write-Host ""
+Write-Host "Tarmac Installer " -ForegroundColor White -NoNewline
+Write-Host "($Repo)" -ForegroundColor DarkGray
+
+# Resolve latest release tag via redirect first, with GitHub API fallback.
 $LatestTag = $env:TARMAC_VERSION
 if (-not $LatestTag) {
-    $Resp = Invoke-WebRequest -Uri "https://github.com/$Repo/releases/latest" -MaximumRedirection 0 -ErrorAction SilentlyContinue -UseBasicParsing
-    $Location = $Resp.Headers.Location
-    if ($Location -is [array]) { $Location = $Location[0] }
-    if ($Location) {
-        $LatestTag = ($Location -split "/")[-1]
-    }
-    if (-not $LatestTag -or $LatestTag -eq "releases" -or $LatestTag -eq "latest") {
-        $ApiResp = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -UseBasicParsing
-        $LatestTag = $ApiResp.tag_name
-    }
+    Write-Step "Resolving latest release..."
+    try {
+        $Resp = Invoke-WebRequest -Uri "https://github.com/$Repo/releases/latest" -MaximumRedirection 0 -ErrorAction SilentlyContinue -UseBasicParsing
+        $Location = $Resp.Headers.Location
+        if ($Location -is [array]) { $Location = $Location[0] }
+        if ($Location -and $Location -match "/releases/tag/([^/?#]+)") {
+            $LatestTag = $Matches[1]
+        }
+    } catch {}
+
     if (-not $LatestTag) {
-        throw "Failed to resolve latest release tag for $Repo."
+        try {
+            $ApiResp = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers @{ Accept = "application/vnd.github+json" } -UseBasicParsing
+            $LatestTag = $ApiResp.tag_name
+        } catch {}
+    }
+
+    if (-not $LatestTag -or $LatestTag -eq "releases" -or $LatestTag -eq "latest") {
+        throw "Failed to resolve latest release tag for $Repo. You can set `$env:TARMAC_VERSION = 'v0.1.0' explicitly."
     }
 }
 
@@ -31,32 +46,88 @@ if (Test-Path $Dest) {
         }
     } catch {}
     if ($InstalledVer -eq $LatestTag) {
-        Write-Host "tarmac $LatestTag is already up to date ($Dest)."
+        Write-Ok "tarmac $LatestTag is already up to date ($Dest)."
+        Write-Host ""
         exit 0
     }
 }
 
 $Asset = "tarmac-windows-amd64.exe"
-$Url = "https://github.com/$Repo/releases/download/$LatestTag/$Asset"
+$BaseUrl = "https://github.com/$Repo/releases/download/$LatestTag"
+$BinUrl = "$BaseUrl/$Asset"
+$SumUrl = "$BaseUrl/checksums.txt"
 
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 
 if ($InstalledVer) {
-    Write-Host "Upgrading tarmac $InstalledVer -> $LatestTag ($Asset)..."
+    Write-Step "Upgrading tarmac $InstalledVer -> $LatestTag ($Asset)"
 } else {
-    Write-Host "Installing tarmac $LatestTag ($Asset)..."
+    Write-Step "Downloading tarmac $LatestTag ($Asset)"
 }
 
-$TmpFile = "$Dest.tmp"
-Invoke-WebRequest -Uri $Url -OutFile $TmpFile -UseBasicParsing
-Move-Item -Force $TmpFile $Dest
+$TmpFile = Join-Path $InstallDir ".tarmac-install-$([System.Guid]::NewGuid().ToString('N')).tmp"
+try {
+    Invoke-WebRequest -Uri $BinUrl -OutFile $TmpFile -UseBasicParsing
+
+    # Verify SHA-256 checksum if checksums.txt is available.
+    try {
+        $SumText = (Invoke-WebRequest -Uri $SumUrl -UseBasicParsing).Content
+        $ExpectedSha = $null
+        foreach ($Line in ($SumText -split "`r?`n")) {
+            $Parts = $Line.Trim() -split "\s+"
+            if ($Parts.Length -ge 2) {
+                $FileName = $Parts[1].TrimStart("*")
+                if ($FileName -eq $Asset) {
+                    $ExpectedSha = $Parts[0].ToLowerInvariant()
+                    break
+                }
+            }
+        }
+        if ($ExpectedSha) {
+            $ActualSha = (Get-FileHash -Path $TmpFile -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($ActualSha -ne $ExpectedSha) {
+                throw "SHA-256 mismatch for $Asset (expected $ExpectedSha, got $ActualSha)."
+            }
+            Write-Ok "Verified SHA-256 ($($ActualSha.Substring(0, 12))...)"
+        }
+    } catch {
+        if ($_.Exception.Message -like "SHA-256 mismatch*") { throw }
+        Write-Warn "Could not verify checksums.txt: $($_.Exception.Message)"
+    }
+
+    if (Test-Path $Dest) {
+        $OldFile = "$Dest.old"
+        Remove-Item -Force -ErrorAction SilentlyContinue $OldFile
+        try {
+            Move-Item -Force $Dest $OldFile
+        } catch {
+            throw "Failed to replace $Dest (is tarmac currently running in a protected directory?): $($_.Exception.Message)"
+        }
+        try {
+            Move-Item -Force $TmpFile $Dest
+        } catch {
+            Move-Item -Force -ErrorAction SilentlyContinue $OldFile $Dest
+            throw
+        }
+        Remove-Item -Force -ErrorAction SilentlyContinue $OldFile
+    } else {
+        Move-Item -Force $TmpFile $Dest
+    }
+} finally {
+    if (Test-Path $TmpFile) { Remove-Item -Force -ErrorAction SilentlyContinue $TmpFile }
+}
 
 $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
 $PathEntries = if ($UserPath) { $UserPath -split ";" | Where-Object { $_ -ne "" } } else { @() }
 if ($PathEntries -notcontains $InstallDir) {
     $NewPath = ($PathEntries + $InstallDir) -join ";"
     [Environment]::SetEnvironmentVariable("Path", $NewPath, "User")
-    Write-Host "Added $InstallDir to your user PATH (restart your terminal to take effect)."
+    Write-Warn "Added $InstallDir to your user PATH (restart your terminal to take effect)."
 }
 
-Write-Host "Installed tarmac $LatestTag to $Dest"
+Write-Ok "Installed tarmac $LatestTag -> $Dest"
+Write-Host ""
+Write-Host "  Next steps:" -ForegroundColor DarkGray
+Write-Host "    tarmac server          # Start Controller & Web UI"
+Write-Host "    tarmac update          # Upgrade in place anytime"
+Write-Host ""

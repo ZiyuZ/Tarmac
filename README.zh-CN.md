@@ -59,6 +59,13 @@ curl -fsSL https://raw.githubusercontent.com/ZiyuZ/Tarmac/main/install.sh | sh
 irm https://raw.githubusercontent.com/ZiyuZ/Tarmac/main/install.ps1 | iex
 ```
 
+**升级更新**：安装后可随时在 Linux、WSL2 或 Windows 上原位自更新（自动校验 SHA-256）：
+
+```bash
+tarmac update          # 下载并替换为最新版本
+tarmac update --check  # 仅检查是否有新版本
+```
+
 ### 从源码构建
 
 需要 Go 1.24+、Node.js、`pnpm` 与 [`just`](https://github.com/casey/just)：

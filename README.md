@@ -59,6 +59,13 @@ curl -fsSL https://raw.githubusercontent.com/ZiyuZ/Tarmac/main/install.sh | sh
 irm https://raw.githubusercontent.com/ZiyuZ/Tarmac/main/install.ps1 | iex
 ```
 
+**Upgrading**: Once installed, update in place with SHA-256 verification on Linux, WSL2, or Windows:
+
+```bash
+tarmac update          # Download and replace with the latest release
+tarmac update --check  # Check for updates without installing
+```
+
 ### Build from Source
 
 Requires Go 1.24+, Node.js, `pnpm`, and [`just`](https://github.com/casey/just):
