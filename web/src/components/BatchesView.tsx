@@ -297,7 +297,7 @@ export function BatchesView({
                       <Tooltip>
                         <TooltipTrigger asChild>
                           <Button
-                            size="xs"
+                            size="sm"
                             variant="ghost"
                             onClick={() => onOpenNewJob(batch.id)}
                           >

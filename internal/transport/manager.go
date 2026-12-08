@@ -268,8 +268,18 @@ func (m *Manager) startSSHNode(ctx context.Context, node *model.Node) (WorkerCli
 
 	client := NewHTTPWorkerClient(fmt.Sprintf("http://127.0.0.1:%d", localPort), node.Token, nil)
 	if err := waitHealth(ctx, client, 10*time.Second); err != nil {
-		cancel()
-		return nil, fmt.Errorf("tunnel health check failed: %w", err)
+		// If a stale worker with an old token is holding remotePort, stop it and relaunch cleanly.
+		if strings.Contains(err.Error(), "401") {
+			killCmd := fmt.Sprintf(`pkill -f "tarmac worker --listen 127.0.0.1:%d" 2>/dev/null || true; sleep 0.3`, remotePort)
+			_, _ = m.runSSHCommand(ctx, node, killCmd)
+			if _, lerr := m.runSSHCommand(ctx, node, launchCmd); lerr == nil {
+				err = waitHealth(ctx, client, 10*time.Second)
+			}
+		}
+		if err != nil {
+			cancel()
+			return nil, fmt.Errorf("tunnel health check failed: %w", err)
+		}
 	}
 
 	m.mu.Lock()

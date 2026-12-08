@@ -376,7 +376,7 @@ func (c *Controller) handleTestNode(w http.ResponseWriter, r *http.Request) {
 		probeDir = "$HOME"
 	}
 	probeCmd := fmt.Sprintf(
-		`uname -m; echo "---"; (%s -L 2>/dev/null | wc -l) || echo 0; echo "---"; df -BG --output=avail %s 2>/dev/null | tail -1 || echo 0G`,
+		`uname -m; echo "---"; (%s -L 2>/dev/null | wc -l) || echo 0; echo "---"; (df -BG --output=avail %s 2>/dev/null || df -BG --output=avail "$HOME" 2>/dev/null || df -BG --output=avail / 2>/dev/null) | tail -1 || echo 0G`,
 		nvidiaBin, probeDir,
 	)
 	args = append(args, target, probeCmd)

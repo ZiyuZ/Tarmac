@@ -123,7 +123,7 @@ export function NodesView({ nodes, theme, onRefresh }: NodesViewProps) {
                       <div className="flex flex-wrap items-center gap-1">
                         {!isOnline ? (
                           <Button
-                            size="xs"
+                            size="sm"
                             variant="outline"
                             disabled={busy}
                             onClick={() => runAction(node.id, () => api.startNode(node.id))}
@@ -134,7 +134,7 @@ export function NodesView({ nodes, theme, onRefresh }: NodesViewProps) {
                           </Button>
                         ) : (
                           <Button
-                            size="xs"
+                            size="sm"
                             variant="outline"
                             disabled={busy}
                             onClick={() => runAction(node.id, () => api.stopNode(node.id))}
@@ -146,7 +146,7 @@ export function NodesView({ nodes, theme, onRefresh }: NodesViewProps) {
 
                         {node.paused ? (
                           <Button
-                            size="xs"
+                            size="sm"
                             variant="outline"
                             disabled={busy}
                             onClick={() => runAction(node.id, () => api.resumeNode(node.id))}
@@ -157,7 +157,7 @@ export function NodesView({ nodes, theme, onRefresh }: NodesViewProps) {
                           </Button>
                         ) : (
                           <Button
-                            size="xs"
+                            size="sm"
                             variant="outline"
                             disabled={busy}
                             onClick={() => runAction(node.id, () => api.pauseNode(node.id))}
