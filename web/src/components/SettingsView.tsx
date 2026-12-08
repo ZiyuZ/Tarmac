@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Bell, Check, Cpu, Globe, Minus, Moon, Plus, Sliders, Sun } from 'lucide-react';
+import { Bell, Check, Cpu, Globe, Info, Minus, Moon, Plus, Sliders, Sun } from 'lucide-react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import type { BatchFailurePolicy, NotifyPolicy, SystemSettings } from '../types';
@@ -7,6 +7,7 @@ import type { Theme } from '../hooks/useTheme';
 import { Button } from './ui/button';
 import { Card } from './ui/card';
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
+import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip';
 
 interface SettingsViewProps {
   theme: Theme;
@@ -192,6 +193,36 @@ export function SettingsView({ theme, onSetTheme }: SettingsViewProps) {
       </span>
     ) : null;
 
+  const InfoTip = ({ text }: { text: string }) => (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          className="inline-flex items-center text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)] cursor-help"
+          aria-label={text}
+        >
+          <Info className="h-3.5 w-3.5" />
+        </button>
+      </TooltipTrigger>
+      <TooltipContent className="max-w-xs whitespace-normal leading-relaxed">
+        {text}
+      </TooltipContent>
+    </Tooltip>
+  );
+
+  const onFailureDescription =
+    settings.default_on_failure === 'stop_batch'
+      ? t.settings.onFailureDesc_stop_batch
+      : t.settings.onFailureDesc_continue;
+
+  const notifyOnDescriptionMap: Record<NotifyPolicy, string> = {
+    smart: t.settings.notifyOnDesc_smart,
+    batch_only: t.settings.notifyOnDesc_batch_only,
+    every_job: t.settings.notifyOnDesc_every_job,
+    failure_only: t.settings.notifyOnDesc_failure_only,
+    none: t.settings.notifyOnDesc_none,
+  };
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1 pb-4">
@@ -271,8 +302,9 @@ export function SettingsView({ theme, onSetTheme }: SettingsViewProps) {
 
           <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
             <div>
-              <div className="text-xs font-medium text-[var(--text-primary)]">
-                {t.settings.defaultMaxRetriesLabel}
+              <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-primary)]">
+                <span>{t.settings.defaultMaxRetriesLabel}</span>
+                <InfoTip text={t.settings.defaultMaxRetriesTip} />
               </div>
               <div className="text-[11px] text-[var(--text-muted)]">
                 {t.settings.defaultMaxRetriesDesc}
@@ -287,12 +319,12 @@ export function SettingsView({ theme, onSetTheme }: SettingsViewProps) {
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
-            <div>
+            <div className="min-w-0 flex-1">
               <div className="text-xs font-medium text-[var(--text-primary)]">
                 {t.settings.defaultOnFailureLabel}
               </div>
               <div className="text-[11px] text-[var(--text-muted)]">
-                {t.settings.defaultOnFailureDesc}
+                {onFailureDescription}
               </div>
             </div>
             <Tabs
@@ -310,8 +342,9 @@ export function SettingsView({ theme, onSetTheme }: SettingsViewProps) {
 
           <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
             <div>
-              <div className="text-xs font-medium text-[var(--text-primary)]">
-                {t.settings.cancelGraceLabel}
+              <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-primary)]">
+                <span>{t.settings.cancelGraceLabel}</span>
+                <InfoTip text={t.settings.cancelGraceTip} />
               </div>
               <div className="text-[11px] text-[var(--text-muted)]">
                 {t.settings.cancelGraceDesc}
@@ -328,8 +361,9 @@ export function SettingsView({ theme, onSetTheme }: SettingsViewProps) {
 
           <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
             <div>
-              <div className="text-xs font-medium text-[var(--text-primary)]">
-                {t.settings.externalBusyLabel}
+              <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-primary)]">
+                <span>{t.settings.externalBusyLabel}</span>
+                <InfoTip text={t.settings.externalBusyTip} />
               </div>
               <div className="text-[11px] text-[var(--text-muted)]">
                 {t.settings.externalBusyDesc}
@@ -364,8 +398,9 @@ export function SettingsView({ theme, onSetTheme }: SettingsViewProps) {
 
           <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
             <div>
-              <div className="text-xs font-medium text-[var(--text-primary)]">
-                {t.settings.sampleIntervalLabel}
+              <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-primary)]">
+                <span>{t.settings.sampleIntervalLabel}</span>
+                <InfoTip text={t.settings.sampleIntervalTip} />
               </div>
               <div className="text-[11px] text-[var(--text-muted)]">
                 {t.settings.sampleIntervalDesc}
@@ -388,8 +423,9 @@ export function SettingsView({ theme, onSetTheme }: SettingsViewProps) {
 
           <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
             <div>
-              <div className="text-xs font-medium text-[var(--text-primary)]">
-                {t.settings.retentionLabel}
+              <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-primary)]">
+                <span>{t.settings.retentionLabel}</span>
+                <InfoTip text={t.settings.retentionTip} />
               </div>
               <div className="text-[11px] text-[var(--text-muted)]">
                 {t.settings.retentionDesc}
@@ -423,12 +459,12 @@ export function SettingsView({ theme, onSetTheme }: SettingsViewProps) {
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
-            <div>
+            <div className="min-w-0 flex-1">
               <div className="text-xs font-medium text-[var(--text-primary)]">
                 {t.settings.defaultNotifyOnLabel}
               </div>
               <div className="text-[11px] text-[var(--text-muted)]">
-                {t.settings.defaultNotifyOnDesc}
+                {notifyOnDescriptionMap[settings.default_notify_on]}
               </div>
             </div>
             <Tabs
@@ -459,8 +495,9 @@ export function SettingsView({ theme, onSetTheme }: SettingsViewProps) {
 
           <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
             <div>
-              <div className="text-xs font-medium text-[var(--text-primary)]">
-                {t.settings.debounceLabel}
+              <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-primary)]">
+                <span>{t.settings.debounceLabel}</span>
+                <InfoTip text={t.settings.debounceTip} />
               </div>
               <div className="text-[11px] text-[var(--text-muted)]">
                 {t.settings.debounceDesc}
@@ -477,8 +514,9 @@ export function SettingsView({ theme, onSetTheme }: SettingsViewProps) {
 
           <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
             <div>
-              <div className="text-xs font-medium text-[var(--text-primary)]">
-                {t.settings.artifactLimitLabel}
+              <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-primary)]">
+                <span>{t.settings.artifactLimitLabel}</span>
+                <InfoTip text={t.settings.artifactLimitTip} />
               </div>
               <div className="text-[11px] text-[var(--text-muted)]">
                 {t.settings.artifactLimitDesc}

@@ -113,6 +113,12 @@ export interface ArtifactInfo {
   size_bytes: number;
 }
 
+export interface SyncSummary {
+  uploaded?: string[];
+  deleted?: string[];
+  skipped_local?: boolean;
+}
+
 export interface Job {
   id: string;
   batch_id: string;
@@ -140,6 +146,7 @@ export interface Job {
   git_diff?: string;
   output_dir?: string;
   artifacts: ArtifactInfo[];
+  sync_summary?: SyncSummary;
   progress?: JobProgress;
   depends_on?: string[];
   started_at?: number;

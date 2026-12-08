@@ -9,6 +9,7 @@ import {
   Download,
   FileText,
   Folder,
+  FolderSync,
   GitCommit,
   RotateCcw,
   Square,
@@ -16,7 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../api';
-import { useI18n } from '../i18n';
+import { interpolate, useI18n } from '../i18n';
 import type { Job, JobMetric, WorkerFileEntry } from '../types';
 import {
   formatBytes,
@@ -48,6 +49,7 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
   const { t } = useI18n();
   const [tab, setTab] = useState<DetailTab>('logs');
   const [gitOpen, setGitOpen] = useState(false);
+  const [syncOpen, setSyncOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
   const [copiedCmd, setCopiedCmd] = useState(false);
 
@@ -455,6 +457,96 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
 
         {tab === 'files' && (
           <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
+            {job.sync_summary && (
+              <div className="overflow-hidden rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/30">
+                {job.sync_summary.skipped_local ? (
+                  <div className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
+                    <span className="flex items-center gap-2 font-medium text-[var(--text-secondary)]">
+                      <FolderSync className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                      {t.jobDetail.syncedCode}
+                    </span>
+                    <span className="text-[11px] text-[var(--text-muted)]">
+                      {t.jobDetail.skippedLocal}
+                    </span>
+                  </div>
+                ) : (
+                  (() => {
+                    const uploaded = job.sync_summary.uploaded ?? [];
+                    const deleted = job.sync_summary.deleted ?? [];
+                    const hasChanges = uploaded.length > 0 || deleted.length > 0;
+                    return (
+                      <div>
+                        <button
+                          type="button"
+                          onClick={() => hasChanges && setSyncOpen((v) => !v)}
+                          className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-xs ${
+                            hasChanges ? 'cursor-pointer hover:bg-[var(--bg-hover)]/40' : ''
+                          }`}
+                        >
+                          <span className="flex items-center gap-2 font-medium text-[var(--text-secondary)]">
+                            {hasChanges ? (
+                              syncOpen ? (
+                                <ChevronDown className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                              ) : (
+                                <ChevronRight className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                              )
+                            ) : (
+                              <FolderSync className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                            )}
+                            {t.jobDetail.syncedCode}
+                          </span>
+                          <div className="flex items-center gap-1.5 tabular-nums text-[10px] font-medium">
+                            {!hasChanges ? (
+                              <span className="text-[var(--text-muted)]">
+                                {t.jobDetail.noSyncChanges}
+                              </span>
+                            ) : (
+                              <>
+                                {uploaded.length > 0 && (
+                                  <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-emerald-700 dark:text-emerald-300">
+                                    {interpolate(t.jobDetail.uploadedCount, {
+                                      n: uploaded.length,
+                                    })}
+                                  </span>
+                                )}
+                                {deleted.length > 0 && (
+                                  <span className="rounded-full bg-rose-500/10 px-2 py-0.5 text-rose-700 dark:text-rose-300">
+                                    {interpolate(t.jobDetail.deletedCount, {
+                                      n: deleted.length,
+                                    })}
+                                  </span>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        </button>
+                        {syncOpen && hasChanges && (
+                          <div className="max-h-48 overflow-y-auto border-t border-[var(--border-hairline)] bg-[var(--code-bg)] px-3 py-2 font-mono text-[11px] leading-5">
+                            {uploaded.map((file) => (
+                              <div
+                                key={`up-${file}`}
+                                className="truncate text-emerald-700 dark:text-emerald-300"
+                              >
+                                + {file}
+                              </div>
+                            ))}
+                            {deleted.map((file) => (
+                              <div
+                                key={`del-${file}`}
+                                className="truncate text-rose-700 dark:text-rose-300"
+                              >
+                                - {file}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()
+                )}
+              </div>
+            )}
+
             {job.artifacts && job.artifacts.length > 0 && (
               <div>
                 <h3 className="mb-2 text-xs font-semibold text-[var(--text-secondary)]">
