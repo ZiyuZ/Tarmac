@@ -10,6 +10,7 @@
 web/node_modules/
 web/dist/
 .vite/
+*.tsbuildinfo
 
 # Local runtime state & databases
 .local/

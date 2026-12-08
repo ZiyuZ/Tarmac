@@ -3,7 +3,9 @@ import * as Plot from '@observablehq/plot';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import type { NodeUsagePoint } from '../types';
+import { useChartPrefs } from '../hooks/useChartPrefs';
 import type { Theme } from '../hooks/useTheme';
+import { computeEMA } from '../utils';
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
 
 const SERIES_PALETTE = [
@@ -26,6 +28,8 @@ interface UsagePlotPoint {
 
 export function NodeUsagePlot({ nodeId, theme }: NodeUsagePlotProps) {
   const { t } = useI18n();
+  const { prefs } = useChartPrefs();
+  const { emaEnabled, emaAlpha } = prefs;
   const [hours, setHours] = useState<'1' | '6' | '24'>('1');
   const [points, setPoints] = useState<NodeUsagePoint[]>([]);
   const [loading, setLoading] = useState(true);
@@ -88,6 +92,27 @@ export function NodeUsagePlot({ nodeId, theme }: NodeUsagePlotProps) {
     return out;
   }, [points, seriesNames]);
 
+  const smoothedData = useMemo(() => {
+    if (!emaEnabled) return plotData;
+    const bySeries = new Map<string, UsagePlotPoint[]>();
+    for (const pt of plotData) {
+      const list = bySeries.get(pt.series) ?? [];
+      list.push(pt);
+      bySeries.set(pt.series, list);
+    }
+    const out: UsagePlotPoint[] = [];
+    for (const [, list] of bySeries) {
+      const vals = computeEMA(
+        list.map((p) => p.value),
+        emaAlpha,
+      );
+      for (let i = 0; i < list.length; i++) {
+        out.push({ ...list[i], value: vals[i] });
+      }
+    }
+    return out;
+  }, [plotData, emaEnabled, emaAlpha]);
+
   useEffect(() => {
     const el = containerRef.current;
     if (!el || plotData.length === 0) return;
@@ -99,20 +124,36 @@ export function NodeUsagePlot({ nodeId, theme }: NodeUsagePlotProps) {
     const domainStart = new Date((nowSec - Number(hours) * 3600) * 1000);
     const domainEnd = new Date(nowSec * 1000);
 
+    const activeData = emaEnabled ? smoothedData : plotData;
     const marks: Plot.Markish[] = [
       Plot.gridY({ stroke: gridColor, strokeDasharray: '2,3' }),
       Plot.gridX({ stroke: gridColor, strokeDasharray: '2,3' }),
-      Plot.lineY(plotData, {
+    ];
+
+    if (emaEnabled) {
+      marks.push(
+        Plot.lineY(plotData, {
+          x: 'time',
+          y: 'value',
+          stroke: 'series',
+          strokeWidth: 1,
+          strokeOpacity: 0.22,
+        }),
+      );
+    }
+
+    marks.push(
+      Plot.lineY(activeData, {
         x: 'time',
         y: 'value',
         stroke: 'series',
         strokeWidth: 1.75,
       }),
-    ];
+    );
 
     if (points.length <= 100) {
       marks.push(
-        Plot.dot(plotData, {
+        Plot.dot(activeData, {
           x: 'time',
           y: 'value',
           r: 2.5,
@@ -124,7 +165,7 @@ export function NodeUsagePlot({ nodeId, theme }: NodeUsagePlotProps) {
     }
 
     marks.push(
-      Plot.crosshairX(plotData, {
+      Plot.crosshairX(activeData, {
         x: 'time',
         y: 'value',
         color: 'series',
@@ -168,7 +209,7 @@ export function NodeUsagePlot({ nodeId, theme }: NodeUsagePlotProps) {
     return () => {
       chart.remove();
     };
-  }, [plotData, points.length, hours, seriesNames, theme, width, t.nodes.percentAxis]);
+  }, [plotData, smoothedData, emaEnabled, points.length, hours, seriesNames, theme, width, t.nodes.percentAxis]);
 
   return (
     <div className="space-y-2.5 pt-2">

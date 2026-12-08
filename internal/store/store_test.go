@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/ZiyuZ/Tarmac/internal/model"
@@ -325,5 +326,26 @@ func TestMetricsAndNotifiers(t *testing.T) {
 	usage, err := s.ListNodeUsage(ctx, "gpu-01", 150)
 	if err != nil || len(usage) != 1 || usage[0].CPUPercent != 25.0 {
 		t.Fatalf("ListNodeUsage: %+v err=%v", usage, err)
+	}
+}
+
+func TestOpenIncompatibleSchemaFails(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "legacy.sqlite")
+	s, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("Open fresh db: %v", err)
+	}
+	// Simulate an older/mismatched schema version.
+	if _, err := s.db.Exec(`PRAGMA user_version = 0;`); err != nil {
+		t.Fatalf("reset user_version: %v", err)
+	}
+	_ = s.Close()
+
+	_, err = Open(dbPath)
+	if err == nil {
+		t.Fatalf("expected incompatible schema error, got nil")
+	}
+	if !strings.Contains(err.Error(), dbPath) || !strings.Contains(err.Error(), "remove or rename") {
+		t.Fatalf("expected db path and actionable hint in error, got: %v", err)
 	}
 }

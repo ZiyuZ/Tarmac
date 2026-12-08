@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/ZiyuZ/Tarmac/internal/model"
@@ -57,12 +58,98 @@ func Open(dbPath string) (*Store, error) {
 		}
 	}
 
-	if _, err := db.Exec(schemaSQL); err != nil {
+	if err := initOrValidateSchema(db, dbPath); err != nil {
 		_ = db.Close()
-		return nil, fmt.Errorf("init schema: %w", err)
+		return nil, err
 	}
 
 	return &Store{db: db}, nil
+}
+
+const currentSchemaVersion = 1
+
+var requiredSchemaColumns = map[string][]string{
+	"nodes":             {"id", "kind", "cpu_percent", "mem_used_mb", "disk_free_gb", "os_info", "hostname"},
+	"batches":           {"id", "on_failure", "notify_on", "summary_cursor_at"},
+	"jobs":              {"id", "batch_id", "name", "sync_summary_json", "status"},
+	"job_deps":          {"job_id", "depends_on_job_id"},
+	"job_metrics":       {"id", "job_id", "phase", "message", "metrics_json"},
+	"notifiers":         {"name", "kind", "config_json"},
+	"notification_logs": {"id", "batch_id", "notifier_name", "status"},
+	"node_usage":        {"id", "node_id", "cpu_percent", "vram_used_mb"},
+	"settings":          {"key", "value"},
+}
+
+func initOrValidateSchema(db *sql.DB, dsn string) error {
+	var tableCount int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`).Scan(&tableCount); err != nil {
+		return fmt.Errorf("inspect database %s: %w", displayDBPath(dsn), err)
+	}
+
+	if tableCount == 0 {
+		if _, err := db.Exec(schemaSQL); err != nil {
+			return fmt.Errorf("init schema: %w", err)
+		}
+		if _, err := db.Exec(fmt.Sprintf("PRAGMA user_version = %d;", currentSchemaVersion)); err != nil {
+			return fmt.Errorf("set schema version: %w", err)
+		}
+		return nil
+	}
+
+	dbLoc := displayDBPath(dsn)
+	var userVer int
+	if err := db.QueryRow(`PRAGMA user_version;`).Scan(&userVer); err != nil {
+		return fmt.Errorf("read schema version for %s: %w", dbLoc, err)
+	}
+	if userVer != currentSchemaVersion {
+		return fmt.Errorf(
+			"incompatible database schema at %s (found version %d, expected %d): please remove or rename this file and restart tarmac server",
+			dbLoc, userVer, currentSchemaVersion,
+		)
+	}
+
+	for table, wantCols := range requiredSchemaColumns {
+		rows, err := db.Query(fmt.Sprintf(`PRAGMA table_info(%s);`, table))
+		if err != nil {
+			return fmt.Errorf("inspect table %s in %s: %w", table, dbLoc, err)
+		}
+		haveCols := make(map[string]bool)
+		for rows.Next() {
+			var cid int
+			var name, colType string
+			var notNull, pk int
+			var dflt sql.NullString
+			if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err == nil {
+				haveCols[name] = true
+			}
+		}
+		_ = rows.Close()
+		if len(haveCols) == 0 {
+			return fmt.Errorf(
+				"incompatible database schema at %s (missing table %q): please remove or rename this file and restart tarmac server",
+				dbLoc, table,
+			)
+		}
+		for _, col := range wantCols {
+			if !haveCols[col] {
+				return fmt.Errorf(
+					"incompatible database schema at %s (table %q missing column %q): please remove or rename this file and restart tarmac server",
+					dbLoc, table, col,
+				)
+			}
+		}
+	}
+	return nil
+}
+
+func displayDBPath(dsn string) string {
+	if dsn == ":memory:" || strings.HasPrefix(dsn, "file:") {
+		return dsn
+	}
+	if abs, err := filepath.Abs(dsn); err == nil {
+		return abs
+	}
+	return dsn
 }
 
 // Close closes the underlying SQLite database.
