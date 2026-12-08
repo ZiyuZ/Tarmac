@@ -73,6 +73,7 @@ func Open(dbPath string) (*Store, error) {
 		"ALTER TABLE nodes ADD COLUMN hostname TEXT DEFAULT '';",
 		"ALTER TABLE jobs ADD COLUMN sync_summary_json TEXT DEFAULT '';",
 		"ALTER TABLE job_metrics ADD COLUMN phase TEXT DEFAULT 'train';",
+		"ALTER TABLE job_metrics ADD COLUMN message TEXT DEFAULT '';",
 	} {
 		_, _ = db.Exec(alter)
 	}
@@ -938,9 +939,9 @@ func (s *Store) InsertJobMetric(ctx context.Context, m *model.JobMetric) error {
 	}
 
 	res, err := s.db.ExecContext(ctx, `
-		INSERT INTO job_metrics (job_id, phase, step, percent, metrics_json, created_at)
-		VALUES (?, ?, ?, ?, ?, ?)`,
-		m.JobID, m.Phase, step, percent, metricsJSON, m.CreatedAt,
+		INSERT INTO job_metrics (job_id, phase, step, percent, message, metrics_json, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		m.JobID, m.Phase, step, percent, m.Message, metricsJSON, m.CreatedAt,
 	)
 	if err != nil {
 		return err
@@ -955,7 +956,7 @@ func (s *Store) InsertJobMetric(ctx context.Context, m *model.JobMetric) error {
 // ListJobMetrics returns metric points for a job with id > afterID, ordered by id ASC.
 func (s *Store) ListJobMetrics(ctx context.Context, jobID string, afterID int64) ([]*model.JobMetric, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, job_id, COALESCE(phase, 'train'), step, percent, metrics_json, created_at
+		SELECT id, job_id, COALESCE(phase, 'train'), step, percent, COALESCE(message, ''), metrics_json, created_at
 		FROM job_metrics
 		WHERE job_id = ? AND id > ?
 		ORDER BY id ASC`, jobID, afterID)
@@ -969,7 +970,7 @@ func (s *Store) ListJobMetrics(ctx context.Context, jobID string, afterID int64)
 		var m model.JobMetric
 		var step, percent sql.NullFloat64
 		var metricsJSON string
-		if err := rows.Scan(&m.ID, &m.JobID, &m.Phase, &step, &percent, &metricsJSON, &m.CreatedAt); err != nil {
+		if err := rows.Scan(&m.ID, &m.JobID, &m.Phase, &step, &percent, &m.Message, &metricsJSON, &m.CreatedAt); err != nil {
 			return nil, err
 		}
 		if step.Valid {

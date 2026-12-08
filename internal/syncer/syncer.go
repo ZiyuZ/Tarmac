@@ -31,6 +31,7 @@ const (
 
 // TarmacConfig represents optional project-level .tarmac.toml settings.
 type TarmacConfig struct {
+	Project     string   `toml:"project"`
 	SyncExclude []string `toml:"sync_exclude"`
 	PreSync     []string `toml:"pre_sync"`
 	PostSync    []string `toml:"post_sync"`
@@ -85,6 +86,46 @@ func LoadTarmacConfig(dir string) (*TarmacConfig, error) {
 		return nil, fmt.Errorf("parse .tarmac.toml: %w", err)
 	}
 	return &cfg, nil
+}
+
+// ResolveProjectName determines a sanitized project directory name for workDir.
+// It checks .tarmac.toml for `project = "..."` first, then falls back to the
+// base directory name of workDir, and finally "default".
+func ResolveProjectName(workDir string) string {
+	if workDir != "" {
+		if cfg, err := LoadTarmacConfig(workDir); err == nil && cfg != nil {
+			if name := sanitizeProjectName(cfg.Project); name != "" {
+				return name
+			}
+		}
+		cleaned := filepath.Clean(workDir)
+		base := filepath.Base(cleaned)
+		if name := sanitizeProjectName(base); name != "" {
+			return name
+		}
+	}
+	return "default"
+}
+
+func sanitizeProjectName(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == "." || raw == ".." || raw == string(filepath.Separator) || raw == "/" {
+		return ""
+	}
+	var b strings.Builder
+	b.Grow(len(raw))
+	for _, r := range raw {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '_' || r == '-' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('-')
+		}
+	}
+	out := strings.Trim(b.String(), "-")
+	if out == "" || out == "." || out == ".." {
+		return ""
+	}
+	return out
 }
 
 // CaptureGitSnapshot collects git HEAD commit, dirty status, and diff (capped at 64KB).

@@ -18,7 +18,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/ZiyuZ/Tarmac/internal/gpu"
@@ -30,6 +29,8 @@ const (
 	defaultLogLimit          = 65536
 	maxLogLimit              = 4 * 1024 * 1024
 )
+
+var errOutputDirLocked = errors.New("output_dir is locked by another execution")
 
 // Config configures the Worker HTTP server.
 type Config struct {
@@ -284,24 +285,21 @@ func (s *Server) handleExec(w http.ResponseWriter, r *http.Request) {
 	}
 
 	lockPath := filepath.Join(req.OutputDir, ".tarmac.lock")
-	lockFile, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o644)
+	lockFile, err := acquireLockFile(lockPath)
 	if err != nil {
 		s.mu.Unlock()
-		writeJSONError(w, http.StatusInternalServerError, fmt.Sprintf("open lock file: %v", err))
-		return
-	}
-	if err := syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		_ = lockFile.Close()
-		s.mu.Unlock()
-		writeJSONError(w, http.StatusConflict, fmt.Sprintf("output_dir is locked by another execution: %v", err))
+		if errors.Is(err, errOutputDirLocked) {
+			writeJSONError(w, http.StatusConflict, err.Error())
+		} else {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+		}
 		return
 	}
 
 	logPath := filepath.Join(req.OutputDir, "output.log")
 	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 	if err != nil {
-		_ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
-		_ = lockFile.Close()
+		releaseLockFile(lockFile)
 		s.mu.Unlock()
 		writeJSONError(w, http.StatusInternalServerError, fmt.Sprintf("open log file: %v", err))
 		return
@@ -311,25 +309,21 @@ func (s *Server) handleExec(w http.ResponseWriter, r *http.Request) {
 	if req.WorkDir != "" {
 		cmd.Dir = req.WorkDir
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	configureProcessGroup(cmd)
 	cmd.Env = s.buildEnv(req, s.listenAddr)
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 
 	if err := cmd.Start(); err != nil {
 		_ = logFile.Close()
-		_ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
-		_ = lockFile.Close()
+		releaseLockFile(lockFile)
 		s.mu.Unlock()
 		writeJSONError(w, http.StatusInternalServerError, fmt.Sprintf("start subprocess: %v", err))
 		return
 	}
 
 	pid := cmd.Process.Pid
-	pgid, err := syscall.Getpgid(pid)
-	if err != nil {
-		pgid = pid
-	}
+	pgid := resolveProcessGroupID(pid)
 
 	now := model.NowUnix()
 	ex := &execution{
@@ -355,16 +349,6 @@ func (s *Server) handleExec(w http.ResponseWriter, r *http.Request) {
 		PID:         pid,
 		StartedAt:   now,
 	})
-}
-
-func buildSubprocessCmd(command []string) *exec.Cmd {
-	if len(command) == 1 {
-		return exec.Command("bash", "-lc", command[0])
-	}
-	args := make([]string, 0, len(command)+3)
-	args = append(args, "-lc", `exec "$@"`, "_")
-	args = append(args, command...)
-	return exec.Command("bash", args...)
 }
 
 func (s *Server) buildEnv(req model.WorkerExecRequest, listenAddr string) []string {
@@ -414,27 +398,12 @@ func (s *Server) waitExecution(ex *execution, logFile *os.File) {
 
 	if err != nil {
 		errMsg = err.Error()
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
-			if ws, ok := exitErr.Sys().(syscall.WaitStatus); ok {
-				if ws.Signaled() {
-					sig := ws.Signal()
-					sigName = sig.String()
-					exitCode = 128 + int(sig)
-				} else {
-					exitCode = ws.ExitStatus()
-				}
-			} else {
-				exitCode = exitErr.ExitCode()
-			}
-		} else {
-			exitCode = 1
-		}
+		exitCode, sigName = extractExitStatus(err)
 	}
 
 	ex.mu.Lock()
 	cancelled := ex.cancelled
-	oomSuspected := !cancelled && (exitCode == 137 || sigName == syscall.SIGKILL.String())
+	oomSuspected := isOOMExit(cancelled, exitCode, sigName)
 	info := &model.WorkerExitInfo{
 		ExecutionID:  ex.req.ExecutionID,
 		ExitCode:     exitCode,
@@ -453,8 +422,7 @@ func (s *Server) waitExecution(ex *execution, logFile *os.File) {
 	}
 
 	if ex.lockFile != nil {
-		_ = syscall.Flock(int(ex.lockFile.Fd()), syscall.LOCK_UN)
-		_ = ex.lockFile.Close()
+		releaseLockFile(ex.lockFile)
 		ex.lockFile = nil
 	}
 	close(ex.doneCh)
@@ -480,9 +448,7 @@ func (s *Server) handleCancel(w http.ResponseWriter, r *http.Request) {
 	doneCh := ex.doneCh
 	ex.mu.Unlock()
 
-	if pgid > 0 {
-		_ = syscall.Kill(-pgid, syscall.SIGTERM)
-	}
+	terminateProcessTree(pgid)
 
 	grace := s.cfg.CancelGracePeriod
 	go func() {
@@ -492,9 +458,7 @@ func (s *Server) handleCancel(w http.ResponseWriter, r *http.Request) {
 		case <-doneCh:
 			return
 		case <-timer.C:
-			if pgid > 0 {
-				_ = syscall.Kill(-pgid, syscall.SIGKILL)
-			}
+			killProcessTree(pgid)
 		}
 	}()
 
@@ -857,15 +821,6 @@ func (ex *execution) summaryLocked() model.WorkerExecSummary {
 		s.Cancelled = ex.exitInfo.Cancelled
 	}
 	return s
-}
-
-func diskFreeGB(dir string) float64 {
-	var stat syscall.Statfs_t
-	if err := syscall.Statfs(dir, &stat); err != nil {
-		return 0
-	}
-	freeBytes := float64(stat.Bavail) * float64(stat.Bsize)
-	return freeBytes / (1024 * 1024 * 1024)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

@@ -211,3 +211,38 @@ func TestPureGoIncrementalSync(t *testing.T) {
 		t.Fatalf("expected empty dst/sub dir to be pruned, got err=%v", err)
 	}
 }
+
+func TestResolveProjectName(t *testing.T) {
+	if got := ResolveProjectName(""); got != "default" {
+		t.Fatalf("empty workDir: got %q, want %q", got, "default")
+	}
+	if got := ResolveProjectName("/"); got != "default" {
+		t.Fatalf("root workDir: got %q, want %q", got, "default")
+	}
+
+	// Fallback to sanitized directory basename.
+	baseDir := t.TempDir()
+	projDir := filepath.Join(baseDir, "My Project@v2")
+	if err := os.MkdirAll(projDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := ResolveProjectName(projDir); got != "My-Project-v2" {
+		t.Fatalf("basename fallback: got %q, want %q", got, "My-Project-v2")
+	}
+
+	// .tarmac.toml project overrides basename.
+	if err := os.WriteFile(filepath.Join(projDir, ".tarmac.toml"), []byte("project = \"llm_pretrain.v1\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := ResolveProjectName(projDir); got != "llm_pretrain.v1" {
+		t.Fatalf("toml override: got %q, want %q", got, "llm_pretrain.v1")
+	}
+
+	// Empty project in .tarmac.toml falls back to directory basename.
+	if err := os.WriteFile(filepath.Join(projDir, ".tarmac.toml"), []byte("sync_exclude = [\"*.pt\"]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := ResolveProjectName(projDir); got != "My-Project-v2" {
+		t.Fatalf("empty toml project fallback: got %q, want %q", got, "My-Project-v2")
+	}
+}

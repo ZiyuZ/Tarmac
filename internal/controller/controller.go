@@ -294,6 +294,7 @@ func (c *Controller) reconcileRunningExec(ctx context.Context, client transport.
 			Phase:     entry.Phase,
 			Step:      entry.Step,
 			Percent:   entry.Percent,
+			Message:   entry.Message,
 			Metrics:   entry.Metrics,
 			CreatedAt: entry.Timestamp,
 		})
@@ -719,7 +720,7 @@ func (c *Controller) dispatchJob(ctx context.Context, job *model.Job, node *mode
 	execID := fmt.Sprintf("%s-%d-%d", job.ID, job.Attempt+1, time.Now().UnixNano())
 	targetWorkDir := job.WorkDir
 	if node.Kind == model.NodeKindSSH && job.WorkDir != "" {
-		targetWorkDir = filepath.Join(node.WorkRoot, job.BatchID)
+		targetWorkDir = filepath.Join(node.WorkRoot, syncer.ResolveProjectName(job.WorkDir))
 	}
 	outputDir := filepath.Join(node.DataDir, "jobs", job.BatchID, job.Name)
 

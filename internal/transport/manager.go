@@ -16,7 +16,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/ZiyuZ/Tarmac/internal/model"
@@ -174,15 +173,13 @@ func (m *Manager) startLocalNode(ctx context.Context, node *model.Node) (WorkerC
 			args = append(args, "--nvidia-smi", node.NvidiaSMI)
 		}
 		cmd := exec.Command(m.cfg.SelfBinary, args...)
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		setProcessGroup(cmd)
 		if err := cmd.Start(); err != nil {
 			return nil, fmt.Errorf("start local worker: %w", err)
 		}
 		baseURL = "http://" + addr
 		stopFn = func() error {
-			if cmd.Process != nil {
-				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
-			}
+			stopProcessGroup(cmd)
 			return nil
 		}
 	}

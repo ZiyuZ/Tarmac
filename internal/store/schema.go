@@ -101,6 +101,7 @@ CREATE TABLE IF NOT EXISTS job_metrics (
 	phase TEXT DEFAULT 'train',
 	step REAL,
 	percent REAL,
+	message TEXT DEFAULT '',
 	metrics_json TEXT NOT NULL,
 	created_at INTEGER NOT NULL
 );

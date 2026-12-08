@@ -247,6 +247,7 @@ type JobMetric struct {
 	Phase     string             `json:"phase,omitempty"`
 	Step      *float64           `json:"step,omitempty"`
 	Percent   *float64           `json:"percent,omitempty"`
+	Message   string             `json:"message,omitempty"`
 	Metrics   map[string]float64 `json:"metrics"`
 	CreatedAt int64              `json:"created_at"`
 }

@@ -261,6 +261,7 @@ func TestMetricsAndNotifiers(t *testing.T) {
 	m2 := &model.JobMetric{
 		JobID:   "j1",
 		Step:    &s2,
+		Message: "epoch 2 done",
 		Metrics: map[string]float64{"loss": 0.25},
 	}
 	if err := s.InsertJobMetric(ctx, m2); err != nil {
@@ -272,7 +273,7 @@ func TestMetricsAndNotifiers(t *testing.T) {
 		t.Fatalf("ListJobMetrics(0): len=%d err=%v", len(all), err)
 	}
 	tail, err := s.ListJobMetrics(ctx, "j1", all[0].ID)
-	if err != nil || len(tail) != 1 || *tail[0].Step != 2.0 {
+	if err != nil || len(tail) != 1 || *tail[0].Step != 2.0 || tail[0].Message != "epoch 2 done" {
 		t.Fatalf("ListJobMetrics(afterID): %+v err=%v", tail, err)
 	}
 

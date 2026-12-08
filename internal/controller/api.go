@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"net/http"
 	"os"
 	"os/exec"
@@ -18,7 +17,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/ZiyuZ/Tarmac/internal/gpu"
@@ -353,12 +351,7 @@ func (c *Controller) handleTestNode(w http.ResponseWriter, r *http.Request) {
 		if dir == "" {
 			dir = c.cfg.DataDir
 		}
-		var stat syscall.Statfs_t
-		var diskFree float64
-		if err := syscall.Statfs(dir, &stat); err == nil {
-			freeBytes := float64(stat.Bavail) * float64(stat.Bsize)
-			diskFree = math.Round((freeBytes/(1024*1024*1024))*10) / 10
-		}
+		diskFree := diskFreeGB(dir)
 		writeJSON(w, http.StatusOK, testResult{
 			OK:         true,
 			Arch:       runtime.GOARCH,
