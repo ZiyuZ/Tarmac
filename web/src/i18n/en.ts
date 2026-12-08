@@ -40,6 +40,17 @@ export const en = {
     error: 'error',
     paused: 'paused',
   },
+  policies: {
+    continue: 'Continue',
+    stop_batch: 'Stop Batch',
+    smart: 'Smart',
+    batch_only: 'Batch Only',
+    every_job: 'Every Job',
+    failure_only: 'Failures',
+    none: 'Off',
+    secUnit: 's',
+    hourUnit: 'h',
+  },
   batches: {
     active: 'Active',
     archived: 'Archived',

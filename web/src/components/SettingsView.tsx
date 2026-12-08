@@ -1,17 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { Bell, Check, Cpu, Globe, Moon, Sliders, Sun } from 'lucide-react';
+import { Bell, Check, Cpu, Globe, Minus, Moon, Plus, Sliders, Sun } from 'lucide-react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import type { BatchFailurePolicy, NotifyPolicy, SystemSettings } from '../types';
 import type { Theme } from '../hooks/useTheme';
+import { Button } from './ui/button';
 import { Card } from './ui/card';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from './ui/select';
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
 
 interface SettingsViewProps {
@@ -32,6 +26,119 @@ const DEFAULT_SETTINGS: SystemSettings = {
 };
 
 type SectionKey = 'scheduling' | 'monitoring' | 'notifications';
+
+interface UnitNumberInputProps {
+  value: number;
+  min: number;
+  max: number;
+  unit: string;
+  onCommit: (next: number) => void;
+}
+
+function UnitNumberInput({ value, min, max, unit, onCommit }: UnitNumberInputProps) {
+  const [draft, setDraft] = useState(String(value));
+  const debounceRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setDraft(String(value));
+  }, [value]);
+
+  useEffect(() => {
+    return () => {
+      if (debounceRef.current !== null) window.clearTimeout(debounceRef.current);
+    };
+  }, []);
+
+  const commit = (raw: string) => {
+    if (debounceRef.current !== null) {
+      window.clearTimeout(debounceRef.current);
+      debounceRef.current = null;
+    }
+    const parsed = Number.parseInt(raw, 10);
+    if (Number.isNaN(parsed)) {
+      setDraft(String(value));
+      return;
+    }
+    const clamped = Math.min(max, Math.max(min, parsed));
+    setDraft(String(clamped));
+    if (clamped !== value) {
+      onCommit(clamped);
+    }
+  };
+
+  return (
+    <div className="flex h-8 w-32 items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 focus-within:border-[var(--accent)]">
+      <input
+        type="number"
+        min={min}
+        max={max}
+        value={draft}
+        onChange={(e) => {
+          const val = e.target.value;
+          setDraft(val);
+          if (debounceRef.current !== null) window.clearTimeout(debounceRef.current);
+          debounceRef.current = window.setTimeout(() => {
+            const parsed = Number.parseInt(val, 10);
+            if (!Number.isNaN(parsed) && parsed >= min && parsed <= max && parsed !== value) {
+              onCommit(parsed);
+            }
+          }, 500);
+        }}
+        onBlur={() => commit(draft)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            commit(draft);
+            (e.currentTarget as HTMLInputElement).blur();
+          }
+        }}
+        className="w-full bg-transparent text-right font-mono text-xs tabular-nums text-[var(--text-primary)] focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+      />
+      <span className="ml-1.5 shrink-0 select-none text-[11px] text-[var(--text-muted)]">
+        {unit}
+      </span>
+    </div>
+  );
+}
+
+function NumericStepper({
+  value,
+  min,
+  max,
+  onChange,
+}: {
+  value: number;
+  min: number;
+  max: number;
+  onChange: (next: number) => void;
+}) {
+  return (
+    <div className="inline-flex h-8 items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-0.5">
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        disabled={value <= min}
+        onClick={() => onChange(Math.max(min, value - 1))}
+        className="h-7 w-7 rounded-md"
+      >
+        <Minus className="h-3 w-3" />
+      </Button>
+      <span className="w-8 text-center font-mono text-xs font-medium tabular-nums text-[var(--text-primary)]">
+        {value}
+      </span>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        disabled={value >= max}
+        onClick={() => onChange(Math.min(max, value + 1))}
+        className="h-7 w-7 rounded-md"
+      >
+        <Plus className="h-3 w-3" />
+      </Button>
+    </div>
+  );
+}
 
 export function SettingsView({ theme, onSetTheme }: SettingsViewProps) {
   const { lang, setLang, t } = useI18n();
@@ -139,7 +246,7 @@ export function SettingsView({ theme, onSetTheme }: SettingsViewProps) {
             <Tabs value={lang} onValueChange={(v) => setLang(v as 'en' | 'zh-CN')}>
               <TabsList>
                 <TabsTrigger value="en">English</TabsTrigger>
-                <TabsTrigger value="zh-CN">简体中文</TabsTrigger>
+                <TabsTrigger value="zh-CN">中文</TabsTrigger>
               </TabsList>
             </Tabs>
           </div>
@@ -171,20 +278,12 @@ export function SettingsView({ theme, onSetTheme }: SettingsViewProps) {
                 {t.settings.defaultMaxRetriesDesc}
               </div>
             </div>
-            <Select
-              value={String(settings.default_max_retries)}
-              onValueChange={(v) => updateSetting('scheduling', 'default_max_retries', Number(v))}
-            >
-              <SelectTrigger className="w-32">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="0">0</SelectItem>
-                <SelectItem value="1">1</SelectItem>
-                <SelectItem value="2">2</SelectItem>
-                <SelectItem value="3">3</SelectItem>
-              </SelectContent>
-            </Select>
+            <NumericStepper
+              value={settings.default_max_retries}
+              min={0}
+              max={10}
+              onChange={(v) => updateSetting('scheduling', 'default_max_retries', v)}
+            />
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
@@ -196,20 +295,17 @@ export function SettingsView({ theme, onSetTheme }: SettingsViewProps) {
                 {t.settings.defaultOnFailureDesc}
               </div>
             </div>
-            <Select
+            <Tabs
               value={settings.default_on_failure}
               onValueChange={(v) =>
                 updateSetting('scheduling', 'default_on_failure', v as BatchFailurePolicy)
               }
             >
-              <SelectTrigger className="w-32">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="continue">continue</SelectItem>
-                <SelectItem value="stop_batch">stop_batch</SelectItem>
-              </SelectContent>
-            </Select>
+              <TabsList>
+                <TabsTrigger value="continue">{t.policies.continue}</TabsTrigger>
+                <TabsTrigger value="stop_batch">{t.policies.stop_batch}</TabsTrigger>
+              </TabsList>
+            </Tabs>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
@@ -221,20 +317,13 @@ export function SettingsView({ theme, onSetTheme }: SettingsViewProps) {
                 {t.settings.cancelGraceDesc}
               </div>
             </div>
-            <Select
-              value={String(settings.cancel_grace_seconds)}
-              onValueChange={(v) => updateSetting('scheduling', 'cancel_grace_seconds', Number(v))}
-            >
-              <SelectTrigger className="w-32">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="3">3s</SelectItem>
-                <SelectItem value="5">5s</SelectItem>
-                <SelectItem value="10">10s</SelectItem>
-                <SelectItem value="30">30s</SelectItem>
-              </SelectContent>
-            </Select>
+            <UnitNumberInput
+              value={settings.cancel_grace_seconds}
+              min={1}
+              max={120}
+              unit={t.policies.secUnit}
+              onCommit={(v) => updateSetting('scheduling', 'cancel_grace_seconds', v)}
+            />
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
@@ -246,19 +335,13 @@ export function SettingsView({ theme, onSetTheme }: SettingsViewProps) {
                 {t.settings.externalBusyDesc}
               </div>
             </div>
-            <Select
-              value={String(settings.external_gpu_busy_mb)}
-              onValueChange={(v) => updateSetting('scheduling', 'external_gpu_busy_mb', Number(v))}
-            >
-              <SelectTrigger className="w-32">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="512">512 MB</SelectItem>
-                <SelectItem value="1024">1024 MB</SelectItem>
-                <SelectItem value="2048">2048 MB</SelectItem>
-              </SelectContent>
-            </Select>
+            <UnitNumberInput
+              value={settings.external_gpu_busy_mb}
+              min={0}
+              max={65536}
+              unit="MB"
+              onCommit={(v) => updateSetting('scheduling', 'external_gpu_busy_mb', v)}
+            />
           </div>
         </Card>
 
@@ -288,22 +371,19 @@ export function SettingsView({ theme, onSetTheme }: SettingsViewProps) {
                 {t.settings.sampleIntervalDesc}
               </div>
             </div>
-            <Select
+            <Tabs
               value={String(settings.usage_sample_interval_sec)}
               onValueChange={(v) =>
                 updateSetting('monitoring', 'usage_sample_interval_sec', Number(v))
               }
             >
-              <SelectTrigger className="w-32">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="5">5s</SelectItem>
-                <SelectItem value="10">10s</SelectItem>
-                <SelectItem value="30">30s</SelectItem>
-                <SelectItem value="60">60s</SelectItem>
-              </SelectContent>
-            </Select>
+              <TabsList className="tabular-nums">
+                <TabsTrigger value="5">5s</TabsTrigger>
+                <TabsTrigger value="10">10s</TabsTrigger>
+                <TabsTrigger value="30">30s</TabsTrigger>
+                <TabsTrigger value="60">60s</TabsTrigger>
+              </TabsList>
+            </Tabs>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
@@ -315,21 +395,13 @@ export function SettingsView({ theme, onSetTheme }: SettingsViewProps) {
                 {t.settings.retentionDesc}
               </div>
             </div>
-            <Select
-              value={String(settings.usage_retention_hours)}
-              onValueChange={(v) =>
-                updateSetting('monitoring', 'usage_retention_hours', Number(v))
-              }
-            >
-              <SelectTrigger className="w-32">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="24">24h</SelectItem>
-                <SelectItem value="72">72h</SelectItem>
-                <SelectItem value="168">168h</SelectItem>
-              </SelectContent>
-            </Select>
+            <UnitNumberInput
+              value={settings.usage_retention_hours}
+              min={1}
+              max={720}
+              unit={t.policies.hourUnit}
+              onCommit={(v) => updateSetting('monitoring', 'usage_retention_hours', v)}
+            />
           </div>
         </Card>
 
@@ -359,23 +431,30 @@ export function SettingsView({ theme, onSetTheme }: SettingsViewProps) {
                 {t.settings.defaultNotifyOnDesc}
               </div>
             </div>
-            <Select
+            <Tabs
               value={settings.default_notify_on}
               onValueChange={(v) =>
                 updateSetting('notifications', 'default_notify_on', v as NotifyPolicy)
               }
             >
-              <SelectTrigger className="w-32">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="smart">smart</SelectItem>
-                <SelectItem value="batch_only">batch_only</SelectItem>
-                <SelectItem value="every_job">every_job</SelectItem>
-                <SelectItem value="failure_only">failure_only</SelectItem>
-                <SelectItem value="none">none</SelectItem>
-              </SelectContent>
-            </Select>
+              <TabsList className="h-auto min-h-8 flex-wrap">
+                <TabsTrigger value="smart" className="py-1.5">
+                  {t.policies.smart}
+                </TabsTrigger>
+                <TabsTrigger value="batch_only" className="py-1.5">
+                  {t.policies.batch_only}
+                </TabsTrigger>
+                <TabsTrigger value="every_job" className="py-1.5">
+                  {t.policies.every_job}
+                </TabsTrigger>
+                <TabsTrigger value="failure_only" className="py-1.5">
+                  {t.policies.failure_only}
+                </TabsTrigger>
+                <TabsTrigger value="none" className="py-1.5">
+                  {t.policies.none}
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
@@ -387,22 +466,13 @@ export function SettingsView({ theme, onSetTheme }: SettingsViewProps) {
                 {t.settings.debounceDesc}
               </div>
             </div>
-            <Select
-              value={String(settings.default_notify_debounce_sec)}
-              onValueChange={(v) =>
-                updateSetting('notifications', 'default_notify_debounce_sec', Number(v))
-              }
-            >
-              <SelectTrigger className="w-32">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="0">0s</SelectItem>
-                <SelectItem value="15">15s</SelectItem>
-                <SelectItem value="30">30s</SelectItem>
-                <SelectItem value="60">60s</SelectItem>
-              </SelectContent>
-            </Select>
+            <UnitNumberInput
+              value={settings.default_notify_debounce_sec}
+              min={0}
+              max={600}
+              unit={t.policies.secUnit}
+              onCommit={(v) => updateSetting('notifications', 'default_notify_debounce_sec', v)}
+            />
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
@@ -414,22 +484,13 @@ export function SettingsView({ theme, onSetTheme }: SettingsViewProps) {
                 {t.settings.artifactLimitDesc}
               </div>
             </div>
-            <Select
-              value={String(settings.artifact_max_mb)}
-              onValueChange={(v) =>
-                updateSetting('notifications', 'artifact_max_mb', Number(v))
-              }
-            >
-              <SelectTrigger className="w-32">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="50">50 MB</SelectItem>
-                <SelectItem value="100">100 MB</SelectItem>
-                <SelectItem value="200">200 MB</SelectItem>
-                <SelectItem value="500">500 MB</SelectItem>
-              </SelectContent>
-            </Select>
+            <UnitNumberInput
+              value={settings.artifact_max_mb}
+              min={1}
+              max={2048}
+              unit="MB"
+              onCommit={(v) => updateSetting('notifications', 'artifact_max_mb', v)}
+            />
           </div>
         </Card>
       </div>

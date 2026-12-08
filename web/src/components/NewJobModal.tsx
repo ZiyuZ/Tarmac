@@ -438,8 +438,8 @@ export function NewJobModal({
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
-                            <SelectItem value="continue">continue</SelectItem>
-                            <SelectItem value="stop_batch">stop_batch</SelectItem>
+                            <SelectItem value="continue">{t.policies.continue}</SelectItem>
+                            <SelectItem value="stop_batch">{t.policies.stop_batch}</SelectItem>
                           </SelectContent>
                         </Select>
                       </div>
@@ -455,11 +455,11 @@ export function NewJobModal({
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
-                            <SelectItem value="smart">smart</SelectItem>
-                            <SelectItem value="batch_only">batch_only</SelectItem>
-                            <SelectItem value="every_job">every_job</SelectItem>
-                            <SelectItem value="failure_only">failure_only</SelectItem>
-                            <SelectItem value="none">none</SelectItem>
+                            <SelectItem value="smart">{t.policies.smart}</SelectItem>
+                            <SelectItem value="batch_only">{t.policies.batch_only}</SelectItem>
+                            <SelectItem value="every_job">{t.policies.every_job}</SelectItem>
+                            <SelectItem value="failure_only">{t.policies.failure_only}</SelectItem>
+                            <SelectItem value="none">{t.policies.none}</SelectItem>
                           </SelectContent>
                         </Select>
                       </div>
@@ -534,8 +534,8 @@ export function NewJobModal({
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="continue">continue</SelectItem>
-                      <SelectItem value="stop_batch">stop_batch</SelectItem>
+                      <SelectItem value="continue">{t.policies.continue}</SelectItem>
+                      <SelectItem value="stop_batch">{t.policies.stop_batch}</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
@@ -551,11 +551,11 @@ export function NewJobModal({
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="smart">smart</SelectItem>
-                      <SelectItem value="batch_only">batch_only</SelectItem>
-                      <SelectItem value="every_job">every_job</SelectItem>
-                      <SelectItem value="failure_only">failure_only</SelectItem>
-                      <SelectItem value="none">none</SelectItem>
+                      <SelectItem value="smart">{t.policies.smart}</SelectItem>
+                      <SelectItem value="batch_only">{t.policies.batch_only}</SelectItem>
+                      <SelectItem value="every_job">{t.policies.every_job}</SelectItem>
+                      <SelectItem value="failure_only">{t.policies.failure_only}</SelectItem>
+                      <SelectItem value="none">{t.policies.none}</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>

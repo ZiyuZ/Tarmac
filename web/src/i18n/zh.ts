@@ -42,6 +42,17 @@ export const zh: TranslationKeys = {
     error: '异常',
     paused: '已暂停',
   },
+  policies: {
+    continue: '继续其他任务',
+    stop_batch: '立即停止整批',
+    smart: '智能合并',
+    batch_only: '仅整批汇总',
+    every_job: '每任务',
+    failure_only: '仅失败',
+    none: '关闭',
+    secUnit: '秒',
+    hourUnit: '小时',
+  },
   batches: {
     active: '活跃批次',
     archived: '已归档',
