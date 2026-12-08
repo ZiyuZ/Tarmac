@@ -225,7 +225,8 @@ export function SettingsView({ theme, onSetTheme }: SettingsViewProps) {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1 pb-4">
+      <div className="min-h-0 flex-1 overflow-y-auto pr-1 pb-4">
+        <div className="mx-auto w-full max-w-2xl space-y-4">
         {error && (
           <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-600 dark:text-rose-300">
             {error}
@@ -531,6 +532,7 @@ export function SettingsView({ theme, onSetTheme }: SettingsViewProps) {
             />
           </div>
         </Card>
+        </div>
       </div>
     </div>
   );

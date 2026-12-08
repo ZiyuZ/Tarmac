@@ -1,8 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import { Check, Plus, Trash2, Wifi } from 'lucide-react';
 import { api } from '../api';
 import { interpolate, useI18n } from '../i18n';
-import type { AuthMode, Node, NodeKind, NodePayload } from '../types';
+import type { AuthMode, Node, NodeKind, NodePayload, NodeTestResult } from '../types';
 import { Button } from './ui/button';
 import {
   Dialog,
@@ -53,11 +53,14 @@ export function NodeModal({ open, editingNode, onClose, onSaved }: NodeModalProp
   const [tagsText, setTagsText] = useState('');
   const [envPairs, setEnvPairs] = useState<EnvPair[]>([]);
   const [submitting, setSubmitting] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<NodeTestResult | null>(null);
   const [error, setError] = useState('');
 
   useEffect(() => {
     if (!open) return;
     setError('');
+    setTestResult(null);
     setPassword('');
     if (editingNode) {
       setId(editingNode.id);
@@ -92,14 +95,7 @@ export function NodeModal({ open, editingNode, onClose, onSaved }: NodeModalProp
     }
   }, [open, editingNode]);
 
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    setError('');
-    if (!isEdit && !id.trim()) {
-      setError(t.nodes.nodeIdRequired);
-      return;
-    }
-
+  const buildPayload = (): NodePayload => {
     const tags = tagsText
       .split(',')
       .map((s) => s.trim())
@@ -111,7 +107,7 @@ export function NodeModal({ open, editingNode, onClose, onSaved }: NodeModalProp
       if (k) env[k] = pair.value;
     }
 
-    const payload: NodePayload = {
+    return {
       id: id.trim(),
       kind,
       ssh_host: kind === 'ssh' ? sshHost.trim() : undefined,
@@ -127,6 +123,33 @@ export function NodeModal({ open, editingNode, onClose, onSaved }: NodeModalProp
       tags,
       env,
     };
+  };
+
+  const handleTestConnection = async () => {
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const res = await api.testNode(buildPayload());
+      setTestResult(res);
+    } catch (err) {
+      setTestResult({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Connection test failed',
+      });
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError('');
+    if (!isEdit && !id.trim()) {
+      setError(t.nodes.nodeIdRequired);
+      return;
+    }
+
+    const payload = buildPayload();
 
     setSubmitting(true);
     try {
@@ -384,17 +407,54 @@ export function NodeModal({ open, editingNode, onClose, onSaved }: NodeModalProp
               )}
             </div>
 
-            <div className="flex items-center justify-end gap-2 border-t border-[var(--border-hairline)] pt-3">
-              <Button type="button" variant="outline" onClick={onClose}>
-                {t.nodes.cancel}
+            {testResult && (
+              <div
+                className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-xs ${
+                  testResult.ok
+                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                    : 'border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-300'
+                }`}
+              >
+                {testResult.ok ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 shrink-0" />
+                    <span className="font-mono tabular-nums">
+                      {interpolate(t.nodes.testOk, {
+                        arch: testResult.arch ?? 'unknown',
+                        gpus: testResult.gpu_count ?? 0,
+                        disk: (testResult.disk_free_gb ?? 0).toFixed(1),
+                        ms: testResult.latency_ms ?? 0,
+                      })}
+                    </span>
+                  </>
+                ) : (
+                  <span className="font-mono">{testResult.error || 'Connection failed'}</span>
+                )}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-3">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={testing || submitting}
+                onClick={handleTestConnection}
+              >
+                <Wifi className="h-3.5 w-3.5" />
+                {testing ? t.nodes.testingConnection : t.nodes.testConnection}
               </Button>
-              <Button type="submit" disabled={submitting}>
-                {submitting
-                  ? t.nodes.saving
-                  : isEdit
-                    ? t.nodes.saveChanges
-                    : t.nodes.createNode}
-              </Button>
+              <div className="flex items-center gap-2">
+                <Button type="button" variant="outline" onClick={onClose}>
+                  {t.nodes.cancel}
+                </Button>
+                <Button type="submit" disabled={submitting}>
+                  {submitting
+                    ? t.nodes.saving
+                    : isEdit
+                      ? t.nodes.saveChanges
+                      : t.nodes.createNode}
+                </Button>
+              </div>
             </div>
           </form>
         </DialogBody>

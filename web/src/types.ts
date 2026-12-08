@@ -51,6 +51,8 @@ export interface Node {
   cpu_percent?: number;
   mem_used_mb?: number;
   mem_total_mb?: number;
+  disk_free_gb?: number;
+  disk_total_gb?: number;
   gpu_snapshot: GPUInfo[];
   created_at: number;
   updated_at: number;
@@ -190,10 +192,36 @@ export interface SubmitBatchRequest {
 export interface JobMetric {
   id: number;
   job_id: string;
+  phase?: string;
   step?: number;
   percent?: number;
   metrics: Record<string, number>;
   created_at: number;
+}
+
+export interface BatchMetricsSummaryRow {
+  job_id: string;
+  job_name: string;
+  status: JobStatus;
+  node?: string;
+  test_metrics: Record<string, number>;
+  latest_metrics: Record<string, number>;
+}
+
+export interface BatchMetricsSummary {
+  batch_id: string;
+  test_columns: string[];
+  latest_columns: string[];
+  rows: BatchMetricsSummaryRow[];
+}
+
+export interface NodeTestResult {
+  ok: boolean;
+  arch?: string;
+  gpu_count?: number;
+  disk_free_gb?: number;
+  latency_ms?: number;
+  error?: string;
 }
 
 export interface WorkerLogsResponse {

@@ -5,6 +5,7 @@ import {
   ChevronRight,
   Plus,
   RefreshCw,
+  Send,
   Server,
   Terminal,
   Trash2,
@@ -71,6 +72,10 @@ export function NotifiersView({ notifiers, nodes, onRefresh }: NotifiersViewProp
   const [enabled, setEnabled] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [testingChannel, setTestingChannel] = useState<string | null>(null);
+  const [testFeedback, setTestFeedback] = useState<
+    Record<string, { ok: boolean; msg: string }>
+  >({});
 
   const loadHistory = useCallback(async () => {
     setHistoryLoading(true);
@@ -172,6 +177,35 @@ export function NotifiersView({ notifiers, nodes, onRefresh }: NotifiersViewProp
     if (!window.confirm(interpolate(t.notifiers.confirmDelete, { name: notifierName }))) return;
     await api.deleteNotifier(notifierName);
     onRefresh();
+  };
+
+  const handleTest = async (notifierName: string) => {
+    setTestingChannel(notifierName);
+    try {
+      const res = await api.testNotifier(notifierName);
+      if (res.error) {
+        setTestFeedback((prev) => ({
+          ...prev,
+          [notifierName]: { ok: false, msg: res.error || t.notifiers.testFailed },
+        }));
+      } else {
+        setTestFeedback((prev) => ({
+          ...prev,
+          [notifierName]: { ok: true, msg: t.notifiers.testSent },
+        }));
+      }
+      loadHistory();
+    } catch (err) {
+      setTestFeedback((prev) => ({
+        ...prev,
+        [notifierName]: {
+          ok: false,
+          msg: err instanceof Error ? err.message : t.notifiers.testFailed,
+        },
+      }));
+    } finally {
+      setTestingChannel(null);
+    }
   };
 
   return (
@@ -355,6 +389,26 @@ export function NotifiersView({ notifiers, nodes, onRefresh }: NotifiersViewProp
                     </div>
 
                     <div className="flex items-center gap-2">
+                      {testFeedback[n.name] && (
+                        <span
+                          className={`text-[11px] font-medium ${
+                            testFeedback[n.name].ok
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : 'text-rose-600 dark:text-rose-400'
+                          }`}
+                        >
+                          {testFeedback[n.name].msg}
+                        </span>
+                      )}
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={testingChannel === n.name}
+                        onClick={() => handleTest(n.name)}
+                      >
+                        <Send className="h-3 w-3" />
+                        {testingChannel === n.name ? t.notifiers.testing : t.notifiers.test}
+                      </Button>
                       <Button size="sm" variant="outline" onClick={() => openEdit(n)}>
                         {t.notifiers.edit}
                       </Button>

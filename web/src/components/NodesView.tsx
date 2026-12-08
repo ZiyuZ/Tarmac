@@ -213,9 +213,11 @@ export function NodesView({ nodes, theme, onRefresh }: NodesViewProps) {
                     )}
 
                     <div className="mt-4 space-y-2.5">
-                      {/* Live CPU & RAM Telemetry */}
-                      {(node.cpu_percent !== undefined || (node.mem_total_mb ?? 0) > 0) && (
-                        <div className="grid grid-cols-2 gap-2.5">
+                      {/* Live CPU, RAM & Disk Telemetry */}
+                      {(node.cpu_percent !== undefined ||
+                        (node.mem_total_mb ?? 0) > 0 ||
+                        node.disk_free_gb !== undefined) && (
+                        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                           {node.cpu_percent !== undefined && (
                             <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2">
                               <div className="flex items-center justify-between text-[11px]">
@@ -256,6 +258,45 @@ export function NodesView({ nodes, theme, onRefresh }: NodesViewProps) {
                                       100,
                                       ((node.mem_used_mb ?? 0) / (node.mem_total_mb ?? 1)) * 100,
                                     )}%`,
+                                  }}
+                                />
+                              </div>
+                            </div>
+                          )}
+
+                          {node.disk_free_gb !== undefined && (
+                            <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2">
+                              <div className="flex items-center justify-between text-[11px]">
+                                <span className="font-medium text-[var(--text-muted)]">
+                                  {t.nodes.disk}
+                                </span>
+                                <span className="tabular-nums font-mono text-[var(--text-primary)]">
+                                  {(node.disk_total_gb ?? 0) > 0
+                                    ? `${(
+                                        (node.disk_total_gb ?? 0) - node.disk_free_gb
+                                      ).toFixed(0)} / ${(node.disk_total_gb ?? 0).toFixed(0)} GB`
+                                    : interpolate(t.nodes.diskFree, {
+                                        free: node.disk_free_gb.toFixed(1),
+                                      })}
+                                </span>
+                              </div>
+                              <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+                                <div
+                                  className="h-full rounded-full bg-zinc-700 transition-all dark:bg-zinc-300"
+                                  style={{
+                                    width: `${
+                                      (node.disk_total_gb ?? 0) > 0
+                                        ? Math.min(
+                                            100,
+                                            Math.max(
+                                              0,
+                                              (((node.disk_total_gb ?? 0) - node.disk_free_gb) /
+                                                (node.disk_total_gb ?? 1)) *
+                                                100,
+                                            ),
+                                          )
+                                        : 0
+                                    }%`,
                                   }}
                                 />
                               </div>

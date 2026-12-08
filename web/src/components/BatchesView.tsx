@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Archive,
   ArrowUp,
+  BarChart3,
   ChevronDown,
   ChevronRight,
   Cpu,
@@ -21,6 +22,7 @@ import {
   isOOMOrSigkill,
   isTerminalStatus,
 } from '../utils';
+import { BatchCompareModal } from './BatchCompareModal';
 import { JobStatusBadge } from './StatusBadge';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
@@ -52,6 +54,7 @@ export function BatchesView({
   const [collapsedBatches, setCollapsedBatches] = useState<Record<string, boolean>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const [compareBatchId, setCompareBatchId] = useState<string | null>(null);
 
   const jobsByBatch = useMemo(() => {
     const map = new Map<string, Job[]>();
@@ -281,6 +284,19 @@ export function BatchesView({
                       <Tooltip>
                         <TooltipTrigger asChild>
                           <Button
+                            size="icon-sm"
+                            variant="ghost"
+                            onClick={() => setCompareBatchId(batch.id)}
+                            className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                          >
+                            <BarChart3 className="h-3.5 w-3.5" />
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>{t.batches.compareTooltip}</TooltipContent>
+                      </Tooltip>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button
                             size="xs"
                             variant="ghost"
                             onClick={() => onOpenNewJob(batch.id)}
@@ -439,6 +455,12 @@ export function BatchesView({
           </div>
         )}
       </div>
+
+      <BatchCompareModal
+        batchId={compareBatchId}
+        onClose={() => setCompareBatchId(null)}
+        onSelectJob={onSelectJob}
+      />
     </div>
   );
 }

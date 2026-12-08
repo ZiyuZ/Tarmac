@@ -206,6 +206,28 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
 
   const oom = job.status === 'failed' && isOOMOrSigkill(job);
 
+  const { curveMetrics, testSummaryEntries } = useMemo(() => {
+    const curve: JobMetric[] = [];
+    const summaryMap = new Map<string, number>();
+    for (const m of metrics) {
+      if (m.phase === 'test' || m.phase === 'summary') {
+        if (m.metrics) {
+          for (const [k, v] of Object.entries(m.metrics)) {
+            if (typeof v === 'number' && Number.isFinite(v)) {
+              summaryMap.set(k, v);
+            }
+          }
+        }
+      } else {
+        curve.push(m);
+      }
+    }
+    return {
+      curveMetrics: curve,
+      testSummaryEntries: Array.from(summaryMap.entries()),
+    };
+  }, [metrics]);
+
   return (
     <Card className="flex h-full min-h-0 flex-col overflow-hidden">
       {/* Header */}
@@ -450,8 +472,25 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
         )}
 
         {tab === 'metrics' && (
-          <div className="min-h-0 flex-1 overflow-y-auto pr-1">
-            <MetricsPlot metrics={metrics} theme={theme} />
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
+            {testSummaryEntries.length > 0 && (
+              <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 px-4 py-3">
+                <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  {t.metrics.testSummary}
+                </div>
+                <div className="flex flex-wrap gap-x-6 gap-y-2">
+                  {testSummaryEntries.map(([key, val]) => (
+                    <div key={key} className="min-w-[80px]">
+                      <div className="font-mono text-[10px] text-[var(--text-muted)]">{key}</div>
+                      <div className="font-mono text-sm font-semibold tabular-nums text-[var(--text-primary)]">
+                        {val.toPrecision(5)}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+            <MetricsPlot metrics={curveMetrics} theme={theme} />
           </div>
         )}
 

@@ -1,10 +1,12 @@
 import type {
   Batch,
+  BatchMetricsSummary,
   CreateJobRequest,
   Job,
   JobMetric,
   Node,
   NodePayload,
+  NodeTestResult,
   NodeUsagePoint,
   NotificationLog,
   Notifier,
@@ -73,6 +75,11 @@ export const api = {
     request<Node>(`/api/nodes/${encodeURIComponent(id)}/resume`, { method: 'POST' }),
   getNodeUsage: (id: string, hours = 1) =>
     request<NodeUsagePoint[]>(`/api/nodes/${encodeURIComponent(id)}/usage?hours=${hours}`),
+  testNode: (payload: Partial<NodePayload>) =>
+    request<NodeTestResult>('/api/nodes/test', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 
   // Batches
   listBatches: (archived?: boolean) => {
@@ -81,6 +88,8 @@ export const api = {
   },
   getBatch: (id: string) =>
     request<{ batch: Batch; jobs: Job[] }>(`/api/batches/${encodeURIComponent(id)}`),
+  getBatchMetricsSummary: (id: string) =>
+    request<BatchMetricsSummary>(`/api/batches/${encodeURIComponent(id)}/metrics-summary`),
   archiveBatch: (id: string) =>
     request<Batch>(`/api/batches/${encodeURIComponent(id)}/archive`, { method: 'POST' }),
   submitBatch: (payload: SubmitBatchRequest) =>
@@ -142,6 +151,11 @@ export const api = {
     request<{ deleted: string }>(`/api/notifiers/${encodeURIComponent(name)}`, {
       method: 'DELETE',
     }),
+  testNotifier: (name: string) =>
+    request<{ ok?: boolean; status?: string; error?: string }>(
+      `/api/notifiers/${encodeURIComponent(name)}/test`,
+      { method: 'POST' },
+    ),
   listNotifications: (limit = 100) =>
     request<NotificationLog[]>(`/api/notifications?limit=${limit}`),
 
