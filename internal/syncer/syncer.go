@@ -25,6 +25,7 @@ import (
 
 const (
 	maxGitDiffBytes        = 64 * 1024
+	maxSyncSummaryPaths    = 500
 	syncDeleteManifestName = "__tarmac_delete__.json"
 )
 
@@ -45,10 +46,13 @@ type GitSnapshot struct {
 // SyncResult holds the outcome of a Sync-on-Dispatch operation.
 type SyncResult struct {
 	SkippedSync   bool
+	SkippedLocal  bool
 	TargetDir     string
 	Git           GitSnapshot
 	UploadedFiles int
 	DeletedFiles  int
+	Uploaded      []string
+	Deleted       []string
 }
 
 // Syncer handles pure-Go incremental Sync-on-Dispatch and Git snapshot capture.
@@ -126,7 +130,7 @@ func runGit(ctx context.Context, dir string, args ...string) (string, error) {
 // Sync performs pure-Go incremental Sync-on-Dispatch over WorkerClient and captures its Git snapshot.
 func (s *Syncer) Sync(ctx context.Context, client transport.WorkerClient, node *model.Node, srcDir, targetDir string) (*SyncResult, error) {
 	if srcDir == "" {
-		return &SyncResult{SkippedSync: true, TargetDir: targetDir}, nil
+		return &SyncResult{SkippedSync: true, SkippedLocal: true, TargetDir: targetDir}, nil
 	}
 	srcAbs, err := filepath.Abs(srcDir)
 	if err != nil {
@@ -138,11 +142,11 @@ func (s *Syncer) Sync(ctx context.Context, client transport.WorkerClient, node *
 	// Local node sharing the exact same workspace path skips sync.
 	if node == nil || node.Kind == model.NodeKindLocal {
 		if targetDir == "" {
-			return &SyncResult{SkippedSync: true, TargetDir: srcAbs, Git: snap}, nil
+			return &SyncResult{SkippedSync: true, SkippedLocal: true, TargetDir: srcAbs, Git: snap}, nil
 		}
 		targetAbs, err := filepath.Abs(targetDir)
 		if err == nil && filepath.Clean(targetAbs) == filepath.Clean(srcAbs) {
-			return &SyncResult{SkippedSync: true, TargetDir: srcAbs, Git: snap}, nil
+			return &SyncResult{SkippedSync: true, SkippedLocal: true, TargetDir: srcAbs, Git: snap}, nil
 		}
 	}
 
@@ -235,11 +239,28 @@ func (s *Syncer) Sync(ctx context.Context, client transport.WorkerClient, node *
 
 	return &SyncResult{
 		SkippedSync:   false,
+		SkippedLocal:  false,
 		TargetDir:     targetDir,
 		Git:           snap,
 		UploadedFiles: len(plan.NeedUpload),
 		DeletedFiles:  len(plan.ToDelete),
+		Uploaded:      capPaths(plan.NeedUpload, maxSyncSummaryPaths),
+		Deleted:       capPaths(plan.ToDelete, maxSyncSummaryPaths),
 	}, nil
+}
+
+func capPaths(paths []string, limit int) []string {
+	if len(paths) == 0 {
+		return nil
+	}
+	if len(paths) <= limit {
+		out := make([]string, len(paths))
+		copy(out, paths)
+		return out
+	}
+	out := make([]string, limit)
+	copy(out, paths[:limit])
+	return out
 }
 
 func collectSyncFiles(srcAbs string, matcher *ignoreMatcher) ([]model.SyncFileMeta, error) {

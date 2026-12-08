@@ -69,6 +69,7 @@ CREATE TABLE IF NOT EXISTS jobs (
 	git_commit TEXT DEFAULT '',
 	git_dirty INTEGER DEFAULT 0,
 	git_diff TEXT DEFAULT '',
+	sync_summary_json TEXT DEFAULT '',
 	output_dir TEXT DEFAULT '',
 	artifacts_json TEXT DEFAULT '[]',
 	progress_json TEXT DEFAULT '{}',

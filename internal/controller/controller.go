@@ -721,6 +721,12 @@ func (c *Controller) dispatchJob(ctx context.Context, job *model.Job, node *mode
 	job.GitCommit = syncRes.Git.Commit
 	job.GitDirty = syncRes.Git.Dirty
 	job.GitDiff = syncRes.Git.Diff
+	job.SyncSummary = &model.SyncSummary{
+		Uploaded:     syncRes.Uploaded,
+		Deleted:      syncRes.Deleted,
+		SkippedLocal: syncRes.SkippedLocal,
+	}
+	_ = c.store.UpdateJob(ctx, job)
 
 	mergedEnv := make(map[string]string)
 	for k, v := range node.Env {

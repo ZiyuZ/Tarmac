@@ -257,6 +257,9 @@ verified:
 	if len(step1.Artifacts) != 1 || step1.Artifacts[0].Path != "out.txt" {
 		t.Fatalf("expected collected artifact out.txt, got %+v", step1.Artifacts)
 	}
+	if step1.SyncSummary == nil || !step1.SyncSummary.SkippedLocal {
+		t.Fatalf("expected SyncSummary.SkippedLocal=true for local node, got %+v", step1.SyncSummary)
+	}
 	collectedPath := filepath.Join(env.ctrlDir, "artifacts", "e2e-batch", step1ID, "out.txt")
 	if b, err := os.ReadFile(collectedPath); err != nil || strings.TrimSpace(string(b)) != "hello-artifact" {
 		t.Fatalf("unexpected collected file %s: err=%v content=%q", collectedPath, err, string(b))

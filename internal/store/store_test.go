@@ -159,6 +159,7 @@ func TestBatchAndJobCRUD(t *testing.T) {
 	j1.ExitCode = &exitZero
 	j1.Progress = &model.JobProgress{Step: &step, Message: "done"}
 	j1.Artifacts = []model.ArtifactInfo{{Path: "metrics.json", SizeBytes: 128}}
+	j1.SyncSummary = &model.SyncSummary{Uploaded: []string{"train.py"}, Deleted: []string{"old.py"}}
 	if err := s.UpdateJob(ctx, j1); err != nil {
 		t.Fatalf("UpdateJob: %v", err)
 	}
@@ -169,6 +170,9 @@ func TestBatchAndJobCRUD(t *testing.T) {
 	}
 	if got.Status != model.JobStatusSucceeded || got.ExitCode == nil || *got.ExitCode != 0 || got.Progress == nil || *got.Progress.Step != 10.0 {
 		t.Fatalf("unexpected job: %+v", got)
+	}
+	if got.SyncSummary == nil || len(got.SyncSummary.Uploaded) != 1 || got.SyncSummary.Uploaded[0] != "train.py" || len(got.SyncSummary.Deleted) != 1 {
+		t.Fatalf("unexpected SyncSummary: %+v", got.SyncSummary)
 	}
 
 	// Deleting batch-1 should cascade to job-1.

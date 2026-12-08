@@ -67,6 +67,7 @@ func Open(dbPath string) (*Store, error) {
 		"ALTER TABLE nodes ADD COLUMN cpu_percent REAL DEFAULT 0;",
 		"ALTER TABLE nodes ADD COLUMN mem_used_mb INTEGER DEFAULT 0;",
 		"ALTER TABLE nodes ADD COLUMN mem_total_mb INTEGER DEFAULT 0;",
+		"ALTER TABLE jobs ADD COLUMN sync_summary_json TEXT DEFAULT '';",
 	} {
 		_, _ = db.Exec(alter)
 	}
@@ -509,6 +510,10 @@ func (s *Store) CreateJob(ctx context.Context, j *model.Job) error {
 	if err != nil {
 		return err
 	}
+	syncSummaryJSON, err := marshalJSONOrDefault(j.SyncSummary, "")
+	if err != nil {
+		return err
+	}
 
 	var exitCode sql.NullInt64
 	if j.ExitCode != nil {
@@ -520,14 +525,14 @@ func (s *Store) CreateJob(ctx context.Context, j *model.Job) error {
 			id, batch_id, name, command_json, work_dir, node_req, require_tags_json,
 			gpus, min_vram_mb, min_disk_gb, collect_glob, env_json, priority, status,
 			assigned_node, assigned_gpus_json, execution_id, attempt, max_retries,
-			exit_code, failure_reason, git_commit, git_dirty, git_diff,
+			exit_code, failure_reason, git_commit, git_dirty, git_diff, sync_summary_json,
 			output_dir, artifacts_json, progress_json,
 			started_at, finished_at, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		j.ID, j.BatchID, j.Name, cmdJSON, j.WorkDir, j.NodeReq, reqTagsJSON,
 		j.GPUs, j.MinVRAMMB, j.MinDiskGB, j.CollectGlob, envJSON, j.Priority, string(j.Status),
 		j.AssignedNode, assignedGPUsJSON, j.ExecutionID, j.Attempt, j.MaxRetries,
-		exitCode, j.FailureReason, j.GitCommit, boolToInt(j.GitDirty), j.GitDiff,
+		exitCode, j.FailureReason, j.GitCommit, boolToInt(j.GitDirty), j.GitDiff, syncSummaryJSON,
 		j.OutputDir, artifactsJSON, progressJSON,
 		j.StartedAt, j.FinishedAt, j.CreatedAt, j.UpdatedAt,
 	)
@@ -544,7 +549,7 @@ const jobSelectCols = `
 	id, batch_id, name, command_json, work_dir, node_req, require_tags_json,
 	gpus, min_vram_mb, min_disk_gb, collect_glob, env_json, priority, status,
 	assigned_node, assigned_gpus_json, execution_id, attempt, max_retries,
-	exit_code, failure_reason, git_commit, git_dirty, git_diff,
+	exit_code, failure_reason, git_commit, git_dirty, git_diff, sync_summary_json,
 	output_dir, artifacts_json, progress_json,
 	started_at, finished_at, created_at, updated_at`
 
@@ -660,6 +665,10 @@ func (s *Store) UpdateJob(ctx context.Context, j *model.Job) error {
 	if err != nil {
 		return err
 	}
+	syncSummaryJSON, err := marshalJSONOrDefault(j.SyncSummary, "")
+	if err != nil {
+		return err
+	}
 
 	var exitCode sql.NullInt64
 	if j.ExitCode != nil {
@@ -672,14 +681,14 @@ func (s *Store) UpdateJob(ctx context.Context, j *model.Job) error {
 			gpus = ?, min_vram_mb = ?, min_disk_gb = ?, collect_glob = ?, env_json = ?,
 			priority = ?, status = ?, assigned_node = ?, assigned_gpus_json = ?,
 			execution_id = ?, attempt = ?, max_retries = ?, exit_code = ?, failure_reason = ?,
-			git_commit = ?, git_dirty = ?, git_diff = ?, output_dir = ?, artifacts_json = ?,
+			git_commit = ?, git_dirty = ?, git_diff = ?, sync_summary_json = ?, output_dir = ?, artifacts_json = ?,
 			progress_json = ?, started_at = ?, finished_at = ?, updated_at = ?
 		WHERE id = ?`,
 		j.Name, cmdJSON, j.WorkDir, j.NodeReq, reqTagsJSON,
 		j.GPUs, j.MinVRAMMB, j.MinDiskGB, j.CollectGlob, envJSON,
 		j.Priority, string(j.Status), j.AssignedNode, assignedGPUsJSON,
 		j.ExecutionID, j.Attempt, j.MaxRetries, exitCode, j.FailureReason,
-		j.GitCommit, boolToInt(j.GitDirty), j.GitDiff, j.OutputDir, artifactsJSON,
+		j.GitCommit, boolToInt(j.GitDirty), j.GitDiff, syncSummaryJSON, j.OutputDir, artifactsJSON,
 		progressJSON, j.StartedAt, j.FinishedAt, j.UpdatedAt, j.ID,
 	)
 	if err != nil {
@@ -713,7 +722,7 @@ func (s *Store) DeleteJob(ctx context.Context, id string) error {
 
 func scanJob(row scanner) (*model.Job, error) {
 	var j model.Job
-	var cmdJSON, reqTagsJSON, envJSON, assignedGPUsJSON, artifactsJSON, progressJSON string
+	var cmdJSON, reqTagsJSON, envJSON, assignedGPUsJSON, artifactsJSON, progressJSON, syncSummaryJSON string
 	var status string
 	var exitCode sql.NullInt64
 	var gitDirty int
@@ -722,7 +731,7 @@ func scanJob(row scanner) (*model.Job, error) {
 		&j.ID, &j.BatchID, &j.Name, &cmdJSON, &j.WorkDir, &j.NodeReq, &reqTagsJSON,
 		&j.GPUs, &j.MinVRAMMB, &j.MinDiskGB, &j.CollectGlob, &envJSON, &j.Priority, &status,
 		&j.AssignedNode, &assignedGPUsJSON, &j.ExecutionID, &j.Attempt, &j.MaxRetries,
-		&exitCode, &j.FailureReason, &j.GitCommit, &gitDirty, &j.GitDiff,
+		&exitCode, &j.FailureReason, &j.GitCommit, &gitDirty, &j.GitDiff, &syncSummaryJSON,
 		&j.OutputDir, &artifactsJSON, &progressJSON,
 		&j.StartedAt, &j.FinishedAt, &j.CreatedAt, &j.UpdatedAt,
 	)
@@ -755,6 +764,12 @@ func scanJob(row scanner) (*model.Job, error) {
 		var p model.JobProgress
 		if err := json.Unmarshal([]byte(progressJSON), &p); err == nil {
 			j.Progress = &p
+		}
+	}
+	if syncSummaryJSON != "" && syncSummaryJSON != "null" {
+		var ss model.SyncSummary
+		if err := json.Unmarshal([]byte(syncSummaryJSON), &ss); err == nil {
+			j.SyncSummary = &ss
 		}
 	}
 	return &j, nil

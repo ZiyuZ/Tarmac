@@ -192,6 +192,13 @@ type ArtifactInfo struct {
 	SizeBytes int64  `json:"size_bytes"`
 }
 
+// SyncSummary records which files were synced (or skipped on local same-path) for a job.
+type SyncSummary struct {
+	Uploaded     []string `json:"uploaded,omitempty"`
+	Deleted      []string `json:"deleted,omitempty"`
+	SkippedLocal bool     `json:"skipped_local,omitempty"`
+}
+
 // Job represents a single execution task within a batch.
 type Job struct {
 	ID            string            `json:"id"`
@@ -218,6 +225,7 @@ type Job struct {
 	GitCommit     string            `json:"git_commit,omitempty"`
 	GitDirty      bool              `json:"git_dirty"`
 	GitDiff       string            `json:"git_diff,omitempty"`
+	SyncSummary   *SyncSummary      `json:"sync_summary,omitempty"`
 	OutputDir     string            `json:"output_dir,omitempty"`
 	Artifacts     []ArtifactInfo    `json:"artifacts"`
 	Progress      *JobProgress      `json:"progress,omitempty"`
