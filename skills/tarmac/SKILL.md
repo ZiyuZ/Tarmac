@@ -26,13 +26,13 @@ tarmac node list --json
 Every job belongs to a **batch** (omitting `--batch` creates a single-task batch). You can append new jobs to an existing batch at any time.
 
 ```bash
-# Single GPU job on a specific node
+# Single GPU job on a specific node (any language/runtime shell command)
 tarmac run --batch exp-v1 --name train-s42 --node gpu-01 --gpus 1 --json -- \
-  uv run python train.py --seed 42
+  ./scripts/train.sh --seed 42
 
-# CPU-only evaluation job depending on the training job
+# CPU-only job depending on the training job
 tarmac run --batch exp-v1 --name eval-s42 --after <train_job_id> --gpus 0 --json -- \
-  uv run python eval.py
+  ./scripts/eval.sh --seed 42
 
 # Submit a multi-job batch with dependencies from JSON or YAML (file or stdin)
 tarmac submit batch.yaml --json
@@ -48,11 +48,11 @@ batch_id: exp-v1
 project_dir: /path/to/project
 jobs:
   - name: train-s42
-    command: ["uv", "run", "python", "train.py", "--seed", "42"]
+    command: ["./scripts/train.sh", "--seed", "42"]
     node: gpu-01              # node ID or "auto"
     gpus: 1
   - name: eval-s42
-    command: ["uv", "run", "python", "eval.py", "--seed", "42"]
+    command: ["./scripts/eval.sh", "--seed", "42"]
     node: auto
     gpus: 0
     depends_on: ["train-s42"] # job name in this batch or existing job ID

@@ -87,13 +87,13 @@ just build
 # 查看节点与队列状态
 tarmac status --json
 
-# 向批次提交 GPU 任务
+# 向批次提交 GPU 任务（支持任意语言的 Shell 命令）
 tarmac run --batch exp-v1 --name train-s42 --node gpu-01 --gpus 1 -- \
-  uv run python train.py --seed 42
+  ./scripts/train.sh --seed 42
 
-# 向已有批次追加依赖前置任务的 CPU 评估任务
+# 向已有批次追加依赖前置任务的 CPU 任务（如评估或后处理）
 tarmac run --batch exp-v1 --name eval-s42 --after <train_job_id> --gpus 0 -- \
-  uv run python eval.py
+  ./scripts/eval.sh --seed 42
 
 # 批量提交或导出批次清单
 tarmac submit batch.yaml
@@ -121,11 +121,11 @@ batch_id: exp-v1
 project_dir: /path/to/project
 jobs:
   - name: train-s42
-    command: ["uv", "run", "python", "train.py", "--seed", "42"]
+    command: ["./scripts/train.sh", "--seed", "42"]
     node: gpu-01              # 节点 ID 或 "auto"
     gpus: 1
   - name: eval-s42
-    command: ["uv", "run", "python", "eval.py", "--seed", "42"]
+    command: ["./scripts/eval.sh", "--seed", "42"]
     node: auto
     gpus: 0
     depends_on: ["train-s42"] # 可引用同批次内任务名或已有任务 ID

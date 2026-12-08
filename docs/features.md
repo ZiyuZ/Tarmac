@@ -72,11 +72,11 @@
 tarmac server --listen 127.0.0.1:7700
 
 # 提交单任务（自动归入单任务批；未指定 --name 时自动生成）
-tarmac run --node gpu-01 -- uv run python train.py
+tarmac run --node gpu-01 -- ./scripts/train.sh
 
 # 提交到指定批次、声明依赖与通知
-tarmac run --batch exp-v1 --name extract --node gpu-01 -- uv run python extract.py
-tarmac run --batch exp-v1 --name train-s42 --after extract --notify codex:thread_xxx -- uv run python train.py --seed 42
+tarmac run --batch exp-v1 --name extract --node gpu-01 -- ./scripts/extract.sh
+tarmac run --batch exp-v1 --name train-s42 --after extract --notify codex:thread_xxx -- ./scripts/train.sh --seed 42
 
 # 批量提交（从文件或 stdin）
 tarmac submit batch.yaml

@@ -62,22 +62,6 @@ func Open(dbPath string) (*Store, error) {
 		return nil, fmt.Errorf("init schema: %w", err)
 	}
 
-	// Idempotent column migrations for existing databases.
-	for _, alter := range []string{
-		"ALTER TABLE nodes ADD COLUMN cpu_percent REAL DEFAULT 0;",
-		"ALTER TABLE nodes ADD COLUMN mem_used_mb INTEGER DEFAULT 0;",
-		"ALTER TABLE nodes ADD COLUMN mem_total_mb INTEGER DEFAULT 0;",
-		"ALTER TABLE nodes ADD COLUMN disk_free_gb REAL DEFAULT 0;",
-		"ALTER TABLE nodes ADD COLUMN disk_total_gb REAL DEFAULT 0;",
-		"ALTER TABLE nodes ADD COLUMN os_info TEXT DEFAULT '';",
-		"ALTER TABLE nodes ADD COLUMN hostname TEXT DEFAULT '';",
-		"ALTER TABLE jobs ADD COLUMN sync_summary_json TEXT DEFAULT '';",
-		"ALTER TABLE job_metrics ADD COLUMN phase TEXT DEFAULT 'train';",
-		"ALTER TABLE job_metrics ADD COLUMN message TEXT DEFAULT '';",
-	} {
-		_, _ = db.Exec(alter)
-	}
-
 	return &Store{db: db}, nil
 }
 

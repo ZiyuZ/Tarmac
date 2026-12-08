@@ -87,13 +87,13 @@ Open `http://127.0.0.1:7700` to manage nodes, monitor queues, and view metrics. 
 # Check node and queue status
 tarmac status --json
 
-# Submit a GPU job to a batch
+# Submit a GPU job to a batch (any shell command works)
 tarmac run --batch exp-v1 --name train-s42 --node gpu-01 --gpus 1 -- \
-  uv run python train.py --seed 42
+  ./scripts/train.sh --seed 42
 
-# Append a dependent CPU evaluation job
+# Append a dependent CPU job (e.g. evaluation, build, or post-processing)
 tarmac run --batch exp-v1 --name eval-s42 --after <train_job_id> --gpus 0 -- \
-  uv run python eval.py
+  ./scripts/eval.sh --seed 42
 
 # Submit or export a batch manifest
 tarmac submit batch.yaml
@@ -121,11 +121,11 @@ batch_id: exp-v1
 project_dir: /path/to/project
 jobs:
   - name: train-s42
-    command: ["uv", "run", "python", "train.py", "--seed", "42"]
+    command: ["./scripts/train.sh", "--seed", "42"]
     node: gpu-01              # node ID or "auto"
     gpus: 1
   - name: eval-s42
-    command: ["uv", "run", "python", "eval.py", "--seed", "42"]
+    command: ["./scripts/eval.sh", "--seed", "42"]
     node: auto
     gpus: 0
     depends_on: ["train-s42"] # references a job name in this batch or an existing job ID
