@@ -44,6 +44,7 @@ import {
   TableRow,
 } from './ui/table';
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
+import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip';
 
 interface NotifiersViewProps {
   notifiers: Notifier[];
@@ -412,15 +413,19 @@ export function NotifiersView({ notifiers, nodes, onRefresh }: NotifiersViewProp
                       <Button size="sm" variant="outline" onClick={() => openEdit(n)}>
                         {t.notifiers.edit}
                       </Button>
-                      <Button
-                        size="icon-sm"
-                        variant="outline"
-                        onClick={() => handleDelete(n.name)}
-                        className="hover:bg-rose-500/10 hover:text-rose-500"
-                        title={t.notifiers.deleteTooltip}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button
+                            size="icon-sm"
+                            variant="outline"
+                            onClick={() => handleDelete(n.name)}
+                            className="hover:bg-rose-500/10 hover:text-rose-500"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>{t.notifiers.deleteTooltip}</TooltipContent>
+                      </Tooltip>
                     </div>
                   </div>
                 ))}

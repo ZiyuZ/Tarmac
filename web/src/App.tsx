@@ -270,7 +270,7 @@ export function App() {
                 className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer ${
                   sidebarCollapsed ? 'justify-center px-0' : 'justify-between'
                 }`}
-                title={t.settings.controllerTitle}
+                aria-label={t.settings.controllerTitle}
               >
                 <span className="flex items-center gap-2">
                   <span
@@ -330,22 +330,28 @@ export function App() {
             </PopoverContent>
           </Popover>
 
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => setSidebarCollapsed((c) => !c)}
-            className={`w-full ${sidebarCollapsed ? 'justify-center px-0' : 'justify-start'}`}
-            title={sidebarCollapsed ? t.app.expandSidebar : t.app.collapseSidebar}
-          >
-            {sidebarCollapsed ? (
-              <PanelLeftOpen className="h-4 w-4" />
-            ) : (
-              <>
-                <PanelLeftClose className="h-4 w-4" />
-                <span>{t.app.collapseSidebar}</span>
-              </>
-            )}
-          </Button>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setSidebarCollapsed((c) => !c)}
+                className={`w-full ${sidebarCollapsed ? 'justify-center px-0' : 'justify-start'}`}
+              >
+                {sidebarCollapsed ? (
+                  <PanelLeftOpen className="h-4 w-4" />
+                ) : (
+                  <>
+                    <PanelLeftClose className="h-4 w-4" />
+                    <span>{t.app.collapseSidebar}</span>
+                  </>
+                )}
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="right">
+              {sidebarCollapsed ? t.app.expandSidebar : t.app.collapseSidebar}
+            </TooltipContent>
+          </Tooltip>
         </div>
       </aside>
 

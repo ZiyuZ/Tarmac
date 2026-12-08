@@ -176,10 +176,13 @@ export function NodesView({ nodes, theme, onRefresh }: NodesViewProps) {
                             <Button
                               size="icon-sm"
                               variant="outline"
-                              disabled={busy || node.is_default}
-                              onClick={() =>
-                                runAction(node.id, () => api.setDefaultNode(node.id))
-                              }
+                              disabled={busy}
+                              onClick={() => {
+                                if (!node.is_default) {
+                                  runAction(node.id, () => api.setDefaultNode(node.id));
+                                }
+                              }}
+                              className={node.is_default ? 'cursor-default' : undefined}
                             >
                               <Star
                                 className={`h-3.5 w-3.5 ${
@@ -196,59 +199,41 @@ export function NodesView({ nodes, theme, onRefresh }: NodesViewProps) {
                               : t.nodes.setDefaultTooltip}
                           </TooltipContent>
                         </Tooltip>
-
-                        <Button
-                          size="icon-sm"
-                          variant="outline"
-                          onClick={() => {
-                            setEditingNode(node);
-                            setModalOpen(true);
-                          }}
-                          title={t.nodes.editTooltip}
-                        >
-                          <Edit3 className="h-3.5 w-3.5" />
-                        </Button>
 
                         <Tooltip>
                           <TooltipTrigger asChild>
                             <Button
                               size="icon-sm"
                               variant="outline"
-                              disabled={busy || node.is_default}
-                              onClick={() =>
-                                runAction(node.id, () => api.setDefaultNode(node.id))
-                              }
+                              onClick={() => {
+                                setEditingNode(node);
+                                setModalOpen(true);
+                              }}
                             >
-                              <Star
-                                className={`h-3.5 w-3.5 ${
-                                  node.is_default
-                                    ? 'fill-current text-amber-500'
-                                    : 'text-[var(--text-muted)]'
-                                }`}
-                              />
+                              <Edit3 className="h-3.5 w-3.5" />
                             </Button>
                           </TooltipTrigger>
-                          <TooltipContent>
-                            {node.is_default
-                              ? t.nodes.isDefaultTooltip
-                              : t.nodes.setDefaultTooltip}
-                          </TooltipContent>
+                          <TooltipContent>{t.nodes.editTooltip}</TooltipContent>
                         </Tooltip>
 
-                        <Button
-                          size="icon-sm"
-                          variant="outline"
-                          disabled={busy}
-                          onClick={() => {
-                            if (window.confirm(interpolate(t.nodes.confirmDelete, { id: node.id }))) {
-                              runAction(node.id, () => api.deleteNode(node.id));
-                            }
-                          }}
-                          className="hover:bg-rose-500/10 hover:text-rose-500"
-                          title={t.nodes.deleteTooltip}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <Button
+                              size="icon-sm"
+                              variant="outline"
+                              disabled={busy}
+                              onClick={() => {
+                                if (window.confirm(interpolate(t.nodes.confirmDelete, { id: node.id }))) {
+                                  runAction(node.id, () => api.deleteNode(node.id));
+                                }
+                              }}
+                              className="hover:bg-rose-500/10 hover:text-rose-500"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          </TooltipTrigger>
+                          <TooltipContent>{t.nodes.deleteTooltip}</TooltipContent>
+                        </Tooltip>
                       </div>
                     </div>
 

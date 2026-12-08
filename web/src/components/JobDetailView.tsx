@@ -35,6 +35,7 @@ import { Button } from './ui/button';
 import { Card } from './ui/card';
 import { ProgressBar } from './ui/progress';
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
+import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip';
 
 interface JobDetailViewProps {
   job: Job;
@@ -257,23 +258,29 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
               <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed text-[var(--text-primary)]">
                 {job.command.join(' ')}
               </pre>
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                onClick={() => {
-                  navigator.clipboard?.writeText(job.command.join(' '));
-                  setCopiedCmd(true);
-                  window.setTimeout(() => setCopiedCmd(false), 1500);
-                }}
-                className="absolute right-1.5 top-1.5"
-                title={copiedCmd ? t.jobDetail.copied : t.jobDetail.copyCommand}
-              >
-                {copiedCmd ? (
-                  <Check className="h-3.5 w-3.5 text-emerald-500" />
-                ) : (
-                  <Copy className="h-3.5 w-3.5" />
-                )}
-              </Button>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(job.command.join(' '));
+                      setCopiedCmd(true);
+                      window.setTimeout(() => setCopiedCmd(false), 1500);
+                    }}
+                    className="absolute right-1.5 top-1.5"
+                  >
+                    {copiedCmd ? (
+                      <Check className="h-3.5 w-3.5 text-emerald-500" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>
+                  {copiedCmd ? t.jobDetail.copied : t.jobDetail.copyCommand}
+                </TooltipContent>
+              </Tooltip>
             </div>
           )}
           {job.progress && (
@@ -313,15 +320,19 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
               {t.batches.retry}
             </Button>
           )}
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            onClick={onClose}
-            aria-label={t.jobDetail.close}
-            title={t.jobDetail.close}
-          >
-            <X className="h-4 w-4" />
-          </Button>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                onClick={onClose}
+                aria-label={t.jobDetail.close}
+              >
+                <X className="h-4 w-4" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>{t.jobDetail.close}</TooltipContent>
+          </Tooltip>
         </div>
       </div>
 

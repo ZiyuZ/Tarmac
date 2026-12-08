@@ -649,7 +649,7 @@ export function NewJobModal({
                             next[idx] = { ...next[idx], gpus: Number(e.target.value) };
                             setBatchRows(next);
                           }}
-                          title={t.newJob.gpus}
+                          aria-label={t.newJob.gpus}
                           className="w-16 bg-[var(--bg-surface)] tabular-nums"
                         />
                         {idx > 0 && (
