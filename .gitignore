@@ -12,6 +12,8 @@ web/dist/
 .vite/
 
 # Local runtime state & databases
+.local/
+.cache/
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal

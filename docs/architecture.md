@@ -44,7 +44,7 @@ Tarmac 在逻辑上划分三个角色，支持灵活合并或分离：
 ### 2.2 为什么 SSH 断开不会导致任务失败
 * **执行与连接解耦**：Worker 以独立进程会话（`setsid` / detached）运行在远端节点上，SSH 连接断开**不会**向 Worker 或训练子进程发送 `SIGHUP`，正在运行的任务继续正常执行，日志、指标与退出状态持续写入 Worker 本地目录。
 * **系统 SSH 隧道 + Keepalive**：Worker 仅监听远端 `127.0.0.1:<port>`（无需暴露局域网端口、无需配 WSL2 防火墙），Controller 调用系统 `ssh` 建立本地端口转发隧道（`-N -L ... -o ServerAliveInterval=15 -o ServerAliveCountMax=3`）并携带自动生成的 Bearer Token 通信。
-  * 调用系统 `ssh` 可 100% 原生继承 `~/.ssh/config`（别名如 `carlaw`、`ProxyJump`、密钥代理），避免纯 Go SSH 库解析复杂配置踩坑；对于仅支持密码登录的节点，利用 OpenSSH 原生 `SSH_ASKPASS` + `SSH_ASKPASS_REQUIRE=force` 由 `tarmac` 自身充当极简 askpass helper（**不修改远端服务器配置、不依赖 `sshpass`、`ssh` 与 `rsync` 通用**，密码可选仅驻留内存或本地加密保存）。传输层通过 Go 接口抽象，后续可按需扩展纯 Go SSH 或内置同步引擎以进一步减少外部依赖。
+  * 调用系统 `ssh` 可 100% 原生继承 `~/.ssh/config`（别名如 `gpu-01`、`ProxyJump`、密钥代理），避免纯 Go SSH 库解析复杂配置踩坑；对于仅支持密码登录的节点，利用 OpenSSH 原生 `SSH_ASKPASS` + `SSH_ASKPASS_REQUIRE=force` 由 `tarmac` 自身充当极简 askpass helper（**不修改远端服务器配置、不依赖 `sshpass`、`ssh` 与 `rsync` 通用**，密码可选仅驻留内存或本地加密保存）。传输层通过 Go 接口抽象，后续可按需扩展纯 Go SSH 或内置同步引擎以进一步减少外部依赖。
   * 托管部署前先探测远端架构（`uname -m`）：与本机一致时直接上传自身静态二进制，跨架构时明确提示或从本地缓存上传对应架构二进制。
 * **断线对账（Reconciliation）**：当网络波动或 45 秒 Keepalive 超时触发断线时，Controller 指数退避自动重连；连上后向 Worker 查询当前任务与已完工未认领的 `execution_id` 列表，立即同步最新状态、续传缺失字节偏移的日志，并在任务已结束时直接进入产物回收与通知流程。
 * **防脏写校验**：每次派发生成唯一 `execution_id`，Worker 上报和 Controller 认领均携带该 ID，确保迟到的旧执行消息绝不会覆盖重试后的新状态。
@@ -80,7 +80,7 @@ Tarmac 在逻辑上划分三个角色，支持灵活合并或分离：
   * 支持轻量依赖 `depends_on`（`--after <job>`，提交时做环检测；上游最终失败则下游标记为 `blocked/failed`）。
   * 区分失败来源：业务异常/非零退出消耗 `max_retries`（默认可配，自动排到队尾重试）；非用户取消的 `SIGKILL` / `exit 137` 明确标注“疑似系统 OOM / SIGKILL”；维护停机/Ctrl+C 导致的 `stopped` 自动重新排队，**不消耗重试、不触发失败通知**。
 * **Node（节点）**
-  * 全部在 Web UI 管理并存入 SQLite：连接方式（`local` / `ssh`）、优先级（`priority`）、是否默认节点、暂停派发状态（`paused`）、标签（`tags`，如 `4090`、`dada`、`dad`）、节点级环境变量（如各机不同的数据集/权重根路径）、自定义 `nvidia_smi` 路径。
+  * 全部在 Web UI 管理并存入 SQLite：连接方式（`local` / `ssh`）、优先级（`priority`）、是否默认节点、暂停派发状态（`paused`）、标签（`tags`，如 `4090`、`dataset-a`、`fast-ssd`）、节点级环境变量（如各机不同的数据集/权重根路径）、自定义 `nvidia_smi` 路径。
 
 ---
 

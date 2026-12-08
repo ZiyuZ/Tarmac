@@ -14,7 +14,7 @@
 - [ ] Web UI 管理节点配置（SSH Host、远端目录、默认节点/优先级、标签、节点级环境变量、`nvidia_smi` 路径）与一键启停。
 
 ### 2. 任务提交、批次与队列控制
-- [ ] 纯 CLI 创建与追加批次：`tarmac run [--batch B] [--name N] [--node carla|auto] [--gpus 1|0] [--after JOB] [--retries 2] -- <cmd...>`。
+- [ ] 纯 CLI 创建与追加批次：`tarmac run [--batch B] [--name N] [--node gpu-01|auto] [--gpus 1|0] [--after JOB] [--retries 2] -- <cmd...>`。
 - [ ] 未提供 `--name` 时自动生成可读随机名；同一 Batch 内名称唯一；具名任务复用稳定 `TARMAC_OUTPUT_DIR`（加 `flock` 文件锁，已成功任务需显式 `retry` 才允许重跑）。
 - [ ] 轻量批量提交：`tarmac submit <file|->`（从 JSON/YAML 或 stdin 批量入库，不维护常驻配置文件）；支持批次导出为 JSON/YAML。
 - [ ] 轻量 DAG 依赖（`--after`）与提交期环检测。
@@ -72,11 +72,11 @@
 tarmac server --listen 127.0.0.1:7700
 
 # 提交单任务（自动归入单任务批；未指定 --name 时自动生成）
-tarmac run --node carla -- uv run python train.py
+tarmac run --node gpu-01 -- uv run python train.py
 
 # 提交到指定批次、声明依赖与通知
-tarmac run --batch dada-v1 --name extract --node carla -- uv run python extract.py
-tarmac run --batch dada-v1 --name train-s42 --after extract --notify codex:thread_xxx -- uv run python train.py --seed 42
+tarmac run --batch exp-v1 --name extract --node gpu-01 -- uv run python extract.py
+tarmac run --batch exp-v1 --name train-s42 --after extract --notify codex:thread_xxx -- uv run python train.py --seed 42
 
 # 批量提交（从文件或 stdin）
 tarmac submit batch.yaml
@@ -91,6 +91,6 @@ tarmac pull <job> [subpath]
 tarmac cancel <job_or_batch>
 tarmac retry <job>
 tarmac archive <batch>
-tarmac node pause carla
-tarmac node resume carla
+tarmac node pause gpu-01
+tarmac node resume gpu-01
 ```
