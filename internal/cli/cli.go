@@ -29,6 +29,9 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// Version is set at build time via -ldflags "-X github.com/ZiyuZ/Tarmac/internal/cli.Version=vX.Y.Z".
+var Version = "dev"
+
 // Run executes the tarmac CLI with the given arguments and returns an exit code.
 func Run(args []string, stdout, stderr io.Writer) int {
 	var globalServer string
@@ -98,6 +101,9 @@ parsedGlobal:
 		err = cmdArchive(rest, stdout, stderr)
 	case "node":
 		err = cmdNode(rest, stdout, stderr)
+	case "version", "--version", "-v":
+		fmt.Fprintf(stdout, "tarmac %s\n", Version)
+		return 0
 	case "-h", "--help", "help":
 		printUsage(stdout)
 		return 0
@@ -136,7 +142,8 @@ Commands:
   cancel     Cancel a queued or running job
   retry      Retry a job
   archive    Archive a batch
-  node       Manage compute nodes (list, add, start, stop, pause, resume)`)
+  node       Manage compute nodes (list, add, start, stop, pause, resume)
+  version    Print tarmac version`)
 }
 
 func defaultDataDir() string {
