@@ -41,6 +41,27 @@ tarmac submit batch.yaml --json
 tarmac export exp-v1 --format yaml
 ```
 
+Example `batch.yaml` schema for `tarmac submit`:
+
+```yaml
+batch_id: exp-v1
+project_dir: /path/to/project
+on_failure: continue          # continue | stop_batch
+notify_on: smart              # smart | batch_only | every_job | failure_only | none
+notifier_ref: codex:thread_id # optional notifier preset or preset:target
+jobs:
+  - name: train-s42
+    command: ["uv", "run", "python", "train.py", "--seed", "42"]
+    node: gpu-01              # node ID or "auto"
+    gpus: 1
+    max_retries: 1
+  - name: eval-s42
+    command: ["uv", "run", "python", "eval.py", "--seed", "42"]
+    node: auto
+    gpus: 0
+    depends_on: ["train-s42"] # job name in this batch or existing job ID
+```
+
 Key flags for `tarmac run`:
 - `--batch <id>`: Group related jobs together (enables batch-level metrics comparison and coalesced notifications).
 - `--name <name>`: Unique readable name within the batch; named jobs reuse a stable `TARMAC_OUTPUT_DIR` for checkpoint recovery.

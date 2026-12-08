@@ -5,12 +5,13 @@
 <h1 align="center">Tarmac</h1>
 
 <p align="center">
-  轻量、自托管的 GPU 任务队列与跨机执行工具。
+  面向 Coding Agent 与科研实验的轻量、自托管 GPU 任务队列与跨机执行工具。
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-zinc.svg" alt="MIT License" /></a>
-  <img src="https://img.shields.io/badge/go-1.24+-00ADD8.svg" alt="Go" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-18181b?style=flat-square" alt="MIT License" /></a>
+  <img src="https://img.shields.io/badge/go-1.24+-00ADD8?style=flat-square" alt="Go" />
+  <img src="https://img.shields.io/badge/agent--first-CLI%20%2B%20Skill-2563eb?style=flat-square" alt="Agent-First" />
 </p>
 
 <p align="center">
@@ -19,21 +20,28 @@
 
 ---
 
-Tarmac 通过单个可执行文件在本机和远端 Linux/WSL2 GPU 机器上排队、派发并监控 Shell 命令，适用于中小规模机器学习与科研实验场景，避免引入 Slurm 或 Kubernetes 等重型集群编排系统的运维开销。
+Tarmac 通过单个可执行文件在本机和远端 Linux/WSL2 GPU 机器上排队、派发并监控 Shell 命令，适用于 Coding Agent 或研究者在本地迭代代码并将训练、评估与批量实验派发到 GPU 节点的场景，避免引入 Slurm 或 Kubernetes 等重型编排系统的运维开销。
 
 <p align="center">
   <img src="docs/assets/screenshot.webp" alt="Tarmac Web UI" width="100%" />
 </p>
+
+## Agent-First 设计
+
+Tarmac 优先面向 Coding Agent（Codex、Claude Code、Paseo、Antigravity 等）与人工协作流程设计：
+
+- **结构化 CLI（`--json`）**：全部查询与提交命令均输出规范 JSON，Agent 可直接查询节点状态、提交批次、拉取日志与读取指标。
+- **内置 Agent Skill**：提供标准 [skills/tarmac/SKILL.md](skills/tarmac/SKILL.md)，挂载后即可自动完成任务提交、日志排查与结果汇总。
+- **防抖聚合回调通知**：支持通过本地命令钩子或 Webhook 在任务失败或整批结束时回调唤醒对应 Agent 会话，并自动合并短时间内的同类失败告警。
 
 ## 核心特性
 
 - **单文件部署**：将控制面、执行端、CLI、SQLite 存储与 Web 界面打包为单一可执行文件，无需容器或外部数据库。
 - **SSH 托管节点**：在 Web 界面配置远端 Linux/WSL2 节点，自动通过 SSH 分发程序并维护隧道连接，断网后远端任务持续运行。
 - **增量工作区同步**：派发远端任务前自动同步改动文件，遵循 `.gitignore` 规则，无需手动同步代码。
-- **GPU 与资源感知调度**：按节点采集 GPU 利用率、显存、CPU、内存与磁盘剩余空间，通过 `CUDA_VISIBLE_DEVICES` 分配显卡，自动避开被外部进程占用的 GPU。
+- **GPU 与主机资源监控**：按节点采集 GPU 利用率、显存、CPU、内存与磁盘剩余空间，通过 `CUDA_VISIBLE_DEVICES` 分配显卡，自动避开被外部进程占用的 GPU。
 - **批次管理与依赖**：支持将任务组织为批次、声明前置依赖（`--after`）、横向对比 train/test 指标，以及导出和重新提交批次清单。
 - **日志、指标与产物**：实时查看日志流与训练曲线，任务结束后自动回收轻量产物，按需拉取远端输出目录文件。
-- **通知与自动化**：支持在失败或整批结束时触发本地命令钩子或 Webhook，并提供支持 `--json` 输出的 CLI 与配套 Coding Agent Skill。
 
 ## 安装
 
@@ -77,7 +85,7 @@ tarmac export exp-v1 --format yaml
 
 # 实时日志、任务详情与产物拉取
 tarmac logs <job_id> -f
-tarmac show <job_id> --json
+tarmac show --json <job_id>
 tarmac pull <job_id> -o ./artifacts
 
 # 队列与节点控制
@@ -88,9 +96,58 @@ tarmac node pause gpu-01
 tarmac node resume gpu-01
 ```
 
+### 批次 YAML 格式示例
+
+可通过 `tarmac submit batch.yaml`（或标准输入 `tarmac submit -`）一次提交多个带依赖的任务：
+
+```yaml
+batch_id: exp-v1
+project_dir: /path/to/project
+on_failure: continue          # continue | stop_batch
+notify_on: smart              # smart | batch_only | every_job | failure_only | none
+notifier_ref: codex:thread_id # 可选：通知渠道预设或 preset:target
+jobs:
+  - name: train-s42
+    command: ["uv", "run", "python", "train.py", "--seed", "42"]
+    node: gpu-01              # 节点 ID 或 "auto"
+    gpus: 1
+    max_retries: 1
+  - name: eval-s42
+    command: ["uv", "run", "python", "eval.py", "--seed", "42"]
+    node: auto
+    gpus: 0
+    depends_on: ["train-s42"] # 可引用同批次内任务名或已有任务 ID
+```
+
 ## 进度与指标上报
 
-每个任务运行时会自动注入 `TARMAC_OUTPUT_DIR`、`TARMAC_ARTIFACTS_DIR` 与 `TARMAC_REPORT_URL` 环境变量。业务脚本无需引入外部 SDK，通过标准 HTTP 请求即可上报进度与指标：
+每个任务运行时会自动注入 `TARMAC_OUTPUT_DIR`、`TARMAC_ARTIFACTS_DIR` 与 `TARMAC_REPORT_URL` 环境变量。业务脚本无需引入 SDK，通过普通 HTTP 请求即可上报进度、训练曲线与最终测试指标。
+
+**Python（使用 `httpx` / `requests` 精简写法）**
+
+```python
+import os
+import httpx
+
+
+def report_progress(
+    metrics: dict[str, float] | None = None,
+    *,
+    step: float | None = None,
+    percent: float | None = None,
+    message: str = "",
+    phase: str = "train",
+) -> None:
+    if url := os.environ.get("TARMAC_REPORT_URL"):
+        httpx.post(
+            url,
+            json={"phase": phase, "step": step, "percent": percent, "message": message, "metrics": metrics or {}},
+            timeout=2,
+        )
+```
+
+<details>
+<summary>零第三方依赖 Python（标准库）与 curl 示例</summary>
 
 ```python
 import json
@@ -127,13 +184,21 @@ def report_progress(
         urllib.request.urlopen(req, timeout=2)
     except Exception:
         pass
-
-# 训练过程指标（展示为折线图）
-# report_progress({"train_loss": 0.12, "val_mAP": 0.78}, step=epoch, percent=epoch * 100 / total)
-#
-# 最终评估指标（展示在摘要栏与批次横向对比表）
-# report_progress({"test_mAP": 0.874, "test_loss": 0.19}, phase="test")
 ```
+
+```bash
+# 上报训练过程指标
+curl -sf -X POST "$TARMAC_REPORT_URL" \
+  -H "Content-Type: application/json" \
+  -d '{"step": 10, "percent": 50, "phase": "train", "metrics": {"train_loss": 0.12, "val_mAP": 0.78}}'
+
+# 上报最终测试指标（展示在 Test 摘要栏与批次横向对比表）
+curl -sf -X POST "$TARMAC_REPORT_URL" \
+  -H "Content-Type: application/json" \
+  -d '{"phase": "test", "metrics": {"test_mAP": 0.874, "test_loss": 0.19}}'
+```
+
+</details>
 
 ## 文档
 
