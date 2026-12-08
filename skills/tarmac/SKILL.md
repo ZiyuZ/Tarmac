@@ -46,15 +46,11 @@ Example `batch.yaml` schema for `tarmac submit`:
 ```yaml
 batch_id: exp-v1
 project_dir: /path/to/project
-on_failure: continue          # continue | stop_batch
-notify_on: smart              # smart | batch_only | every_job | failure_only | none
-notifier_ref: codex:thread_id # optional notifier preset or preset:target
 jobs:
   - name: train-s42
     command: ["uv", "run", "python", "train.py", "--seed", "42"]
     node: gpu-01              # node ID or "auto"
     gpus: 1
-    max_retries: 1
   - name: eval-s42
     command: ["uv", "run", "python", "eval.py", "--seed", "42"]
     node: auto

@@ -45,7 +45,23 @@ Tarmac 优先面向 Coding Agent（Codex、Claude Code、Paseo、Antigravity 等
 
 ## 安装
 
-从源码构建需要 Go 1.24+、Node.js、`pnpm` 与 [`just`](https://github.com/casey/just)：
+### 一键安装预编译版本
+
+**Linux / WSL2**（安装到 `~/.local/bin/tarmac`）：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/ZiyuZ/Tarmac/main/install.sh | sh
+```
+
+**Windows**（PowerShell，安装到 `%USERPROFILE%\.local\bin\tarmac.exe`）：
+
+```powershell
+irm https://raw.githubusercontent.com/ZiyuZ/Tarmac/main/install.ps1 | iex
+```
+
+### 从源码构建
+
+需要 Go 1.24+、Node.js、`pnpm` 与 [`just`](https://github.com/casey/just)：
 
 ```bash
 git clone https://github.com/ZiyuZ/Tarmac.git
@@ -103,15 +119,11 @@ tarmac node resume gpu-01
 ```yaml
 batch_id: exp-v1
 project_dir: /path/to/project
-on_failure: continue          # continue | stop_batch
-notify_on: smart              # smart | batch_only | every_job | failure_only | none
-notifier_ref: codex:thread_id # 可选：通知渠道预设或 preset:target
 jobs:
   - name: train-s42
     command: ["uv", "run", "python", "train.py", "--seed", "42"]
     node: gpu-01              # 节点 ID 或 "auto"
     gpus: 1
-    max_retries: 1
   - name: eval-s42
     command: ["uv", "run", "python", "eval.py", "--seed", "42"]
     node: auto

@@ -45,7 +45,23 @@ Tarmac is designed to be operated directly by coding agents (Codex, Claude Code,
 
 ## Installation
 
-Building from source requires Go 1.24+, Node.js, `pnpm`, and [`just`](https://github.com/casey/just):
+### Prebuilt Binary
+
+**Linux / WSL2** (installs to `~/.local/bin/tarmac`):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/ZiyuZ/Tarmac/main/install.sh | sh
+```
+
+**Windows** (PowerShell, installs to `%USERPROFILE%\.local\bin\tarmac.exe`):
+
+```powershell
+irm https://raw.githubusercontent.com/ZiyuZ/Tarmac/main/install.ps1 | iex
+```
+
+### Build from Source
+
+Requires Go 1.24+, Node.js, `pnpm`, and [`just`](https://github.com/casey/just):
 
 ```bash
 git clone https://github.com/ZiyuZ/Tarmac.git
@@ -103,20 +119,16 @@ Use `tarmac submit batch.yaml` (or pipe via `tarmac submit -`) to submit multipl
 ```yaml
 batch_id: exp-v1
 project_dir: /path/to/project
-on_failure: continue          # continue | stop_batch
-notify_on: smart              # smart | batch_only | every_job | failure_only | none
-notifier_ref: codex:thread_id # optional notifier preset or preset:target
 jobs:
   - name: train-s42
     command: ["uv", "run", "python", "train.py", "--seed", "42"]
     node: gpu-01              # node ID or "auto"
     gpus: 1
-    max_retries: 1
   - name: eval-s42
     command: ["uv", "run", "python", "eval.py", "--seed", "42"]
     node: auto
     gpus: 0
-    depends_on: ["train-s42"] # references job name within the same batch or an existing job ID
+    depends_on: ["train-s42"] # references a job name in this batch or an existing job ID
 ```
 
 ## Reporting Progress and Metrics
