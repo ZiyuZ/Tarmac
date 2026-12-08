@@ -73,6 +73,8 @@ export const api = {
     request<Node>(`/api/nodes/${encodeURIComponent(id)}/pause`, { method: 'POST' }),
   resumeNode: (id: string) =>
     request<Node>(`/api/nodes/${encodeURIComponent(id)}/resume`, { method: 'POST' }),
+  setDefaultNode: (id: string) =>
+    request<Node>(`/api/nodes/${encodeURIComponent(id)}/default`, { method: 'POST' }),
   getNodeUsage: (id: string, hours = 1) =>
     request<NodeUsagePoint[]>(`/api/nodes/${encodeURIComponent(id)}/usage?hours=${hours}`),
   testNode: (payload: Partial<NodePayload>) =>

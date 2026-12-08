@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import {
   Activity,
-  AlertTriangle,
   ChevronDown,
   ChevronRight,
   Edit3,
@@ -24,6 +23,7 @@ import { NodeStatusBadge } from './StatusBadge';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Card } from './ui/card';
+import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip';
 
 interface NodesViewProps {
   nodes: Node[];
@@ -103,18 +103,22 @@ export function NodesView({ nodes, theme, onRefresh }: NodesViewProps) {
                             </Badge>
                           )}
                         </div>
-                        <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-[var(--text-muted)]">
-                          <span>{node.kind}</span>
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-muted)]">
+                          <span className="font-mono">{node.kind}</span>
                           {node.kind === 'ssh' && node.ssh_host && (
-                            <span>
+                            <span className="font-mono">
                               · {node.ssh_user ? `${node.ssh_user}@` : ''}
                               {node.ssh_host}:{node.ssh_port || 22}
                             </span>
                           )}
-                          <span>· P{node.priority}</span>
+                          {node.os_info && <span>· {node.os_info}</span>}
+                          <span className="font-mono">· P{node.priority}</span>
                           {node.last_seen_at ? (
                             <span>
-                              · {t.nodes.seen} {formatRelativeTime(node.last_seen_at)}
+                              · {t.nodes.seen}{' '}
+                              <span className="tabular-nums font-mono">
+                                {formatRelativeTime(node.last_seen_at)}
+                              </span>
                             </span>
                           ) : null}
                         </div>
@@ -167,6 +171,32 @@ export function NodesView({ nodes, theme, onRefresh }: NodesViewProps) {
                           </Button>
                         )}
 
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <Button
+                              size="icon-sm"
+                              variant="outline"
+                              disabled={busy || node.is_default}
+                              onClick={() =>
+                                runAction(node.id, () => api.setDefaultNode(node.id))
+                              }
+                            >
+                              <Star
+                                className={`h-3.5 w-3.5 ${
+                                  node.is_default
+                                    ? 'fill-current text-amber-500'
+                                    : 'text-[var(--text-muted)]'
+                                }`}
+                              />
+                            </Button>
+                          </TooltipTrigger>
+                          <TooltipContent>
+                            {node.is_default
+                              ? t.nodes.isDefaultTooltip
+                              : t.nodes.setDefaultTooltip}
+                          </TooltipContent>
+                        </Tooltip>
+
                         <Button
                           size="icon-sm"
                           variant="outline"
@@ -178,6 +208,32 @@ export function NodesView({ nodes, theme, onRefresh }: NodesViewProps) {
                         >
                           <Edit3 className="h-3.5 w-3.5" />
                         </Button>
+
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <Button
+                              size="icon-sm"
+                              variant="outline"
+                              disabled={busy || node.is_default}
+                              onClick={() =>
+                                runAction(node.id, () => api.setDefaultNode(node.id))
+                              }
+                            >
+                              <Star
+                                className={`h-3.5 w-3.5 ${
+                                  node.is_default
+                                    ? 'fill-current text-amber-500'
+                                    : 'text-[var(--text-muted)]'
+                                }`}
+                              />
+                            </Button>
+                          </TooltipTrigger>
+                          <TooltipContent>
+                            {node.is_default
+                              ? t.nodes.isDefaultTooltip
+                              : t.nodes.setDefaultTooltip}
+                          </TooltipContent>
+                        </Tooltip>
 
                         <Button
                           size="icon-sm"
@@ -319,47 +375,54 @@ export function NodesView({ nodes, theme, onRefresh }: NodesViewProps) {
                           const totalGB = (gpu.memory_total_mb / 1024).toFixed(1);
 
                           return (
-                            <div
-                              key={gpu.uuid || gpu.index}
-                              className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2"
-                            >
-                              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <span className="font-mono text-[11px] font-semibold text-[var(--text-muted)]">
-                                    GPU {gpu.index}
-                                  </span>
-                                  <span className="font-medium text-[var(--text-primary)]">
-                                    {gpu.name}
-                                  </span>
-                                  {gpu.external_busy && (
-                                    <Badge variant="warning" className="rounded px-1.5 py-0 text-[10px]">
-                                      <AlertTriangle className="h-2.5 w-2.5" />
-                                      {t.nodes.externalBusy}
-                                    </Badge>
-                                  )}
-                                  {gpu.assigned_job_id && (
-                                    <Badge variant="info" className="rounded px-1.5 py-0 font-mono text-[10px]">
-                                      {gpu.assigned_job_id}
-                                    </Badge>
-                                  )}
+                            <Tooltip key={gpu.uuid || gpu.index}>
+                              <TooltipTrigger asChild>
+                                <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2">
+                                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <span className="font-mono text-[11px] font-semibold text-[var(--text-muted)]">
+                                        GPU {gpu.index}
+                                      </span>
+                                      <span className="font-medium text-[var(--text-primary)]">
+                                        {gpu.name}
+                                      </span>
+                                      {gpu.assigned_job_id && (
+                                        <Badge
+                                          variant="info"
+                                          className="rounded px-1.5 py-0 font-mono text-[10px]"
+                                        >
+                                          {gpu.assigned_job_id}
+                                        </Badge>
+                                      )}
+                                    </div>
+                                    <div className="flex items-center gap-1.5 tabular-nums text-[11px] text-[var(--text-secondary)]">
+                                      {gpu.external_busy && (
+                                        <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+                                      )}
+                                      <span className="font-mono">
+                                        {usedGB} / {totalGB} GB · {gpu.utilization}%
+                                      </span>
+                                      <span>{t.nodes.util}</span>
+                                    </div>
+                                  </div>
+                                  <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+                                    <div
+                                      className={`h-full rounded-full transition-all ${
+                                        gpu.external_busy
+                                          ? 'bg-amber-500/80 dark:bg-amber-400/80'
+                                          : 'bg-zinc-800 dark:bg-zinc-200'
+                                      }`}
+                                      style={{ width: `${vramPct}%` }}
+                                    />
+                                  </div>
                                 </div>
-                                <div className="tabular-nums font-mono text-[11px] text-[var(--text-secondary)]">
-                                  {usedGB} / {totalGB} GB · {gpu.utilization}% {t.nodes.util}
-                                </div>
-                              </div>
-                              <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
-                                <div
-                                  className={`h-full rounded-full transition-all ${
-                                    gpu.external_busy
-                                      ? 'bg-amber-500'
-                                      : gpu.assigned_job_id
-                                        ? 'bg-blue-500'
-                                        : 'bg-emerald-500'
-                                  }`}
-                                  style={{ width: `${vramPct}%` }}
-                                />
-                              </div>
-                            </div>
+                              </TooltipTrigger>
+                              <TooltipContent>
+                                {gpu.external_busy
+                                  ? t.nodes.externalVramTip
+                                  : t.nodes.tarmacVramTip}
+                              </TooltipContent>
+                            </Tooltip>
                           );
                         })
                       )}

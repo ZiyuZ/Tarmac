@@ -236,6 +236,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 
 	memUsedMB, memTotalMB := readMemInfoMB()
 	diskFree, diskTotal := readDiskGB(s.cfg.DataDir)
+	hostname, _ := os.Hostname()
 	writeJSON(w, http.StatusOK, model.WorkerStatusResponse{
 		GPUs:        gpus,
 		DiskFreeGB:  diskFree,
@@ -243,6 +244,8 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		CPUPercent:  s.cpu.Sample(),
 		MemUsedMB:   memUsedMB,
 		MemTotalMB:  memTotalMB,
+		OSInfo:      readOSInfo(),
+		Hostname:    hostname,
 		Running:     running,
 		Completed:   completed,
 	})

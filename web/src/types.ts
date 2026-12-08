@@ -53,6 +53,8 @@ export interface Node {
   mem_total_mb?: number;
   disk_free_gb?: number;
   disk_total_gb?: number;
+  os_info?: string;
+  hostname?: string;
   gpu_snapshot: GPUInfo[];
   created_at: number;
   updated_at: number;

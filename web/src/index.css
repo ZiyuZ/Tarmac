@@ -4,7 +4,7 @@
 
 :root {
   --font-sans: "Inter Variable", "Noto Sans SC Variable", "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
-  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", "Cascadia Mono", ui-monospace, monospace;
+  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", "Noto Sans SC Variable", "PingFang SC", "Microsoft YaHei UI", ui-monospace, monospace;
   --bg-canvas: #fafaf9;
   --bg-surface: #ffffff;
   --bg-subtle: #f4f4f2;

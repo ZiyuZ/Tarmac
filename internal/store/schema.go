@@ -29,6 +29,8 @@ CREATE TABLE IF NOT EXISTS nodes (
 	mem_total_mb INTEGER DEFAULT 0,
 	disk_free_gb REAL DEFAULT 0,
 	disk_total_gb REAL DEFAULT 0,
+	os_info TEXT DEFAULT '',
+	hostname TEXT DEFAULT '',
 	created_at INTEGER NOT NULL,
 	updated_at INTEGER NOT NULL
 );

@@ -69,6 +69,8 @@ func Open(dbPath string) (*Store, error) {
 		"ALTER TABLE nodes ADD COLUMN mem_total_mb INTEGER DEFAULT 0;",
 		"ALTER TABLE nodes ADD COLUMN disk_free_gb REAL DEFAULT 0;",
 		"ALTER TABLE nodes ADD COLUMN disk_total_gb REAL DEFAULT 0;",
+		"ALTER TABLE nodes ADD COLUMN os_info TEXT DEFAULT '';",
+		"ALTER TABLE nodes ADD COLUMN hostname TEXT DEFAULT '';",
 		"ALTER TABLE jobs ADD COLUMN sync_summary_json TEXT DEFAULT '';",
 		"ALTER TABLE job_metrics ADD COLUMN phase TEXT DEFAULT 'train';",
 	} {
@@ -165,12 +167,12 @@ func (s *Store) CreateNode(ctx context.Context, n *model.Node) error {
 			id, kind, ssh_host, ssh_user, ssh_port, auth_mode, password_enc,
 			work_root, data_dir, nvidia_smi, priority, is_default, enabled, paused,
 			tags_json, env_json, token, worker_port, status, last_error, last_seen_at,
-			gpu_snapshot_json, cpu_percent, mem_used_mb, mem_total_mb, disk_free_gb, disk_total_gb, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			gpu_snapshot_json, cpu_percent, mem_used_mb, mem_total_mb, disk_free_gb, disk_total_gb, os_info, hostname, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		n.ID, string(n.Kind), n.SSHHost, n.SSHUser, n.SSHPort, string(n.AuthMode), n.PasswordEnc,
 		n.WorkRoot, n.DataDir, n.NvidiaSMI, n.Priority, boolToInt(n.IsDefault), boolToInt(n.Enabled), boolToInt(n.Paused),
 		tagsJSON, envJSON, n.Token, n.WorkerPort, string(n.Status), n.LastError, n.LastSeenAt,
-		gpuJSON, n.CPUPercent, n.MemUsedMB, n.MemTotalMB, n.DiskFreeGB, n.DiskTotalGB, n.CreatedAt, n.UpdatedAt,
+		gpuJSON, n.CPUPercent, n.MemUsedMB, n.MemTotalMB, n.DiskFreeGB, n.DiskTotalGB, n.OSInfo, n.Hostname, n.CreatedAt, n.UpdatedAt,
 	)
 	if err != nil {
 		if isUniqueConstraintErr(err) {
@@ -187,7 +189,7 @@ func (s *Store) GetNode(ctx context.Context, id string) (*model.Node, error) {
 		SELECT id, kind, ssh_host, ssh_user, ssh_port, auth_mode, password_enc,
 			work_root, data_dir, nvidia_smi, priority, is_default, enabled, paused,
 			tags_json, env_json, token, worker_port, status, last_error, last_seen_at,
-			gpu_snapshot_json, cpu_percent, mem_used_mb, mem_total_mb, disk_free_gb, disk_total_gb, created_at, updated_at
+			gpu_snapshot_json, cpu_percent, mem_used_mb, mem_total_mb, disk_free_gb, disk_total_gb, os_info, hostname, created_at, updated_at
 		FROM nodes WHERE id = ?`, id)
 	n, err := scanNode(row)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -202,7 +204,7 @@ func (s *Store) ListNodes(ctx context.Context) ([]*model.Node, error) {
 		SELECT id, kind, ssh_host, ssh_user, ssh_port, auth_mode, password_enc,
 			work_root, data_dir, nvidia_smi, priority, is_default, enabled, paused,
 			tags_json, env_json, token, worker_port, status, last_error, last_seen_at,
-			gpu_snapshot_json, cpu_percent, mem_used_mb, mem_total_mb, disk_free_gb, disk_total_gb, created_at, updated_at
+			gpu_snapshot_json, cpu_percent, mem_used_mb, mem_total_mb, disk_free_gb, disk_total_gb, os_info, hostname, created_at, updated_at
 		FROM nodes ORDER BY priority DESC, id ASC`)
 	if err != nil {
 		return nil, err
@@ -244,12 +246,12 @@ func (s *Store) UpdateNode(ctx context.Context, n *model.Node) error {
 			kind = ?, ssh_host = ?, ssh_user = ?, ssh_port = ?, auth_mode = ?, password_enc = ?,
 			work_root = ?, data_dir = ?, nvidia_smi = ?, priority = ?, is_default = ?, enabled = ?, paused = ?,
 			tags_json = ?, env_json = ?, token = ?, worker_port = ?, status = ?, last_error = ?, last_seen_at = ?,
-			gpu_snapshot_json = ?, cpu_percent = ?, mem_used_mb = ?, mem_total_mb = ?, disk_free_gb = ?, disk_total_gb = ?, updated_at = ?
+			gpu_snapshot_json = ?, cpu_percent = ?, mem_used_mb = ?, mem_total_mb = ?, disk_free_gb = ?, disk_total_gb = ?, os_info = ?, hostname = ?, updated_at = ?
 		WHERE id = ?`,
 		string(n.Kind), n.SSHHost, n.SSHUser, n.SSHPort, string(n.AuthMode), n.PasswordEnc,
 		n.WorkRoot, n.DataDir, n.NvidiaSMI, n.Priority, boolToInt(n.IsDefault), boolToInt(n.Enabled), boolToInt(n.Paused),
 		tagsJSON, envJSON, n.Token, n.WorkerPort, string(n.Status), n.LastError, n.LastSeenAt,
-		gpuJSON, n.CPUPercent, n.MemUsedMB, n.MemTotalMB, n.DiskFreeGB, n.DiskTotalGB, n.UpdatedAt, n.ID,
+		gpuJSON, n.CPUPercent, n.MemUsedMB, n.MemTotalMB, n.DiskFreeGB, n.DiskTotalGB, n.OSInfo, n.Hostname, n.UpdatedAt, n.ID,
 	)
 	if err != nil {
 		return err
@@ -280,6 +282,32 @@ func (s *Store) DeleteNode(ctx context.Context, id string) error {
 	return nil
 }
 
+// SetDefaultNode marks id as the sole default node in a transaction.
+func (s *Store) SetDefaultNode(ctx context.Context, id string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.ExecContext(ctx, `UPDATE nodes SET is_default = 0`); err != nil {
+		return err
+	}
+	now := model.NowUnix()
+	res, err := tx.ExecContext(ctx, `UPDATE nodes SET is_default = 1, updated_at = ? WHERE id = ?`, now, id)
+	if err != nil {
+		return err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return fmt.Errorf("%w: node %s", model.ErrNotFound, id)
+	}
+	return tx.Commit()
+}
+
 type scanner interface {
 	Scan(dest ...any) error
 }
@@ -294,7 +322,7 @@ func scanNode(row scanner) (*model.Node, error) {
 		&n.ID, &kind, &n.SSHHost, &n.SSHUser, &n.SSHPort, &authMode, &n.PasswordEnc,
 		&n.WorkRoot, &n.DataDir, &n.NvidiaSMI, &n.Priority, &isDefault, &enabled, &paused,
 		&tagsJSON, &envJSON, &n.Token, &n.WorkerPort, &status, &n.LastError, &n.LastSeenAt,
-		&gpuJSON, &n.CPUPercent, &n.MemUsedMB, &n.MemTotalMB, &n.DiskFreeGB, &n.DiskTotalGB, &n.CreatedAt, &n.UpdatedAt,
+		&gpuJSON, &n.CPUPercent, &n.MemUsedMB, &n.MemTotalMB, &n.DiskFreeGB, &n.DiskTotalGB, &n.OSInfo, &n.Hostname, &n.CreatedAt, &n.UpdatedAt,
 	)
 	if err != nil {
 		return nil, err

@@ -40,6 +40,7 @@ func (c *Controller) routes() *http.ServeMux {
 	mux.HandleFunc("POST /api/nodes/{id}/stop", c.handleStopNode)
 	mux.HandleFunc("POST /api/nodes/{id}/pause", c.handlePauseNode(true))
 	mux.HandleFunc("POST /api/nodes/{id}/resume", c.handlePauseNode(false))
+	mux.HandleFunc("POST /api/nodes/{id}/default", c.handleSetDefaultNode)
 	mux.HandleFunc("GET /api/nodes/{id}/usage", c.handleNodeUsage)
 
 	// Batches
@@ -147,6 +148,9 @@ func (c *Controller) handleCreateNode(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	if n.IsDefault {
+		_ = c.store.SetDefaultNode(r.Context(), n.ID)
+	}
 	c.events.Publish("node_updated", n)
 	writeJSON(w, http.StatusCreated, n)
 }
@@ -207,6 +211,9 @@ func (c *Controller) handleUpdateNode(w http.ResponseWriter, r *http.Request) {
 	if err := c.store.UpdateNode(r.Context(), existing); err != nil {
 		writeErr(w, err)
 		return
+	}
+	if req.IsDefault {
+		_ = c.store.SetDefaultNode(r.Context(), existing.ID)
 	}
 	c.events.Publish("node_updated", existing)
 	writeJSON(w, http.StatusOK, existing)
@@ -279,6 +286,21 @@ func (c *Controller) handlePauseNode(paused bool) http.HandlerFunc {
 		c.events.Publish("node_updated", node)
 		writeJSON(w, http.StatusOK, node)
 	}
+}
+
+func (c *Controller) handleSetDefaultNode(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if err := c.store.SetDefaultNode(r.Context(), id); err != nil {
+		writeErr(w, err)
+		return
+	}
+	node, err := c.store.GetNode(r.Context(), id)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	c.events.Publish("node_updated", node)
+	writeJSON(w, http.StatusOK, node)
 }
 
 func (c *Controller) handleNodeUsage(w http.ResponseWriter, r *http.Request) {

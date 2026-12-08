@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"math"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -157,4 +158,36 @@ func readDiskGB(dir string) (freeGB float64, totalGB float64) {
 	totalBytes := float64(stat.Blocks) * float64(stat.Bsize)
 	const gb = 1024 * 1024 * 1024
 	return math.Round((freeBytes/gb)*10) / 10, math.Round((totalBytes/gb)*10) / 10
+}
+
+func readOSInfo() string {
+	var osRelease, procVer string
+	if b, err := os.ReadFile("/etc/os-release"); err == nil {
+		osRelease = string(b)
+	}
+	if b, err := os.ReadFile("/proc/version"); err == nil {
+		procVer = string(b)
+	}
+	return formatOSInfo(osRelease, procVer, runtime.GOOS, runtime.GOARCH)
+}
+
+func formatOSInfo(osRelease, procVersion, goos, goarch string) string {
+	pretty := ""
+	sc := bufio.NewScanner(strings.NewReader(osRelease))
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if strings.HasPrefix(line, "PRETTY_NAME=") {
+			val := strings.TrimPrefix(line, "PRETTY_NAME=")
+			pretty = strings.Trim(val, `"'`)
+			break
+		}
+	}
+	if pretty == "" {
+		pretty = goos
+	}
+	verLower := strings.ToLower(procVersion)
+	if strings.Contains(verLower, "microsoft") || strings.Contains(verLower, "wsl") {
+		pretty += " (WSL2)"
+	}
+	return pretty + " · " + goarch
 }

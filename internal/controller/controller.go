@@ -48,12 +48,14 @@ type Controller struct {
 	httpServer *http.Server
 	mux        *http.ServeMux
 
-	mu            sync.RWMutex
-	listenAddr    string
-	nodeStatuses  map[string]*model.WorkerStatusResponse
-	metricCursors map[string]int   // execution_id -> number of metrics already persisted
-	lastUsageAt   map[string]int64 // node_id -> unix timestamp of last node_usage sample
-	settings      model.Settings
+	mu              sync.RWMutex
+	listenAddr      string
+	nodeStatuses    map[string]*model.WorkerStatusResponse
+	metricCursors   map[string]int    // execution_id -> number of metrics already persisted
+	lastUsageAt     map[string]int64  // node_id -> unix timestamp of last node_usage sample
+	lastNodeEventAt map[string]int64  // node_id -> unix timestamp of last node_updated SSE event
+	lastNodeState   map[string]string // node_id -> state key for throttling idle SSE events
+	settings        model.Settings
 }
 
 // New creates a new Controller.
@@ -88,10 +90,12 @@ func New(cfg Config, st *store.Store, tm *transport.Manager, sy *syncer.Syncer, 
 		notify:        ne,
 		events:        NewEventHub(),
 		listenAddr:    cfg.ListenAddr,
-		nodeStatuses:  make(map[string]*model.WorkerStatusResponse),
-		metricCursors: make(map[string]int),
-		lastUsageAt:   make(map[string]int64),
-		settings:      loadSettings(st),
+		nodeStatuses:    make(map[string]*model.WorkerStatusResponse),
+		metricCursors:   make(map[string]int),
+		lastUsageAt:     make(map[string]int64),
+		lastNodeEventAt: make(map[string]int64),
+		lastNodeState:   make(map[string]string),
+		settings:        loadSettings(st),
 	}
 	c.mux = c.routes()
 	c.httpServer = &http.Server{
@@ -201,18 +205,30 @@ func (c *Controller) reconcileNodes(ctx context.Context) {
 		node.MemTotalMB = status.MemTotalMB
 		node.DiskFreeGB = status.DiskFreeGB
 		node.DiskTotalGB = status.DiskTotalGB
+		node.OSInfo = status.OSInfo
+		node.Hostname = status.Hostname
 		_ = c.store.UpdateNode(ctx, node)
+
+		stateKey := fmt.Sprintf("%s|%d|%d", node.Status, len(status.Running), len(status.Completed))
 
 		c.mu.Lock()
 		c.nodeStatuses[node.ID] = status
 		sampleInterval := int64(c.settings.UsageSampleIntervalSec)
 		if sampleInterval <= 0 {
-			sampleInterval = 10
+			sampleInterval = 30
 		}
 		lastSample := c.lastUsageAt[node.ID]
 		shouldSample := lastSample == 0 || now-lastSample >= sampleInterval
 		if shouldSample {
 			c.lastUsageAt[node.ID] = now
+		}
+
+		prevState := c.lastNodeState[node.ID]
+		lastEv := c.lastNodeEventAt[node.ID]
+		shouldPublish := prevState != stateKey || now-lastEv >= 5
+		if shouldPublish {
+			c.lastNodeState[node.ID] = stateKey
+			c.lastNodeEventAt[node.ID] = now
 		}
 		c.mu.Unlock()
 
@@ -240,7 +256,9 @@ func (c *Controller) reconcileNodes(ctx context.Context) {
 			})
 		}
 
-		c.events.Publish("node_updated", node)
+		if shouldPublish {
+			c.events.Publish("node_updated", node)
+		}
 
 		for _, exec := range status.Running {
 			c.reconcileRunningExec(ctx, client, exec)
@@ -789,7 +807,7 @@ func hasAllTags(have, req []string) bool {
 
 func defaultSettings() model.Settings {
 	return model.Settings{
-		UsageSampleIntervalSec:   10,
+		UsageSampleIntervalSec:   30,
 		UsageRetentionHours:      72,
 		DefaultMaxRetries:        1,
 		DefaultOnFailure:         string(model.OnFailureContinue),

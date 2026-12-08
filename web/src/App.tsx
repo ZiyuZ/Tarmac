@@ -480,7 +480,7 @@ export function App() {
                   className="h-8 gap-1.5 px-2.5"
                 >
                   <Globe className="h-3.5 w-3.5" />
-                  <span className="font-mono text-[11px]">{lang === 'en' ? '中文' : 'EN'}</span>
+                  <span className="text-[11px]">{lang === 'en' ? '中文' : 'EN'}</span>
                 </Button>
               </TooltipTrigger>
               <TooltipContent>{t.app.switchLang}</TooltipContent>

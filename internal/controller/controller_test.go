@@ -541,7 +541,7 @@ func TestSettingsAPI(t *testing.T) {
 	}
 	var s model.Settings
 	if err := json.Unmarshal(data, &s); err != nil ||
-		s.UsageSampleIntervalSec != 10 ||
+		s.UsageSampleIntervalSec != 30 ||
 		s.UsageRetentionHours != 72 ||
 		s.DefaultMaxRetries != 1 ||
 		s.DefaultOnFailure != "continue" ||
@@ -686,4 +686,47 @@ func TestBatchMetricsSummaryAndTestEndpoints(t *testing.T) {
 	if err != nil || strings.TrimSpace(string(b)) != "test" {
 		t.Fatalf("expected test notification output, got err=%v content=%q", err, string(b))
 	}
+}
+
+func TestSetDefaultNodeAndTelemetry(t *testing.T) {
+	env := setupTestController(t)
+	registerAndStartLocalNode(t, env)
+
+	// Create a second node and set it as default via POST /api/nodes/{id}/default.
+	code, _ := doJSONReq(t, "POST", env.baseURL+"/api/nodes", map[string]any{
+		"id":        "gpu-02",
+		"kind":      "ssh",
+		"ssh_host":  "gpu-02.internal",
+		"work_root": "/tmp/w",
+		"data_dir":  "/tmp/d",
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("create gpu-02: %d", code)
+	}
+
+	dCode, dData := doJSONReq(t, "POST", env.baseURL+"/api/nodes/gpu-02/default", nil)
+	if dCode != http.StatusOK {
+		t.Fatalf("set default: %d %s", dCode, string(dData))
+	}
+
+	// Verify local is no longer default and gpu-02 is default, and local has os_info/hostname populated.
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		_, lData := doJSONReq(t, "GET", env.baseURL+"/api/nodes", nil)
+		var nodes []*model.Node
+		_ = json.Unmarshal(lData, &nodes)
+		var localNode, gpu02 *model.Node
+		for _, n := range nodes {
+			if n.ID == "local" {
+				localNode = n
+			} else if n.ID == "gpu-02" {
+				gpu02 = n
+			}
+		}
+		if localNode != nil && gpu02 != nil && !localNode.IsDefault && gpu02.IsDefault && localNode.OSInfo != "" && localNode.Hostname != "" {
+			return
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+	t.Fatalf("expected exclusive default on gpu-02 and OSInfo/Hostname populated on local")
 }

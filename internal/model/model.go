@@ -135,6 +135,8 @@ type Node struct {
 	MemTotalMB    int               `json:"mem_total_mb"`
 	DiskFreeGB    float64           `json:"disk_free_gb"`
 	DiskTotalGB   float64           `json:"disk_total_gb"`
+	OSInfo        string            `json:"os_info,omitempty"`
+	Hostname      string            `json:"hostname,omitempty"`
 	CreatedAt     int64             `json:"created_at"`
 	UpdatedAt     int64             `json:"updated_at"`
 }
@@ -334,6 +336,8 @@ type WorkerStatusResponse struct {
 	CPUPercent  float64             `json:"cpu_percent"`
 	MemUsedMB   int                 `json:"mem_used_mb"`
 	MemTotalMB  int                 `json:"mem_total_mb"`
+	OSInfo      string              `json:"os_info,omitempty"`
+	Hostname    string              `json:"hostname,omitempty"`
 	Running     []WorkerExecSummary `json:"running"`
 	Completed   []WorkerExecSummary `json:"completed"`
 }

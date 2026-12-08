@@ -428,4 +428,9 @@ MemAvailable:    8192000 kB
 	if totalMB != 16000 || usedMB != 8000 {
 		t.Fatalf("unexpected parseMemInfoMB: used=%d total=%d", usedMB, totalMB)
 	}
+
+	osInfo := formatOSInfo(`PRETTY_NAME="Ubuntu 24.04.1 LTS"`, "Linux version 5.15.153.1-microsoft-standard-WSL2", "linux", "amd64")
+	if osInfo != "Ubuntu 24.04.1 LTS (WSL2) · amd64" {
+		t.Fatalf("unexpected formatOSInfo: %q", osInfo)
+	}
 }
