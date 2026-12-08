@@ -1,0 +1,255 @@
+export type NodeKind = 'local' | 'ssh';
+export type AuthMode = 'key' | 'password';
+export type NodeStatus = 'online' | 'offline' | 'starting' | 'error';
+
+export type JobStatus =
+  | 'queued'
+  | 'syncing'
+  | 'running'
+  | 'collecting'
+  | 'succeeded'
+  | 'failed'
+  | 'cancelled'
+  | 'blocked';
+
+export type BatchFailurePolicy = 'continue' | 'stop_batch';
+export type NotifyPolicy = 'smart' | 'batch_only' | 'every_job' | 'failure_only' | 'none';
+export type NotifierKind = 'command' | 'webhook';
+
+export interface GPUInfo {
+  index: number;
+  uuid: string;
+  name: string;
+  memory_total_mb: number;
+  memory_free_mb: number;
+  memory_used_mb: number;
+  utilization: number;
+  external_busy: boolean;
+  assigned_job_id?: string;
+}
+
+export interface Node {
+  id: string;
+  kind: NodeKind;
+  ssh_host?: string;
+  ssh_user?: string;
+  ssh_port: number;
+  auth_mode: AuthMode;
+  work_root: string;
+  data_dir: string;
+  nvidia_smi: string;
+  priority: number;
+  is_default: boolean;
+  enabled: boolean;
+  paused: boolean;
+  tags: string[];
+  env: Record<string, string>;
+  worker_port: number;
+  status: NodeStatus;
+  last_error?: string;
+  last_seen_at?: number;
+  cpu_percent?: number;
+  mem_used_mb?: number;
+  mem_total_mb?: number;
+  gpu_snapshot: GPUInfo[];
+  created_at: number;
+  updated_at: number;
+}
+
+export interface NodeUsagePoint {
+  id: number;
+  node_id: string;
+  cpu_percent: number;
+  mem_used_mb: number;
+  mem_total_mb: number;
+  gpu_util_avg: number;
+  vram_used_mb: number;
+  vram_total_mb: number;
+  created_at: number;
+}
+
+export interface NodePayload {
+  id: string;
+  kind: NodeKind;
+  ssh_host?: string;
+  ssh_user?: string;
+  ssh_port?: number;
+  auth_mode?: AuthMode;
+  password?: string;
+  work_root?: string;
+  data_dir?: string;
+  nvidia_smi?: string;
+  priority?: number;
+  is_default?: boolean;
+  enabled?: boolean;
+  tags?: string[];
+  env?: Record<string, string>;
+  worker_port?: number;
+}
+
+export interface Batch {
+  id: string;
+  project_dir?: string;
+  on_failure: BatchFailurePolicy;
+  notify_on: NotifyPolicy;
+  notifier_ref?: string;
+  notify_debounce_sec: number;
+  summary_cursor_at: number;
+  archived: boolean;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface JobProgress {
+  step?: number;
+  percent?: number;
+  message?: string;
+  metrics?: Record<string, number>;
+  updated_at?: number;
+}
+
+export interface ArtifactInfo {
+  path: string;
+  size_bytes: number;
+}
+
+export interface Job {
+  id: string;
+  batch_id: string;
+  name: string;
+  command: string[];
+  work_dir?: string;
+  node_req: string;
+  require_tags: string[];
+  gpus: number;
+  min_vram_mb: number;
+  min_disk_gb: number;
+  collect_glob?: string;
+  env: Record<string, string>;
+  priority: number;
+  status: JobStatus;
+  assigned_node?: string;
+  assigned_gpus: string[];
+  execution_id?: string;
+  attempt: number;
+  max_retries: number;
+  exit_code?: number;
+  failure_reason?: string;
+  git_commit?: string;
+  git_dirty: boolean;
+  git_diff?: string;
+  output_dir?: string;
+  artifacts: ArtifactInfo[];
+  progress?: JobProgress;
+  depends_on?: string[];
+  started_at?: number;
+  finished_at?: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface CreateJobRequest {
+  batch_id?: string;
+  project_dir?: string;
+  on_failure?: BatchFailurePolicy;
+  notify_on?: NotifyPolicy;
+  notifier_ref?: string;
+  notify_debounce_sec?: number;
+  name?: string;
+  command: string[];
+  work_dir?: string;
+  node_req?: string;
+  require_tags?: string[];
+  gpus?: number;
+  min_vram_mb?: number;
+  min_disk_gb?: number;
+  collect_glob?: string;
+  env?: Record<string, string>;
+  priority?: number;
+  max_retries?: number;
+  depends_on?: string[];
+}
+
+export interface SubmitBatchRequest {
+  batch_id?: string;
+  project_dir?: string;
+  on_failure?: BatchFailurePolicy;
+  notify_on?: NotifyPolicy;
+  notifier_ref?: string;
+  notify_debounce_sec?: number;
+  jobs: CreateJobRequest[];
+}
+
+export interface JobMetric {
+  id: number;
+  job_id: string;
+  step?: number;
+  percent?: number;
+  metrics: Record<string, number>;
+  created_at: number;
+}
+
+export interface WorkerLogsResponse {
+  data: string;
+  next_offset: number;
+  eof: boolean;
+}
+
+export interface WorkerFileEntry {
+  name: string;
+  path: string;
+  is_dir: boolean;
+  size_bytes: number;
+  mod_time: number;
+}
+
+export interface WorkerFilesListResponse {
+  path: string;
+  entries: WorkerFileEntry[];
+}
+
+export interface NotifierConfig {
+  command_template?: string;
+  url?: string;
+  headers?: Record<string, string>;
+  node_id?: string;
+}
+
+export interface Notifier {
+  name: string;
+  kind: NotifierKind;
+  config: NotifierConfig;
+  enabled: boolean;
+  created_at?: number;
+  updated_at?: number;
+}
+
+export interface NotificationLog {
+  id: number;
+  batch_id?: string;
+  job_id?: string;
+  notifier_name?: string;
+  event_type: string;
+  status: string;
+  payload?: string;
+  error?: string;
+  created_at: number;
+}
+
+export interface JobProgressEvent {
+  job_id: string;
+  batch_id: string;
+  progress: JobProgress;
+}
+
+export interface SystemSettings {
+  usage_sample_interval_sec: number;
+  usage_retention_hours: number;
+  default_max_retries: number;
+  default_on_failure: BatchFailurePolicy;
+  cancel_grace_seconds: number;
+  external_gpu_busy_mb: number;
+  default_notify_on: NotifyPolicy;
+  default_notify_debounce_sec: number;
+  artifact_max_mb: number;
+}

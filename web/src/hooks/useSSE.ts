@@ -1,0 +1,96 @@
+import { useEffect, useRef, useState } from 'react';
+import type { Batch, Job, JobProgressEvent, Node } from '../types';
+
+export interface SSEHandlers {
+  onNodeUpdated?: (node: Node) => void;
+  onBatchUpdated?: (batch: Batch) => void;
+  onJobUpdated?: (job: Job) => void;
+  onJobProgress?: (ev: JobProgressEvent) => void;
+  onReconnect?: () => void;
+}
+
+export function useGlobalSSE(handlers: SSEHandlers) {
+  const [connected, setConnected] = useState(false);
+  const handlersRef = useRef(handlers);
+  handlersRef.current = handlers;
+
+  useEffect(() => {
+    let es: EventSource | null = null;
+    let reconnectTimer: number | null = null;
+    let backoffMs = 1000;
+    let disposed = false;
+    let hadConnectedOnce = false;
+
+    const connect = () => {
+      if (disposed) return;
+      es = new EventSource('/api/events');
+
+      es.onopen = () => {
+        setConnected(true);
+        if (hadConnectedOnce) {
+          handlersRef.current.onReconnect?.();
+        }
+        hadConnectedOnce = true;
+        backoffMs = 1000;
+      };
+
+      es.addEventListener('node_updated', (e) => {
+        try {
+          const data = JSON.parse((e as MessageEvent).data) as Node;
+          handlersRef.current.onNodeUpdated?.(data);
+        } catch {
+          // ignore malformed payload
+        }
+      });
+
+      es.addEventListener('batch_updated', (e) => {
+        try {
+          const data = JSON.parse((e as MessageEvent).data) as Batch;
+          handlersRef.current.onBatchUpdated?.(data);
+        } catch {
+          // ignore
+        }
+      });
+
+      es.addEventListener('job_updated', (e) => {
+        try {
+          const data = JSON.parse((e as MessageEvent).data) as Job;
+          handlersRef.current.onJobUpdated?.(data);
+        } catch {
+          // ignore
+        }
+      });
+
+      es.addEventListener('job_progress', (e) => {
+        try {
+          const data = JSON.parse((e as MessageEvent).data) as JobProgressEvent;
+          handlersRef.current.onJobProgress?.(data);
+        } catch {
+          // ignore
+        }
+      });
+
+      es.onerror = () => {
+        setConnected(false);
+        es?.close();
+        es = null;
+        if (!disposed) {
+          reconnectTimer = window.setTimeout(() => {
+            backoffMs = Math.min(backoffMs * 1.5, 10000);
+            connect();
+          }, backoffMs);
+        }
+      };
+    };
+
+    connect();
+
+    return () => {
+      disposed = true;
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      es?.close();
+    };
+  }, []);
+
+  return { connected };
+}

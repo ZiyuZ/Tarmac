@@ -1,0 +1,155 @@
+import type {
+  Batch,
+  CreateJobRequest,
+  Job,
+  JobMetric,
+  Node,
+  NodePayload,
+  NodeUsagePoint,
+  NotificationLog,
+  Notifier,
+  SubmitBatchRequest,
+  SystemSettings,
+  WorkerFilesListResponse,
+  WorkerLogsResponse,
+} from './types';
+
+class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, {
+    headers: {
+      'Content-Type': 'application/json',
+      ...(init?.headers ?? {}),
+    },
+    ...init,
+  });
+  const text = await res.text();
+  let data: unknown = null;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = text;
+    }
+  }
+  if (!res.ok) {
+    const msg =
+      typeof data === 'object' && data !== null && 'error' in data
+        ? String((data as { error: unknown }).error)
+        : `HTTP ${res.status}`;
+    throw new ApiError(res.status, msg);
+  }
+  return data as T;
+}
+
+export const api = {
+  // Nodes
+  listNodes: () => request<Node[]>('/api/nodes'),
+  createNode: (payload: NodePayload) =>
+    request<Node>('/api/nodes', { method: 'POST', body: JSON.stringify(payload) }),
+  updateNode: (id: string, payload: Partial<NodePayload>) =>
+    request<Node>(`/api/nodes/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteNode: (id: string) =>
+    request<{ deleted: string }>(`/api/nodes/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  startNode: (id: string) =>
+    request<Node>(`/api/nodes/${encodeURIComponent(id)}/start`, { method: 'POST' }),
+  stopNode: (id: string) =>
+    request<Node>(`/api/nodes/${encodeURIComponent(id)}/stop`, { method: 'POST' }),
+  pauseNode: (id: string) =>
+    request<Node>(`/api/nodes/${encodeURIComponent(id)}/pause`, { method: 'POST' }),
+  resumeNode: (id: string) =>
+    request<Node>(`/api/nodes/${encodeURIComponent(id)}/resume`, { method: 'POST' }),
+  getNodeUsage: (id: string, hours = 1) =>
+    request<NodeUsagePoint[]>(`/api/nodes/${encodeURIComponent(id)}/usage?hours=${hours}`),
+
+  // Batches
+  listBatches: (archived?: boolean) => {
+    const q = archived === undefined ? '' : `?archived=${archived ? 'true' : 'false'}`;
+    return request<Batch[]>(`/api/batches${q}`);
+  },
+  getBatch: (id: string) =>
+    request<{ batch: Batch; jobs: Job[] }>(`/api/batches/${encodeURIComponent(id)}`),
+  archiveBatch: (id: string) =>
+    request<Batch>(`/api/batches/${encodeURIComponent(id)}/archive`, { method: 'POST' }),
+  submitBatch: (payload: SubmitBatchRequest) =>
+    request<{ batch_id: string; jobs: Job[] }>('/api/batches/submit', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  // Jobs
+  listJobs: (params?: { batch_id?: string; status?: string }) => {
+    const sp = new URLSearchParams();
+    if (params?.batch_id) sp.set('batch_id', params.batch_id);
+    if (params?.status) sp.set('status', params.status);
+    const qs = sp.toString();
+    return request<Job[]>(`/api/jobs${qs ? `?${qs}` : ''}`);
+  },
+  createJob: (payload: CreateJobRequest) =>
+    request<Job>('/api/jobs', { method: 'POST', body: JSON.stringify(payload) }),
+  getJob: (id: string) => request<Job>(`/api/jobs/${encodeURIComponent(id)}`),
+  cancelJob: (id: string) =>
+    request<Job | { status: string; job_id: string }>(
+      `/api/jobs/${encodeURIComponent(id)}/cancel`,
+      { method: 'POST' },
+    ),
+  retryJob: (id: string) =>
+    request<Job>(`/api/jobs/${encodeURIComponent(id)}/retry`, { method: 'POST' }),
+  setJobPriority: (id: string, priority: number) =>
+    request<Job>(`/api/jobs/${encodeURIComponent(id)}/priority`, {
+      method: 'POST',
+      body: JSON.stringify({ priority }),
+    }),
+  getJobLogs: (id: string, offset = 0) =>
+    request<WorkerLogsResponse>(
+      `/api/jobs/${encodeURIComponent(id)}/logs?offset=${offset}`,
+    ),
+  getJobMetrics: (id: string, afterId = 0) =>
+    request<JobMetric[]>(
+      `/api/jobs/${encodeURIComponent(id)}/metrics?after_id=${afterId}`,
+    ),
+  listJobFiles: (id: string, path = '') => {
+    const sp = new URLSearchParams();
+    if (path) sp.set('path', path);
+    const qs = sp.toString();
+    return request<WorkerFilesListResponse>(
+      `/api/jobs/${encodeURIComponent(id)}/files${qs ? `?${qs}` : ''}`,
+    );
+  },
+  downloadJobFileUrl: (id: string, path: string) =>
+    `/api/jobs/${encodeURIComponent(id)}/files?path=${encodeURIComponent(path)}&download=1`,
+
+  // Notifiers
+  listNotifiers: () => request<Notifier[]>('/api/notifiers'),
+  upsertNotifier: (payload: Notifier) =>
+    request<Notifier>('/api/notifiers', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteNotifier: (name: string) =>
+    request<{ deleted: string }>(`/api/notifiers/${encodeURIComponent(name)}`, {
+      method: 'DELETE',
+    }),
+  listNotifications: (limit = 100) =>
+    request<NotificationLog[]>(`/api/notifications?limit=${limit}`),
+
+  // Settings
+  getSettings: () => request<SystemSettings>('/api/settings'),
+  updateSettings: (payload: Partial<SystemSettings>) =>
+    request<SystemSettings>('/api/settings', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+};

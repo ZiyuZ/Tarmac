@@ -1,0 +1,584 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Bell,
+  Cpu,
+  Globe,
+  Layers,
+  Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Server,
+  Settings,
+  Sun,
+} from 'lucide-react';
+import { api } from './api';
+import { interpolate, useI18n } from './i18n';
+import type { Batch, Job, JobProgressEvent, Node, Notifier } from './types';
+import { useTheme } from './hooks/useTheme';
+import { useGlobalSSE } from './hooks/useSSE';
+import { BatchesView } from './components/BatchesView';
+import { JobDetailView } from './components/JobDetailView';
+import { NodesView } from './components/NodesView';
+import { NotifiersView } from './components/NotifiersView';
+import { NewJobModal } from './components/NewJobModal';
+import { SettingsView } from './components/SettingsView';
+import { Badge } from './components/ui/badge';
+import { Button } from './components/ui/button';
+import { Popover, PopoverContent, PopoverTrigger } from './components/ui/popover';
+import { Tooltip, TooltipContent, TooltipTrigger } from './components/ui/tooltip';
+
+type NavTab = 'batches' | 'nodes' | 'notifiers' | 'settings';
+const SIDEBAR_KEY = 'tarmac-sidebar-collapsed';
+
+export function App() {
+  const { theme, setTheme, toggle: toggleTheme } = useTheme();
+  const { lang, toggleLang, t } = useI18n();
+  const [nav, setNav] = useState<NavTab>('batches');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(SIDEBAR_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SIDEBAR_KEY, String(sidebarCollapsed));
+    } catch {
+      // ignore
+    }
+  }, [sidebarCollapsed]);
+
+  const [batches, setBatches] = useState<Batch[]>([]);
+  const [jobs, setJobs] = useState<Job[]>([]);
+  const [nodes, setNodes] = useState<Node[]>([]);
+  const [notifiers, setNotifiers] = useState<Notifier[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
+  const [newJobOpen, setNewJobOpen] = useState(false);
+  const [newJobBatchId, setNewJobBatchId] = useState<string>('');
+  const [nodesPopoverOpen, setNodesPopoverOpen] = useState(false);
+
+  const refreshAll = useCallback(async () => {
+    try {
+      const [b, j, n, nf] = await Promise.all([
+        api.listBatches(),
+        api.listJobs(),
+        api.listNodes(),
+        api.listNotifiers(),
+      ]);
+      setBatches(b);
+      setJobs(j);
+      setNodes(n);
+      setNotifiers(nf);
+      setError('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t.app.connectError);
+    } finally {
+      setLoading(false);
+    }
+  }, [t.app.connectError]);
+
+  useEffect(() => {
+    refreshAll();
+  }, [refreshAll]);
+
+  const handleNodeUpdated = useCallback((node: Node) => {
+    setNodes((prev) => {
+      const idx = prev.findIndex((n) => n.id === node.id);
+      if (idx === -1) return [...prev, node];
+      const next = [...prev];
+      next[idx] = node;
+      return next;
+    });
+  }, []);
+
+  const handleBatchUpdated = useCallback((batch: Batch) => {
+    setBatches((prev) => {
+      const idx = prev.findIndex((b) => b.id === batch.id);
+      if (idx === -1) return [batch, ...prev];
+      const next = [...prev];
+      next[idx] = batch;
+      return next;
+    });
+  }, []);
+
+  const handleJobUpdated = useCallback((job: Job) => {
+    setJobs((prev) => {
+      const idx = prev.findIndex((j) => j.id === job.id);
+      if (idx === -1) return [job, ...prev];
+      const next = [...prev];
+      next[idx] = job;
+      return next;
+    });
+    setBatches((prev) => {
+      if (prev.some((b) => b.id === job.batch_id)) return prev;
+      api.listBatches().then(setBatches).catch(() => {});
+      return prev;
+    });
+  }, []);
+
+  const handleJobProgress = useCallback((ev: JobProgressEvent) => {
+    setJobs((prev) =>
+      prev.map((j) => (j.id === ev.job_id ? { ...j, progress: ev.progress } : j)),
+    );
+  }, []);
+
+  const { connected } = useGlobalSSE({
+    onNodeUpdated: handleNodeUpdated,
+    onBatchUpdated: handleBatchUpdated,
+    onJobUpdated: handleJobUpdated,
+    onJobProgress: handleJobProgress,
+    onReconnect: refreshAll,
+  });
+
+  const selectedJob = useMemo(
+    () => jobs.find((j) => j.id === selectedJobId) ?? null,
+    [jobs, selectedJobId],
+  );
+
+  const runningCount = useMemo(
+    () =>
+      jobs.filter(
+        (j) => j.status === 'running' || j.status === 'syncing' || j.status === 'collecting',
+      ).length,
+    [jobs],
+  );
+  const onlineNodes = useMemo(
+    () => nodes.filter((n) => n.status === 'online').length,
+    [nodes],
+  );
+
+  const navItems: {
+    id: NavTab;
+    label: string;
+    icon: typeof Layers;
+    badge?: string | number;
+    badgeTone?: 'blue' | 'muted';
+  }[] = [
+    {
+      id: 'batches',
+      label: t.nav.batches,
+      icon: Layers,
+      badge: runningCount > 0 ? runningCount : undefined,
+      badgeTone: 'blue',
+    },
+    {
+      id: 'nodes',
+      label: t.nav.nodes,
+      icon: Cpu,
+      badge: `${onlineNodes}/${nodes.length}`,
+      badgeTone: 'muted',
+    },
+    {
+      id: 'notifiers',
+      label: t.nav.notifiers,
+      icon: Bell,
+    },
+    {
+      id: 'settings',
+      label: t.nav.settings,
+      icon: Settings,
+    },
+  ];
+
+  const activeTitle = navItems.find((item) => item.id === nav)?.label ?? t.app.title;
+
+  return (
+    <div className="flex h-screen w-screen overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+      {/* Collapsible Left Sidebar */}
+      <aside
+        className={`flex shrink-0 flex-col border-r border-[var(--border-hairline)] bg-[var(--bg-surface)] transition-[width] duration-200 ${
+          sidebarCollapsed ? 'w-14' : 'w-40'
+        }`}
+      >
+        {/* Brand */}
+        <div className="flex h-12 shrink-0 items-center justify-between border-b border-[var(--border-hairline)] px-3">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--text-primary)] font-mono text-xs font-bold text-[var(--bg-surface)]">
+              T
+            </div>
+            {!sidebarCollapsed && (
+              <div className="min-w-0">
+                <div className="truncate text-sm font-semibold leading-none tracking-tight">
+                  {t.app.title}
+                </div>
+                <div className="mt-0.5 truncate text-[10px] text-[var(--text-muted)]">
+                  {t.app.subtitle}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Nav Items */}
+        <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = nav === item.id;
+            return (
+              <Tooltip key={item.id}>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    onClick={() => setNav(item.id)}
+                    className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium transition-colors cursor-pointer ${
+                      sidebarCollapsed ? 'justify-center' : 'justify-between'
+                    } ${
+                      active
+                        ? 'bg-[var(--bg-subtle)] text-[var(--text-primary)] shadow-xs'
+                        : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <span className="flex min-w-0 items-center gap-2.5">
+                      <Icon className="h-4 w-4 shrink-0" />
+                      {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                    </span>
+                    {!sidebarCollapsed && item.badge !== undefined && (
+                      <span
+                        className={`rounded-full px-1.5 py-0.5 tabular-nums text-[10px] font-semibold ${
+                          item.badgeTone === 'blue'
+                            ? 'bg-blue-500/15 text-blue-600 dark:text-blue-400'
+                            : 'text-[var(--text-muted)]'
+                        }`}
+                      >
+                        {item.badge}
+                      </span>
+                    )}
+                  </button>
+                </TooltipTrigger>
+                {sidebarCollapsed && (
+                  <TooltipContent side="right">{item.label}</TooltipContent>
+                )}
+              </Tooltip>
+            );
+          })}
+        </nav>
+
+        {/* Sidebar Footer: Controller Status + Collapse Toggle */}
+        <div className="shrink-0 space-y-1 border-t border-[var(--border-hairline)] p-2">
+          <Popover>
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer ${
+                  sidebarCollapsed ? 'justify-center px-0' : 'justify-between'
+                }`}
+                title={t.settings.controllerTitle}
+              >
+                <span className="flex items-center gap-2">
+                  <span
+                    className={`h-2 w-2 shrink-0 rounded-full ${
+                      connected ? 'bg-emerald-500' : 'bg-amber-500 animate-pulse'
+                    }`}
+                  />
+                  {!sidebarCollapsed && <span>{t.settings.controllerTrigger}</span>}
+                </span>
+              </button>
+            </PopoverTrigger>
+            <PopoverContent side="right" align="end" className="w-72 p-0">
+              <div className="border-b border-[var(--border-hairline)] px-3.5 py-2.5">
+                <div className="text-xs font-semibold text-[var(--text-primary)]">
+                  {t.settings.controllerTitle}
+                </div>
+              </div>
+              <div className="space-y-2.5 px-3.5 py-3 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-[var(--text-muted)]">
+                    {t.settings.endpoint}
+                  </span>
+                  <code className="font-mono text-[11px] text-[var(--text-primary)]">
+                    {typeof window !== 'undefined' ? window.location.origin : 'http://127.0.0.1:7700'}
+                  </code>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-[var(--text-muted)]">
+                    {t.settings.sseStatus}
+                  </span>
+                  <Badge variant={connected ? 'success' : 'warning'}>
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        connected ? 'bg-emerald-500' : 'bg-amber-500 animate-pulse'
+                      }`}
+                    />
+                    {connected ? t.settings.connected : t.settings.disconnected}
+                  </Badge>
+                </div>
+                <div className="flex items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-2">
+                  <span className="text-[11px] text-[var(--text-muted)]">
+                    {t.settings.clusterSummary}
+                  </span>
+                  <span className="tabular-nums text-[11px] text-[var(--text-secondary)]">
+                    {interpolate(t.settings.nodesCount, {
+                      online: onlineNodes,
+                      total: nodes.length,
+                    })}{' '}
+                    ·{' '}
+                    {interpolate(t.settings.jobsCount, {
+                      running: runningCount,
+                      total: jobs.length,
+                    })}
+                  </span>
+                </div>
+              </div>
+            </PopoverContent>
+          </Popover>
+
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setSidebarCollapsed((c) => !c)}
+            className={`w-full ${sidebarCollapsed ? 'justify-center px-0' : 'justify-start'}`}
+            title={sidebarCollapsed ? t.app.expandSidebar : t.app.collapseSidebar}
+          >
+            {sidebarCollapsed ? (
+              <PanelLeftOpen className="h-4 w-4" />
+            ) : (
+              <>
+                <PanelLeftClose className="h-4 w-4" />
+                <span>{t.app.collapseSidebar}</span>
+              </>
+            )}
+          </Button>
+        </div>
+      </aside>
+
+      {/* Right Column: Fixed Header + Internal Scroll Main */}
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)]/90 px-4 backdrop-blur-md sm:px-6">
+          <h1 className="truncate text-sm font-semibold tracking-tight text-[var(--text-primary)]">
+            {activeTitle}
+          </h1>
+
+          <div className="flex items-center gap-2">
+            {/* Nodes Online Summary Popover */}
+            <Popover open={nodesPopoverOpen} onOpenChange={setNodesPopoverOpen}>
+              <PopoverTrigger asChild>
+                <Button variant="outline" size="default" className="h-8 gap-2 px-2.5">
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      onlineNodes > 0 ? 'bg-emerald-500' : 'bg-zinc-400'
+                    }`}
+                  />
+                  <span className="tabular-nums text-[11px]">
+                    {interpolate(t.app.nodesOnline, {
+                      online: onlineNodes,
+                      total: nodes.length,
+                    })}
+                  </span>
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent className="w-80 p-0">
+                <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-3.5 py-2.5">
+                  <span className="text-xs font-semibold text-[var(--text-primary)]">
+                    {t.app.clusterOverview}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNodesPopoverOpen(false);
+                      setNav('nodes');
+                    }}
+                    className="text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:underline cursor-pointer"
+                  >
+                    {t.app.viewAllNodes}
+                  </button>
+                </div>
+                <div className="max-h-72 divide-y divide-[var(--border-hairline)] overflow-y-auto">
+                  {nodes.length === 0 ? (
+                    <div className="px-3.5 py-4 text-center text-xs text-[var(--text-muted)]">
+                      {t.app.noNodesConfigured}
+                    </div>
+                  ) : (
+                    nodes.map((node) => {
+                      const gpuCount = node.gpu_snapshot?.length ?? 0;
+                      const vramUsed = (node.gpu_snapshot ?? []).reduce(
+                        (s, g) => s + g.memory_used_mb,
+                        0,
+                      );
+                      const vramTotal = (node.gpu_snapshot ?? []).reduce(
+                        (s, g) => s + g.memory_total_mb,
+                        0,
+                      );
+                      const avgUtil =
+                        gpuCount > 0
+                          ? Math.round(
+                              (node.gpu_snapshot ?? []).reduce(
+                                (s, g) => s + g.utilization,
+                                0,
+                              ) / gpuCount,
+                            )
+                          : 0;
+
+                      return (
+                        <button
+                          key={node.id}
+                          type="button"
+                          onClick={() => {
+                            setNodesPopoverOpen(false);
+                            setNav('nodes');
+                          }}
+                          className="w-full px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--bg-hover)]/60 cursor-pointer"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="flex items-center gap-1.5 font-mono text-xs font-medium text-[var(--text-primary)]">
+                              <span
+                                className={`h-1.5 w-1.5 rounded-full ${
+                                  node.status === 'online'
+                                    ? 'bg-emerald-500'
+                                    : node.status === 'error'
+                                      ? 'bg-rose-500'
+                                      : 'bg-zinc-400'
+                                }`}
+                              />
+                              <Server className="h-3 w-3 text-[var(--text-muted)]" />
+                              {node.id}
+                            </span>
+                            <span className="tabular-nums font-mono text-[10px] text-[var(--text-muted)]">
+                              {t.status[node.status] ?? node.status}
+                            </span>
+                          </div>
+                          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 tabular-nums font-mono text-[10px] text-[var(--text-secondary)]">
+                            {node.cpu_percent !== undefined && (
+                              <span>
+                                {t.nodes.cpu} {node.cpu_percent.toFixed(0)}%
+                              </span>
+                            )}
+                            {node.mem_total_mb ? (
+                              <span>
+                                {t.nodes.ram} {(node.mem_used_mb ?? 0) > 0 ? ((node.mem_used_mb ?? 0) / 1024).toFixed(1) : '0.0'}/
+                                {(node.mem_total_mb / 1024).toFixed(1)}G
+                              </span>
+                            ) : null}
+                            {gpuCount > 0 && (
+                              <span>
+                                GPU {(vramUsed / 1024).toFixed(1)}/{(vramTotal / 1024).toFixed(1)}G ·{' '}
+                                {avgUtil}%
+                              </span>
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              </PopoverContent>
+            </Popover>
+
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="outline"
+                  size="default"
+                  onClick={toggleLang}
+                  className="h-8 gap-1.5 px-2.5"
+                >
+                  <Globe className="h-3.5 w-3.5" />
+                  <span className="font-mono text-[11px]">{lang === 'en' ? '中文' : 'EN'}</span>
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{t.app.switchLang}</TooltipContent>
+            </Tooltip>
+
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="outline"
+                  size="icon"
+                  onClick={toggleTheme}
+                  className="h-8 w-8"
+                  aria-label="Toggle theme"
+                >
+                  {theme === 'light' ? (
+                    <Moon className="h-3.5 w-3.5" />
+                  ) : (
+                    <Sun className="h-3.5 w-3.5" />
+                  )}
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>
+                {theme === 'light' ? t.app.switchToDark : t.app.switchToLight}
+              </TooltipContent>
+            </Tooltip>
+          </div>
+        </header>
+
+        <main className="flex min-h-0 flex-1 flex-col overflow-hidden p-4 sm:p-5">
+          {error && (
+            <div className="mb-3 shrink-0 rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-600 dark:text-rose-300">
+              {error}
+            </div>
+          )}
+
+          {loading ? (
+            <div className="flex flex-1 items-center justify-center text-xs text-[var(--text-muted)]">
+              {t.app.loading}
+            </div>
+          ) : (
+            <div className="min-h-0 flex-1 overflow-hidden">
+              {nav === 'batches' && (
+                <div
+                  className={`grid h-full min-h-0 gap-4 ${
+                    selectedJob ? 'grid-cols-1 xl:grid-cols-12' : 'grid-cols-1'
+                  }`}
+                >
+                  <div className={`min-h-0 overflow-hidden ${selectedJob ? 'xl:col-span-5' : ''}`}>
+                    <BatchesView
+                      batches={batches}
+                      jobs={jobs}
+                      selectedJobId={selectedJobId}
+                      onSelectJob={(id) => setSelectedJobId(id)}
+                      onOpenNewJob={(batchId) => {
+                        setNewJobBatchId(batchId ?? '');
+                        setNewJobOpen(true);
+                      }}
+                      onRefresh={refreshAll}
+                    />
+                  </div>
+                  {selectedJob && (
+                    <div className="min-h-0 overflow-hidden xl:col-span-7">
+                      <JobDetailView
+                        job={selectedJob}
+                        theme={theme}
+                        onClose={() => setSelectedJobId(null)}
+                        onRefresh={refreshAll}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {nav === 'nodes' && (
+                <NodesView nodes={nodes} theme={theme} onRefresh={refreshAll} />
+              )}
+
+              {nav === 'notifiers' && (
+                <NotifiersView notifiers={notifiers} nodes={nodes} onRefresh={refreshAll} />
+              )}
+
+              {nav === 'settings' && (
+                <SettingsView theme={theme} onSetTheme={setTheme} />
+              )}
+            </div>
+          )}
+        </main>
+      </div>
+
+      <NewJobModal
+        open={newJobOpen}
+        onClose={() => setNewJobOpen(false)}
+        nodes={nodes}
+        notifiers={notifiers}
+        defaultBatchId={newJobBatchId}
+        onCreated={(job) => {
+          handleJobUpdated(job);
+          setSelectedJobId(job.id);
+        }}
+      />
+    </div>
+  );
+}
+export default App;

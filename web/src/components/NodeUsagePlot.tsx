@@ -1,0 +1,209 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import * as Plot from '@observablehq/plot';
+import { api } from '../api';
+import { useI18n } from '../i18n';
+import type { NodeUsagePoint } from '../types';
+import type { Theme } from '../hooks/useTheme';
+import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
+
+const SERIES_PALETTE = [
+  '#0072B2', // CPU %
+  '#009E73', // RAM %
+  '#D55E00', // GPU Util %
+  '#CC79A7', // VRAM %
+];
+
+interface NodeUsagePlotProps {
+  nodeId: string;
+  theme: Theme;
+}
+
+interface UsagePlotPoint {
+  time: Date;
+  value: number;
+  series: string;
+}
+
+export function NodeUsagePlot({ nodeId, theme }: NodeUsagePlotProps) {
+  const { t } = useI18n();
+  const [hours, setHours] = useState<'1' | '6' | '24'>('1');
+  const [points, setPoints] = useState<NodeUsagePoint[]>([]);
+  const [loading, setLoading] = useState(true);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver((entries) => {
+      const w = Math.floor(entries[0].contentRect.width);
+      setWidth((prev) => (Math.abs(prev - w) > 1 ? w : prev));
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const loadUsage = useCallback(async () => {
+    setLoading(true);
+    try {
+      const data = await api.getNodeUsage(nodeId, Number(hours));
+      setPoints(data ?? []);
+    } catch {
+      setPoints([]);
+    } finally {
+      setLoading(false);
+    }
+  }, [nodeId, hours]);
+
+  useEffect(() => {
+    loadUsage();
+  }, [loadUsage]);
+
+  const seriesNames = useMemo(
+    () => [
+      `${t.nodes.cpu} %`,
+      `${t.nodes.ram} %`,
+      `${t.nodes.gpuUtil} %`,
+      `${t.nodes.vram} %`,
+    ],
+    [t.nodes.cpu, t.nodes.ram, t.nodes.gpuUtil, t.nodes.vram],
+  );
+
+  const plotData = useMemo(() => {
+    const out: UsagePlotPoint[] = [];
+    for (const p of points) {
+      const time = new Date(p.created_at * 1000);
+      const ramPct =
+        p.mem_total_mb > 0 ? Math.min(100, (p.mem_used_mb / p.mem_total_mb) * 100) : 0;
+      const vramPct =
+        p.vram_total_mb > 0 ? Math.min(100, (p.vram_used_mb / p.vram_total_mb) * 100) : 0;
+
+      out.push({ time, value: p.cpu_percent, series: seriesNames[0] });
+      out.push({ time, value: ramPct, series: seriesNames[1] });
+      if (p.vram_total_mb > 0 || p.gpu_util_avg > 0) {
+        out.push({ time, value: p.gpu_util_avg, series: seriesNames[2] });
+        out.push({ time, value: vramPct, series: seriesNames[3] });
+      }
+    }
+    return out;
+  }, [points, seriesNames]);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || plotData.length === 0) return;
+
+    const isDark = theme === 'dark';
+    const fg = isDark ? '#d1d5db' : '#374151';
+    const gridColor = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.07)';
+    const nowSec = Math.floor(Date.now() / 1000);
+    const domainStart = new Date((nowSec - Number(hours) * 3600) * 1000);
+    const domainEnd = new Date(nowSec * 1000);
+
+    const marks: Plot.Markish[] = [
+      Plot.gridY({ stroke: gridColor, strokeDasharray: '2,3' }),
+      Plot.gridX({ stroke: gridColor, strokeDasharray: '2,3' }),
+      Plot.lineY(plotData, {
+        x: 'time',
+        y: 'value',
+        stroke: 'series',
+        strokeWidth: 1.75,
+      }),
+    ];
+
+    if (points.length <= 100) {
+      marks.push(
+        Plot.dot(plotData, {
+          x: 'time',
+          y: 'value',
+          r: 2.5,
+          fill: 'series',
+          stroke: 'var(--bg-surface)',
+          strokeWidth: 1,
+        }),
+      );
+    }
+
+    marks.push(
+      Plot.crosshairX(plotData, {
+        x: 'time',
+        y: 'value',
+        color: 'series',
+      }),
+    );
+
+    const chart = Plot.plot({
+      width: Math.max(width || el.clientWidth || 480, 320),
+      height: 200,
+      marginLeft: 44,
+      marginRight: 20,
+      marginTop: 18,
+      marginBottom: 32,
+      style: {
+        fontFamily: 'var(--font-sans)',
+        fontSize: '11px',
+        background: 'transparent',
+        overflow: 'visible',
+        color: fg,
+      },
+      x: {
+        type: 'time',
+        domain: [domainStart, domainEnd],
+        label: null,
+      },
+      y: {
+        label: t.nodes.percentAxis,
+        domain: [0, 100],
+      },
+      color: {
+        domain: seriesNames,
+        range: SERIES_PALETTE,
+        legend: true,
+      },
+      marks,
+    });
+
+    el.innerHTML = '';
+    el.appendChild(chart);
+
+    return () => {
+      chart.remove();
+    };
+  }, [plotData, points.length, hours, seriesNames, theme, width, t.nodes.percentAxis]);
+
+  return (
+    <div className="space-y-2.5 pt-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+          {t.nodes.usageHistory}
+        </span>
+        <Tabs value={hours} onValueChange={(v) => setHours(v as '1' | '6' | '24')}>
+          <TabsList className="h-7">
+            <TabsTrigger value="1" className="px-2 text-[10px]">
+              1h
+            </TabsTrigger>
+            <TabsTrigger value="6" className="px-2 text-[10px]">
+              6h
+            </TabsTrigger>
+            <TabsTrigger value="24" className="px-2 text-[10px]">
+              24h
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
+      </div>
+
+      {loading ? (
+        <div className="rounded-lg border border-dashed border-[var(--border-hairline)] py-6 text-center text-[11px] text-[var(--text-muted)]">
+          {t.nodes.usageLoading}
+        </div>
+      ) : plotData.length === 0 ? (
+        <div className="rounded-lg border border-dashed border-[var(--border-hairline)] py-6 text-center text-[11px] text-[var(--text-muted)]">
+          {t.nodes.usageEmpty}
+        </div>
+      ) : (
+        <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2.5">
+          <div ref={containerRef} className="tarmac-plot w-full overflow-x-auto" />
+        </div>
+      )}
+    </div>
+  );
+}

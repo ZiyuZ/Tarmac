@@ -1,0 +1,56 @@
+import type { JobStatus, NodeStatus } from '../types';
+import { useI18n } from '../i18n';
+import { Badge } from './ui/badge';
+
+type BadgeVariant =
+  | 'default'
+  | 'success'
+  | 'info'
+  | 'sky'
+  | 'indigo'
+  | 'warning'
+  | 'destructive'
+  | 'muted';
+
+const JOB_VARIANTS: Record<JobStatus, { variant: BadgeVariant; dot: string }> = {
+  queued: { variant: 'default', dot: 'bg-slate-400 dark:bg-slate-500' },
+  syncing: { variant: 'sky', dot: 'bg-sky-500 animate-pulse' },
+  running: { variant: 'info', dot: 'bg-blue-500 animate-pulse' },
+  collecting: { variant: 'indigo', dot: 'bg-indigo-500 animate-pulse' },
+  succeeded: { variant: 'success', dot: 'bg-emerald-500' },
+  failed: { variant: 'destructive', dot: 'bg-rose-500' },
+  cancelled: { variant: 'warning', dot: 'bg-amber-500' },
+  blocked: { variant: 'muted', dot: 'bg-zinc-400' },
+};
+
+export function JobStatusBadge({ status }: { status: JobStatus }) {
+  const { t } = useI18n();
+  const s = JOB_VARIANTS[status] ?? JOB_VARIANTS.queued;
+  return (
+    <Badge variant={s.variant}>
+      <span className={`h-1.5 w-1.5 rounded-full ${s.dot}`} />
+      {t.status[status] ?? status}
+    </Badge>
+  );
+}
+
+const NODE_VARIANTS: Record<NodeStatus, { variant: BadgeVariant; dot: string }> = {
+  online: { variant: 'success', dot: 'bg-emerald-500' },
+  starting: { variant: 'warning', dot: 'bg-amber-500 animate-pulse' },
+  offline: { variant: 'default', dot: 'bg-slate-400' },
+  error: { variant: 'destructive', dot: 'bg-rose-500' },
+};
+
+export function NodeStatusBadge({ status, paused }: { status: NodeStatus; paused?: boolean }) {
+  const { t } = useI18n();
+  const s = NODE_VARIANTS[status] ?? NODE_VARIANTS.offline;
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <Badge variant={s.variant}>
+        <span className={`h-1.5 w-1.5 rounded-full ${s.dot}`} />
+        {t.status[status] ?? status}
+      </Badge>
+      {paused && <Badge variant="warning">{t.status.paused}</Badge>}
+    </span>
+  );
+}

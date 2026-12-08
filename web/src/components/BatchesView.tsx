@@ -1,0 +1,444 @@
+import { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  Archive,
+  ArrowUp,
+  ChevronDown,
+  ChevronRight,
+  Cpu,
+  FolderGit2,
+  Plus,
+  RotateCcw,
+  Search,
+  Square,
+} from 'lucide-react';
+import { api } from '../api';
+import { interpolate, useI18n } from '../i18n';
+import type { Batch, Job } from '../types';
+import {
+  formatDuration,
+  formatRelativeTime,
+  isOOMOrSigkill,
+  isTerminalStatus,
+} from '../utils';
+import { JobStatusBadge } from './StatusBadge';
+import { Badge } from './ui/badge';
+import { Button } from './ui/button';
+import { Card } from './ui/card';
+import { Input } from './ui/input';
+import { InlineProgress } from './ui/progress';
+import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
+import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip';
+
+interface BatchesViewProps {
+  batches: Batch[];
+  jobs: Job[];
+  selectedJobId: string | null;
+  onSelectJob: (jobId: string) => void;
+  onOpenNewJob: (batchId?: string) => void;
+  onRefresh: () => void;
+}
+
+export function BatchesView({
+  batches,
+  jobs,
+  selectedJobId,
+  onSelectJob,
+  onOpenNewJob,
+  onRefresh,
+}: BatchesViewProps) {
+  const { t } = useI18n();
+  const [tab, setTab] = useState<'active' | 'archived'>('active');
+  const [collapsedBatches, setCollapsedBatches] = useState<Record<string, boolean>>({});
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
+
+  const jobsByBatch = useMemo(() => {
+    const map = new Map<string, Job[]>();
+    for (const j of jobs) {
+      const list = map.get(j.batch_id) ?? [];
+      list.push(j);
+      map.set(j.batch_id, list);
+    }
+    return map;
+  }, [jobs]);
+
+  const filteredBatches = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const matchesJob = (j: Job) =>
+      j.name.toLowerCase().includes(q) ||
+      j.id.toLowerCase().includes(q) ||
+      j.command.join(' ').toLowerCase().includes(q) ||
+      (j.assigned_node ?? '').toLowerCase().includes(q) ||
+      j.status.toLowerCase().includes(q);
+
+    return batches
+      .filter((b) => (tab === 'archived' ? b.archived : !b.archived))
+      .map((b) => {
+        const allJobs = jobsByBatch.get(b.id) ?? [];
+        if (!q) return { batch: b, visibleJobs: allJobs };
+        const batchMatches =
+          b.id.toLowerCase().includes(q) ||
+          (b.project_dir ?? '').toLowerCase().includes(q);
+        const matchingJobs = allJobs.filter(matchesJob);
+        if (!batchMatches && matchingJobs.length === 0) return null;
+        return {
+          batch: b,
+          visibleJobs: batchMatches ? allJobs : matchingJobs,
+        };
+      })
+      .filter((entry): entry is { batch: Batch; visibleJobs: Job[] } => entry !== null)
+      .sort((a, b) => b.batch.created_at - a.batch.created_at);
+  }, [batches, tab, search, jobsByBatch]);
+
+  const toggleBatch = (id: string) => {
+    setCollapsedBatches((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const handleArchiveBatch = async (id: string) => {
+    setBusyId(id);
+    try {
+      await api.archiveBatch(id);
+      onRefresh();
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleCancelJob = async (id: string) => {
+    setBusyId(id);
+    try {
+      await api.cancelJob(id);
+      onRefresh();
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleRetryJob = async (id: string) => {
+    setBusyId(id);
+    try {
+      await api.retryJob(id);
+      onRefresh();
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleBumpPriority = async (job: Job) => {
+    setBusyId(job.id);
+    try {
+      await api.setJobPriority(job.id, job.priority + 10);
+      onRefresh();
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const activeCount = batches.filter((b) => !b.archived).length;
+  const archivedCount = batches.filter((b) => b.archived).length;
+
+  return (
+    <div className="flex h-full min-h-0 flex-col gap-3">
+      {/* Toolbar */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5">
+        <Tabs value={tab} onValueChange={(v) => setTab(v as 'active' | 'archived')}>
+          <TabsList>
+            <TabsTrigger value="active">
+              <span>{t.batches.active}</span>
+              <span className="tabular-nums text-[10px] opacity-70">{activeCount}</span>
+            </TabsTrigger>
+            <TabsTrigger value="archived">
+              <span>{t.batches.archived}</span>
+              <span className="tabular-nums text-[10px] opacity-70">{archivedCount}</span>
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
+
+        <div className="flex items-center gap-2">
+          <div className="relative flex items-center">
+            <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[var(--text-muted)]" />
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={t.batches.filterPlaceholder}
+              className="h-8 w-48 bg-[var(--bg-surface)] pl-8 sm:w-56"
+            />
+          </div>
+          <Button className="h-8" onClick={() => onOpenNewJob()}>
+            <Plus className="h-3.5 w-3.5" />
+            {t.batches.newJob}
+          </Button>
+        </div>
+      </div>
+
+      {/* Scrollable Batch List */}
+      <div className="min-h-0 flex-1 overflow-y-auto pr-1">
+        {filteredBatches.length === 0 ? (
+          <Card className="border-dashed px-6 py-12 text-center">
+            <p className="text-sm font-medium text-[var(--text-secondary)]">
+              {interpolate(t.batches.emptyTitle, {
+                tab: tab === 'active' ? t.batches.active : t.batches.archived,
+              })}
+            </p>
+            <p className="mt-1 text-xs text-[var(--text-muted)]">{t.batches.emptyDesc}</p>
+          </Card>
+        ) : (
+          <div className="space-y-3 pb-2">
+            {filteredBatches.map(({ batch, visibleJobs }) => {
+              const allBatchJobs = jobsByBatch.get(batch.id) ?? [];
+              const collapsed = search.trim() ? false : !!collapsedBatches[batch.id];
+              const counts = {
+                succeeded: 0,
+                running: 0,
+                queued: 0,
+                failed: 0,
+              };
+              for (const j of allBatchJobs) {
+                if (j.status === 'succeeded') counts.succeeded++;
+                else if (
+                  j.status === 'running' ||
+                  j.status === 'syncing' ||
+                  j.status === 'collecting'
+                )
+                  counts.running++;
+                else if (j.status === 'queued') counts.queued++;
+                else if (j.status === 'failed' || j.status === 'blocked') counts.failed++;
+              }
+
+              return (
+                <Card key={batch.id} className="overflow-hidden">
+                  {/* Batch Header */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)]/50 px-3.5 py-2">
+                    <div className="flex min-w-0 flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => toggleBatch(batch.id)}
+                        className="flex min-w-0 items-center gap-1.5 text-left cursor-pointer"
+                      >
+                        {collapsed ? (
+                          <ChevronRight className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
+                        ) : (
+                          <ChevronDown className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
+                        )}
+                        <span className="font-mono text-xs font-semibold text-[var(--text-primary)]">
+                          {batch.id}
+                        </span>
+                      </button>
+
+                      {/* Restrained Status Pill Tags (Zero-Value Neutral Rule) */}
+                      <div className="flex items-center gap-1 text-[10px] font-medium tabular-nums">
+                        <span
+                          className={`rounded-full px-1.5 py-0.5 ${
+                            counts.succeeded > 0
+                              ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                              : 'bg-[var(--bg-subtle)] text-[var(--text-muted)]'
+                          }`}
+                        >
+                          {counts.succeeded} {t.batches.ok}
+                        </span>
+                        <span
+                          className={`rounded-full px-1.5 py-0.5 ${
+                            counts.running > 0
+                              ? 'bg-sky-500/10 text-sky-700 dark:text-sky-300'
+                              : 'bg-[var(--bg-subtle)] text-[var(--text-muted)]'
+                          }`}
+                        >
+                          {counts.running} {t.batches.run}
+                        </span>
+                        <span
+                          className={`rounded-full px-1.5 py-0.5 ${
+                            counts.queued > 0
+                              ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                              : 'bg-[var(--bg-subtle)] text-[var(--text-muted)]'
+                          }`}
+                        >
+                          {counts.queued} {t.batches.queued}
+                        </span>
+                        <span
+                          className={`rounded-full px-1.5 py-0.5 ${
+                            counts.failed > 0
+                              ? 'bg-rose-500/10 text-rose-700 dark:text-rose-300'
+                              : 'bg-[var(--bg-subtle)] text-[var(--text-muted)]'
+                          }`}
+                        >
+                          {counts.failed} {t.batches.fail}
+                        </span>
+                      </div>
+
+                      {batch.project_dir && (
+                        <span className="hidden max-w-[160px] items-center gap-1 truncate font-mono text-[11px] text-[var(--text-muted)] md:inline-flex">
+                          <FolderGit2 className="h-3 w-3 shrink-0" />
+                          <span className="truncate">{batch.project_dir}</span>
+                        </span>
+                      )}
+                      <span className="shrink-0 text-[11px] text-[var(--text-muted)]">
+                        · {formatRelativeTime(batch.created_at)}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1">
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button
+                            size="xs"
+                            variant="ghost"
+                            onClick={() => onOpenNewJob(batch.id)}
+                          >
+                            {t.batches.addJob}
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>{t.batches.addJobTooltip}</TooltipContent>
+                      </Tooltip>
+                      {!batch.archived && (
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <Button
+                              size="icon-sm"
+                              variant="ghost"
+                              disabled={busyId === batch.id}
+                              onClick={() => handleArchiveBatch(batch.id)}
+                              className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                            >
+                              <Archive className="h-3.5 w-3.5" />
+                            </Button>
+                          </TooltipTrigger>
+                          <TooltipContent>{t.batches.archiveTooltip}</TooltipContent>
+                        </Tooltip>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Jobs List */}
+                  {!collapsed && (
+                    <div className="divide-y divide-[var(--border-hairline)]">
+                      {visibleJobs.length === 0 ? (
+                        <div className="px-4 py-4 text-xs text-[var(--text-muted)]">
+                          {t.batches.noJobs}
+                        </div>
+                      ) : (
+                        visibleJobs.map((job) => {
+                          const isSelected = selectedJobId === job.id;
+                          const oom = job.status === 'failed' && isOOMOrSigkill(job);
+                          return (
+                            <div
+                              key={job.id}
+                              onClick={() => onSelectJob(job.id)}
+                              className={`group flex cursor-pointer flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5 transition-colors hover:bg-[var(--bg-hover)]/60 ${
+                                isSelected ? 'bg-[var(--accent-soft)]' : ''
+                              }`}
+                            >
+                              <div className="min-w-0 flex-1 space-y-1">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <JobStatusBadge status={job.status} />
+                                  {!isTerminalStatus(job.status) && job.progress?.percent !== undefined && (
+                                    <InlineProgress percent={job.progress.percent} />
+                                  )}
+                                  <span className="text-xs font-semibold text-[var(--text-primary)]">
+                                    {job.name}
+                                  </span>
+                                  <span className="font-mono text-[11px] text-[var(--text-muted)]">
+                                    {job.id}
+                                  </span>
+                                  {oom && (
+                                    <Badge variant="destructive" className="rounded px-1.5 py-0 text-[10px]">
+                                      <AlertTriangle className="h-3 w-3" />
+                                      {t.batches.oomBadge}
+                                    </Badge>
+                                  )}
+                                  {job.priority !== 0 && (
+                                    <Badge variant="default" className="rounded px-1.5 py-0 font-mono text-[10px] tabular-nums">
+                                      P{job.priority}
+                                    </Badge>
+                                  )}
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--text-muted)]">
+                                  <code className="max-w-md truncate font-mono text-[11px] text-[var(--text-secondary)]">
+                                    {job.command.join(' ')}
+                                  </code>
+                                  {job.assigned_node && (
+                                    <span className="inline-flex items-center gap-1 font-mono">
+                                      <Cpu className="h-3 w-3" />
+                                      {job.assigned_node}
+                                      {job.assigned_gpus?.length > 0 &&
+                                        ` (${job.assigned_gpus.length} ${t.batches.gpuUnit})`}
+                                    </span>
+                                  )}
+                                  <span className="tabular-nums">
+                                    {formatDuration(job.started_at, job.finished_at)}
+                                  </span>
+                                  {job.progress?.step !== undefined && (
+                                    <span className="tabular-nums font-mono text-[var(--text-secondary)]">
+                                      {t.batches.step} {job.progress.step}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div
+                                className="flex items-center gap-0.5 opacity-60 transition-opacity group-hover:opacity-100"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                {job.status === 'queued' && (
+                                  <Tooltip>
+                                    <TooltipTrigger asChild>
+                                      <Button
+                                        size="icon-sm"
+                                        variant="ghost"
+                                        disabled={busyId === job.id}
+                                        onClick={() => handleBumpPriority(job)}
+                                      >
+                                        <ArrowUp className="h-3.5 w-3.5" />
+                                      </Button>
+                                    </TooltipTrigger>
+                                    <TooltipContent>{t.batches.priorityTooltip}</TooltipContent>
+                                  </Tooltip>
+                                )}
+                                {!isTerminalStatus(job.status) && (
+                                  <Tooltip>
+                                    <TooltipTrigger asChild>
+                                      <Button
+                                        size="icon-sm"
+                                        variant="ghost"
+                                        disabled={busyId === job.id}
+                                        onClick={() => handleCancelJob(job.id)}
+                                        className="hover:text-rose-500"
+                                      >
+                                        <Square className="h-3.5 w-3.5" />
+                                      </Button>
+                                    </TooltipTrigger>
+                                    <TooltipContent>{t.batches.cancelTooltip}</TooltipContent>
+                                  </Tooltip>
+                                )}
+                                {isTerminalStatus(job.status) && (
+                                  <Tooltip>
+                                    <TooltipTrigger asChild>
+                                      <Button
+                                        size="icon-sm"
+                                        variant="ghost"
+                                        disabled={busyId === job.id}
+                                        onClick={() => handleRetryJob(job.id)}
+                                      >
+                                        <RotateCcw className="h-3.5 w-3.5" />
+                                      </Button>
+                                    </TooltipTrigger>
+                                    <TooltipContent>{t.batches.retryTooltip}</TooltipContent>
+                                  </Tooltip>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
+                </Card>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

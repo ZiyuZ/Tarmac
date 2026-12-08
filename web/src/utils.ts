@@ -1,0 +1,102 @@
+import type { Job, JobStatus } from './types';
+
+export function isTerminalStatus(status: JobStatus): boolean {
+  return (
+    status === 'succeeded' ||
+    status === 'failed' ||
+    status === 'cancelled' ||
+    status === 'blocked'
+  );
+}
+
+export function formatDuration(startedAt?: number, finishedAt?: number, nowSec?: number): string {
+  if (!startedAt) return '—';
+  const end = finishedAt && finishedAt > 0 ? finishedAt : (nowSec ?? Math.floor(Date.now() / 1000));
+  const diff = Math.max(0, end - startedAt);
+  if (diff < 60) return `${diff}s`;
+  const m = Math.floor(diff / 60);
+  const s = diff % 60;
+  if (m < 60) return `${m}m ${s}s`;
+  const h = Math.floor(m / 60);
+  const remM = m % 60;
+  return `${h}h ${remM}m`;
+}
+
+export function formatRelativeTime(unixSec?: number): string {
+  if (!unixSec) return '—';
+  const diff = Math.max(0, Math.floor(Date.now() / 1000) - unixSec);
+  if (diff < 10) return 'just now';
+  if (diff < 60) return `${diff}s ago`;
+  if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
+  return `${Math.floor(diff / 86400)}d ago`;
+}
+
+export function formatTimestamp(unixSec?: number): string {
+  if (!unixSec) return '—';
+  return new Date(unixSec * 1000).toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  });
+}
+
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${kb.toFixed(1)} KB`;
+  const mb = kb / 1024;
+  if (mb < 1024) return `${mb.toFixed(1)} MB`;
+  return `${(mb / 1024).toFixed(2)} GB`;
+}
+
+export function isOOMOrSigkill(job: Job): boolean {
+  if (job.exit_code === 137) return true;
+  const reason = (job.failure_reason ?? '').toLowerCase();
+  return reason.includes('oom') || reason.includes('sigkill') || reason.includes('137');
+}
+
+// Strip ANSI escape codes and process carriage returns (\r) cleanly for tqdm/rich progress bars.
+// eslint-disable-next-line no-control-regex
+const ANSI_REGEX = /[\u001b\u009b][[()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-ORZcf-nqry=><~]|\x1b\][^\x07]*(?:\x07|\x1b\\)/g;
+
+export function stripAnsi(input: string): string {
+  return input.replace(ANSI_REGEX, '');
+}
+
+/**
+ * Process raw terminal log chunks into clean display lines,
+ * handling `\r` overwrites (tqdm/rich) without flooding lines.
+ */
+export function processLogLines(rawText: string): string[] {
+  const clean = stripAnsi(rawText).replace(/\r\n/g, '\n');
+  const lines: string[] = [''];
+  for (let i = 0; i < clean.length; i++) {
+    const ch = clean[i];
+    if (ch === '\n') {
+      lines.push('');
+    } else if (ch === '\r') {
+      // Overwrite current line from start
+      lines[lines.length - 1] = '';
+    } else {
+      lines[lines.length - 1] += ch;
+    }
+  }
+  if (lines.length > 1 && lines[lines.length - 1] === '') {
+    lines.pop();
+  }
+  return lines;
+}
+
+export function computeEMA(values: number[], smoothing: number): number[] {
+  if (values.length === 0 || smoothing <= 0) return values;
+  const alpha = 1 - Math.min(Math.max(smoothing, 0), 0.99);
+  const result: number[] = [values[0]];
+  for (let i = 1; i < values.length; i++) {
+    result.push(alpha * values[i] + (1 - alpha) * result[i - 1]);
+  }
+  return result;
+}
