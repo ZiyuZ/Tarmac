@@ -1,0 +1,625 @@
+package controller
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ZiyuZ/Tarmac/internal/model"
+	"github.com/ZiyuZ/Tarmac/internal/notify"
+	"github.com/ZiyuZ/Tarmac/internal/store"
+	"github.com/ZiyuZ/Tarmac/internal/syncer"
+	"github.com/ZiyuZ/Tarmac/internal/transport"
+	"github.com/ZiyuZ/Tarmac/internal/worker"
+)
+
+type testEnv struct {
+	ctrl      *Controller
+	baseURL   string
+	store     *store.Store
+	workerDir string
+	ctrlDir   string
+}
+
+func setupTestController(t *testing.T) *testEnv {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+
+	workerDir := t.TempDir()
+	ctrlDir := t.TempDir()
+
+	// Create a fake nvidia-smi reporting 1 free GPU and 1 externally busy GPU.
+	fakeSMI := filepath.Join(workerDir, "nvidia-smi")
+	smiScript := `#!/bin/sh
+echo "0, GPU-free-0000, NVIDIA RTX 4090, 24564, 24400, 164, 0"
+echo "1, GPU-busy-1111, NVIDIA RTX 4090, 24564, 4564, 20000, 90"
+`
+	if err := os.WriteFile(fakeSMI, []byte(smiScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := store.Open(filepath.Join(ctrlDir, "tarmac.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var workerSrv *worker.Server
+	tm := transport.NewManager(transport.ManagerConfig{
+		LocalLauncher: func(lCtx context.Context, node *model.Node) (string, func() error, error) {
+			srv, err := worker.NewServer(worker.Config{
+				ListenAddr:        "127.0.0.1:0",
+				Token:             node.Token,
+				DataDir:           node.DataDir,
+				NvidiaSMI:         fakeSMI,
+				CancelGracePeriod: 200 * time.Millisecond,
+			})
+			if err != nil {
+				return "", nil, err
+			}
+			workerSrv = srv
+			wCtx, wCancel := context.WithCancel(ctx)
+			go func() { _ = srv.Start(wCtx) }()
+
+			deadline := time.Now().Add(3 * time.Second)
+			for time.Now().Before(deadline) {
+				addr := srv.ListenAddr()
+				if addr != "" && !strings.HasSuffix(addr, ":0") {
+					return "http://" + addr, func() error { wCancel(); return nil }, nil
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			wCancel()
+			return "", nil, fmt.Errorf("worker bind timeout")
+		},
+	})
+
+	ctrl := New(Config{
+		ListenAddr:   "127.0.0.1:0",
+		DataDir:      ctrlDir,
+		PollInterval: 40 * time.Millisecond,
+	}, st, tm, syncer.New(""), notify.NewEngine(st, nil))
+
+	errCh := make(chan error, 1)
+	go func() { errCh <- ctrl.Start(ctx) }()
+
+	var baseURL string
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		addr := ctrl.ListenAddr()
+		if addr != "" && !strings.HasSuffix(addr, ":0") {
+			baseURL = "http://" + addr
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if baseURL == "" {
+		cancel()
+		t.Fatalf("controller failed to bind")
+	}
+
+	t.Cleanup(func() {
+		cancel()
+		<-errCh
+		_ = workerSrv
+		_ = st.Close()
+	})
+
+	return &testEnv{
+		ctrl:      ctrl,
+		baseURL:   baseURL,
+		store:     st,
+		workerDir: workerDir,
+		ctrlDir:   ctrlDir,
+	}
+}
+
+func doJSONReq(t *testing.T, method, url string, body any) (int, []byte) {
+	t.Helper()
+	var r io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r = bytes.NewReader(b)
+	}
+	req, err := http.NewRequest(method, url, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("Do(%s %s): %v", method, url, err)
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, data
+}
+
+func registerAndStartLocalNode(t *testing.T, env *testEnv) {
+	t.Helper()
+	code, data := doJSONReq(t, "POST", env.baseURL+"/api/nodes", map[string]any{
+		"id":         "local",
+		"kind":       "local",
+		"work_root":  env.workerDir,
+		"data_dir":   env.workerDir,
+		"is_default": true,
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("create node: %d %s", code, string(data))
+	}
+	code, data = doJSONReq(t, "POST", env.baseURL+"/api/nodes/local/start", nil)
+	if code != http.StatusOK {
+		t.Fatalf("start node: %d %s", code, string(data))
+	}
+}
+
+func TestEndToEndBatchDependenciesArtifactsMetricsAndSSE(t *testing.T) {
+	env := setupTestController(t)
+	registerAndStartLocalNode(t, env)
+
+	// Subscribe to /api/events SSE stream.
+	sseCtx, sseCancel := context.WithCancel(context.Background())
+	defer sseCancel()
+	sseReq, _ := http.NewRequestWithContext(sseCtx, "GET", env.baseURL+"/api/events", nil)
+	sseResp, err := http.DefaultClient.Do(sseReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sseResp.Body.Close()
+
+	sseEvents := make(chan string, 32)
+	go func() {
+		sc := bufio.NewScanner(sseResp.Body)
+		for sc.Scan() {
+			line := sc.Text()
+			if strings.HasPrefix(line, "event: ") {
+				sseEvents <- strings.TrimPrefix(line, "event: ")
+			}
+		}
+	}()
+
+	step1Cmd := `mkdir -p "$TARMAC_ARTIFACTS_DIR"
+echo "hello-artifact" > "$TARMAC_ARTIFACTS_DIR/out.txt"
+`
+	if _, err := exec.LookPath("python3"); err == nil {
+		step1Cmd += `python3 -c 'import os, urllib.request; req = urllib.request.Request(os.environ["TARMAC_REPORT_URL"], data=b"{\"step\": 1, \"percent\": 100, \"metrics\": {\"acc\": 0.95}}", headers={"Content-Type": "application/json"}); urllib.request.urlopen(req).read()'` + "\n"
+	}
+
+	code, body := doJSONReq(t, "POST", env.baseURL+"/api/batches/submit", map[string]any{
+		"batch_id": "e2e-batch",
+		"jobs": []map[string]any{
+			{
+				"name":    "step1",
+				"command": []string{step1Cmd},
+				"gpus":    1,
+			},
+			{
+				"name":       "step2",
+				"command":    []string{"echo step2-ok"},
+				"gpus":       0,
+				"depends_on": []string{"step1"},
+			},
+		},
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("submit batch: %d %s", code, string(body))
+	}
+
+	// Wait for both jobs to succeed.
+	var step1ID string
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		c, b := doJSONReq(t, "GET", env.baseURL+"/api/jobs?batch_id=e2e-batch", nil)
+		if c == http.StatusOK {
+			var jobs []*model.Job
+			_ = json.Unmarshal(b, &jobs)
+			if len(jobs) == 2 {
+				allDone := true
+				for _, j := range jobs {
+					if j.Name == "step1" {
+						step1ID = j.ID
+					}
+					if j.Status != model.JobStatusSucceeded {
+						allDone = false
+					}
+				}
+				if allDone {
+					goto verified
+				}
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("jobs did not both succeed within timeout")
+
+verified:
+	// Verify step1 used GPU-free-0000 (not GPU-busy-1111) and collected artifact out.txt.
+	_, jb := doJSONReq(t, "GET", env.baseURL+"/api/jobs/"+step1ID, nil)
+	var step1 model.Job
+	_ = json.Unmarshal(jb, &step1)
+	if len(step1.AssignedGPUs) != 1 || step1.AssignedGPUs[0] != "GPU-free-0000" {
+		t.Fatalf("expected GPU-free-0000, got %v", step1.AssignedGPUs)
+	}
+	if len(step1.Artifacts) != 1 || step1.Artifacts[0].Path != "out.txt" {
+		t.Fatalf("expected collected artifact out.txt, got %+v", step1.Artifacts)
+	}
+	collectedPath := filepath.Join(env.ctrlDir, "artifacts", "e2e-batch", step1ID, "out.txt")
+	if b, err := os.ReadFile(collectedPath); err != nil || strings.TrimSpace(string(b)) != "hello-artifact" {
+		t.Fatalf("unexpected collected file %s: err=%v content=%q", collectedPath, err, string(b))
+	}
+
+	// Verify metrics persisted if python3 was available.
+	if _, err := exec.LookPath("python3"); err == nil {
+		_, mb := doJSONReq(t, "GET", env.baseURL+"/api/jobs/"+step1ID+"/metrics", nil)
+		var metrics []model.JobMetric
+		_ = json.Unmarshal(mb, &metrics)
+		if len(metrics) != 1 || metrics[0].Metrics["acc"] != 0.95 {
+			t.Fatalf("unexpected metrics: %+v", metrics)
+		}
+	}
+
+	// Verify SSE received job_updated events.
+	select {
+	case ev := <-sseEvents:
+		if ev == "" {
+			t.Fatalf("expected non-empty SSE event")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("did not receive any SSE events")
+	}
+}
+
+func TestRetryFailureAndDownstreamBlock(t *testing.T) {
+	env := setupTestController(t)
+	registerAndStartLocalNode(t, env)
+
+	code, body := doJSONReq(t, "POST", env.baseURL+"/api/batches/submit", map[string]any{
+		"batch_id": "retry-batch",
+		"jobs": []map[string]any{
+			{
+				"name":        "flaky",
+				"command":     []string{"exit 2"},
+				"gpus":        0,
+				"max_retries": 1,
+			},
+			{
+				"name":       "downstream",
+				"command":    []string{"echo never"},
+				"gpus":       0,
+				"depends_on": []string{"flaky"},
+			},
+		},
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("submit: %d %s", code, string(body))
+	}
+
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		_, b := doJSONReq(t, "GET", env.baseURL+"/api/jobs?batch_id=retry-batch", nil)
+		var jobs []*model.Job
+		_ = json.Unmarshal(b, &jobs)
+		var flaky, down *model.Job
+		for _, j := range jobs {
+			if j.Name == "flaky" {
+				flaky = j
+			} else if j.Name == "downstream" {
+				down = j
+			}
+		}
+		if flaky != nil && down != nil && flaky.Status == model.JobStatusFailed && down.Status == model.JobStatusBlocked {
+			if flaky.Attempt != 2 {
+				t.Fatalf("expected flaky Attempt=2 (1 initial + 1 retry), got %d", flaky.Attempt)
+			}
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("expected flaky=failed and downstream=blocked")
+}
+
+func TestCycleRejectionCancelAndPriority(t *testing.T) {
+	env := setupTestController(t)
+	registerAndStartLocalNode(t, env)
+
+	// Cycle rejection -> 400.
+	code, _ := doJSONReq(t, "POST", env.baseURL+"/api/batches/submit", map[string]any{
+		"batch_id": "cycle-batch",
+		"jobs": []map[string]any{
+			{"name": "A", "command": []string{"true"}, "depends_on": []string{"B"}},
+			{"name": "B", "command": []string{"true"}, "depends_on": []string{"A"}},
+		},
+	})
+	if code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for cyclic batch, got %d", code)
+	}
+
+	// Create sleeping job, update priority, wait for running, then cancel.
+	code, body := doJSONReq(t, "POST", env.baseURL+"/api/jobs", map[string]any{
+		"batch_id": "cancel-batch",
+		"name":     "sleeper",
+		"command":  []string{"sleep 30"},
+		"gpus":     0,
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("create job: %d %s", code, string(body))
+	}
+	var job model.Job
+	_ = json.Unmarshal(body, &job)
+
+	pCode, _ := doJSONReq(t, "POST", env.baseURL+"/api/jobs/"+job.ID+"/priority", map[string]int{"priority": 99})
+	if pCode != http.StatusOK {
+		t.Fatalf("priority update: %d", pCode)
+	}
+
+	// Wait until running.
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		_, b := doJSONReq(t, "GET", env.baseURL+"/api/jobs/"+job.ID, nil)
+		_ = json.Unmarshal(b, &job)
+		if job.Status == model.JobStatusRunning {
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if job.Status != model.JobStatusRunning {
+		t.Fatalf("expected job running, got %s", job.Status)
+	}
+
+	cCode, _ := doJSONReq(t, "POST", env.baseURL+"/api/jobs/"+job.ID+"/cancel", nil)
+	if cCode != http.StatusAccepted {
+		t.Fatalf("expected 202 from cancel, got %d", cCode)
+	}
+
+	deadline = time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		_, b := doJSONReq(t, "GET", env.baseURL+"/api/jobs/"+job.ID, nil)
+		_ = json.Unmarshal(b, &job)
+		if job.Status == model.JobStatusCancelled {
+			return
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	t.Fatalf("expected job cancelled, got %s", job.Status)
+}
+
+func TestNotifiersNodeIDAndNotificationsAPI(t *testing.T) {
+	env := setupTestController(t)
+
+	// Empty notifications returns [] (not null).
+	code, data := doJSONReq(t, "GET", env.baseURL+"/api/notifications", nil)
+	if code != http.StatusOK || strings.TrimSpace(string(data)) != "[]" {
+		t.Fatalf("expected 200 [], got %d %s", code, string(data))
+	}
+
+	// Upsert notifier with config.node_id and verify GET /api/notifiers returns it.
+	code, data = doJSONReq(t, "POST", env.baseURL+"/api/notifiers", map[string]any{
+		"name":    "local-cmd",
+		"kind":    "command",
+		"enabled": true,
+		"config": map[string]any{
+			"command_template": "echo {{.Message}}",
+			"node_id":          "controller",
+		},
+	})
+	if code != http.StatusOK {
+		t.Fatalf("upsert notifier: %d %s", code, string(data))
+	}
+
+	code, data = doJSONReq(t, "GET", env.baseURL+"/api/notifiers", nil)
+	if code != http.StatusOK {
+		t.Fatalf("list notifiers: %d %s", code, string(data))
+	}
+	var notifiers []*model.Notifier
+	if err := json.Unmarshal(data, &notifiers); err != nil || len(notifiers) != 1 || notifiers[0].Config.NodeID != "controller" {
+		t.Fatalf("unexpected notifiers: %s (err=%v)", string(data), err)
+	}
+
+	// Insert two notification logs and verify GET /api/notifications?limit=1 returns the newest.
+	ctx := context.Background()
+	_ = env.store.InsertNotificationLog(ctx, &model.NotificationLog{
+		BatchID: "b1", NotifierName: "local-cmd", EventType: "job_done", Status: "sent", Payload: "first",
+	})
+	_ = env.store.InsertNotificationLog(ctx, &model.NotificationLog{
+		BatchID: "b1", NotifierName: "local-cmd", EventType: "batch_summary", Status: "sent", Payload: "second",
+	})
+
+	code, data = doJSONReq(t, "GET", env.baseURL+"/api/notifications?limit=1", nil)
+	if code != http.StatusOK {
+		t.Fatalf("list notifications: %d %s", code, string(data))
+	}
+	var logs []*model.NotificationLog
+	if err := json.Unmarshal(data, &logs); err != nil || len(logs) != 1 || logs[0].Payload != "second" {
+		t.Fatalf("unexpected notifications: %s (err=%v)", string(data), err)
+	}
+}
+
+func TestNodeUsageAPI(t *testing.T) {
+	env := setupTestController(t)
+	registerAndStartLocalNode(t, env)
+
+	// Wait for at least one node_usage sample to be recorded by the poll loop.
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		code, data := doJSONReq(t, "GET", env.baseURL+"/api/nodes/local/usage?hours=1", nil)
+		if code == http.StatusOK {
+			var usage []*model.NodeUsage
+			if err := json.Unmarshal(data, &usage); err == nil && len(usage) >= 1 {
+				if usage[0].VRAMTotalMB != 49128 || usage[0].VRAMUsedMB != 20164 {
+					t.Fatalf("unexpected GPU VRAM totals in usage: %+v", usage[0])
+				}
+				return
+			}
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+	t.Fatalf("expected at least 1 node_usage sample for local node")
+}
+
+func TestCompletedJobLogsAndFilesAfterWorkerStop(t *testing.T) {
+	env := setupTestController(t)
+	registerAndStartLocalNode(t, env)
+
+	code, body := doJSONReq(t, "POST", env.baseURL+"/api/jobs", map[string]any{
+		"batch_id": "offline-b1",
+		"name":     "persist-test",
+		"command":  []string{`echo "persisted-log-line" && mkdir -p "$TARMAC_ARTIFACTS_DIR" && echo "persisted-art" > "$TARMAC_ARTIFACTS_DIR/out.txt"`},
+		"gpus":     0,
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("create job: %d %s", code, string(body))
+	}
+	var job model.Job
+	_ = json.Unmarshal(body, &job)
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		_, b := doJSONReq(t, "GET", env.baseURL+"/api/jobs/"+job.ID, nil)
+		_ = json.Unmarshal(b, &job)
+		if job.Status == model.JobStatusSucceeded {
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if job.Status != model.JobStatusSucceeded {
+		t.Fatalf("expected succeeded, got %s", job.Status)
+	}
+
+	// Stop the local worker completely!
+	sCode, _ := doJSONReq(t, "POST", env.baseURL+"/api/nodes/local/stop", nil)
+	if sCode != http.StatusOK {
+		t.Fatalf("stop node: %d", sCode)
+	}
+
+	// Logs must still be readable (non-follow JSON and follow=1 SSE).
+	lCode, lBody := doJSONReq(t, "GET", env.baseURL+"/api/jobs/"+job.ID+"/logs", nil)
+	if lCode != http.StatusOK || !strings.Contains(string(lBody), "persisted-log-line") {
+		t.Fatalf("expected persisted logs after worker stop, got %d %s", lCode, string(lBody))
+	}
+
+	sseCode, sseBody := doJSONReq(t, "GET", env.baseURL+"/api/jobs/"+job.ID+"/logs?follow=1", nil)
+	if sseCode != http.StatusOK || !strings.Contains(string(sseBody), "persisted-log-line") || !strings.Contains(string(sseBody), "event: eof") {
+		t.Fatalf("expected persisted SSE logs + eof, got %d %s", sseCode, string(sseBody))
+	}
+
+	// Files & artifacts must still be listable and downloadable.
+	fCode, fBody := doJSONReq(t, "GET", env.baseURL+"/api/jobs/"+job.ID+"/files?path=artifacts", nil)
+	if fCode != http.StatusOK || !strings.Contains(string(fBody), "out.txt") {
+		t.Fatalf("expected persisted artifact listing, got %d %s", fCode, string(fBody))
+	}
+
+	dCode, dBody := doJSONReq(t, "GET", env.baseURL+"/api/jobs/"+job.ID+"/files?path=artifacts/out.txt&download=1", nil)
+	if dCode != http.StatusOK || strings.TrimSpace(string(dBody)) != "persisted-art" {
+		t.Fatalf("expected persisted artifact download, got %d %q", dCode, string(dBody))
+	}
+}
+
+func TestSettingsAPI(t *testing.T) {
+	env := setupTestController(t)
+
+	// Default settings.
+	code, data := doJSONReq(t, "GET", env.baseURL+"/api/settings", nil)
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/settings: %d %s", code, string(data))
+	}
+	var s model.Settings
+	if err := json.Unmarshal(data, &s); err != nil ||
+		s.UsageSampleIntervalSec != 10 ||
+		s.UsageRetentionHours != 72 ||
+		s.DefaultMaxRetries != 1 ||
+		s.DefaultOnFailure != "continue" ||
+		s.DefaultNotifyOn != "smart" ||
+		s.DefaultNotifyDebounceSec != 30 ||
+		s.CancelGraceSeconds != 5 ||
+		s.ExternalGPUBusyMB != 1024 ||
+		s.ArtifactMaxMB != 100 {
+		t.Fatalf("unexpected default settings: %s (err=%v)", string(data), err)
+	}
+
+	// Out-of-range / invalid enum validation.
+	for _, badBody := range []map[string]any{
+		{"usage_sample_interval_sec": 2},
+		{"usage_retention_hours": 1000},
+		{"default_max_retries": 20},
+		{"default_on_failure": "invalid"},
+		{"default_notify_on": "invalid"},
+		{"cancel_grace_seconds": 0},
+		{"artifact_max_mb": 5000},
+	} {
+		badCode, _ := doJSONReq(t, "PUT", env.baseURL+"/api/settings", badBody)
+		if badCode != http.StatusBadRequest {
+			t.Fatalf("expected 400 for %v, got %d", badBody, badCode)
+		}
+	}
+
+	// Valid update + persistence.
+	code, data = doJSONReq(t, "PUT", env.baseURL+"/api/settings", map[string]any{
+		"usage_sample_interval_sec":   25,
+		"usage_retention_hours":       168,
+		"default_max_retries":         3,
+		"default_on_failure":          "stop_batch",
+		"default_notify_on":           "batch_only",
+		"default_notify_debounce_sec": 60,
+		"cancel_grace_seconds":        15,
+		"external_gpu_busy_mb":        2048,
+		"artifact_max_mb":             250,
+	})
+	if code != http.StatusOK {
+		t.Fatalf("PUT /api/settings: %d %s", code, string(data))
+	}
+
+	code, data = doJSONReq(t, "GET", env.baseURL+"/api/settings", nil)
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/settings after update: %d", code)
+	}
+	if err := json.Unmarshal(data, &s); err != nil ||
+		s.UsageSampleIntervalSec != 25 ||
+		s.UsageRetentionHours != 168 ||
+		s.DefaultMaxRetries != 3 ||
+		s.DefaultOnFailure != "stop_batch" ||
+		s.DefaultNotifyOn != "batch_only" ||
+		s.DefaultNotifyDebounceSec != 60 ||
+		s.CancelGraceSeconds != 15 ||
+		s.ExternalGPUBusyMB != 2048 ||
+		s.ArtifactMaxMB != 250 {
+		t.Fatalf("unexpected updated settings: %s (err=%v)", string(data), err)
+	}
+
+	kv, err := env.store.GetSettings(context.Background())
+	if err != nil || kv["usage_sample_interval_sec"] != "25" || kv["artifact_max_mb"] != "250" {
+		t.Fatalf("settings not persisted in SQLite: %+v err=%v", kv, err)
+	}
+
+	// Creating a job without explicit retries/policy inherits updated settings.
+	jCode, jBody := doJSONReq(t, "POST", env.baseURL+"/api/jobs", map[string]any{
+		"batch_id": "settings-b1",
+		"name":     "j1",
+		"command":  []string{"true"},
+	})
+	if jCode != http.StatusCreated {
+		t.Fatalf("create job: %d %s", jCode, string(jBody))
+	}
+	var job model.Job
+	_ = json.Unmarshal(jBody, &job)
+	if job.MaxRetries != 3 {
+		t.Fatalf("expected job to inherit default_max_retries=3, got %d", job.MaxRetries)
+	}
+	batch, err := env.store.GetBatch(context.Background(), "settings-b1")
+	if err != nil || batch.OnFailure != model.OnFailureStopBatch || batch.NotifyOn != model.NotifyBatchOnly || batch.NotifyDebounceSec != 60 {
+		t.Fatalf("expected batch to inherit settings defaults, got %+v err=%v", batch, err)
+	}
+}

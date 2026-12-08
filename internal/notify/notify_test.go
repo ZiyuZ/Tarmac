@@ -1,0 +1,193 @@
+package notify
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/ZiyuZ/Tarmac/internal/model"
+	"github.com/ZiyuZ/Tarmac/internal/store"
+)
+
+func openNotifyTestStore(t *testing.T) *store.Store {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "notify.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	return st
+}
+
+func TestSmartFailureCoalescing(t *testing.T) {
+	st := openNotifyTestStore(t)
+	ctx := context.Background()
+
+	var mu sync.Mutex
+	var received []Payload
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var p Payload
+		if err := json.NewDecoder(r.Body).Decode(&p); err == nil {
+			mu.Lock()
+			received = append(received, p)
+			mu.Unlock()
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	if err := st.UpsertNotifier(ctx, &model.Notifier{
+		Name:    "hook",
+		Kind:    model.NotifierKindWebhook,
+		Config:  model.NotifierConfig{URL: srv.URL},
+		Enabled: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	batch := &model.Batch{
+		ID:                "b-smart",
+		NotifyOn:          model.NotifySmart,
+		NotifierRef:       "hook",
+		NotifyDebounceSec: 1, // 1s coalescing window
+	}
+	if err := st.CreateBatch(ctx, batch); err != nil {
+		t.Fatal(err)
+	}
+
+	j1 := &model.Job{ID: "j1", BatchID: "b-smart", Name: "j1", Command: []string{"false"}, Status: model.JobStatusFailed, FinishedAt: 100}
+	j2 := &model.Job{ID: "j2", BatchID: "b-smart", Name: "j2", Command: []string{"false"}, Status: model.JobStatusFailed, FinishedAt: 101}
+	j3 := &model.Job{ID: "j3", BatchID: "b-smart", Name: "j3", Command: []string{"sleep"}, Status: model.JobStatusRunning}
+	for _, j := range []*model.Job{j1, j2, j3} {
+		if err := st.CreateJob(ctx, j); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	eng := NewEngine(st, srv.Client())
+	defer eng.Close()
+
+	// Two failures within 1s window while j3 is still running.
+	eng.OnJobTerminal(ctx, j1)
+	eng.OnJobTerminal(ctx, j2)
+
+	// Wait for debounce window to flush.
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		n := len(received)
+		mu.Unlock()
+		if n == 1 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	mu.Lock()
+	if len(received) != 1 {
+		mu.Unlock()
+		t.Fatalf("expected 1 coalesced failure_batch notification, got %d", len(received))
+	}
+	p := received[0]
+	mu.Unlock()
+
+	if p.EventType != "failure_batch" || p.FailedCount != 2 || len(p.Jobs) != 2 {
+		t.Fatalf("unexpected coalesced payload: %+v", p)
+	}
+}
+
+func TestBatchSummaryCursorOnAppendedJobs(t *testing.T) {
+	st := openNotifyTestStore(t)
+	ctx := context.Background()
+
+	var mu sync.Mutex
+	var received []Payload
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var p Payload
+		if err := json.NewDecoder(r.Body).Decode(&p); err == nil {
+			mu.Lock()
+			received = append(received, p)
+			mu.Unlock()
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	_ = st.UpsertNotifier(ctx, &model.Notifier{
+		Name:    "hook",
+		Kind:    model.NotifierKindWebhook,
+		Config:  model.NotifierConfig{URL: srv.URL},
+		Enabled: true,
+	})
+	_ = st.CreateBatch(ctx, &model.Batch{
+		ID:          "b-cursor",
+		NotifyOn:    model.NotifySmart,
+		NotifierRef: "hook",
+	})
+
+	j1 := &model.Job{ID: "j1", BatchID: "b-cursor", Name: "j1", Command: []string{"true"}, Status: model.JobStatusSucceeded, FinishedAt: 100}
+	_ = st.CreateJob(ctx, j1)
+
+	eng := NewEngine(st, srv.Client())
+	defer eng.Close()
+
+	// Batch finishes with j1.
+	eng.OnJobTerminal(ctx, j1)
+
+	// Append j2 later and finish at FinishedAt=200.
+	j2 := &model.Job{ID: "j2", BatchID: "b-cursor", Name: "j2", Command: []string{"true"}, Status: model.JobStatusSucceeded, FinishedAt: 200}
+	_ = st.CreateJob(ctx, j2)
+	eng.OnJobTerminal(ctx, j2)
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(received) != 2 {
+		t.Fatalf("expected 2 batch_summary notifications, got %d", len(received))
+	}
+	if len(received[0].Jobs) != 1 || received[0].Jobs[0].ID != "j1" {
+		t.Fatalf("expected first summary to contain only j1, got %+v", received[0].Jobs)
+	}
+	if len(received[1].Jobs) != 1 || received[1].Jobs[0].ID != "j2" {
+		t.Fatalf("expected second summary to contain only newly finished j2, got %+v", received[1].Jobs)
+	}
+}
+
+func TestCommandNotifier(t *testing.T) {
+	st := openNotifyTestStore(t)
+	ctx := context.Background()
+	outFile := filepath.Join(t.TempDir(), "notified.txt")
+
+	_ = st.UpsertNotifier(ctx, &model.Notifier{
+		Name: "cmd",
+		Kind: model.NotifierKindCommand,
+		Config: model.NotifierConfig{
+			CommandTemplate: "echo '{{.EventType}}:{{.BatchID}}:{{.Target}}' > " + outFile,
+		},
+		Enabled: true,
+	})
+	_ = st.CreateBatch(ctx, &model.Batch{
+		ID:          "b-cmd",
+		NotifyOn:    model.NotifyBatchOnly,
+		NotifierRef: "cmd:thread_99",
+	})
+	j1 := &model.Job{ID: "j1", BatchID: "b-cmd", Name: "j1", Command: []string{"true"}, Status: model.JobStatusSucceeded, FinishedAt: 100}
+	_ = st.CreateJob(ctx, j1)
+
+	eng := NewEngine(st, nil)
+	defer eng.Close()
+	eng.OnJobTerminal(ctx, j1)
+
+	b, err := os.ReadFile(outFile)
+	if err != nil {
+		t.Fatalf("read notified.txt: %v", err)
+	}
+	if string(b) != "batch_summary:b-cmd:thread_99\n" {
+		t.Fatalf("unexpected command output: %q", string(b))
+	}
+}

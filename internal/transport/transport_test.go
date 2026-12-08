@@ -1,0 +1,103 @@
+package transport
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ZiyuZ/Tarmac/internal/model"
+	"github.com/ZiyuZ/Tarmac/internal/worker"
+)
+
+func TestAskpassHelper(t *testing.T) {
+	env, cleanup, err := PrepareAskpassEnv("/usr/bin/tarmac", "s3cr3t-pass")
+	if err != nil {
+		t.Fatalf("PrepareAskpassEnv: %v", err)
+	}
+	defer cleanup()
+
+	var filePath string
+	for _, kv := range env {
+		if strings.HasPrefix(kv, AskpassFileEnv+"=") {
+			filePath = strings.TrimPrefix(kv, AskpassFileEnv+"=")
+		}
+	}
+	if filePath == "" {
+		t.Fatalf("expected %s in env: %v", AskpassFileEnv, env)
+	}
+
+	t.Setenv(AskpassFileEnv, filePath)
+	var out bytes.Buffer
+	if err := RunAskpass(&out); err != nil {
+		t.Fatalf("RunAskpass: %v", err)
+	}
+	if strings.TrimSpace(out.String()) != "s3cr3t-pass" {
+		t.Fatalf("unexpected askpass output: %q", out.String())
+	}
+
+	cleanup()
+	if _, err := os.Stat(filePath); !os.IsNotExist(err) {
+		t.Fatalf("expected askpass file to be removed on cleanup")
+	}
+}
+
+func TestManagerLocalNodeWithLauncher(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	srv, err := worker.NewServer(worker.Config{
+		ListenAddr: "127.0.0.1:0",
+		Token:      "tok-local",
+		DataDir:    t.TempDir(),
+		NvidiaSMI:  "/nonexistent",
+		Version:    "v-test",
+	})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+
+	srvCtx, srvCancel := context.WithCancel(ctx)
+	go func() { _ = srv.Start(srvCtx) }()
+
+	mgr := NewManager(ManagerConfig{
+		LocalLauncher: func(ctx context.Context, node *model.Node) (string, func() error, error) {
+			for i := 0; i < 100; i++ {
+				addr := srv.ListenAddr()
+				if addr != "" && !strings.HasSuffix(addr, ":0") {
+					return "http://" + addr, func() error { srvCancel(); return nil }, nil
+				}
+				select {
+				case <-ctx.Done():
+					return "", nil, ctx.Err()
+				case <-time.After(10 * time.Millisecond):
+				}
+			}
+			return "http://" + srv.ListenAddr(), func() error { srvCancel(); return nil }, nil
+		},
+	})
+
+	node := &model.Node{
+		ID:    "local",
+		Kind:  model.NodeKindLocal,
+		Token: "tok-local",
+	}
+	client, err := mgr.StartNode(ctx, node)
+	if err != nil {
+		t.Fatalf("StartNode: %v", err)
+	}
+	h, err := client.Health(ctx)
+	if err != nil {
+		t.Fatalf("Health: %v", err)
+	}
+	if h.Version != "v-test" {
+		t.Fatalf("unexpected version: %+v", h)
+	}
+
+	mgr.StopNode("local", true)
+	if _, ok := mgr.Client("local"); ok {
+		t.Fatalf("expected node to be removed after StopNode")
+	}
+}

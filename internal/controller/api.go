@@ -1,0 +1,1206 @@
+package controller
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/ZiyuZ/Tarmac/internal/model"
+	"github.com/ZiyuZ/Tarmac/internal/store"
+)
+
+func (c *Controller) routes() *http.ServeMux {
+	mux := http.NewServeMux()
+
+	// Nodes
+	mux.HandleFunc("GET /api/nodes", c.handleListNodes)
+	mux.HandleFunc("POST /api/nodes", c.handleCreateNode)
+	mux.HandleFunc("PUT /api/nodes/{id}", c.handleUpdateNode)
+	mux.HandleFunc("DELETE /api/nodes/{id}", c.handleDeleteNode)
+	mux.HandleFunc("POST /api/nodes/{id}/start", c.handleStartNode)
+	mux.HandleFunc("POST /api/nodes/{id}/stop", c.handleStopNode)
+	mux.HandleFunc("POST /api/nodes/{id}/pause", c.handlePauseNode(true))
+	mux.HandleFunc("POST /api/nodes/{id}/resume", c.handlePauseNode(false))
+	mux.HandleFunc("GET /api/nodes/{id}/usage", c.handleNodeUsage)
+
+	// Batches
+	mux.HandleFunc("GET /api/batches", c.handleListBatches)
+	mux.HandleFunc("GET /api/batches/{id}", c.handleGetBatch)
+	mux.HandleFunc("POST /api/batches/{id}/archive", c.handleArchiveBatch)
+	mux.HandleFunc("POST /api/batches/submit", c.handleSubmitBatch)
+
+	// Jobs
+	mux.HandleFunc("POST /api/jobs", c.handleCreateJob)
+	mux.HandleFunc("GET /api/jobs", c.handleListJobs)
+	mux.HandleFunc("GET /api/jobs/{id}", c.handleGetJob)
+	mux.HandleFunc("POST /api/jobs/{id}/cancel", c.handleCancelJob)
+	mux.HandleFunc("POST /api/jobs/{id}/retry", c.handleRetryJob)
+	mux.HandleFunc("POST /api/jobs/{id}/priority", c.handlePriorityJob)
+	mux.HandleFunc("GET /api/jobs/{id}/logs", c.handleJobLogs)
+	mux.HandleFunc("GET /api/jobs/{id}/metrics", c.handleJobMetrics)
+	mux.HandleFunc("GET /api/jobs/{id}/files", c.handleJobFiles)
+
+	// Notifiers & Notifications
+	mux.HandleFunc("GET /api/notifiers", c.handleListNotifiers)
+	mux.HandleFunc("POST /api/notifiers", c.handleUpsertNotifier)
+	mux.HandleFunc("DELETE /api/notifiers/{name}", c.handleDeleteNotifier)
+	mux.HandleFunc("GET /api/notifications", c.handleListNotifications)
+
+	// Settings
+	mux.HandleFunc("GET /api/settings", c.handleGetSettings)
+	mux.HandleFunc("PUT /api/settings", c.handleUpdateSettings)
+
+	// Global SSE stream
+	mux.HandleFunc("GET /api/events", c.handleEvents)
+
+	if c.cfg.StaticHandler != nil {
+		mux.Handle("/", c.cfg.StaticHandler)
+	}
+	return mux
+}
+
+// --- Nodes handlers ---
+
+func (c *Controller) handleListNodes(w http.ResponseWriter, r *http.Request) {
+	nodes, err := c.store.ListNodes(r.Context())
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if nodes == nil {
+		nodes = []*model.Node{}
+	}
+	writeJSON(w, http.StatusOK, nodes)
+}
+
+type nodePayload struct {
+	ID         string            `json:"id"`
+	Kind       model.NodeKind    `json:"kind"`
+	SSHHost    string            `json:"ssh_host"`
+	SSHUser    string            `json:"ssh_user"`
+	SSHPort    int               `json:"ssh_port"`
+	AuthMode   model.AuthMode    `json:"auth_mode"`
+	Password   string            `json:"password"`
+	WorkRoot   string            `json:"work_root"`
+	DataDir    string            `json:"data_dir"`
+	NvidiaSMI  string            `json:"nvidia_smi"`
+	Priority   int               `json:"priority"`
+	IsDefault  bool              `json:"is_default"`
+	Enabled    *bool             `json:"enabled"`
+	Tags       []string          `json:"tags"`
+	Env        map[string]string `json:"env"`
+	WorkerPort int               `json:"worker_port"`
+}
+
+func (c *Controller) handleCreateNode(w http.ResponseWriter, r *http.Request) {
+	var req nodePayload
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	enabled := true
+	if req.Enabled != nil {
+		enabled = *req.Enabled
+	}
+	n := &model.Node{
+		ID:          req.ID,
+		Kind:        req.Kind,
+		SSHHost:     req.SSHHost,
+		SSHUser:     req.SSHUser,
+		SSHPort:     req.SSHPort,
+		AuthMode:    req.AuthMode,
+		PasswordEnc: req.Password,
+		WorkRoot:    req.WorkRoot,
+		DataDir:     req.DataDir,
+		NvidiaSMI:   req.NvidiaSMI,
+		Priority:    req.Priority,
+		IsDefault:   req.IsDefault,
+		Enabled:     enabled,
+		Tags:        req.Tags,
+		Env:         req.Env,
+		Token:       randomHex(16),
+		WorkerPort:  req.WorkerPort,
+		Status:      model.NodeStatusOffline,
+	}
+	if err := c.store.CreateNode(r.Context(), n); err != nil {
+		writeErr(w, err)
+		return
+	}
+	c.events.Publish("node_updated", n)
+	writeJSON(w, http.StatusCreated, n)
+}
+
+func (c *Controller) handleUpdateNode(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	existing, err := c.store.GetNode(r.Context(), id)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	var req nodePayload
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.Kind != "" {
+		existing.Kind = req.Kind
+	}
+	if req.SSHHost != "" {
+		existing.SSHHost = req.SSHHost
+	}
+	if req.SSHUser != "" {
+		existing.SSHUser = req.SSHUser
+	}
+	if req.SSHPort > 0 {
+		existing.SSHPort = req.SSHPort
+	}
+	if req.AuthMode != "" {
+		existing.AuthMode = req.AuthMode
+	}
+	if req.Password != "" {
+		existing.PasswordEnc = req.Password
+	}
+	if req.WorkRoot != "" {
+		existing.WorkRoot = req.WorkRoot
+	}
+	if req.DataDir != "" {
+		existing.DataDir = req.DataDir
+	}
+	if req.NvidiaSMI != "" {
+		existing.NvidiaSMI = req.NvidiaSMI
+	}
+	existing.Priority = req.Priority
+	existing.IsDefault = req.IsDefault
+	if req.Enabled != nil {
+		existing.Enabled = *req.Enabled
+	}
+	if req.Tags != nil {
+		existing.Tags = req.Tags
+	}
+	if req.Env != nil {
+		existing.Env = req.Env
+	}
+	if req.WorkerPort > 0 {
+		existing.WorkerPort = req.WorkerPort
+	}
+	if err := c.store.UpdateNode(r.Context(), existing); err != nil {
+		writeErr(w, err)
+		return
+	}
+	c.events.Publish("node_updated", existing)
+	writeJSON(w, http.StatusOK, existing)
+}
+
+func (c *Controller) handleDeleteNode(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	c.transport.StopNode(id, true)
+	if err := c.store.DeleteNode(r.Context(), id); err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"deleted": id})
+}
+
+func (c *Controller) handleStartNode(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	node, err := c.store.GetNode(r.Context(), id)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	node.Status = model.NodeStatusStarting
+	_ = c.store.UpdateNode(r.Context(), node)
+	c.events.Publish("node_updated", node)
+
+	if _, err := c.transport.StartNode(r.Context(), node); err != nil {
+		node.Status = model.NodeStatusError
+		node.LastError = err.Error()
+		_ = c.store.UpdateNode(r.Context(), node)
+		c.events.Publish("node_updated", node)
+		writeJSONError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	node.Status = model.NodeStatusOnline
+	node.LastError = ""
+	node.LastSeenAt = model.NowUnix()
+	_ = c.store.UpdateNode(r.Context(), node)
+	c.events.Publish("node_updated", node)
+	writeJSON(w, http.StatusOK, node)
+}
+
+func (c *Controller) handleStopNode(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	node, err := c.store.GetNode(r.Context(), id)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	c.transport.StopNode(id, true)
+	node.Status = model.NodeStatusOffline
+	_ = c.store.UpdateNode(r.Context(), node)
+	c.events.Publish("node_updated", node)
+	writeJSON(w, http.StatusOK, node)
+}
+
+func (c *Controller) handlePauseNode(paused bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		node, err := c.store.GetNode(r.Context(), id)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		node.Paused = paused
+		if err := c.store.UpdateNode(r.Context(), node); err != nil {
+			writeErr(w, err)
+			return
+		}
+		c.events.Publish("node_updated", node)
+		writeJSON(w, http.StatusOK, node)
+	}
+}
+
+func (c *Controller) handleNodeUsage(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	hours := 1
+	if raw := r.URL.Query().Get("hours"); raw != "" {
+		if v, err := strconv.Atoi(raw); err == nil {
+			hours = v
+		}
+	}
+	if hours < 1 {
+		hours = 1
+	}
+	if hours > 24 {
+		hours = 24
+	}
+	since := model.NowUnix() - int64(hours)*3600
+	usage, err := c.store.ListNodeUsage(r.Context(), id, since)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if usage == nil {
+		usage = []*model.NodeUsage{}
+	}
+	writeJSON(w, http.StatusOK, usage)
+}
+
+// --- Batches handlers ---
+
+func (c *Controller) handleListBatches(w http.ResponseWriter, r *http.Request) {
+	var archived *bool
+	if raw := r.URL.Query().Get("archived"); raw != "" {
+		v := raw == "1" || raw == "true"
+		archived = &v
+	}
+	batches, err := c.store.ListBatches(r.Context(), archived)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if batches == nil {
+		batches = []*model.Batch{}
+	}
+	writeJSON(w, http.StatusOK, batches)
+}
+
+func (c *Controller) handleGetBatch(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	batch, err := c.store.GetBatch(r.Context(), id)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	jobs, err := c.store.ListJobs(r.Context(), store.JobFilter{BatchID: id})
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if jobs == nil {
+		jobs = []*model.Job{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"batch": batch,
+		"jobs":  jobs,
+	})
+}
+
+func (c *Controller) handleArchiveBatch(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	batch, err := c.store.GetBatch(r.Context(), id)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	batch.Archived = true
+	if err := c.store.UpdateBatch(r.Context(), batch); err != nil {
+		writeErr(w, err)
+		return
+	}
+	c.events.Publish("batch_updated", batch)
+	writeJSON(w, http.StatusOK, batch)
+}
+
+// --- Jobs & Batch Submit handlers ---
+
+type createJobRequest struct {
+	BatchID           string                   `json:"batch_id"`
+	ProjectDir        string                   `json:"project_dir"`
+	OnFailure         model.BatchFailurePolicy `json:"on_failure"`
+	NotifyOn          model.NotifyPolicy       `json:"notify_on"`
+	NotifierRef       string                   `json:"notifier_ref"`
+	NotifyDebounceSec int                      `json:"notify_debounce_sec"`
+	Name              string                   `json:"name"`
+	Command           []string                 `json:"command"`
+	WorkDir           string                   `json:"work_dir"`
+	NodeReq           string                   `json:"node_req"`
+	RequireTags       []string                 `json:"require_tags"`
+	GPUs              *int                     `json:"gpus"`
+	MinVRAMMB         int                      `json:"min_vram_mb"`
+	MinDiskGB         int                      `json:"min_disk_gb"`
+	CollectGlob       string                   `json:"collect_glob"`
+	Env               map[string]string        `json:"env"`
+	Priority          int                      `json:"priority"`
+	MaxRetries        *int                     `json:"max_retries"`
+	DependsOn         []string                 `json:"depends_on"`
+}
+
+func (c *Controller) handleCreateJob(w http.ResponseWriter, r *http.Request) {
+	var req createJobRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if len(req.Command) == 0 {
+		writeJSONError(w, http.StatusBadRequest, "command is required")
+		return
+	}
+	if req.BatchID == "" {
+		req.BatchID = "b-" + randomHex(4)
+	}
+	if req.Name == "" {
+		req.Name = "job-" + randomHex(3)
+	}
+
+	settings := c.getSettings()
+	// Ensure batch exists (create if not).
+	if _, err := c.store.GetBatch(r.Context(), req.BatchID); errors.Is(err, model.ErrNotFound) {
+		onFailure := req.OnFailure
+		if onFailure == "" {
+			onFailure = model.BatchFailurePolicy(settings.DefaultOnFailure)
+		}
+		notifyOn := req.NotifyOn
+		if notifyOn == "" {
+			notifyOn = model.NotifyPolicy(settings.DefaultNotifyOn)
+		}
+		debounce := req.NotifyDebounceSec
+		if debounce == 0 {
+			debounce = settings.DefaultNotifyDebounceSec
+		}
+		b := &model.Batch{
+			ID:                req.BatchID,
+			ProjectDir:        req.ProjectDir,
+			OnFailure:         onFailure,
+			NotifyOn:          notifyOn,
+			NotifierRef:       req.NotifierRef,
+			NotifyDebounceSec: debounce,
+		}
+		if err := c.store.CreateBatch(r.Context(), b); err != nil {
+			writeErr(w, err)
+			return
+		}
+	}
+
+	gpus := 1
+	if req.GPUs != nil {
+		gpus = *req.GPUs
+	}
+	maxRetries := settings.DefaultMaxRetries
+	if req.MaxRetries != nil {
+		maxRetries = *req.MaxRetries
+	}
+
+	job := &model.Job{
+		ID:          "j-" + randomHex(6),
+		BatchID:     req.BatchID,
+		Name:        req.Name,
+		Command:     req.Command,
+		WorkDir:     req.WorkDir,
+		NodeReq:     req.NodeReq,
+		RequireTags: req.RequireTags,
+		GPUs:        gpus,
+		MinVRAMMB:   req.MinVRAMMB,
+		MinDiskGB:   req.MinDiskGB,
+		CollectGlob: req.CollectGlob,
+		Env:         req.Env,
+		Priority:    req.Priority,
+		MaxRetries:  maxRetries,
+	}
+	if err := c.store.CreateJob(r.Context(), job); err != nil {
+		writeErr(w, err)
+		return
+	}
+	for _, depRef := range req.DependsOn {
+		depID := c.resolveDepID(r, req.BatchID, depRef)
+		if err := c.store.AddJobDep(r.Context(), job.ID, depID); err != nil {
+			_ = c.store.DeleteJob(r.Context(), job.ID)
+			writeErr(w, err)
+			return
+		}
+		job.DependsOn = append(job.DependsOn, depID)
+	}
+
+	c.events.Publish("job_updated", job)
+	writeJSON(w, http.StatusCreated, job)
+}
+
+type submitBatchRequest struct {
+	BatchID           string                   `json:"batch_id"`
+	ProjectDir        string                   `json:"project_dir"`
+	OnFailure         model.BatchFailurePolicy `json:"on_failure"`
+	NotifyOn          model.NotifyPolicy       `json:"notify_on"`
+	NotifierRef       string                   `json:"notifier_ref"`
+	NotifyDebounceSec int                      `json:"notify_debounce_sec"`
+	Jobs              []createJobRequest       `json:"jobs"`
+}
+
+func (c *Controller) handleSubmitBatch(w http.ResponseWriter, r *http.Request) {
+	var req submitBatchRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if len(req.Jobs) == 0 {
+		writeJSONError(w, http.StatusBadRequest, "jobs list is required")
+		return
+	}
+	if req.BatchID == "" {
+		req.BatchID = "b-" + randomHex(4)
+	}
+
+	settings := c.getSettings()
+	if _, err := c.store.GetBatch(r.Context(), req.BatchID); errors.Is(err, model.ErrNotFound) {
+		onFailure := req.OnFailure
+		if onFailure == "" {
+			onFailure = model.BatchFailurePolicy(settings.DefaultOnFailure)
+		}
+		notifyOn := req.NotifyOn
+		if notifyOn == "" {
+			notifyOn = model.NotifyPolicy(settings.DefaultNotifyOn)
+		}
+		debounce := req.NotifyDebounceSec
+		if debounce == 0 {
+			debounce = settings.DefaultNotifyDebounceSec
+		}
+		b := &model.Batch{
+			ID:                req.BatchID,
+			ProjectDir:        req.ProjectDir,
+			OnFailure:         onFailure,
+			NotifyOn:          notifyOn,
+			NotifierRef:       req.NotifierRef,
+			NotifyDebounceSec: debounce,
+		}
+		if err := c.store.CreateBatch(r.Context(), b); err != nil {
+			writeErr(w, err)
+			return
+		}
+	}
+
+	created := make([]*model.Job, 0, len(req.Jobs))
+	nameToID := make(map[string]string, len(req.Jobs))
+	for _, jr := range req.Jobs {
+		if jr.Name == "" {
+			jr.Name = "job-" + randomHex(3)
+		}
+		gpus := 1
+		if jr.GPUs != nil {
+			gpus = *jr.GPUs
+		}
+		maxRetries := settings.DefaultMaxRetries
+		if jr.MaxRetries != nil {
+			maxRetries = *jr.MaxRetries
+		}
+		workDir := jr.WorkDir
+		if workDir == "" {
+			workDir = req.ProjectDir
+		}
+		job := &model.Job{
+			ID:          "j-" + randomHex(6),
+			BatchID:     req.BatchID,
+			Name:        jr.Name,
+			Command:     jr.Command,
+			WorkDir:     workDir,
+			NodeReq:     jr.NodeReq,
+			RequireTags: jr.RequireTags,
+			GPUs:        gpus,
+			MinVRAMMB:   jr.MinVRAMMB,
+			MinDiskGB:   jr.MinDiskGB,
+			CollectGlob: jr.CollectGlob,
+			Env:         jr.Env,
+			Priority:    jr.Priority,
+			MaxRetries:  maxRetries,
+		}
+		if err := c.store.CreateJob(r.Context(), job); err != nil {
+			writeErr(w, err)
+			return
+		}
+		created = append(created, job)
+		nameToID[job.Name] = job.ID
+	}
+
+	for i, jr := range req.Jobs {
+		for _, depRef := range jr.DependsOn {
+			depID, ok := nameToID[depRef]
+			if !ok {
+				depID = c.resolveDepID(r, req.BatchID, depRef)
+			}
+			if err := c.store.AddJobDep(r.Context(), created[i].ID, depID); err != nil {
+				writeErr(w, err)
+				return
+			}
+			created[i].DependsOn = append(created[i].DependsOn, depID)
+		}
+		c.events.Publish("job_updated", created[i])
+	}
+
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"batch_id": req.BatchID,
+		"jobs":     created,
+	})
+}
+
+func (c *Controller) resolveDepID(r *http.Request, batchID, ref string) string {
+	if j, err := c.store.GetJobByBatchAndName(r.Context(), batchID, ref); err == nil {
+		return j.ID
+	}
+	return ref
+}
+
+func (c *Controller) handleListJobs(w http.ResponseWriter, r *http.Request) {
+	filter := store.JobFilter{
+		BatchID: r.URL.Query().Get("batch_id"),
+		Status:  model.JobStatus(r.URL.Query().Get("status")),
+	}
+	jobs, err := c.store.ListJobs(r.Context(), filter)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if jobs == nil {
+		jobs = []*model.Job{}
+	}
+	writeJSON(w, http.StatusOK, jobs)
+}
+
+func (c *Controller) handleGetJob(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	job, err := c.store.GetJob(r.Context(), id)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, job)
+}
+
+func (c *Controller) handleCancelJob(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	job, err := c.store.GetJob(r.Context(), id)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if job.Status.IsTerminal() {
+		writeJSON(w, http.StatusOK, job)
+		return
+	}
+	if job.Status == model.JobStatusQueued {
+		job.Status = model.JobStatusCancelled
+		job.FinishedAt = model.NowUnix()
+		_ = c.store.UpdateJob(r.Context(), job)
+		c.events.Publish("job_updated", job)
+		c.handleJobTerminal(r.Context(), job)
+		writeJSON(w, http.StatusOK, job)
+		return
+	}
+	if job.AssignedNode != "" && job.ExecutionID != "" {
+		if client, ok := c.transport.Client(job.AssignedNode); ok {
+			if err := client.Cancel(r.Context(), job.ExecutionID); err != nil {
+				writeJSONError(w, http.StatusBadGateway, err.Error())
+				return
+			}
+		}
+	}
+	writeJSON(w, http.StatusAccepted, map[string]string{"status": "cancelling", "job_id": job.ID})
+}
+
+func (c *Controller) handleRetryJob(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	job, err := c.store.GetJob(r.Context(), id)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	job.Status = model.JobStatusQueued
+	job.AssignedNode = ""
+	job.AssignedGPUs = nil
+	job.ExecutionID = ""
+	job.ExitCode = nil
+	job.FailureReason = ""
+	job.StartedAt = 0
+	job.FinishedAt = 0
+	if err := c.store.UpdateJob(r.Context(), job); err != nil {
+		writeErr(w, err)
+		return
+	}
+	c.events.Publish("job_updated", job)
+	writeJSON(w, http.StatusOK, job)
+}
+
+func (c *Controller) handlePriorityJob(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var body struct {
+		Priority int `json:"priority"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	job, err := c.store.GetJob(r.Context(), id)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	job.Priority = body.Priority
+	if err := c.store.UpdateJob(r.Context(), job); err != nil {
+		writeErr(w, err)
+		return
+	}
+	c.events.Publish("job_updated", job)
+	writeJSON(w, http.StatusOK, job)
+}
+
+func (c *Controller) handleJobLogs(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	job, err := c.store.GetJob(r.Context(), id)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	offset, _ := strconv.ParseInt(r.URL.Query().Get("offset"), 10, 64)
+	follow := r.URL.Query().Get("follow") == "1"
+
+	client, hasClient := c.transport.Client(job.AssignedNode)
+	if !follow {
+		if hasClient && job.ExecutionID != "" {
+			if logs, err := client.Logs(r.Context(), job.ExecutionID, offset, 65536); err == nil {
+				writeJSON(w, http.StatusOK, logs)
+				return
+			}
+		}
+		if logs, ok := c.readLocalJobLogs(job, offset, 65536); ok {
+			writeJSON(w, http.StatusOK, logs)
+			return
+		}
+		writeJSON(w, http.StatusOK, model.WorkerLogsResponse{Data: "", NextOffset: offset, EOF: job.Status.IsTerminal()})
+		return
+	}
+
+	// SSE follow mode
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeJSONError(w, http.StatusInternalServerError, "streaming unsupported")
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+
+	if !hasClient || job.ExecutionID == "" {
+		c.emitLocalLogsSSE(w, flusher, job, offset)
+		return
+	}
+
+	ticker := time.NewTicker(200 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		logs, err := client.Logs(r.Context(), job.ExecutionID, offset, 65536)
+		if err != nil {
+			c.emitLocalLogsSSE(w, flusher, job, offset)
+			return
+		}
+		if logs != nil {
+			if logs.Data != "" {
+				b, _ := json.Marshal(logs)
+				_, _ = fmt.Fprintf(w, "event: log\ndata: %s\n\n", b)
+				flusher.Flush()
+			}
+			offset = logs.NextOffset
+			if logs.EOF {
+				_, _ = fmt.Fprintf(w, "event: eof\ndata: {}\n\n")
+				flusher.Flush()
+				return
+			}
+		}
+		select {
+		case <-r.Context().Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (c *Controller) emitLocalLogsSSE(w http.ResponseWriter, flusher http.Flusher, job *model.Job, offset int64) {
+	if logs, ok := c.readLocalJobLogs(job, offset, 65536); ok && logs.Data != "" {
+		b, _ := json.Marshal(logs)
+		_, _ = fmt.Fprintf(w, "event: log\ndata: %s\n\n", b)
+		flusher.Flush()
+	}
+	_, _ = fmt.Fprintf(w, "event: eof\ndata: {}\n\n")
+	flusher.Flush()
+}
+
+func (c *Controller) readLocalJobLogs(job *model.Job, offset, limit int64) (*model.WorkerLogsResponse, bool) {
+	candidates := []string{
+		filepath.Join(c.cfg.DataDir, "logs", job.ID+".log"),
+	}
+	if job.OutputDir != "" {
+		candidates = append(candidates,
+			filepath.Join(job.OutputDir, "output.log"),
+			filepath.Join(job.OutputDir, "console.log"),
+		)
+	}
+	for _, p := range candidates {
+		f, err := os.Open(p)
+		if err != nil {
+			continue
+		}
+		st, err := f.Stat()
+		if err != nil {
+			_ = f.Close()
+			continue
+		}
+		size := st.Size()
+		off := offset
+		if off < 0 {
+			off = 0
+		}
+		if off > size {
+			off = size
+		}
+		_, _ = f.Seek(off, io.SeekStart)
+		buf := make([]byte, limit)
+		n, _ := io.ReadFull(f, buf)
+		_ = f.Close()
+		nextOff := off + int64(n)
+		return &model.WorkerLogsResponse{
+			Data:       string(buf[:n]),
+			NextOffset: nextOff,
+			EOF:        job.Status.IsTerminal() && nextOff >= size,
+		}, true
+	}
+	return nil, false
+}
+
+func (c *Controller) handleJobMetrics(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	afterID, _ := strconv.ParseInt(r.URL.Query().Get("after_id"), 10, 64)
+	metrics, err := c.store.ListJobMetrics(r.Context(), id, afterID)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if metrics == nil {
+		metrics = []*model.JobMetric{}
+	}
+	writeJSON(w, http.StatusOK, metrics)
+}
+
+func (c *Controller) handleJobFiles(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	job, err := c.store.GetJob(r.Context(), id)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	relPath := r.URL.Query().Get("path")
+	download := r.URL.Query().Get("download") == "1"
+
+	if client, ok := c.transport.Client(job.AssignedNode); ok && job.ExecutionID != "" {
+		if download {
+			w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filepath.Base(strings.TrimSpace(relPath))))
+			if _, err := client.DownloadFile(r.Context(), job.ExecutionID, relPath, w); err == nil {
+				return
+			}
+			w.Header().Del("Content-Disposition")
+		} else {
+			if list, err := client.FilesList(r.Context(), job.ExecutionID, relPath); err == nil {
+				writeJSON(w, http.StatusOK, list)
+				return
+			}
+		}
+	}
+
+	c.serveLocalJobFiles(w, r, job, relPath, download)
+}
+
+func (c *Controller) serveLocalJobFiles(w http.ResponseWriter, r *http.Request, job *model.Job, relPath string, download bool) {
+	cleanInput := filepath.ToSlash(strings.TrimSpace(relPath))
+	if filepath.IsAbs(cleanInput) || cleanInput == ".." || strings.HasPrefix(cleanInput, "../") {
+		writeJSONError(w, http.StatusBadRequest, "invalid path")
+		return
+	}
+
+	// Candidate roots: Controller collected artifacts dir, and local job.OutputDir if present.
+	artifactsDir := filepath.Join(c.cfg.DataDir, "artifacts", job.BatchID, job.ID)
+	var baseDir, subRel string
+
+	if cleanInput == "artifacts" || strings.HasPrefix(cleanInput, "artifacts/") {
+		subRel = strings.TrimPrefix(strings.TrimPrefix(cleanInput, "artifacts"), "/")
+		if info, err := os.Stat(artifactsDir); err == nil && info.IsDir() {
+			baseDir = artifactsDir
+		} else if job.OutputDir != "" {
+			baseDir = job.OutputDir
+			subRel = cleanInput
+		}
+	} else if job.OutputDir != "" {
+		if info, err := os.Stat(job.OutputDir); err == nil && info.IsDir() {
+			baseDir = job.OutputDir
+			subRel = cleanInput
+		}
+	}
+	if baseDir == "" {
+		if info, err := os.Stat(artifactsDir); err == nil && info.IsDir() {
+			baseDir = artifactsDir
+			subRel = cleanInput
+		}
+	}
+	if baseDir == "" {
+		writeJSONError(w, http.StatusNotFound, "job files unavailable")
+		return
+	}
+
+	targetPath, cleanRel, err := safeResolveLocalPath(baseDir, subRel)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	info, err := os.Stat(targetPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			writeJSONError(w, http.StatusNotFound, "path not found")
+			return
+		}
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	if download && !info.IsDir() {
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filepath.Base(targetPath)))
+		http.ServeFile(w, r, targetPath)
+		return
+	}
+
+	if !info.IsDir() {
+		http.ServeFile(w, r, targetPath)
+		return
+	}
+
+	entries, err := os.ReadDir(targetPath)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	out := make([]model.WorkerFileEntry, 0, len(entries))
+	for _, entry := range entries {
+		fi, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		entryPath := entry.Name()
+		if cleanRel != "" && cleanRel != "." {
+			entryPath = filepath.ToSlash(filepath.Join(cleanRel, entry.Name()))
+		}
+		if baseDir == artifactsDir {
+			entryPath = filepath.ToSlash(filepath.Join("artifacts", entryPath))
+		}
+		out = append(out, model.WorkerFileEntry{
+			Name:      entry.Name(),
+			Path:      entryPath,
+			IsDir:     entry.IsDir(),
+			SizeBytes: fi.Size(),
+			ModTime:   fi.ModTime().UTC().Unix(),
+		})
+	}
+	writeJSON(w, http.StatusOK, model.WorkerFilesListResponse{
+		Path:    cleanInput,
+		Entries: out,
+	})
+}
+
+func safeResolveLocalPath(baseDir, relPath string) (string, string, error) {
+	baseAbs, err := filepath.Abs(baseDir)
+	if err != nil {
+		return "", "", err
+	}
+	if baseReal, err := filepath.EvalSymlinks(baseAbs); err == nil {
+		baseAbs = baseReal
+	}
+	if relPath == "" || relPath == "." {
+		return baseAbs, ".", nil
+	}
+	if filepath.IsAbs(relPath) {
+		return "", "", errors.New("path must be relative")
+	}
+	cleanRel := filepath.Clean(relPath)
+	if cleanRel == ".." || strings.HasPrefix(cleanRel, ".."+string(filepath.Separator)) {
+		return "", "", errors.New("path traversal denied")
+	}
+	targetAbs, err := filepath.Abs(filepath.Join(baseAbs, cleanRel))
+	if err != nil {
+		return "", "", err
+	}
+	if targetReal, err := filepath.EvalSymlinks(targetAbs); err == nil {
+		targetAbs = targetReal
+	}
+	relCheck, err := filepath.Rel(baseAbs, targetAbs)
+	if err != nil || relCheck == ".." || strings.HasPrefix(relCheck, ".."+string(filepath.Separator)) {
+		return "", "", errors.New("path escapes directory")
+	}
+	return targetAbs, cleanRel, nil
+}
+
+// --- Notifiers handlers ---
+
+func (c *Controller) handleListNotifiers(w http.ResponseWriter, r *http.Request) {
+	list, err := c.store.ListNotifiers(r.Context())
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if list == nil {
+		list = []*model.Notifier{}
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (c *Controller) handleUpsertNotifier(w http.ResponseWriter, r *http.Request) {
+	var n model.Notifier
+	if err := json.NewDecoder(r.Body).Decode(&n); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := c.store.UpsertNotifier(r.Context(), &n); err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, n)
+}
+
+func (c *Controller) handleDeleteNotifier(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if err := c.store.DeleteNotifier(r.Context(), name); err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"deleted": name})
+}
+
+func (c *Controller) handleListNotifications(w http.ResponseWriter, r *http.Request) {
+	limit := 100
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		if v, err := strconv.Atoi(raw); err == nil && v > 0 {
+			limit = v
+		}
+	}
+	batchID := r.URL.Query().Get("batch_id")
+	logs, err := c.store.ListNotificationLogs(r.Context(), batchID, limit)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if logs == nil {
+		logs = []*model.NotificationLog{}
+	}
+	writeJSON(w, http.StatusOK, logs)
+}
+
+func (c *Controller) handleGetSettings(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, c.getSettings())
+}
+
+func (c *Controller) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
+	cur := c.getSettings()
+	var req struct {
+		UsageSampleIntervalSec   *int    `json:"usage_sample_interval_sec"`
+		UsageRetentionHours      *int    `json:"usage_retention_hours"`
+		DefaultMaxRetries        *int    `json:"default_max_retries"`
+		DefaultOnFailure         *string `json:"default_on_failure"`
+		DefaultNotifyOn          *string `json:"default_notify_on"`
+		DefaultNotifyDebounceSec *int    `json:"default_notify_debounce_sec"`
+		CancelGraceSeconds       *int    `json:"cancel_grace_seconds"`
+		ExternalGPUBusyMB        *int    `json:"external_gpu_busy_mb"`
+		ArtifactMaxMB            *int    `json:"artifact_max_mb"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.UsageSampleIntervalSec != nil {
+		if *req.UsageSampleIntervalSec < 5 || *req.UsageSampleIntervalSec > 300 {
+			writeJSONError(w, http.StatusBadRequest, "usage_sample_interval_sec must be between 5 and 300")
+			return
+		}
+		cur.UsageSampleIntervalSec = *req.UsageSampleIntervalSec
+	}
+	if req.UsageRetentionHours != nil {
+		if *req.UsageRetentionHours < 1 || *req.UsageRetentionHours > 720 {
+			writeJSONError(w, http.StatusBadRequest, "usage_retention_hours must be between 1 and 720")
+			return
+		}
+		cur.UsageRetentionHours = *req.UsageRetentionHours
+	}
+	if req.DefaultMaxRetries != nil {
+		if *req.DefaultMaxRetries < 0 || *req.DefaultMaxRetries > 10 {
+			writeJSONError(w, http.StatusBadRequest, "default_max_retries must be between 0 and 10")
+			return
+		}
+		cur.DefaultMaxRetries = *req.DefaultMaxRetries
+	}
+	if req.DefaultOnFailure != nil {
+		if !isValidOnFailure(*req.DefaultOnFailure) {
+			writeJSONError(w, http.StatusBadRequest, "default_on_failure must be 'continue' or 'stop_batch'")
+			return
+		}
+		cur.DefaultOnFailure = *req.DefaultOnFailure
+	}
+	if req.DefaultNotifyOn != nil {
+		if !isValidNotifyOn(*req.DefaultNotifyOn) {
+			writeJSONError(w, http.StatusBadRequest, "default_notify_on must be smart, batch_only, every_job, failure_only, or none")
+			return
+		}
+		cur.DefaultNotifyOn = *req.DefaultNotifyOn
+	}
+	if req.DefaultNotifyDebounceSec != nil {
+		if *req.DefaultNotifyDebounceSec < 0 || *req.DefaultNotifyDebounceSec > 600 {
+			writeJSONError(w, http.StatusBadRequest, "default_notify_debounce_sec must be between 0 and 600")
+			return
+		}
+		cur.DefaultNotifyDebounceSec = *req.DefaultNotifyDebounceSec
+	}
+	if req.CancelGraceSeconds != nil {
+		if *req.CancelGraceSeconds < 1 || *req.CancelGraceSeconds > 120 {
+			writeJSONError(w, http.StatusBadRequest, "cancel_grace_seconds must be between 1 and 120")
+			return
+		}
+		cur.CancelGraceSeconds = *req.CancelGraceSeconds
+	}
+	if req.ExternalGPUBusyMB != nil {
+		if *req.ExternalGPUBusyMB < 0 || *req.ExternalGPUBusyMB > 65536 {
+			writeJSONError(w, http.StatusBadRequest, "external_gpu_busy_mb must be between 0 and 65536")
+			return
+		}
+		cur.ExternalGPUBusyMB = *req.ExternalGPUBusyMB
+	}
+	if req.ArtifactMaxMB != nil {
+		if *req.ArtifactMaxMB < 1 || *req.ArtifactMaxMB > 2048 {
+			writeJSONError(w, http.StatusBadRequest, "artifact_max_mb must be between 1 and 2048")
+			return
+		}
+		cur.ArtifactMaxMB = *req.ArtifactMaxMB
+	}
+
+	if err := c.store.SetSettings(r.Context(), map[string]string{
+		"usage_sample_interval_sec":   strconv.Itoa(cur.UsageSampleIntervalSec),
+		"usage_retention_hours":       strconv.Itoa(cur.UsageRetentionHours),
+		"default_max_retries":         strconv.Itoa(cur.DefaultMaxRetries),
+		"default_on_failure":          cur.DefaultOnFailure,
+		"default_notify_on":           cur.DefaultNotifyOn,
+		"default_notify_debounce_sec": strconv.Itoa(cur.DefaultNotifyDebounceSec),
+		"cancel_grace_seconds":        strconv.Itoa(cur.CancelGraceSeconds),
+		"external_gpu_busy_mb":        strconv.Itoa(cur.ExternalGPUBusyMB),
+		"artifact_max_mb":             strconv.Itoa(cur.ArtifactMaxMB),
+	}); err != nil {
+		writeErr(w, err)
+		return
+	}
+
+	c.mu.Lock()
+	c.settings = cur
+	c.mu.Unlock()
+	writeJSON(w, http.StatusOK, cur)
+}
+
+// --- Global SSE handler ---
+
+func (c *Controller) handleEvents(w http.ResponseWriter, r *http.Request) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeJSONError(w, http.StatusInternalServerError, "streaming unsupported")
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	flusher.Flush()
+
+	ch, unsub := c.events.Subscribe()
+	defer unsub()
+
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case ev, ok := <-ch:
+			if !ok {
+				return
+			}
+			b, err := formatSSE(ev)
+			if err != nil {
+				continue
+			}
+			_, _ = io.Writer(w).Write(b)
+			flusher.Flush()
+		}
+	}
+}
+
+func writeErr(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, model.ErrNotFound):
+		writeJSONError(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, model.ErrAlreadyExists), errors.Is(err, model.ErrConflict):
+		writeJSONError(w, http.StatusConflict, err.Error())
+	case errors.Is(err, model.ErrInvalidInput), errors.Is(err, model.ErrCycleDetected):
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+	default:
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+	}
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeJSONError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+func randomHex(nBytes int) string {
+	b := make([]byte, nBytes)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}

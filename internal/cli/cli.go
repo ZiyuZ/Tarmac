@@ -1,0 +1,704 @@
+package cli
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"text/tabwriter"
+
+	"github.com/ZiyuZ/Tarmac/internal/controller"
+	"github.com/ZiyuZ/Tarmac/internal/model"
+	"github.com/ZiyuZ/Tarmac/internal/notify"
+	"github.com/ZiyuZ/Tarmac/internal/store"
+	"github.com/ZiyuZ/Tarmac/internal/syncer"
+	"github.com/ZiyuZ/Tarmac/internal/transport"
+	"github.com/ZiyuZ/Tarmac/internal/worker"
+	"github.com/ZiyuZ/Tarmac/web"
+	"gopkg.in/yaml.v3"
+)
+
+// Run executes the tarmac CLI with the given arguments and returns an exit code.
+func Run(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		printUsage(stderr)
+		return 1
+	}
+
+	sub := args[0]
+	rest := args[1:]
+
+	var err error
+	switch sub {
+	case "server":
+		err = cmdServer(rest, stdout, stderr)
+	case "worker":
+		err = cmdWorker(rest, stdout, stderr)
+	case "__askpass":
+		err = transport.RunAskpass(stdout)
+	case "run":
+		err = cmdRun(rest, stdout, stderr)
+	case "submit":
+		err = cmdSubmit(rest, stdout, stderr)
+	case "status":
+		err = cmdStatus(rest, stdout, stderr)
+	case "show":
+		err = cmdShow(rest, stdout, stderr)
+	case "logs":
+		err = cmdLogs(rest, stdout, stderr)
+	case "pull":
+		err = cmdPull(rest, stdout, stderr)
+	case "cancel":
+		err = cmdSimpleJobAction("cancel", rest, stdout, stderr)
+	case "retry":
+		err = cmdSimpleJobAction("retry", rest, stdout, stderr)
+	case "archive":
+		err = cmdArchive(rest, stdout, stderr)
+	case "node":
+		err = cmdNode(rest, stdout, stderr)
+	case "-h", "--help", "help":
+		printUsage(stdout)
+		return 0
+	default:
+		fmt.Fprintf(stderr, "unknown command: %s\n", sub)
+		printUsage(stderr)
+		return 1
+	}
+
+	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+func printUsage(w io.Writer) {
+	fmt.Fprintln(w, `Tarmac - Lightweight ML/Experiment Job Runner
+
+Usage:
+  tarmac <command> [flags]
+
+Commands:
+  server     Start the Tarmac Controller & Web UI
+  worker     Start a Tarmac Worker HTTP server
+  run        Submit a single job
+  submit     Submit a batch of jobs from JSON/YAML
+  status     Show nodes, batches, and jobs
+  show       Show details for a job or batch
+  logs       View or follow job logs
+  pull       Download job artifacts or output files
+  cancel     Cancel a queued or running job
+  retry      Retry a job
+  archive    Archive a batch
+  node       Manage compute nodes (list, add, start, stop, pause, resume)`)
+}
+
+func defaultDataDir() string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return "/tmp/tarmac"
+	}
+	return filepath.Join(home, ".local", "share", "tarmac")
+}
+
+func cmdServer(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("server", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	defData := defaultDataDir()
+	listen := fs.String("listen", "127.0.0.1:7700", "Controller listen address")
+	dataDir := fs.String("data-dir", defData, "Controller data directory")
+	dbPath := fs.String("db", "", "SQLite database path (default <data-dir>/tarmac.db)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *dbPath == "" {
+		*dbPath = filepath.Join(*dataDir, "tarmac.db")
+	}
+	if err := os.MkdirAll(*dataDir, 0o755); err != nil {
+		return err
+	}
+
+	st, err := store.Open(*dbPath)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+
+	tm := transport.NewManager(transport.ManagerConfig{})
+	sy := syncer.New("")
+	ne := notify.NewEngine(st, nil)
+	ctrl := controller.New(controller.Config{
+		ListenAddr:    *listen,
+		DataDir:       *dataDir,
+		StaticHandler: web.Handler(),
+	}, st, tm, sy, ne)
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	// Auto-register and start default local node if none exist.
+	nodes, err := st.ListNodes(ctx)
+	if err == nil && len(nodes) == 0 {
+		tok := make([]byte, 16)
+		_, _ = rand.Read(tok)
+		localNode := &model.Node{
+			ID:        "local",
+			Kind:      model.NodeKindLocal,
+			WorkRoot:  filepath.Join(*dataDir, "workspaces"),
+			DataDir:   *dataDir,
+			IsDefault: true,
+			Enabled:   true,
+			Token:     hex.EncodeToString(tok),
+			Status:    model.NodeStatusOffline,
+		}
+		if err := st.CreateNode(ctx, localNode); err == nil {
+			if _, sErr := tm.StartNode(ctx, localNode); sErr == nil {
+				localNode.Status = model.NodeStatusOnline
+				localNode.LastSeenAt = model.NowUnix()
+				_ = st.UpdateNode(ctx, localNode)
+			}
+		}
+	}
+
+	fmt.Fprintf(stdout, "Tarmac Controller listening on http://%s\n", *listen)
+	err = ctrl.Start(ctx)
+	if errors.Is(err, context.Canceled) {
+		return nil
+	}
+	return err
+}
+
+func cmdWorker(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("worker", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	listen := fs.String("listen", "127.0.0.1:7701", "Worker listen address")
+	token := fs.String("token", os.Getenv("TARMAC_WORKER_TOKEN"), "Bearer auth token")
+	dataDir := fs.String("data-dir", defaultDataDir(), "Worker data directory")
+	nvidiaSMI := fs.String("nvidia-smi", "nvidia-smi", "Path to nvidia-smi")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	srv, err := worker.NewServer(worker.Config{
+		ListenAddr: *listen,
+		Token:      *token,
+		DataDir:    *dataDir,
+		NvidiaSMI:  *nvidiaSMI,
+	})
+	if err != nil {
+		return err
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	fmt.Fprintf(stdout, "Tarmac Worker listening on http://%s\n", *listen)
+	err = srv.Start(ctx)
+	if errors.Is(err, context.Canceled) {
+		return nil
+	}
+	return err
+}
+
+type stringSliceFlag []string
+
+func (s *stringSliceFlag) String() string { return strings.Join(*s, ",") }
+func (s *stringSliceFlag) Set(v string) error {
+	for _, part := range strings.Split(v, ",") {
+		part = strings.TrimSpace(part)
+		if part != "" {
+			*s = append(*s, part)
+		}
+	}
+	return nil
+}
+
+func cmdRun(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("run", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	server := fs.String("server", "", "Controller URL")
+	batchID := fs.String("batch", "", "Batch ID")
+	name := fs.String("name", "", "Job name")
+	node := fs.String("node", "auto", "Target node ID or 'auto'")
+	gpus := fs.Int("gpus", 1, "Number of GPUs (0 for CPU slot)")
+	minVRAM := fs.Int("min-vram", 0, "Minimum free VRAM in MB")
+	minDisk := fs.Int("min-disk", 0, "Minimum free disk in GB")
+	retries := fs.Int("retries", 1, "Max retries on failure")
+	collect := fs.String("collect", "", "Fallback artifact glob (e.g. '*.json,*.png')")
+	notifyRef := fs.String("notify", "", "Notifier reference (e.g. 'webhook:target')")
+	onFailure := fs.String("on-failure", "continue", "Batch failure policy (continue|stop_batch)")
+	notifyOn := fs.String("notify-on", "smart", "Notify policy (smart|batch_only|every_job|failure_only|none)")
+	cwd, _ := os.Getwd()
+	workDir := fs.String("work-dir", cwd, "Working directory")
+	jsonOut := fs.Bool("json", false, "Output JSON")
+
+	var after stringSliceFlag
+	var requireTags stringSliceFlag
+	fs.Var(&after, "after", "Job name/ID dependency (repeatable or comma-separated)")
+	fs.Var(&requireTags, "require", "Required node tags (comma-separated)")
+
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	cmdArgs := fs.Args()
+	if len(cmdArgs) > 0 && cmdArgs[0] == "--" {
+		cmdArgs = cmdArgs[1:]
+	}
+	if len(cmdArgs) == 0 {
+		return fmt.Errorf("command is required (e.g. tarmac run -- python train.py)")
+	}
+
+	payload := map[string]any{
+		"batch_id":     *batchID,
+		"project_dir":  *workDir,
+		"on_failure":   *onFailure,
+		"notify_on":    *notifyOn,
+		"notifier_ref": *notifyRef,
+		"name":         *name,
+		"command":      cmdArgs,
+		"work_dir":     *workDir,
+		"node_req":     *node,
+		"require_tags": []string(requireTags),
+		"gpus":         *gpus,
+		"min_vram_mb":  *minVRAM,
+		"min_disk_gb":  *minDisk,
+		"collect_glob": *collect,
+		"max_retries":  *retries,
+		"depends_on":   []string(after),
+	}
+
+	client := newAPIClient(*server)
+	var job model.Job
+	_, raw, err := client.doJSON(context.Background(), http.MethodPost, "/api/jobs", payload, &job)
+	if err != nil {
+		return err
+	}
+	if *jsonOut {
+		fmt.Fprintln(stdout, string(raw))
+		return nil
+	}
+	fmt.Fprintf(stdout, "Submitted job %s (name=%s, batch=%s, status=%s)\n", job.ID, job.Name, job.BatchID, job.Status)
+	return nil
+}
+
+type batchSubmitDoc struct {
+	BatchID           string `json:"batch_id" yaml:"batch_id"`
+	ProjectDir        string `json:"project_dir" yaml:"project_dir"`
+	OnFailure         string `json:"on_failure" yaml:"on_failure"`
+	NotifyOn          string `json:"notify_on" yaml:"notify_on"`
+	NotifierRef       string `json:"notifier_ref" yaml:"notifier_ref"`
+	NotifyDebounceSec int    `json:"notify_debounce_sec" yaml:"notify_debounce_sec"`
+	Jobs              []struct {
+		Name        string            `json:"name" yaml:"name"`
+		Command     []string          `json:"command" yaml:"command"`
+		WorkDir     string            `json:"work_dir" yaml:"work_dir"`
+		NodeReq     string            `json:"node_req" yaml:"node_req"`
+		RequireTags []string          `json:"require_tags" yaml:"require_tags"`
+		GPUs        *int              `json:"gpus" yaml:"gpus"`
+		MinVRAMMB   int               `json:"min_vram_mb" yaml:"min_vram_mb"`
+		MinDiskGB   int               `json:"min_disk_gb" yaml:"min_disk_gb"`
+		CollectGlob string            `json:"collect_glob" yaml:"collect_glob"`
+		Env         map[string]string `json:"env" yaml:"env"`
+		Priority    int               `json:"priority" yaml:"priority"`
+		MaxRetries  *int              `json:"max_retries" yaml:"max_retries"`
+		DependsOn   []string          `json:"depends_on" yaml:"depends_on"`
+	} `json:"jobs" yaml:"jobs"`
+}
+
+func cmdSubmit(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("submit", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	server := fs.String("server", "", "Controller URL")
+	jsonOut := fs.Bool("json", false, "Output JSON")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() < 1 {
+		return fmt.Errorf("usage: tarmac submit <file|-> [--json]")
+	}
+	target := fs.Arg(0)
+
+	var data []byte
+	var err error
+	if target == "-" {
+		data, err = io.ReadAll(os.Stdin)
+	} else {
+		data, err = os.ReadFile(target)
+	}
+	if err != nil {
+		return err
+	}
+
+	var doc batchSubmitDoc
+	if err := json.Unmarshal(data, &doc); err != nil {
+		if yErr := yaml.Unmarshal(data, &doc); yErr != nil {
+			return fmt.Errorf("parse batch file (json: %v, yaml: %v)", err, yErr)
+		}
+	}
+
+	client := newAPIClient(*server)
+	var resp struct {
+		BatchID string       `json:"batch_id"`
+		Jobs    []*model.Job `json:"jobs"`
+	}
+	_, raw, err := client.doJSON(context.Background(), http.MethodPost, "/api/batches/submit", doc, &resp)
+	if err != nil {
+		return err
+	}
+	if *jsonOut {
+		fmt.Fprintln(stdout, string(raw))
+		return nil
+	}
+	fmt.Fprintf(stdout, "Submitted batch %s (%d jobs)\n", resp.BatchID, len(resp.Jobs))
+	return nil
+}
+
+func cmdStatus(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("status", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	server := fs.String("server", "", "Controller URL")
+	jsonOut := fs.Bool("json", false, "Output JSON")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	client := newAPIClient(*server)
+	ctx := context.Background()
+
+	var nodes []*model.Node
+	if _, _, err := client.doJSON(ctx, http.MethodGet, "/api/nodes", nil, &nodes); err != nil {
+		return err
+	}
+	var batches []*model.Batch
+	if _, _, err := client.doJSON(ctx, http.MethodGet, "/api/batches?archived=0", nil, &batches); err != nil {
+		return err
+	}
+	var jobs []*model.Job
+	if _, _, err := client.doJSON(ctx, http.MethodGet, "/api/jobs", nil, &jobs); err != nil {
+		return err
+	}
+
+	if *jsonOut {
+		b, _ := json.MarshalIndent(map[string]any{
+			"nodes":   nodes,
+			"batches": batches,
+			"jobs":    jobs,
+		}, "", "  ")
+		fmt.Fprintln(stdout, string(b))
+		return nil
+	}
+
+	tw := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "NODES:")
+	fmt.Fprintln(tw, "ID\tKIND\tSTATUS\tPAUSED\tGPUS")
+	for _, n := range nodes {
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%v\t%d\n", n.ID, n.Kind, n.Status, n.Paused, len(n.GPUSnapshot))
+	}
+	fmt.Fprintln(tw, "\nJOBS:")
+	fmt.Fprintln(tw, "ID\tBATCH\tNAME\tSTATUS\tNODE\tATTEMPT")
+	for _, j := range jobs {
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%d\n", j.ID, j.BatchID, j.Name, j.Status, j.AssignedNode, j.Attempt)
+	}
+	return tw.Flush()
+}
+
+func cmdShow(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("show", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	server := fs.String("server", "", "Controller URL")
+	jsonOut := fs.Bool("json", false, "Output JSON")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() < 1 {
+		return fmt.Errorf("usage: tarmac show <id> [--json]")
+	}
+	id := fs.Arg(0)
+
+	client := newAPIClient(*server)
+	ctx := context.Background()
+
+	var job model.Job
+	code, raw, err := client.doJSON(ctx, http.MethodGet, "/api/jobs/"+url.PathEscape(id), nil, &job)
+	if err == nil {
+		var metrics []*model.JobMetric
+		_, _, _ = client.doJSON(ctx, http.MethodGet, "/api/jobs/"+url.PathEscape(id)+"/metrics", nil, &metrics)
+		if *jsonOut {
+			b, _ := json.MarshalIndent(map[string]any{
+				"job":           job,
+				"metrics_count": len(metrics),
+			}, "", "  ")
+			fmt.Fprintln(stdout, string(b))
+			return nil
+		}
+		fmt.Fprintf(stdout, "Job: %s (%s)\nBatch: %s\nStatus: %s\nNode: %s GPUs: %v\nGit: %s (dirty=%v)\nMetrics: %d\nArtifacts: %d\n",
+			job.ID, job.Name, job.BatchID, job.Status, job.AssignedNode, job.AssignedGPUs,
+			job.GitCommit, job.GitDirty, len(metrics), len(job.Artifacts))
+		if job.FailureReason != "" {
+			fmt.Fprintf(stdout, "Failure: %s\n", job.FailureReason)
+		}
+		return nil
+	}
+	if code != http.StatusNotFound {
+		return err
+	}
+
+	var batchResp map[string]any
+	_, raw, err = client.doJSON(ctx, http.MethodGet, "/api/batches/"+url.PathEscape(id), nil, &batchResp)
+	if err != nil {
+		return err
+	}
+	if *jsonOut {
+		fmt.Fprintln(stdout, string(raw))
+		return nil
+	}
+	b, _ := json.MarshalIndent(batchResp, "", "  ")
+	fmt.Fprintln(stdout, string(b))
+	return nil
+}
+
+func cmdLogs(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("logs", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	server := fs.String("server", "", "Controller URL")
+	follow := fs.Bool("follow", false, "Follow log stream")
+	followShort := fs.Bool("f", false, "Follow log stream")
+	offset := fs.Int64("offset", 0, "Byte offset")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() < 1 {
+		return fmt.Errorf("usage: tarmac logs <job_id> [-f|--follow] [--offset 0]")
+	}
+	jobID := fs.Arg(0)
+	client := newAPIClient(*server)
+	ctx := context.Background()
+
+	if *follow || *followShort {
+		return client.streamLogsSSE(ctx, jobID, *offset, stdout)
+	}
+
+	cur := *offset
+	for {
+		var resp model.WorkerLogsResponse
+		path := fmt.Sprintf("/api/jobs/%s/logs?offset=%d", url.PathEscape(jobID), cur)
+		if _, _, err := client.doJSON(ctx, http.MethodGet, path, nil, &resp); err != nil {
+			return err
+		}
+		if resp.Data != "" {
+			_, _ = io.WriteString(stdout, resp.Data)
+		}
+		if resp.EOF || resp.NextOffset == cur {
+			break
+		}
+		cur = resp.NextOffset
+	}
+	return nil
+}
+
+func cmdPull(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("pull", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	server := fs.String("server", "", "Controller URL")
+	dest := fs.String("o", ".", "Destination directory")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() < 1 {
+		return fmt.Errorf("usage: tarmac pull <job_id> [subpath] [-o dest]")
+	}
+	jobID := fs.Arg(0)
+	subpath := ""
+	if fs.NArg() >= 2 {
+		subpath = fs.Arg(1)
+	}
+
+	client := newAPIClient(*server)
+	ctx := context.Background()
+
+	if subpath != "" {
+		dstFile := filepath.Join(*dest, filepath.Base(subpath))
+		if err := client.downloadToFile(ctx, jobID, subpath, dstFile); err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "Downloaded %s -> %s\n", subpath, dstFile)
+		return nil
+	}
+
+	var list model.WorkerFilesListResponse
+	if _, _, err := client.doJSON(ctx, http.MethodGet, "/api/jobs/"+url.PathEscape(jobID)+"/files?path=artifacts", nil, &list); err != nil {
+		if _, _, err2 := client.doJSON(ctx, http.MethodGet, "/api/jobs/"+url.PathEscape(jobID)+"/files", nil, &list); err2 != nil {
+			return err2
+		}
+	}
+
+	count := 0
+	for _, entry := range list.Entries {
+		if entry.IsDir {
+			continue
+		}
+		dstFile := filepath.Join(*dest, entry.Name)
+		if err := client.downloadToFile(ctx, jobID, entry.Path, dstFile); err != nil {
+			return err
+		}
+		count++
+	}
+	fmt.Fprintf(stdout, "Downloaded %d file(s) to %s\n", count, *dest)
+	return nil
+}
+
+func cmdSimpleJobAction(action string, args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet(action, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	server := fs.String("server", "", "Controller URL")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() < 1 {
+		return fmt.Errorf("usage: tarmac %s <job_id>", action)
+	}
+	id := fs.Arg(0)
+	client := newAPIClient(*server)
+	_, raw, err := client.doJSON(context.Background(), http.MethodPost, fmt.Sprintf("/api/jobs/%s/%s", url.PathEscape(id), action), nil, nil)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(stdout, string(raw))
+	return nil
+}
+
+func cmdArchive(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("archive", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	server := fs.String("server", "", "Controller URL")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() < 1 {
+		return fmt.Errorf("usage: tarmac archive <batch_id>")
+	}
+	id := fs.Arg(0)
+	client := newAPIClient(*server)
+	_, raw, err := client.doJSON(context.Background(), http.MethodPost, fmt.Sprintf("/api/batches/%s/archive", url.PathEscape(id)), nil, nil)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(stdout, string(raw))
+	return nil
+}
+
+func cmdNode(args []string, stdout, stderr io.Writer) error {
+	if len(args) == 0 {
+		return fmt.Errorf("usage: tarmac node <list|add|start|stop|pause|resume> [flags]")
+	}
+	sub := args[0]
+	rest := args[1:]
+
+	switch sub {
+	case "list":
+		fs := flag.NewFlagSet("node list", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		server := fs.String("server", "", "Controller URL")
+		jsonOut := fs.Bool("json", false, "Output JSON")
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		client := newAPIClient(*server)
+		var nodes []*model.Node
+		_, raw, err := client.doJSON(context.Background(), http.MethodGet, "/api/nodes", nil, &nodes)
+		if err != nil {
+			return err
+		}
+		if *jsonOut {
+			fmt.Fprintln(stdout, string(raw))
+			return nil
+		}
+		tw := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(tw, "ID\tKIND\tHOST\tSTATUS\tPAUSED\tDEFAULT")
+		for _, n := range nodes {
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%v\t%v\n", n.ID, n.Kind, n.SSHHost, n.Status, n.Paused, n.IsDefault)
+		}
+		return tw.Flush()
+
+	case "add":
+		fs := flag.NewFlagSet("node add", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		server := fs.String("server", "", "Controller URL")
+		id := fs.String("id", "", "Node ID")
+		kind := fs.String("kind", "ssh", "Node kind (local|ssh)")
+		host := fs.String("host", "", "SSH host")
+		user := fs.String("user", "", "SSH user")
+		port := fs.Int("port", 22, "SSH port")
+		workRoot := fs.String("work-root", "~/tarmac/workspaces", "Work root directory")
+		dataDir := fs.String("data-dir", "~/.local/share/tarmac", "Worker data directory")
+		nvidiaSMI := fs.String("nvidia-smi", "nvidia-smi", "Path to nvidia-smi")
+		priority := fs.Int("priority", 0, "Scheduling priority")
+		isDefault := fs.Bool("default", false, "Set as default node")
+		var tags stringSliceFlag
+		fs.Var(&tags, "tags", "Comma-separated tags")
+		jsonOut := fs.Bool("json", false, "Output JSON")
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		payload := map[string]any{
+			"id":         *id,
+			"kind":       *kind,
+			"ssh_host":   *host,
+			"ssh_user":   *user,
+			"ssh_port":   *port,
+			"work_root":  *workRoot,
+			"data_dir":   *dataDir,
+			"nvidia_smi": *nvidiaSMI,
+			"priority":   *priority,
+			"is_default": *isDefault,
+			"tags":       []string(tags),
+		}
+		client := newAPIClient(*server)
+		_, raw, err := client.doJSON(context.Background(), http.MethodPost, "/api/nodes", payload, nil)
+		if err != nil {
+			return err
+		}
+		if *jsonOut {
+			fmt.Fprintln(stdout, string(raw))
+			return nil
+		}
+		fmt.Fprintf(stdout, "Added node %s\n", *id)
+		return nil
+
+	case "start", "stop", "pause", "resume":
+		fs := flag.NewFlagSet("node "+sub, flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		server := fs.String("server", "", "Controller URL")
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		if fs.NArg() < 1 {
+			return fmt.Errorf("usage: tarmac node %s <id>", sub)
+		}
+		id := fs.Arg(0)
+		client := newAPIClient(*server)
+		_, raw, err := client.doJSON(context.Background(), http.MethodPost, fmt.Sprintf("/api/nodes/%s/%s", url.PathEscape(id), sub), nil, nil)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(stdout, string(raw))
+		return nil
+
+	default:
+		return fmt.Errorf("unknown node subcommand: %s", sub)
+	}
+}
