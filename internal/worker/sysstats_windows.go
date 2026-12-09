@@ -5,6 +5,7 @@ package worker
 import (
 	"math"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -137,7 +138,18 @@ func readDiskGB(dir string) (freeGB float64, totalGB float64) {
 			}
 		}
 	}
-	freeBytes, totalBytes, ok := queryDiskSpaceBytes(dir)
+	probe := filepath.Clean(dir)
+	for probe != "" && probe != "." {
+		if _, err := os.Stat(probe); err == nil {
+			break
+		}
+		parent := filepath.Dir(probe)
+		if parent == probe {
+			break
+		}
+		probe = parent
+	}
+	freeBytes, totalBytes, ok := queryDiskSpaceBytes(probe)
 	if !ok {
 		if home, err := os.UserHomeDir(); err == nil {
 			freeBytes, totalBytes, ok = queryDiskSpaceBytes(home)

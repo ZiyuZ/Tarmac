@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"math"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -148,8 +149,21 @@ func readDiskGB(dir string) (freeGB float64, totalGB float64) {
 			}
 		}
 	}
+	// Walk up to the nearest existing ancestor so an uncreated work_root still
+	// reports the mounted partition it will reside on.
+	probe := filepath.Clean(dir)
+	for probe != "" && probe != "/" && probe != "." {
+		if _, err := os.Stat(probe); err == nil {
+			break
+		}
+		parent := filepath.Dir(probe)
+		if parent == probe {
+			break
+		}
+		probe = parent
+	}
 	var stat syscall.Statfs_t
-	if err := syscall.Statfs(dir, &stat); err != nil {
+	if err := syscall.Statfs(probe, &stat); err != nil {
 		if home, herr := os.UserHomeDir(); herr != nil || syscall.Statfs(home, &stat) != nil {
 			if err := syscall.Statfs("/", &stat); err != nil {
 				return 0, 0

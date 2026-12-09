@@ -224,6 +224,7 @@ export interface NodeTestResult {
   gpu_count?: number;
   disk_free_gb?: number;
   latency_ms?: number;
+  resolved_ssh?: string;
   error?: string;
 }
 

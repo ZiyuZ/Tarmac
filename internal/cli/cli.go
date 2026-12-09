@@ -230,7 +230,8 @@ func cmdWorker(args []string, stdout, stderr io.Writer) error {
 	fs.SetOutput(stderr)
 	listen := fs.String("listen", "127.0.0.1:7701", "Worker listen address")
 	token := fs.String("token", os.Getenv("TARMAC_WORKER_TOKEN"), "Bearer auth token")
-	dataDir := fs.String("data-dir", defaultDataDir(), "Worker data directory")
+	dataDir := fs.String("data-dir", defaultDataDir(), "Worker runtime directory")
+	diskPath := fs.String("disk-path", "", "Path whose mounted filesystem is monitored for free disk space")
 	nvidiaSMI := fs.String("nvidia-smi", "nvidia-smi", "Path to nvidia-smi")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -240,6 +241,7 @@ func cmdWorker(args []string, stdout, stderr io.Writer) error {
 		ListenAddr: *listen,
 		Token:      *token,
 		DataDir:    *dataDir,
+		DiskPath:   *diskPath,
 		NvidiaSMI:  *nvidiaSMI,
 	})
 	if err != nil {

@@ -1,5 +1,5 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { Check, Plus, Trash2, Wifi } from 'lucide-react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Check, ChevronDown, ChevronRight, Plus, Trash2, Wifi } from 'lucide-react';
 import { api } from '../api';
 import { interpolate, useI18n } from '../i18n';
 import type { AuthMode, Node, NodeKind, NodePayload, NodeTestResult } from '../types';
@@ -34,12 +34,16 @@ interface EnvPair {
   value: string;
 }
 
+type SSHMode = 'config' | 'manual';
+
 export function NodeModal({ open, editingNode, onClose, onSaved }: NodeModalProps) {
   const { t } = useI18n();
   const isEdit = !!editingNode;
 
   const [id, setId] = useState('');
   const [kind, setKind] = useState<NodeKind>('ssh');
+  const [sshMode, setSshMode] = useState<SSHMode>('config');
+  const [sshConfigHosts, setSshConfigHosts] = useState<string[]>([]);
   const [sshHost, setSshHost] = useState('');
   const [sshUser, setSshUser] = useState('');
   const [sshPort, setSshPort] = useState(22);
@@ -52,6 +56,7 @@ export function NodeModal({ open, editingNode, onClose, onSaved }: NodeModalProp
   const [isDefault, setIsDefault] = useState(false);
   const [tagsText, setTagsText] = useState('');
   const [envPairs, setEnvPairs] = useState<EnvPair[]>([]);
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<NodeTestResult | null>(null);
@@ -62,15 +67,32 @@ export function NodeModal({ open, editingNode, onClose, onSaved }: NodeModalProp
     setError('');
     setTestResult(null);
     setPassword('');
+    setShowAdvanced(false);
+
+    let cancelled = false;
+    api
+      .listSSHHosts()
+      .then((res) => {
+        if (!cancelled) setSshConfigHosts(res.hosts ?? []);
+      })
+      .catch(() => {
+        if (!cancelled) setSshConfigHosts([]);
+      });
+
     if (editingNode) {
       setId(editingNode.id);
       setKind(editingNode.kind);
+      const hasManualFields =
+        !!editingNode.ssh_user ||
+        (!!editingNode.ssh_port && editingNode.ssh_port !== 22) ||
+        editingNode.auth_mode === 'password';
+      setSshMode(hasManualFields ? 'manual' : 'config');
       setSshHost(editingNode.ssh_host ?? '');
       setSshUser(editingNode.ssh_user ?? '');
       setSshPort(editingNode.ssh_port || 22);
       setAuthMode(editingNode.auth_mode || 'key');
-      setWorkRoot(editingNode.work_root || '');
-      setDataDir(editingNode.data_dir || '');
+      setWorkRoot(editingNode.work_root || '~/tarmac-work');
+      setDataDir(editingNode.data_dir || '~/.local/share/tarmac/data');
       setNvidiaSmi(editingNode.nvidia_smi || 'nvidia-smi');
       setPriority(editingNode.priority || 0);
       setIsDefault(!!editingNode.is_default);
@@ -81,6 +103,7 @@ export function NodeModal({ open, editingNode, onClose, onSaved }: NodeModalProp
     } else {
       setId('');
       setKind('ssh');
+      setSshMode('config');
       setSshHost('');
       setSshUser('');
       setSshPort(22);
@@ -93,7 +116,19 @@ export function NodeModal({ open, editingNode, onClose, onSaved }: NodeModalProp
       setTagsText('');
       setEnvPairs([]);
     }
+
+    return () => {
+      cancelled = true;
+    };
   }, [open, editingNode]);
+
+  const selectableHosts = useMemo(() => {
+    const list = [...sshConfigHosts];
+    if (sshHost && !list.includes(sshHost)) {
+      list.unshift(sshHost);
+    }
+    return list;
+  }, [sshConfigHosts, sshHost]);
 
   const buildPayload = (): NodePayload => {
     const tags = tagsText
@@ -107,16 +142,22 @@ export function NodeModal({ open, editingNode, onClose, onSaved }: NodeModalProp
       if (k) env[k] = pair.value;
     }
 
+    const isSSH = kind === 'ssh';
+    const isConfigMode = isSSH && sshMode === 'config';
+
     return {
       id: id.trim(),
       kind,
-      ssh_host: kind === 'ssh' ? sshHost.trim() : undefined,
-      ssh_user: kind === 'ssh' ? sshUser.trim() : undefined,
-      ssh_port: kind === 'ssh' ? sshPort : undefined,
-      auth_mode: kind === 'ssh' ? authMode : undefined,
-      password: kind === 'ssh' && authMode === 'password' && password ? password : undefined,
-      work_root: workRoot.trim(),
-      data_dir: dataDir.trim(),
+      ssh_host: isSSH ? sshHost.trim() : undefined,
+      ssh_user: isSSH ? (isConfigMode ? '' : sshUser.trim()) : undefined,
+      ssh_port: isSSH ? (isConfigMode ? 0 : sshPort || 22) : undefined,
+      auth_mode: isSSH ? (isConfigMode ? 'key' : authMode) : undefined,
+      password:
+        isSSH && !isConfigMode && authMode === 'password' && password
+          ? password
+          : undefined,
+      work_root: workRoot.trim() || '~/tarmac-work',
+      data_dir: dataDir.trim() || '~/.local/share/tarmac/data',
       nvidia_smi: nvidiaSmi.trim() || 'nvidia-smi',
       priority,
       is_default: isDefault,
@@ -126,6 +167,10 @@ export function NodeModal({ open, editingNode, onClose, onSaved }: NodeModalProp
   };
 
   const handleTestConnection = async () => {
+    if (kind === 'ssh' && !sshHost.trim()) {
+      setTestResult({ ok: false, error: t.nodes.sshHostRequired });
+      return;
+    }
     setTesting(true);
     setTestResult(null);
     try {
@@ -148,6 +193,10 @@ export function NodeModal({ open, editingNode, onClose, onSaved }: NodeModalProp
       setError(t.nodes.nodeIdRequired);
       return;
     }
+    if (kind === 'ssh' && !sshHost.trim()) {
+      setError(t.nodes.sshHostRequired);
+      return;
+    }
 
     const payload = buildPayload();
 
@@ -167,9 +216,16 @@ export function NodeModal({ open, editingNode, onClose, onSaved }: NodeModalProp
     }
   };
 
+  const handleSelectConfigHost = (alias: string) => {
+    setSshHost(alias);
+    if (!isEdit && !id.trim()) {
+      setId(alias);
+    }
+  };
+
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-2xl">
+      <DialogContent className="max-w-xl">
         <DialogHeader>
           <DialogTitle>
             {isEdit
@@ -195,7 +251,7 @@ export function NodeModal({ open, editingNode, onClose, onSaved }: NodeModalProp
                   disabled={isEdit}
                   value={id}
                   onChange={(e) => setId(e.target.value)}
-                  placeholder="gpu-4090-a"
+                  placeholder="gpu-4090"
                   className="font-mono"
                 />
               </div>
@@ -217,77 +273,133 @@ export function NodeModal({ open, editingNode, onClose, onSaved }: NodeModalProp
 
             {kind === 'ssh' && (
               <div className="space-y-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 p-3">
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                      {t.nodes.sshHost}
-                    </label>
-                    <Input
-                      value={sshHost}
-                      onChange={(e) => setSshHost(e.target.value)}
-                      placeholder="gpu-01 or 10.0.0.5"
-                      className="bg-[var(--bg-surface)] font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                      {t.nodes.sshUser}
-                    </label>
-                    <Input
-                      value={sshUser}
-                      onChange={(e) => setSshUser(e.target.value)}
-                      placeholder="ubuntu"
-                      className="bg-[var(--bg-surface)] font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                      {t.nodes.sshPort}
-                    </label>
-                    <Input
-                      type="number"
-                      value={sshPort}
-                      onChange={(e) => setSshPort(Number(e.target.value))}
-                      className="bg-[var(--bg-surface)] tabular-nums font-mono"
-                    />
-                  </div>
+                <div className="inline-flex h-7 items-center rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-0.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setSshMode('config')}
+                    className={`h-6 rounded px-2.5 font-medium transition-colors cursor-pointer ${
+                      sshMode === 'config'
+                        ? 'bg-zinc-900 text-zinc-50 dark:bg-zinc-100 dark:text-zinc-900'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {t.nodes.sshModeConfig}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSshMode('manual')}
+                    className={`h-6 rounded px-2.5 font-medium transition-colors cursor-pointer ${
+                      sshMode === 'manual'
+                        ? 'bg-zinc-900 text-zinc-50 dark:bg-zinc-100 dark:text-zinc-900'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {t.nodes.sshModeManual}
+                  </button>
                 </div>
 
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {sshMode === 'config' ? (
                   <div>
                     <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                      {t.nodes.authMode}
+                      {t.nodes.sshHostAlias} <span className="text-rose-500">*</span>
                     </label>
-                    <Select value={authMode} onValueChange={(v) => setAuthMode(v as AuthMode)}>
-                      <SelectTrigger className="bg-[var(--bg-surface)]">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="key">{t.nodes.authKey}</SelectItem>
-                        <SelectItem value="password">{t.nodes.authPassword}</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  {authMode === 'password' && (
-                    <div>
-                      <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                        {t.nodes.sshPassword} {isEdit && t.nodes.leaveBlankKeep}
-                      </label>
+                    {selectableHosts.length > 0 ? (
+                      <Select value={sshHost} onValueChange={handleSelectConfigHost}>
+                        <SelectTrigger className="bg-[var(--bg-surface)] font-mono">
+                          <SelectValue placeholder={t.nodes.sshHostPlaceholder} />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {selectableHosts.map((h) => (
+                            <SelectItem key={h} value={h} className="font-mono">
+                              {h}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    ) : (
                       <Input
-                        type="password"
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        placeholder="••••••••"
-                        className="bg-[var(--bg-surface)]"
+                        value={sshHost}
+                        onChange={(e) => setSshHost(e.target.value)}
+                        placeholder="gpu-01"
+                        className="bg-[var(--bg-surface)] font-mono"
                       />
+                    )}
+                  </div>
+                ) : (
+                  <>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-6">
+                      <div className="sm:col-span-3">
+                        <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                          {t.nodes.sshHost} <span className="text-rose-500">*</span>
+                        </label>
+                        <Input
+                          value={sshHost}
+                          onChange={(e) => setSshHost(e.target.value)}
+                          placeholder="10.0.0.5"
+                          className="bg-[var(--bg-surface)] font-mono"
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                          {t.nodes.sshUser}
+                        </label>
+                        <Input
+                          value={sshUser}
+                          onChange={(e) => setSshUser(e.target.value)}
+                          placeholder="ubuntu"
+                          className="bg-[var(--bg-surface)] font-mono"
+                        />
+                      </div>
+                      <div className="sm:col-span-1">
+                        <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                          {t.nodes.sshPort}
+                        </label>
+                        <Input
+                          type="number"
+                          value={sshPort}
+                          onChange={(e) => setSshPort(Number(e.target.value))}
+                          className="bg-[var(--bg-surface)] tabular-nums font-mono"
+                        />
+                      </div>
                     </div>
-                  )}
-                </div>
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div>
+                        <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                          {t.nodes.authMode}
+                        </label>
+                        <Select value={authMode} onValueChange={(v) => setAuthMode(v as AuthMode)}>
+                          <SelectTrigger className="bg-[var(--bg-surface)]">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="key">{t.nodes.authKey}</SelectItem>
+                            <SelectItem value="password">{t.nodes.authPassword}</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      {authMode === 'password' && (
+                        <div>
+                          <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                            {t.nodes.sshPassword} {isEdit && t.nodes.leaveBlankKeep}
+                          </label>
+                          <Input
+                            type="password"
+                            value={password}
+                            onChange={(e) => setPassword(e.target.value)}
+                            placeholder="••••••••"
+                            className="bg-[var(--bg-surface)]"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  </>
+                )}
               </div>
             )}
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="sm:col-span-2">
                 <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
                   {t.nodes.workRoot}
                 </label>
@@ -298,42 +410,6 @@ export function NodeModal({ open, editingNode, onClose, onSaved }: NodeModalProp
                   className="font-mono"
                 />
               </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                  {t.nodes.dataDir}
-                </label>
-                <Input
-                  value={dataDir}
-                  onChange={(e) => setDataDir(e.target.value)}
-                  placeholder="~/.local/share/tarmac/data"
-                  className="font-mono"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <div>
-                <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                  {t.nodes.nvidiaSmi}
-                </label>
-                <Input
-                  value={nvidiaSmi}
-                  onChange={(e) => setNvidiaSmi(e.target.value)}
-                  placeholder="nvidia-smi"
-                  className="font-mono"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                  {t.nodes.priority}
-                </label>
-                <Input
-                  type="number"
-                  value={priority}
-                  onChange={(e) => setPriority(Number(e.target.value))}
-                  className="tabular-nums"
-                />
-              </div>
               <div className="flex items-end pb-1.5">
                 <label className="inline-flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
                   <Switch checked={isDefault} onCheckedChange={setIsDefault} />
@@ -342,67 +418,124 @@ export function NodeModal({ open, editingNode, onClose, onSaved }: NodeModalProp
               </div>
             </div>
 
-            <div>
-              <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                {t.nodes.tags}
-              </label>
-              <Input
-                value={tagsText}
-                onChange={(e) => setTagsText(e.target.value)}
-                placeholder="4090, wsl2, fast-nvme"
-              />
-            </div>
+            <div className="border-t border-[var(--border-hairline)] pt-2">
+              <button
+                type="button"
+                onClick={() => setShowAdvanced((v) => !v)}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                {showAdvanced ? (
+                  <ChevronDown className="h-3.5 w-3.5" />
+                ) : (
+                  <ChevronRight className="h-3.5 w-3.5" />
+                )}
+                <span>{t.nodes.advancedSettings}</span>
+              </button>
 
-            <div>
-              <div className="mb-1.5 flex items-center justify-between">
-                <label className="text-xs font-medium text-[var(--text-secondary)]">
-                  {t.nodes.envVars}
-                </label>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="link"
-                  onClick={() => setEnvPairs((prev) => [...prev, { key: '', value: '' }])}
-                >
-                  <Plus className="h-3 w-3" />
-                  {t.nodes.addVar}
-                </Button>
-              </div>
-              {envPairs.length > 0 && (
-                <div className="space-y-2">
-                  {envPairs.map((pair, idx) => (
-                    <div key={idx} className="flex items-center gap-2">
+              {showAdvanced && (
+                <div className="mt-3 space-y-3">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <div className="sm:col-span-2">
+                      <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                        {t.nodes.workerRuntimeDir}
+                      </label>
                       <Input
-                        value={pair.key}
-                        onChange={(e) => {
-                          const next = [...envPairs];
-                          next[idx] = { ...next[idx], key: e.target.value };
-                          setEnvPairs(next);
-                        }}
-                        placeholder="DATA_ROOT"
-                        className="w-1/3 font-mono"
+                        value={dataDir}
+                        onChange={(e) => setDataDir(e.target.value)}
+                        placeholder="~/.local/share/tarmac/data"
+                        className="font-mono"
                       />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                        {t.nodes.priority}
+                      </label>
                       <Input
-                        value={pair.value}
-                        onChange={(e) => {
-                          const next = [...envPairs];
-                          next[idx] = { ...next[idx], value: e.target.value };
-                          setEnvPairs(next);
-                        }}
-                        placeholder="/mnt/datasets"
-                        className="flex-1 font-mono"
+                        type="number"
+                        value={priority}
+                        onChange={(e) => setPriority(Number(e.target.value))}
+                        className="tabular-nums"
                       />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                        {t.nodes.nvidiaSmi}
+                      </label>
+                      <Input
+                        value={nvidiaSmi}
+                        onChange={(e) => setNvidiaSmi(e.target.value)}
+                        placeholder="nvidia-smi"
+                        className="font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                        {t.nodes.tags}
+                      </label>
+                      <Input
+                        value={tagsText}
+                        onChange={(e) => setTagsText(e.target.value)}
+                        placeholder="4090, wsl2"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between">
+                      <label className="text-xs font-medium text-[var(--text-secondary)]">
+                        {t.nodes.envVars}
+                      </label>
                       <Button
                         type="button"
-                        size="icon-sm"
-                        variant="ghost"
-                        onClick={() => setEnvPairs((prev) => prev.filter((_, i) => i !== idx))}
-                        className="hover:text-rose-500"
+                        size="xs"
+                        variant="link"
+                        onClick={() => setEnvPairs((prev) => [...prev, { key: '', value: '' }])}
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        <Plus className="h-3 w-3" />
+                        {t.nodes.addVar}
                       </Button>
                     </div>
-                  ))}
+                    {envPairs.length > 0 && (
+                      <div className="space-y-2">
+                        {envPairs.map((pair, idx) => (
+                          <div key={idx} className="flex items-center gap-2">
+                            <Input
+                              value={pair.key}
+                              onChange={(e) => {
+                                const next = [...envPairs];
+                                next[idx] = { ...next[idx], key: e.target.value };
+                                setEnvPairs(next);
+                              }}
+                              placeholder="DATA_ROOT"
+                              className="w-1/3 font-mono"
+                            />
+                            <Input
+                              value={pair.value}
+                              onChange={(e) => {
+                                const next = [...envPairs];
+                                next[idx] = { ...next[idx], value: e.target.value };
+                                setEnvPairs(next);
+                              }}
+                              placeholder="/mnt/datasets"
+                              className="flex-1 font-mono"
+                            />
+                            <Button
+                              type="button"
+                              size="icon-sm"
+                              variant="ghost"
+                              onClick={() => setEnvPairs((prev) => prev.filter((_, i) => i !== idx))}
+                              className="hover:text-rose-500"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
@@ -419,6 +552,7 @@ export function NodeModal({ open, editingNode, onClose, onSaved }: NodeModalProp
                   <>
                     <Check className="h-3.5 w-3.5 shrink-0" />
                     <span className="font-mono tabular-nums">
+                      {testResult.resolved_ssh ? `${testResult.resolved_ssh} · ` : ''}
                       {interpolate(t.nodes.testOk, {
                         arch: testResult.arch ?? 'unknown',
                         gpus: testResult.gpu_count ?? 0,

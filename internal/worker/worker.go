@@ -37,6 +37,7 @@ type Config struct {
 	ListenAddr        string
 	Token             string
 	DataDir           string
+	DiskPath          string
 	NvidiaSMI         string
 	Version           string
 	CancelGracePeriod time.Duration
@@ -87,6 +88,9 @@ func NewServer(cfg Config) (*Server, error) {
 	}
 	if cfg.DataDir == "" {
 		cfg.DataDir = os.TempDir()
+	}
+	if cfg.DiskPath == "" {
+		cfg.DiskPath = cfg.DataDir
 	}
 	if cfg.Version == "" {
 		cfg.Version = "dev"
@@ -236,7 +240,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	memUsedMB, memTotalMB := readMemInfoMB()
-	diskFree, diskTotal := readDiskGB(s.cfg.DataDir)
+	diskFree, diskTotal := readDiskGB(s.cfg.DiskPath)
 	hostname, _ := os.Hostname()
 	writeJSON(w, http.StatusOK, model.WorkerStatusResponse{
 		GPUs:        gpus,

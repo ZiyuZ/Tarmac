@@ -169,6 +169,9 @@ func (m *Manager) startLocalNode(ctx context.Context, node *model.Node) (WorkerC
 			"--token", node.Token,
 			"--data-dir", node.DataDir,
 		}
+		if node.WorkRoot != "" {
+			args = append(args, "--disk-path", node.WorkRoot)
+		}
 		if node.NvidiaSMI != "" {
 			args = append(args, "--nvidia-smi", node.NvidiaSMI)
 		}
@@ -246,13 +249,16 @@ func (m *Manager) startSSHNode(ctx context.Context, node *model.Node) (WorkerCli
 	}
 
 	// 3. Launch detached remote worker if not already listening.
-	nvidiaFlag := ""
+	extraFlags := ""
+	if node.WorkRoot != "" {
+		extraFlags += fmt.Sprintf(" --disk-path %s", shellQuote(node.WorkRoot))
+	}
 	if node.NvidiaSMI != "" {
-		nvidiaFlag = fmt.Sprintf(" --nvidia-smi %s", shellQuote(node.NvidiaSMI))
+		extraFlags += fmt.Sprintf(" --nvidia-smi %s", shellQuote(node.NvidiaSMI))
 	}
 	launchCmd := fmt.Sprintf(
 		"setsid nohup %s worker --listen 127.0.0.1:%d --token %s --data-dir %s%s > %s/worker.log 2>&1 < /dev/null &",
-		remoteBin, remotePort, shellQuote(node.Token), shellQuote(node.DataDir), nvidiaFlag, remoteDir,
+		remoteBin, remotePort, shellQuote(node.Token), shellQuote(node.DataDir), extraFlags, remoteDir,
 	)
 	if _, err := m.runSSHCommand(ctx, node, launchCmd); err != nil {
 		return nil, fmt.Errorf("launch remote worker: %w", err)

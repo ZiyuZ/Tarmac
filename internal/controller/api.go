@@ -29,6 +29,7 @@ func (c *Controller) routes() *http.ServeMux {
 	mux := http.NewServeMux()
 
 	// Nodes
+	mux.HandleFunc("GET /api/ssh/hosts", c.handleListSSHHosts)
 	mux.HandleFunc("GET /api/nodes", c.handleListNodes)
 	mux.HandleFunc("POST /api/nodes", c.handleCreateNode)
 	mux.HandleFunc("POST /api/nodes/test", c.handleTestNode)
@@ -81,6 +82,12 @@ func (c *Controller) routes() *http.ServeMux {
 
 // --- Nodes handlers ---
 
+func (c *Controller) handleListSSHHosts(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"hosts": transport.ListSSHConfigHosts(),
+	})
+}
+
 func (c *Controller) handleListNodes(w http.ResponseWriter, r *http.Request) {
 	nodes, err := c.store.ListNodes(r.Context())
 	if err != nil {
@@ -97,8 +104,8 @@ type nodePayload struct {
 	ID         string            `json:"id"`
 	Kind       model.NodeKind    `json:"kind"`
 	SSHHost    string            `json:"ssh_host"`
-	SSHUser    string            `json:"ssh_user"`
-	SSHPort    int               `json:"ssh_port"`
+	SSHUser    *string           `json:"ssh_user"`
+	SSHPort    *int              `json:"ssh_port"`
 	AuthMode   model.AuthMode    `json:"auth_mode"`
 	Password   string            `json:"password"`
 	WorkRoot   string            `json:"work_root"`
@@ -122,12 +129,20 @@ func (c *Controller) handleCreateNode(w http.ResponseWriter, r *http.Request) {
 	if req.Enabled != nil {
 		enabled = *req.Enabled
 	}
+	var sshUser string
+	if req.SSHUser != nil {
+		sshUser = *req.SSHUser
+	}
+	var sshPort int
+	if req.SSHPort != nil {
+		sshPort = *req.SSHPort
+	}
 	n := &model.Node{
 		ID:          req.ID,
 		Kind:        req.Kind,
 		SSHHost:     req.SSHHost,
-		SSHUser:     req.SSHUser,
-		SSHPort:     req.SSHPort,
+		SSHUser:     sshUser,
+		SSHPort:     sshPort,
 		AuthMode:    req.AuthMode,
 		PasswordEnc: req.Password,
 		WorkRoot:    req.WorkRoot,
@@ -171,11 +186,11 @@ func (c *Controller) handleUpdateNode(w http.ResponseWriter, r *http.Request) {
 	if req.SSHHost != "" {
 		existing.SSHHost = req.SSHHost
 	}
-	if req.SSHUser != "" {
-		existing.SSHUser = req.SSHUser
+	if req.SSHUser != nil {
+		existing.SSHUser = *req.SSHUser
 	}
-	if req.SSHPort > 0 {
-		existing.SSHPort = req.SSHPort
+	if req.SSHPort != nil {
+		existing.SSHPort = *req.SSHPort
 	}
 	if req.AuthMode != "" {
 		existing.AuthMode = req.AuthMode
@@ -336,22 +351,46 @@ func (c *Controller) handleTestNode(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 
 	type testResult struct {
-		OK         bool    `json:"ok"`
-		Arch       string  `json:"arch,omitempty"`
-		GPUCount   int     `json:"gpu_count"`
-		DiskFreeGB float64 `json:"disk_free_gb"`
-		LatencyMS  int64   `json:"latency_ms"`
-		Error      string  `json:"error,omitempty"`
+		OK          bool    `json:"ok"`
+		Arch        string  `json:"arch,omitempty"`
+		GPUCount    int     `json:"gpu_count"`
+		DiskFreeGB  float64 `json:"disk_free_gb"`
+		LatencyMS   int64   `json:"latency_ms"`
+		ResolvedSSH string  `json:"resolved_ssh,omitempty"`
+		Error       string  `json:"error,omitempty"`
 	}
 
 	if req.Kind == "" || req.Kind == model.NodeKindLocal {
 		det := gpu.NewDetector(req.NvidiaSMI, 0)
 		gpus, _ := det.Detect(r.Context(), nil)
-		dir := req.DataDir
+		dir := req.WorkRoot
+		if dir == "" {
+			dir = req.DataDir
+		}
 		if dir == "" {
 			dir = c.cfg.DataDir
 		}
-		diskFree := diskFreeGB(dir)
+		if strings.HasPrefix(dir, "~/") || dir == "~" {
+			if home, err := os.UserHomeDir(); err == nil {
+				if dir == "~" {
+					dir = home
+				} else {
+					dir = home + dir[1:]
+				}
+			}
+		}
+		probe := filepath.Clean(dir)
+		for probe != "" && probe != "/" && probe != "." {
+			if _, err := os.Stat(probe); err == nil {
+				break
+			}
+			parent := filepath.Dir(probe)
+			if parent == probe {
+				break
+			}
+			probe = parent
+		}
+		diskFree := diskFreeGB(probe)
 		writeJSON(w, http.StatusOK, testResult{
 			OK:         true,
 			Arch:       runtime.GOARCH,
@@ -371,33 +410,51 @@ func (c *Controller) handleTestNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var sshUser string
+	if req.SSHUser != nil {
+		sshUser = *req.SSHUser
+	}
+	var sshPort int
+	if req.SSHPort != nil {
+		sshPort = *req.SSHPort
+	}
 	target := req.SSHHost
-	if req.SSHUser != "" {
-		target = req.SSHUser + "@" + req.SSHHost
+	if sshUser != "" {
+		target = sshUser + "@" + req.SSHHost
 	}
 	args := []string{"-o", "ConnectTimeout=8"}
 	if req.AuthMode != model.AuthModePassword {
 		args = append(args, "-o", "BatchMode=yes")
 	}
-	if req.SSHPort > 0 && req.SSHPort != 22 {
-		args = append(args, "-p", strconv.Itoa(req.SSHPort))
+	if sshPort > 0 && sshPort != 22 {
+		args = append(args, "-p", strconv.Itoa(sshPort))
 	}
 	nvidiaBin := req.NvidiaSMI
 	if nvidiaBin == "" {
 		nvidiaBin = "nvidia-smi"
 	}
-	probeDir := req.DataDir
+	probeDir := req.WorkRoot
+	if probeDir == "" {
+		probeDir = req.DataDir
+	}
 	if probeDir == "" {
 		probeDir = "$HOME"
+	} else if strings.HasPrefix(probeDir, "~/") {
+		probeDir = `"$HOME/` + probeDir[2:] + `"`
+	} else if probeDir == "~" {
+		probeDir = `"$HOME"`
+	} else {
+		probeDir = `"` + strings.ReplaceAll(probeDir, `"`, `\"`) + `"`
 	}
 	probeCmd := fmt.Sprintf(
-		`uname -m; echo "---"; (%s -L 2>/dev/null | wc -l) || echo 0; echo "---"; (df -BG --output=avail %s 2>/dev/null || df -BG --output=avail "$HOME" 2>/dev/null || df -BG --output=avail / 2>/dev/null) | tail -1 || echo 0G`,
+		`uname -m; echo "---"; (%s -L 2>/dev/null | wc -l) || echo 0; echo "---"; d=%s; while [ ! -e "$d" ] && [ "$d" != "/" ] && [ "$d" != "." ]; do d=$(dirname "$d"); done; (df -BG --output=avail "$d" 2>/dev/null || df -BG --output=avail "$HOME" 2>/dev/null || df -BG --output=avail / 2>/dev/null) | tail -1 || echo 0G`,
 		nvidiaBin, probeDir,
 	)
 	args = append(args, target, probeCmd)
 
 	probeCtx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 	defer cancel()
+	resolvedSSH := transport.ResolveSSHConfig(probeCtx, req.SSHHost, sshUser, sshPort)
 	cmd := exec.CommandContext(probeCtx, "ssh", args...)
 	var cleanup func()
 	if req.AuthMode == model.AuthModePassword && req.Password != "" {
@@ -420,9 +477,10 @@ func (c *Controller) handleTestNode(w http.ResponseWriter, r *http.Request) {
 			errMsg = err.Error()
 		}
 		writeJSON(w, http.StatusOK, testResult{
-			OK:        false,
-			LatencyMS: time.Since(start).Milliseconds(),
-			Error:     errMsg,
+			OK:          false,
+			LatencyMS:   time.Since(start).Milliseconds(),
+			ResolvedSSH: resolvedSSH,
+			Error:       errMsg,
 		})
 		return
 	}
@@ -444,11 +502,12 @@ func (c *Controller) handleTestNode(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, testResult{
-		OK:         true,
-		Arch:       arch,
-		GPUCount:   gpuCount,
-		DiskFreeGB: diskFree,
-		LatencyMS:  time.Since(start).Milliseconds(),
+		OK:          true,
+		Arch:        arch,
+		GPUCount:    gpuCount,
+		DiskFreeGB:  diskFree,
+		LatencyMS:   time.Since(start).Milliseconds(),
+		ResolvedSSH: resolvedSSH,
 	})
 }
 
