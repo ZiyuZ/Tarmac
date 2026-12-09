@@ -216,3 +216,48 @@ func TestRunUpdateChecksumMismatch(t *testing.T) {
 		t.Fatalf("original binary must remain intact on checksum mismatch")
 	}
 }
+
+func TestRunUpdatePrintsRestartHintWhenServiceDetected(t *testing.T) {
+	payload := []byte("#!/bin/sh\necho tarmac-v0.2.0\n")
+	sum := sha256.Sum256(payload)
+	hexSum := hex.EncodeToString(sum[:])
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/ZiyuZ/Tarmac/releases/latest":
+			_, _ = w.Write([]byte(`{"tag_name":"v0.2.0"}`))
+		case "/ZiyuZ/Tarmac/releases/download/v0.2.0/checksums.txt":
+			_, _ = w.Write([]byte(hexSum + "  tarmac-linux-amd64\n"))
+		case "/ZiyuZ/Tarmac/releases/download/v0.2.0/tarmac-linux-amd64":
+			_, _ = w.Write(payload)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "tarmac")
+	if err := os.WriteFile(exe, []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := updateConfig{
+		repo:           "ZiyuZ/Tarmac",
+		webBase:        srv.URL,
+		apiBase:        srv.URL,
+		goos:           "linux",
+		goarch:         "amd64",
+		currentVersion: "v0.1.0",
+		httpClient:     srv.Client(),
+		resolveExePath: func() (string, error) { return exe, nil },
+		detectServices: func() []string {
+			return []string{"tarmac service restart worker"}
+		},
+	}
+	var out, errBuf bytes.Buffer
+	if err := runUpdate(nil, &out, &errBuf, cfg); err != nil {
+		t.Fatalf("runUpdate failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "tarmac service restart worker") {
+		t.Fatalf("expected restart hint in output, got:\n%s", out.String())
+	}
+}

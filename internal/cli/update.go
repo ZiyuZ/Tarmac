@@ -35,6 +35,7 @@ type updateConfig struct {
 	currentVersion string
 	httpClient     *http.Client
 	resolveExePath func() (string, error)
+	detectServices func() []string
 }
 
 func defaultUpdateConfig() updateConfig {
@@ -58,20 +59,19 @@ func defaultUpdateConfig() updateConfig {
 			}
 			return p, nil
 		},
+		detectServices: detectInstalledServices,
 	}
 }
-
 type updateResult struct {
 	CurrentVersion  string `json:"current_version"`
 	TargetVersion   string `json:"target_version"`
 	UpdateAvailable bool   `json:"update_available"`
 	Updated         bool   `json:"updated"`
 	Asset           string `json:"asset,omitempty"`
-	SHA256          string `json:"sha256,omitempty"`
-	BinaryPath      string `json:"binary_path,omitempty"`
+	SHA256          string   `json:"sha256,omitempty"`
+	BinaryPath      string   `json:"binary_path,omitempty"`
+	RestartHints    []string `json:"restart_hints,omitempty"`
 }
-
-// cleanupOldExecutable removes any leftover .old binary from a previous Windows self-update.
 func cleanupOldExecutable() {
 	p, err := os.Executable()
 	if err != nil || p == "" {
@@ -204,6 +204,9 @@ func runUpdate(args []string, stdout, stderr io.Writer, cfg updateConfig) error 
 
 	res.Updated = true
 	res.SHA256 = actualHash
+	if cfg.detectServices != nil {
+		res.RestartHints = cfg.detectServices()
+	}
 
 	if *jsonOut {
 		return writeJSON(stdout, res)
@@ -212,6 +215,12 @@ func runUpdate(args []string, stdout, stderr io.Writer, cfg updateConfig) error 
 	ui.ok("Updated tarmac %s -> %s (%s)", ui.dim(cfg.currentVersion), ui.boldGreen(tag), ui.dim(exePath))
 	if cfg.goos == "windows" {
 		ui.muted("Previous binary renamed to .old and will be removed automatically on next run.")
+	}
+	if len(res.RestartHints) > 0 {
+		ui.step("Detected registered service(s); restart to apply the update:")
+		for _, cmd := range res.RestartHints {
+			fmt.Fprintf(stdout, "  %s\n", cmd)
+		}
 	}
 	return nil
 }

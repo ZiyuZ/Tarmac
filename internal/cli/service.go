@@ -612,3 +612,39 @@ func statusWindowsService(role string, stdout io.Writer) error {
 	fmt.Fprintf(stdout, "%s: %s\n", taskName, state)
 	return nil
 }
+
+// detectInstalledServices returns suggested restart commands for any locally registered Tarmac services.
+func detectInstalledServices() []string {
+	var hints []string
+	roles := []string{"server", "worker"}
+	switch runtime.GOOS {
+	case "linux":
+		for _, role := range roles {
+			if unitPath, _, err := systemdPaths(role, false); err == nil {
+				if _, statErr := os.Stat(unitPath); statErr == nil {
+					hints = append(hints, "tarmac service restart "+role)
+				}
+			}
+			if unitPath, _, err := systemdPaths(role, true); err == nil {
+				if _, statErr := os.Stat(unitPath); statErr == nil {
+					hints = append(hints, "sudo tarmac service restart "+role+" --system")
+				}
+			}
+		}
+	case "darwin":
+		for _, role := range roles {
+			if plistPath, err := launchdPlistPath(role); err == nil {
+				if _, statErr := os.Stat(plistPath); statErr == nil {
+					hints = append(hints, "tarmac service restart "+role)
+				}
+			}
+		}
+	case "windows":
+		for _, role := range roles {
+			if err := exec.Command("schtasks", "/Query", "/TN", windowsTaskName(role)).Run(); err == nil {
+				hints = append(hints, "tarmac service restart "+role)
+			}
+		}
+	}
+	return hints
+}
