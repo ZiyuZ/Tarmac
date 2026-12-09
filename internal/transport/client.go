@@ -32,6 +32,7 @@ type WorkerClient interface {
 	Status(ctx context.Context) (*model.WorkerStatusResponse, error)
 	Exec(ctx context.Context, req model.WorkerExecRequest) (*model.WorkerExecResponse, error)
 	Cancel(ctx context.Context, execID string) error
+	ReorderQueue(ctx context.Context, execID string, req model.WorkerReorderRequest) (*model.WorkerReorderResponse, error)
 	Logs(ctx context.Context, execID string, offset int64, limit int64) (*model.WorkerLogsResponse, error)
 	Metrics(ctx context.Context, execID string) ([]WorkerMetricEntry, error)
 	FilesList(ctx context.Context, execID, relPath string) (*model.WorkerFilesListResponse, error)
@@ -102,6 +103,65 @@ func (c *HTTPWorkerClient) Cancel(ctx context.Context, execID string) error {
 	return c.doJSON(ctx, http.MethodPost, "/cancel/"+url.PathEscape(execID), nil, nil)
 }
 
+func (c *HTTPWorkerClient) ReorderQueue(ctx context.Context, execID string, req model.WorkerReorderRequest) (*model.WorkerReorderResponse, error) {
+	var out model.WorkerReorderResponse
+	if err := c.doJSON(ctx, http.MethodPost, "/queue/"+url.PathEscape(execID)+"/reorder", req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// NormalizeWorkerURL ensures a worker URL has an http(s) scheme and no trailing slash.
+func NormalizeWorkerURL(raw string) string {
+	u := strings.TrimSpace(raw)
+	if u == "" {
+		return ""
+	}
+	if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
+		u = "http://" + u
+	}
+	return strings.TrimRight(u, "/")
+}
+
+// EnrollDirectWorker exchanges a worker password for a per-client bearer token via POST /enroll.
+func EnrollDirectWorker(ctx context.Context, workerURL, password, clientID string, rotate bool) (*model.WorkerEnrollResponse, error) {
+	base := NormalizeWorkerURL(workerURL)
+	if base == "" {
+		return nil, fmt.Errorf("%w: worker_url is required", model.ErrInvalidInput)
+	}
+	payload, err := json.Marshal(model.WorkerEnrollRequest{
+		Password: password,
+		ClientID: clientID,
+		Rotate:   rotate,
+	})
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/enroll", bytes.NewReader(payload))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	hc := &http.Client{Timeout: 10 * time.Second}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, &HTTPStatusError{StatusCode: resp.StatusCode, Body: strings.TrimSpace(string(raw))}
+	}
+	var out model.WorkerEnrollResponse
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, fmt.Errorf("decode enroll response: %w", err)
+	}
+	return &out, nil
+}
 func (c *HTTPWorkerClient) Logs(ctx context.Context, execID string, offset int64, limit int64) (*model.WorkerLogsResponse, error) {
 	q := url.Values{}
 	q.Set("offset", strconv.FormatInt(offset, 10))

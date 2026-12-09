@@ -111,6 +111,9 @@ export function NodesView({ nodes, theme, onRefresh }: NodesViewProps) {
                               {node.ssh_host}:{node.ssh_port || 22}
                             </span>
                           )}
+                          {node.kind === 'direct' && node.worker_url && (
+                            <span className="font-mono">· {node.worker_url}</span>
+                          )}
                           {node.os_info && <span>· {node.os_info}</span>}
                           {node.priority !== 0 && (
                             <span className="font-mono">

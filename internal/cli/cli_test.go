@@ -94,8 +94,8 @@ func startCLIEnv(t *testing.T) string {
 	})
 
 	// Register and start local node via CLI `node add` & `node start`.
-	runCLI(t, "node", "add", "--server", serverURL, "--id", "local", "--kind", "local", "--work-root", workerDir, "--data-dir", workerDir, "--default")
-	runCLI(t, "node", "start", "--server", serverURL, "local")
+	runCLI(t, "node", "add", "--address", serverURL, "--id", "local", "--kind", "local", "--work-root", workerDir, "--data-dir", workerDir, "--default")
+	runCLI(t, "node", "start", "--address", serverURL, "local")
 
 	return serverURL
 }
@@ -125,7 +125,7 @@ func TestCLIEndToEndWorkflow(t *testing.T) {
 
 	// 1. tarmac run --json
 	out := runCLI(t,
-		"run", "--server", serverURL,
+		"run", "--address", serverURL,
 		"--batch", "cli-b1",
 		"--name", "hello",
 		"--gpus", "0",
@@ -142,7 +142,7 @@ func TestCLIEndToEndWorkflow(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	var succeeded bool
 	for time.Now().Before(deadline) {
-		stOut := runCLI(t, "status", "--server", serverURL, "--json")
+		stOut := runCLI(t, "status", "--address", serverURL, "--json")
 		var st struct {
 			Jobs []*model.Job `json:"jobs"`
 		}
@@ -164,20 +164,20 @@ func TestCLIEndToEndWorkflow(t *testing.T) {
 	}
 
 	// 2. tarmac show --json
-	showOut := runCLI(t, "show", "--server", serverURL, "--json", job.ID)
+	showOut := runCLI(t, "show", "--address", serverURL, "--json", job.ID)
 	if !strings.Contains(showOut, `"hello"`) {
 		t.Fatalf("unexpected show output: %s", showOut)
 	}
 
 	// 3. tarmac logs
-	logsOut := runCLI(t, "logs", "--server", serverURL, job.ID)
+	logsOut := runCLI(t, "logs", "--address", serverURL, job.ID)
 	if !strings.Contains(logsOut, "cli-log-ok") {
 		t.Fatalf("unexpected logs output: %q", logsOut)
 	}
 
 	// 4. tarmac pull
 	pullDir := t.TempDir()
-	runCLI(t, "pull", "--server", serverURL, "-o", pullDir, job.ID)
+	runCLI(t, "pull", "--address", serverURL, "-o", pullDir, job.ID)
 	if b, err := os.ReadFile(filepath.Join(pullDir, "res.txt")); err != nil || strings.TrimSpace(string(b)) != "art1" {
 		t.Fatalf("unexpected pulled file: err=%v content=%q", err, string(b))
 	}
@@ -193,7 +193,7 @@ jobs:
 	if err := os.WriteFile(yamlPath, []byte(yamlContent), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	subOut := runCLI(t, "submit", "--server", serverURL, "--json", yamlPath)
+	subOut := runCLI(t, "submit", "--address", serverURL, "--json", yamlPath)
 	var subResp struct {
 		BatchID string       `json:"batch_id"`
 		Jobs    []*model.Job `json:"jobs"`
@@ -204,23 +204,23 @@ jobs:
 	sleeperID := subResp.Jobs[0].ID
 
 	// Cancel sleeper, then retry, then cancel again, then archive batch.
-	runCLI(t, "cancel", "--server", serverURL, sleeperID)
-	runCLI(t, "retry", "--server", serverURL, sleeperID)
-	runCLI(t, "cancel", "--server", serverURL, sleeperID)
-	runCLI(t, "archive", "--server", serverURL, "cli-b2")
+	runCLI(t, "cancel", "--address", serverURL, sleeperID)
+	runCLI(t, "retry", "--address", serverURL, sleeperID)
+	runCLI(t, "cancel", "--address", serverURL, sleeperID)
+	runCLI(t, "archive", "--address", serverURL, "cli-b2")
 
-	// 6. node list --json (also testing global --server before subcommand)
-	nodeOut := runCLI(t, "--server", serverURL, "node", "list", "--json")
+	// 6. node list --json (also testing global --address before subcommand)
+	nodeOut := runCLI(t, "--address", serverURL, "node", "list", "--json")
 	if !strings.Contains(nodeOut, `"local"`) {
 		t.Fatalf("unexpected node list: %s", nodeOut)
 	}
 
-	// 7. tarmac export (YAML and JSON) with global --server
-	expYAML := runCLI(t, "--server", serverURL, "export", "cli-b1")
+	// 7. tarmac export (YAML and JSON) with global --address
+	expYAML := runCLI(t, "--address", serverURL, "export", "cli-b1")
 	if !strings.Contains(expYAML, "batch_id: cli-b1") || !strings.Contains(expYAML, "name: hello") {
 		t.Fatalf("unexpected export yaml: %s", expYAML)
 	}
-	expJSON := runCLI(t, "--server", serverURL, "export", "--format", "json", "cli-b1")
+	expJSON := runCLI(t, "--address", serverURL, "export", "--format", "json", "cli-b1")
 	if !strings.Contains(expJSON, `"batch_id": "cli-b1"`) {
 		t.Fatalf("unexpected export json: %s", expJSON)
 	}
@@ -295,20 +295,20 @@ func TestCLISkillAndHelpFlags(t *testing.T) {
 func TestCLIShorthandFlags(t *testing.T) {
 	serverURL := startCLIEnv(t)
 
-	// Global -s + node ls -j
-	nodeOut := runCLI(t, "-s", serverURL, "node", "ls", "-j")
+	// Global -a + node ls -j
+	nodeOut := runCLI(t, "-a", serverURL, "node", "ls", "-j")
 	if !strings.Contains(nodeOut, `"local"`) {
 		t.Fatalf("unexpected node ls -j output: %s", nodeOut)
 	}
 
-	// Global -s=... + status -j
-	stOut := runCLI(t, "-s="+serverURL, "status", "-j")
+	// Global -a=... + status -j
+	stOut := runCLI(t, "-a="+serverURL, "status", "-j")
 	if !strings.Contains(stOut, `"nodes"`) {
 		t.Fatalf("unexpected status -j output: %s", stOut)
 	}
 
-	// run with -s, -b, -n, -g, -r, -j
-	runOut := runCLI(t, "run", "-s", serverURL, "-b", "short-b1", "-n", "short-job", "-g", "0", "-r", "0", "-j", "--", "echo", "ok")
+	// run with -a, -b, -n, -g, -r, -j
+	runOut := runCLI(t, "run", "-a", serverURL, "-b", "short-b1", "-n", "short-job", "-g", "0", "-r", "0", "-j", "--", "echo", "ok")
 	var job model.Job
 	if err := json.Unmarshal([]byte(runOut), &job); err != nil {
 		t.Fatalf("unmarshal run -j output: %v (%s)", err, runOut)
@@ -317,9 +317,85 @@ func TestCLIShorthandFlags(t *testing.T) {
 		t.Fatalf("unexpected job fields from short flags: %+v", job)
 	}
 
-	// export with -s and -f
-	expOut := runCLI(t, "export", "-s", serverURL, "-f", "json", "short-b1")
+	// export with -a and -f
+	expOut := runCLI(t, "export", "-a", serverURL, "-f", "json", "short-b1")
 	if !strings.Contains(expOut, `"batch_id": "short-b1"`) {
 		t.Fatalf("unexpected export -f json output: %s", expOut)
 	}
+}
+
+func TestCLIDirectWorkerEnrollAndReorder(t *testing.T) {
+	serverURL := startCLIEnv(t)
+
+	// Start a standalone Direct Worker with password enrollment enabled.
+	wDataDir := t.TempDir()
+	wSrv, err := worker.NewServer(worker.Config{
+		ListenAddr:        "127.0.0.1:0",
+		Token:             "direct-admin-tok",
+		Password:          "join-pass-123",
+		DataDir:           wDataDir,
+		NvidiaSMI:         "/nonexistent",
+		MaxCPUJobs:        1,
+		CancelGracePeriod: 150 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	wCtx, wCancel := context.WithCancel(context.Background())
+	wDone := make(chan error, 1)
+	go func() { wDone <- wSrv.Start(wCtx) }()
+	t.Cleanup(func() { wCancel(); <-wDone })
+
+	var workerURL string
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if addr := wSrv.ListenAddr(); addr != "" && !strings.HasSuffix(addr, ":0") {
+			workerURL = "http://" + addr
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if workerURL == "" {
+		t.Fatalf("direct worker bind timeout")
+	}
+
+	// Add direct node using password enrollment (no token passed!) and start it.
+	runCLI(t, "node", "add", "-a", serverURL, "--id", "shared-w1", "--kind", "direct", "--url", workerURL, "--password", "join-pass-123")
+	runCLI(t, "node", "start", "-a", serverURL, "shared-w1")
+
+	// Verify node list shows direct node URL.
+	listOut := runCLI(t, "node", "ls", "-a", serverURL)
+	if !strings.Contains(listOut, "shared-w1") || !strings.Contains(listOut, workerURL) {
+		t.Fatalf("expected shared-w1 with %s in node list: %s", workerURL, listOut)
+	}
+
+	// Pause node so jobs stay queued, then test tarmac reorder --front.
+	runCLI(t, "node", "pause", "-a", serverURL, "shared-w1")
+	out1 := runCLI(t, "run", "-a", serverURL, "-b", "ro-b1", "-n", "j1", "--node", "shared-w1", "-g", "0", "-j", "--", "echo", "j1")
+	out2 := runCLI(t, "run", "-a", serverURL, "-b", "ro-b1", "-n", "j2", "--node", "shared-w1", "-g", "0", "-j", "--", "echo", "j2")
+	var j1, j2 model.Job
+	_ = json.Unmarshal([]byte(out1), &j1)
+	_ = json.Unmarshal([]byte(out2), &j2)
+
+	roOut := runCLI(t, "reorder", "-a", serverURL, "--front", "-j", j2.ID)
+	if !strings.Contains(roOut, j2.ID) {
+		t.Fatalf("unexpected reorder output: %s", roOut)
+	}
+
+	// Resume node and verify j2 runs and succeeds on the direct worker.
+	runCLI(t, "node", "resume", "-a", serverURL, "shared-w1")
+	deadline = time.Now().Add(5 * time.Second)
+	j2OK := false
+	for time.Now().Before(deadline) {
+		showOut := runCLI(t, "show", "-a", serverURL, "-j", j2.ID)
+		if strings.Contains(showOut, `"status": "succeeded"`) {
+			j2OK = true
+			break
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+	if !j2OK {
+		t.Fatalf("expected j2 to succeed on direct worker")
+	}
+	_ = j1
 }

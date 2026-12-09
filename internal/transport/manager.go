@@ -100,9 +100,27 @@ func (m *Manager) StartNode(ctx context.Context, node *model.Node) (WorkerClient
 		return m.startLocalNode(ctx, node)
 	case model.NodeKindSSH:
 		return m.startSSHNode(ctx, node)
+	case model.NodeKindDirect:
+		return m.startDirectNode(ctx, node)
 	default:
 		return nil, fmt.Errorf("%w: unsupported node kind %q", model.ErrInvalidInput, node.Kind)
 	}
+}
+
+func (m *Manager) startDirectNode(ctx context.Context, node *model.Node) (WorkerClient, error) {
+	baseURL := NormalizeWorkerURL(node.WorkerURL)
+	if baseURL == "" {
+		return nil, fmt.Errorf("%w: worker_url is required for direct node", model.ErrInvalidInput)
+	}
+	if node.Token == "" {
+		return nil, fmt.Errorf("%w: token is required for direct node", model.ErrInvalidInput)
+	}
+	client := NewHTTPWorkerClient(baseURL, node.Token, nil)
+	if _, err := client.Health(ctx); err != nil {
+		return nil, fmt.Errorf("direct worker health check failed: %w", err)
+	}
+	m.RegisterDirect(node, client)
+	return client, nil
 }
 
 // StopNode stops the tunnel/local worker for nodeID.

@@ -35,24 +35,24 @@ var Version = "dev"
 // Run executes the tarmac CLI with the given arguments and returns an exit code.
 func Run(args []string, stdout, stderr io.Writer) int {
 	cleanupOldExecutable()
-	var globalServer string
+	var globalAddr string
 	for len(args) > 0 {
 		switch {
-		case args[0] == "--server" || args[0] == "-server" || args[0] == "-s":
+		case args[0] == "--address" || args[0] == "-address" || args[0] == "-a":
 			if len(args) < 2 {
-				fmt.Fprintln(stderr, "error: --server requires a value")
+				fmt.Fprintln(stderr, "error: --address requires a value")
 				return 1
 			}
-			globalServer = args[1]
+			globalAddr = args[1]
 			args = args[2:]
-		case strings.HasPrefix(args[0], "--server="):
-			globalServer = strings.TrimPrefix(args[0], "--server=")
+		case strings.HasPrefix(args[0], "--address="):
+			globalAddr = strings.TrimPrefix(args[0], "--address=")
 			args = args[1:]
-		case strings.HasPrefix(args[0], "-server="):
-			globalServer = strings.TrimPrefix(args[0], "-server=")
+		case strings.HasPrefix(args[0], "-address="):
+			globalAddr = strings.TrimPrefix(args[0], "-address=")
 			args = args[1:]
-		case strings.HasPrefix(args[0], "-s="):
-			globalServer = strings.TrimPrefix(args[0], "-s=")
+		case strings.HasPrefix(args[0], "-a="):
+			globalAddr = strings.TrimPrefix(args[0], "-a=")
 			args = args[1:]
 		default:
 			goto parsedGlobal
@@ -67,11 +67,11 @@ parsedGlobal:
 
 	sub := args[0]
 	rest := args[1:]
-	if globalServer != "" && sub != "server" && sub != "worker" && sub != "__askpass" && sub != "update" && sub != "skill" && sub != "-h" && sub != "--help" && sub != "help" && sub != "version" && sub != "--version" && sub != "-v" {
+	if globalAddr != "" && sub != "server" && sub != "worker" && sub != "__askpass" && sub != "update" && sub != "skill" && sub != "-h" && sub != "--help" && sub != "help" && sub != "version" && sub != "--version" && sub != "-v" {
 		if sub == "node" && len(rest) >= 1 && rest[0] != "-h" && rest[0] != "--help" && rest[0] != "help" {
-			rest = append([]string{rest[0], "--server", globalServer}, rest[1:]...)
+			rest = append([]string{rest[0], "--address", globalAddr}, rest[1:]...)
 		} else if sub != "node" {
-			rest = append([]string{"--server", globalServer}, rest...)
+			rest = append([]string{"--address", globalAddr}, rest...)
 		}
 	}
 
@@ -101,6 +101,8 @@ parsedGlobal:
 		err = cmdSimpleJobAction("cancel", rest, stdout, stderr)
 	case "retry":
 		err = cmdSimpleJobAction("retry", rest, stdout, stderr)
+	case "reorder":
+		err = cmdReorder(rest, stdout, stderr)
 	case "archive":
 		err = cmdArchive(rest, stdout, stderr)
 	case "node":
@@ -144,7 +146,7 @@ Usage:
   tarmac [global flags] <command> [flags]
 
 Global Flags:
-  -s, --server <url>   Controller URL (default http://127.0.0.1:7700)
+  -a, --address <url>  Controller URL (default http://127.0.0.1:7700)
   -v, --version        Print tarmac version
   -h, --help           Show help
 
@@ -160,6 +162,7 @@ Commands:
   pull       Download job artifacts or output files
   cancel     Cancel a queued or running job
   retry      Retry a job
+  reorder    Move a queued job earlier or later in the queue
   archive    Archive a batch
   node       Manage compute nodes (list, add, start, stop, pause, resume)
   skill      Print or install the bundled Agent Skill (SKILL.md)
@@ -252,8 +255,11 @@ func cmdWorker(args []string, stdout, stderr io.Writer) error {
 	listen := fs.String("listen", "127.0.0.1:7701", "Worker listen address")
 	fs.StringVar(listen, "l", "127.0.0.1:7701", "Shorthand for --listen")
 	defToken := os.Getenv("TARMAC_WORKER_TOKEN")
-	token := fs.String("token", defToken, "Bearer auth token")
+	token := fs.String("token", defToken, "Bearer auth token (auto-generated if empty)")
 	fs.StringVar(token, "t", defToken, "Shorthand for --token")
+	defPassword := os.Getenv("TARMAC_WORKER_PASSWORD")
+	password := fs.String("password", defPassword, "Optional password for client token enrollment (POST /enroll)")
+	maxCPUJobs := fs.Int("max-cpu-jobs", 1, "Max concurrent CPU jobs on this worker")
 	defData := defaultDataDir()
 	dataDir := fs.String("data-dir", defData, "Worker runtime directory")
 	fs.StringVar(dataDir, "d", defData, "Shorthand for --data-dir")
@@ -263,12 +269,26 @@ func cmdWorker(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 
+	generatedToken := false
+	tok := strings.TrimSpace(*token)
+	if tok == "" {
+		buf := make([]byte, 24)
+		if _, err := rand.Read(buf); err != nil {
+			return fmt.Errorf("generate worker token: %w", err)
+		}
+		tok = hex.EncodeToString(buf)
+		generatedToken = true
+	}
+
 	srv, err := worker.NewServer(worker.Config{
 		ListenAddr: *listen,
-		Token:      *token,
+		Token:      tok,
+		Password:   *password,
 		DataDir:    *dataDir,
 		DiskPath:   *diskPath,
 		NvidiaSMI:  *nvidiaSMI,
+		MaxCPUJobs: *maxCPUJobs,
+		Version:    Version,
 	})
 	if err != nil {
 		return err
@@ -278,6 +298,12 @@ func cmdWorker(args []string, stdout, stderr io.Writer) error {
 	defer stop()
 
 	fmt.Fprintf(stdout, "Tarmac Worker listening on http://%s\n", *listen)
+	if generatedToken {
+		fmt.Fprintf(stdout, "Worker token: %s\n", tok)
+	}
+	if *password != "" {
+		fmt.Fprintln(stdout, "Password enrollment enabled (POST /enroll)")
+	}
 	err = srv.Start(ctx)
 	if errors.Is(err, context.Canceled) {
 		return nil
@@ -301,8 +327,8 @@ func (s *stringSliceFlag) Set(v string) error {
 func cmdRun(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	server := fs.String("server", "", "Controller URL")
-	fs.StringVar(server, "s", "", "Shorthand for --server")
+	address := fs.String("address", "", "Controller URL")
+	fs.StringVar(address, "a", "", "Shorthand for --address")
 	batchID := fs.String("batch", "", "Batch ID")
 	fs.StringVar(batchID, "b", "", "Shorthand for --batch")
 	name := fs.String("name", "", "Job name")
@@ -359,7 +385,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 		"depends_on":   []string(after),
 	}
 
-	client := newAPIClient(*server)
+	client := newAPIClient(*address)
 	var job model.Job
 	_, raw, err := client.doJSON(context.Background(), http.MethodPost, "/api/jobs", payload, &job)
 	if err != nil {
@@ -402,8 +428,8 @@ type batchSubmitDoc struct {
 func cmdSubmit(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("submit", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	server := fs.String("server", "", "Controller URL")
-	fs.StringVar(server, "s", "", "Shorthand for --server")
+	address := fs.String("address", "", "Controller URL")
+	fs.StringVar(address, "a", "", "Shorthand for --address")
 	jsonOut := fs.Bool("json", false, "Output JSON")
 	fs.BoolVar(jsonOut, "j", false, "Shorthand for --json")
 	if err := fs.Parse(args); err != nil {
@@ -432,7 +458,7 @@ func cmdSubmit(args []string, stdout, stderr io.Writer) error {
 		}
 	}
 
-	client := newAPIClient(*server)
+	client := newAPIClient(*address)
 	var resp struct {
 		BatchID string       `json:"batch_id"`
 		Jobs    []*model.Job `json:"jobs"`
@@ -452,8 +478,8 @@ func cmdSubmit(args []string, stdout, stderr io.Writer) error {
 func cmdExport(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("export", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	server := fs.String("server", "", "Controller URL")
-	fs.StringVar(server, "s", "", "Shorthand for --server")
+	address := fs.String("address", "", "Controller URL")
+	fs.StringVar(address, "a", "", "Shorthand for --address")
 	format := fs.String("format", "yaml", "Output format (yaml|json)")
 	fs.StringVar(format, "f", "yaml", "Shorthand for --format")
 	if err := fs.Parse(args); err != nil {
@@ -464,7 +490,7 @@ func cmdExport(args []string, stdout, stderr io.Writer) error {
 	}
 	batchID := fs.Arg(0)
 
-	client := newAPIClient(*server)
+	client := newAPIClient(*address)
 	var resp struct {
 		Batch model.Batch  `json:"batch"`
 		Jobs  []*model.Job `json:"jobs"`
@@ -537,15 +563,15 @@ func cmdExport(args []string, stdout, stderr io.Writer) error {
 func cmdStatus(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("status", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	server := fs.String("server", "", "Controller URL")
-	fs.StringVar(server, "s", "", "Shorthand for --server")
+	address := fs.String("address", "", "Controller URL")
+	fs.StringVar(address, "a", "", "Shorthand for --address")
 	jsonOut := fs.Bool("json", false, "Output JSON")
 	fs.BoolVar(jsonOut, "j", false, "Shorthand for --json")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 
-	client := newAPIClient(*server)
+	client := newAPIClient(*address)
 	ctx := context.Background()
 
 	var nodes []*model.Node
@@ -588,8 +614,8 @@ func cmdStatus(args []string, stdout, stderr io.Writer) error {
 func cmdShow(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("show", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	server := fs.String("server", "", "Controller URL")
-	fs.StringVar(server, "s", "", "Shorthand for --server")
+	address := fs.String("address", "", "Controller URL")
+	fs.StringVar(address, "a", "", "Shorthand for --address")
 	jsonOut := fs.Bool("json", false, "Output JSON")
 	fs.BoolVar(jsonOut, "j", false, "Shorthand for --json")
 	if err := fs.Parse(args); err != nil {
@@ -600,7 +626,7 @@ func cmdShow(args []string, stdout, stderr io.Writer) error {
 	}
 	id := fs.Arg(0)
 
-	client := newAPIClient(*server)
+	client := newAPIClient(*address)
 	ctx := context.Background()
 
 	var job model.Job
@@ -645,8 +671,8 @@ func cmdShow(args []string, stdout, stderr io.Writer) error {
 func cmdLogs(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("logs", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	server := fs.String("server", "", "Controller URL")
-	fs.StringVar(server, "s", "", "Shorthand for --server")
+	address := fs.String("address", "", "Controller URL")
+	fs.StringVar(address, "a", "", "Shorthand for --address")
 	follow := fs.Bool("follow", false, "Follow log stream")
 	fs.BoolVar(follow, "f", false, "Shorthand for --follow")
 	offset := fs.Int64("offset", 0, "Byte offset")
@@ -657,7 +683,7 @@ func cmdLogs(args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("usage: tarmac logs <job_id> [-f|--follow] [--offset 0]")
 	}
 	jobID := fs.Arg(0)
-	client := newAPIClient(*server)
+	client := newAPIClient(*address)
 	ctx := context.Background()
 
 	if *follow {
@@ -685,8 +711,8 @@ func cmdLogs(args []string, stdout, stderr io.Writer) error {
 func cmdPull(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("pull", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	server := fs.String("server", "", "Controller URL")
-	fs.StringVar(server, "s", "", "Shorthand for --server")
+	address := fs.String("address", "", "Controller URL")
+	fs.StringVar(address, "a", "", "Shorthand for --address")
 	dest := fs.String("output", ".", "Destination directory")
 	fs.StringVar(dest, "o", ".", "Shorthand for --output")
 	if err := fs.Parse(args); err != nil {
@@ -701,7 +727,7 @@ func cmdPull(args []string, stdout, stderr io.Writer) error {
 		subpath = fs.Arg(1)
 	}
 
-	client := newAPIClient(*server)
+	client := newAPIClient(*address)
 	ctx := context.Background()
 
 	if subpath != "" {
@@ -738,8 +764,8 @@ func cmdPull(args []string, stdout, stderr io.Writer) error {
 func cmdSimpleJobAction(action string, args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet(action, flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	server := fs.String("server", "", "Controller URL")
-	fs.StringVar(server, "s", "", "Shorthand for --server")
+	address := fs.String("address", "", "Controller URL")
+	fs.StringVar(address, "a", "", "Shorthand for --address")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -747,7 +773,7 @@ func cmdSimpleJobAction(action string, args []string, stdout, stderr io.Writer) 
 		return fmt.Errorf("usage: tarmac %s <job_id>", action)
 	}
 	id := fs.Arg(0)
-	client := newAPIClient(*server)
+	client := newAPIClient(*address)
 	_, raw, err := client.doJSON(context.Background(), http.MethodPost, fmt.Sprintf("/api/jobs/%s/%s", url.PathEscape(id), action), nil, nil)
 	if err != nil {
 		return err
@@ -756,11 +782,63 @@ func cmdSimpleJobAction(action string, args []string, stdout, stderr io.Writer) 
 	return nil
 }
 
+func cmdReorder(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("reorder", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	address := fs.String("address", "", "Controller URL")
+	fs.StringVar(address, "a", "", "Shorthand for --address")
+	front := fs.Bool("front", false, "Move job to the front of the queue")
+	back := fs.Bool("back", false, "Move job to the back of the queue")
+	up := fs.Bool("up", false, "Move job one position earlier")
+	down := fs.Bool("down", false, "Move job one position later")
+	pos := fs.Int("pos", -1, "Move job to 0-based queue position")
+	jsonOut := fs.Bool("json", false, "Output JSON")
+	fs.BoolVar(jsonOut, "j", false, "Shorthand for --json")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() < 1 {
+		return fmt.Errorf("usage: tarmac reorder <job_id> [--front|--back|--up|--down|--pos N]")
+	}
+	action := ""
+	switch {
+	case *front:
+		action = "front"
+	case *back:
+		action = "back"
+	case *up:
+		action = "up"
+	case *down:
+		action = "down"
+	case *pos >= 0:
+		action = "position"
+	default:
+		return fmt.Errorf("specify one of --front, --back, --up, --down, or --pos <N>")
+	}
+
+	id := fs.Arg(0)
+	client := newAPIClient(*address)
+	payload := map[string]any{"action": action}
+	if action == "position" {
+		payload["position"] = *pos
+	}
+	_, raw, err := client.doJSON(context.Background(), http.MethodPost, fmt.Sprintf("/api/jobs/%s/reorder", url.PathEscape(id)), payload, nil)
+	if err != nil {
+		return err
+	}
+	if *jsonOut {
+		fmt.Fprintln(stdout, string(raw))
+		return nil
+	}
+	fmt.Fprintf(stdout, "Reordered job %s (%s)\n", id, action)
+	return nil
+}
+
 func cmdArchive(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("archive", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	server := fs.String("server", "", "Controller URL")
-	fs.StringVar(server, "s", "", "Shorthand for --server")
+	address := fs.String("address", "", "Controller URL")
+	fs.StringVar(address, "a", "", "Shorthand for --address")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -768,7 +846,7 @@ func cmdArchive(args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("usage: tarmac archive <batch_id>")
 	}
 	id := fs.Arg(0)
-	client := newAPIClient(*server)
+	client := newAPIClient(*address)
 	_, raw, err := client.doJSON(context.Background(), http.MethodPost, fmt.Sprintf("/api/batches/%s/archive", url.PathEscape(id)), nil, nil)
 	if err != nil {
 		return err
@@ -800,14 +878,14 @@ Subcommands:
 	case "list", "ls":
 		fs := flag.NewFlagSet("node list", flag.ContinueOnError)
 		fs.SetOutput(stderr)
-		server := fs.String("server", "", "Controller URL")
-		fs.StringVar(server, "s", "", "Shorthand for --server")
+		address := fs.String("address", "", "Controller URL")
+		fs.StringVar(address, "a", "", "Shorthand for --address")
 		jsonOut := fs.Bool("json", false, "Output JSON")
 		fs.BoolVar(jsonOut, "j", false, "Shorthand for --json")
 		if err := fs.Parse(rest); err != nil {
 			return err
 		}
-		client := newAPIClient(*server)
+		client := newAPIClient(*address)
 		var nodes []*model.Node
 		_, raw, err := client.doJSON(context.Background(), http.MethodGet, "/api/nodes", nil, &nodes)
 		if err != nil {
@@ -820,26 +898,34 @@ Subcommands:
 		tw := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
 		fmt.Fprintln(tw, "ID\tKIND\tHOST\tSTATUS\tPAUSED\tDEFAULT")
 		for _, n := range nodes {
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%v\t%v\n", n.ID, n.Kind, n.SSHHost, n.Status, n.Paused, n.IsDefault)
+			endpoint := n.SSHHost
+			if n.Kind == model.NodeKindDirect {
+				endpoint = n.WorkerURL
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%v\t%v\n", n.ID, n.Kind, endpoint, n.Status, n.Paused, n.IsDefault)
 		}
 		return tw.Flush()
 
 	case "add":
 		fs := flag.NewFlagSet("node add", flag.ContinueOnError)
 		fs.SetOutput(stderr)
-		server := fs.String("server", "", "Controller URL")
-		fs.StringVar(server, "s", "", "Shorthand for --server")
+		address := fs.String("address", "", "Controller URL")
+		fs.StringVar(address, "a", "", "Shorthand for --address")
 		id := fs.String("id", "", "Node ID")
-		kind := fs.String("kind", "ssh", "Node kind (local|ssh)")
+		kind := fs.String("kind", "ssh", "Node kind (local|ssh|direct)")
 		fs.StringVar(kind, "k", "ssh", "Shorthand for --kind")
+		workerURL := fs.String("url", "", "Direct worker URL (for --kind direct)")
+		token := fs.String("token", "", "Direct worker bearer token")
+		password := fs.String("password", "", "SSH or direct worker enrollment password")
+		rotateToken := fs.Bool("rotate-token", false, "Rotate token when enrolling with password")
 		host := fs.String("host", "", "SSH host")
 		user := fs.String("user", "", "SSH user")
 		fs.StringVar(user, "u", "", "Shorthand for --user")
 		port := fs.Int("port", 22, "SSH port")
 		fs.IntVar(port, "p", 22, "Shorthand for --port")
-		workRoot := fs.String("work-root", "~/tarmac/workspaces", "Work root directory")
-		dataDir := fs.String("data-dir", "~/.local/share/tarmac", "Worker data directory")
-		fs.StringVar(dataDir, "d", "~/.local/share/tarmac", "Shorthand for --data-dir")
+		workRoot := fs.String("work-root", "", "Work root directory")
+		dataDir := fs.String("data-dir", "", "Worker data directory")
+		fs.StringVar(dataDir, "d", "", "Shorthand for --data-dir")
 		nvidiaSMI := fs.String("nvidia-smi", "nvidia-smi", "Path to nvidia-smi")
 		priority := fs.Int("priority", 0, "Scheduling priority")
 		isDefault := fs.Bool("default", false, "Set as default node")
@@ -850,20 +936,34 @@ Subcommands:
 		if err := fs.Parse(rest); err != nil {
 			return err
 		}
-		payload := map[string]any{
-			"id":         *id,
-			"kind":       *kind,
-			"ssh_host":   *host,
-			"ssh_user":   *user,
-			"ssh_port":   *port,
-			"work_root":  *workRoot,
-			"data_dir":   *dataDir,
-			"nvidia_smi": *nvidiaSMI,
-			"priority":   *priority,
-			"is_default": *isDefault,
-			"tags":       []string(tags),
+		wr := *workRoot
+		dd := *dataDir
+		if *kind != "direct" {
+			if wr == "" {
+				wr = "~/tarmac/workspaces"
+			}
+			if dd == "" {
+				dd = "~/.local/share/tarmac"
+			}
 		}
-		client := newAPIClient(*server)
+		payload := map[string]any{
+			"id":           *id,
+			"kind":         *kind,
+			"worker_url":   *workerURL,
+			"token":        *token,
+			"password":     *password,
+			"rotate_token": *rotateToken,
+			"ssh_host":     *host,
+			"ssh_user":     *user,
+			"ssh_port":     *port,
+			"work_root":    wr,
+			"data_dir":     dd,
+			"nvidia_smi":   *nvidiaSMI,
+			"priority":     *priority,
+			"is_default":   *isDefault,
+			"tags":         []string(tags),
+		}
+		client := newAPIClient(*address)
 		_, raw, err := client.doJSON(context.Background(), http.MethodPost, "/api/nodes", payload, nil)
 		if err != nil {
 			return err
@@ -878,8 +978,8 @@ Subcommands:
 	case "start", "stop", "pause", "resume":
 		fs := flag.NewFlagSet("node "+sub, flag.ContinueOnError)
 		fs.SetOutput(stderr)
-		server := fs.String("server", "", "Controller URL")
-		fs.StringVar(server, "s", "", "Shorthand for --server")
+		address := fs.String("address", "", "Controller URL")
+		fs.StringVar(address, "a", "", "Shorthand for --address")
 		if err := fs.Parse(rest); err != nil {
 			return err
 		}
@@ -887,7 +987,7 @@ Subcommands:
 			return fmt.Errorf("usage: tarmac node %s <id>", sub)
 		}
 		id := fs.Arg(0)
-		client := newAPIClient(*server)
+		client := newAPIClient(*address)
 		_, raw, err := client.doJSON(context.Background(), http.MethodPost, fmt.Sprintf("/api/nodes/%s/%s", url.PathEscape(id), sub), nil, nil)
 		if err != nil {
 			return err

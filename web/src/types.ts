@@ -1,4 +1,4 @@
-export type NodeKind = 'local' | 'ssh';
+export type NodeKind = 'local' | 'ssh' | 'direct';
 export type AuthMode = 'key' | 'password';
 export type NodeStatus = 'online' | 'offline' | 'starting' | 'error';
 
@@ -31,6 +31,7 @@ export interface GPUInfo {
 export interface Node {
   id: string;
   kind: NodeKind;
+  worker_url?: string;
   ssh_host?: string;
   ssh_user?: string;
   ssh_port: number;
@@ -75,6 +76,9 @@ export interface NodeUsagePoint {
 export interface NodePayload {
   id: string;
   kind: NodeKind;
+  worker_url?: string;
+  token?: string;
+  rotate_token?: boolean;
   ssh_host?: string;
   ssh_user?: string;
   ssh_port?: number;

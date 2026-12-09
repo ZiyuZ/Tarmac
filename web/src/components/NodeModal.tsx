@@ -36,6 +36,7 @@ interface EnvPair {
 }
 
 type SSHMode = 'config' | 'manual';
+type DirectAuthMode = 'password' | 'token';
 
 export function NodeModal({ open, editingNode, onClose, onSaved }: NodeModalProps) {
   const { t } = useI18n();
@@ -43,6 +44,10 @@ export function NodeModal({ open, editingNode, onClose, onSaved }: NodeModalProp
 
   const [id, setId] = useState('');
   const [kind, setKind] = useState<NodeKind>('ssh');
+  const [workerUrl, setWorkerUrl] = useState('');
+  const [directAuthMode, setDirectAuthMode] = useState<DirectAuthMode>('password');
+  const [workerToken, setWorkerToken] = useState('');
+  const [rotateToken, setRotateToken] = useState(false);
   const [sshMode, setSshMode] = useState<SSHMode>('config');
   const [sshConfigHosts, setSshConfigHosts] = useState<string[]>([]);
   const [sshHost, setSshHost] = useState('');
@@ -68,6 +73,8 @@ export function NodeModal({ open, editingNode, onClose, onSaved }: NodeModalProp
     setError('');
     setTestResult(null);
     setPassword('');
+    setWorkerToken('');
+    setRotateToken(false);
     setShowAdvanced(false);
 
     let cancelled = false;
@@ -83,6 +90,8 @@ export function NodeModal({ open, editingNode, onClose, onSaved }: NodeModalProp
     if (editingNode) {
       setId(editingNode.id);
       setKind(editingNode.kind);
+      setWorkerUrl(editingNode.worker_url ?? '');
+      setDirectAuthMode('password');
       const hasManualFields =
         !!editingNode.ssh_user ||
         (!!editingNode.ssh_port && editingNode.ssh_port !== 22) ||
@@ -92,8 +101,8 @@ export function NodeModal({ open, editingNode, onClose, onSaved }: NodeModalProp
       setSshUser(editingNode.ssh_user ?? '');
       setSshPort(editingNode.ssh_port || 22);
       setAuthMode(editingNode.auth_mode || 'key');
-      setWorkRoot(editingNode.work_root || '~/tarmac-work');
-      setDataDir(editingNode.data_dir || '~/.local/share/tarmac/data');
+      setWorkRoot(editingNode.work_root || (editingNode.kind === 'direct' ? 'workspaces' : '~/tarmac-work'));
+      setDataDir(editingNode.data_dir || (editingNode.kind === 'direct' ? 'data' : '~/.local/share/tarmac/data'));
       setNvidiaSmi(editingNode.nvidia_smi || 'nvidia-smi');
       setPriority(editingNode.priority || 0);
       setIsDefault(!!editingNode.is_default);
@@ -104,6 +113,8 @@ export function NodeModal({ open, editingNode, onClose, onSaved }: NodeModalProp
     } else {
       setId('');
       setKind('ssh');
+      setWorkerUrl('');
+      setDirectAuthMode('password');
       setSshMode('config');
       setSshHost('');
       setSshUser('');
@@ -117,7 +128,6 @@ export function NodeModal({ open, editingNode, onClose, onSaved }: NodeModalProp
       setTagsText('');
       setEnvPairs([]);
     }
-
     return () => {
       cancelled = true;
     };
@@ -144,21 +154,26 @@ export function NodeModal({ open, editingNode, onClose, onSaved }: NodeModalProp
     }
 
     const isSSH = kind === 'ssh';
+    const isDirect = kind === 'direct';
     const isConfigMode = isSSH && sshMode === 'config';
 
     return {
       id: id.trim(),
       kind,
+      worker_url: isDirect ? workerUrl.trim() : undefined,
+      token: isDirect && directAuthMode === 'token' && workerToken.trim() ? workerToken.trim() : undefined,
+      rotate_token: isDirect && directAuthMode === 'password' && rotateToken ? true : undefined,
       ssh_host: isSSH ? sshHost.trim() : undefined,
       ssh_user: isSSH ? (isConfigMode ? '' : sshUser.trim()) : undefined,
       ssh_port: isSSH ? (isConfigMode ? 0 : sshPort || 22) : undefined,
       auth_mode: isSSH ? (isConfigMode ? 'key' : authMode) : undefined,
       password:
-        isSSH && !isConfigMode && authMode === 'password' && password
+        (isSSH && !isConfigMode && authMode === 'password' && password) ||
+        (isDirect && directAuthMode === 'password' && password)
           ? password
           : undefined,
-      work_root: workRoot.trim() || '~/tarmac-work',
-      data_dir: dataDir.trim() || '~/.local/share/tarmac/data',
+      work_root: workRoot.trim() || (isDirect ? 'workspaces' : '~/tarmac-work'),
+      data_dir: dataDir.trim() || (isDirect ? 'data' : '~/.local/share/tarmac/data'),
       nvidia_smi: nvidiaSmi.trim() || 'nvidia-smi',
       priority,
       is_default: isDefault,
@@ -170,6 +185,10 @@ export function NodeModal({ open, editingNode, onClose, onSaved }: NodeModalProp
   const handleTestConnection = async () => {
     if (kind === 'ssh' && !sshHost.trim()) {
       setTestResult({ ok: false, error: t.nodes.sshHostRequired });
+      return;
+    }
+    if (kind === 'direct' && !workerUrl.trim()) {
+      setTestResult({ ok: false, error: t.nodes.workerUrlRequired });
       return;
     }
     setTesting(true);
@@ -197,6 +216,16 @@ export function NodeModal({ open, editingNode, onClose, onSaved }: NodeModalProp
     if (kind === 'ssh' && !sshHost.trim()) {
       setError(t.nodes.sshHostRequired);
       return;
+    }
+    if (kind === 'direct') {
+      if (!workerUrl.trim()) {
+        setError(t.nodes.workerUrlRequired);
+        return;
+      }
+      if (!isEdit && !password && !workerToken.trim()) {
+        setError(t.nodes.directAuthRequired);
+        return;
+      }
     }
 
     const payload = buildPayload();
@@ -260,18 +289,96 @@ export function NodeModal({ open, editingNode, onClose, onSaved }: NodeModalProp
                 <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
                   {t.nodes.kind}
                 </label>
-                <Select value={kind} onValueChange={(v) => setKind(v as NodeKind)}>
+                <Select
+                  value={kind}
+                  onValueChange={(v) => {
+                    const next = v as NodeKind;
+                    setKind(next);
+                    if (!isEdit) {
+                      if (next === 'direct') {
+                        if (workRoot === '~/tarmac-work') setWorkRoot('workspaces');
+                        if (dataDir === '~/.local/share/tarmac/data') setDataDir('data');
+                      } else {
+                        if (workRoot === 'workspaces') setWorkRoot('~/tarmac-work');
+                        if (dataDir === 'data') setDataDir('~/.local/share/tarmac/data');
+                      }
+                    }
+                  }}
+                >
                   <SelectTrigger>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="ssh">{t.nodes.kindSsh}</SelectItem>
+                    <SelectItem value="direct">{t.nodes.kindDirect}</SelectItem>
                     <SelectItem value="local">{t.nodes.kindLocal}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
             </div>
 
+            {kind === 'direct' && (
+              <div className="space-y-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 p-3">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                    {t.nodes.workerUrl} <span className="text-rose-500">*</span>
+                  </label>
+                  <Input
+                    value={workerUrl}
+                    onChange={(e) => setWorkerUrl(e.target.value)}
+                    placeholder={t.nodes.workerUrlPlaceholder}
+                    className="bg-[var(--bg-surface)] font-mono"
+                  />
+                </div>
+
+                <Tabs value={directAuthMode} onValueChange={(v) => setDirectAuthMode(v as DirectAuthMode)}>
+                  <TabsList className="h-7">
+                    <TabsTrigger value="password" className="px-2.5 text-xs">
+                      {t.nodes.directAuthPassword}
+                    </TabsTrigger>
+                    <TabsTrigger value="token" className="px-2.5 text-xs">
+                      {t.nodes.directAuthToken}
+                    </TabsTrigger>
+                  </TabsList>
+                </Tabs>
+
+                {directAuthMode === 'password' ? (
+                  <div className="space-y-2.5">
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                        {t.nodes.sshPassword}
+                      </label>
+                      <Input
+                        type="password"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder={isEdit ? t.nodes.keepExisting : t.nodes.workerPasswordPlaceholder}
+                        className="bg-[var(--bg-surface)]"
+                      />
+                    </div>
+                    {isEdit && (
+                      <label className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
+                        <span>{t.nodes.rotateToken}</span>
+                        <Switch checked={rotateToken} onCheckedChange={setRotateToken} />
+                      </label>
+                    )}
+                  </div>
+                ) : (
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                      {t.nodes.workerToken}
+                    </label>
+                    <Input
+                      type="password"
+                      value={workerToken}
+                      onChange={(e) => setWorkerToken(e.target.value)}
+                      placeholder={isEdit ? t.nodes.keepExisting : t.nodes.workerTokenPlaceholder}
+                      className="bg-[var(--bg-surface)] font-mono"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
             {kind === 'ssh' && (
               <div className="space-y-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 p-3">
                 <Tabs value={sshMode} onValueChange={(v) => setSshMode(v as SSHMode)}>

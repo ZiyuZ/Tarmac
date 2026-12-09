@@ -4,6 +4,7 @@ const schemaSQL = `
 CREATE TABLE IF NOT EXISTS nodes (
 	id TEXT PRIMARY KEY,
 	kind TEXT NOT NULL,
+	worker_url TEXT DEFAULT '',
 	ssh_host TEXT DEFAULT '',
 	ssh_user TEXT DEFAULT '',
 	ssh_port INTEGER DEFAULT 22,

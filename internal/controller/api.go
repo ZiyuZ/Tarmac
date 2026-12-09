@@ -56,6 +56,7 @@ func (c *Controller) routes() *http.ServeMux {
 	mux.HandleFunc("POST /api/jobs/{id}/cancel", c.handleCancelJob)
 	mux.HandleFunc("POST /api/jobs/{id}/retry", c.handleRetryJob)
 	mux.HandleFunc("POST /api/jobs/{id}/priority", c.handlePriorityJob)
+	mux.HandleFunc("POST /api/jobs/{id}/reorder", c.handleReorderJob)
 	mux.HandleFunc("GET /api/jobs/{id}/logs", c.handleJobLogs)
 	mux.HandleFunc("GET /api/jobs/{id}/metrics", c.handleJobMetrics)
 	mux.HandleFunc("GET /api/jobs/{id}/files", c.handleJobFiles)
@@ -101,22 +102,25 @@ func (c *Controller) handleListNodes(w http.ResponseWriter, r *http.Request) {
 }
 
 type nodePayload struct {
-	ID         string            `json:"id"`
-	Kind       model.NodeKind    `json:"kind"`
-	SSHHost    string            `json:"ssh_host"`
-	SSHUser    *string           `json:"ssh_user"`
-	SSHPort    *int              `json:"ssh_port"`
-	AuthMode   model.AuthMode    `json:"auth_mode"`
-	Password   string            `json:"password"`
-	WorkRoot   string            `json:"work_root"`
-	DataDir    string            `json:"data_dir"`
-	NvidiaSMI  string            `json:"nvidia_smi"`
-	Priority   int               `json:"priority"`
-	IsDefault  bool              `json:"is_default"`
-	Enabled    *bool             `json:"enabled"`
-	Tags       []string          `json:"tags"`
-	Env        map[string]string `json:"env"`
-	WorkerPort int               `json:"worker_port"`
+	ID          string            `json:"id"`
+	Kind        model.NodeKind    `json:"kind"`
+	WorkerURL   string            `json:"worker_url"`
+	Token       string            `json:"token"`
+	RotateToken bool              `json:"rotate_token"`
+	SSHHost     string            `json:"ssh_host"`
+	SSHUser     *string           `json:"ssh_user"`
+	SSHPort     *int              `json:"ssh_port"`
+	AuthMode    model.AuthMode    `json:"auth_mode"`
+	Password    string            `json:"password"`
+	WorkRoot    string            `json:"work_root"`
+	DataDir     string            `json:"data_dir"`
+	NvidiaSMI   string            `json:"nvidia_smi"`
+	Priority    int               `json:"priority"`
+	IsDefault   bool              `json:"is_default"`
+	Enabled     *bool             `json:"enabled"`
+	Tags        []string          `json:"tags"`
+	Env         map[string]string `json:"env"`
+	WorkerPort  int               `json:"worker_port"`
 }
 
 func (c *Controller) handleCreateNode(w http.ResponseWriter, r *http.Request) {
@@ -137,23 +141,55 @@ func (c *Controller) handleCreateNode(w http.ResponseWriter, r *http.Request) {
 	if req.SSHPort != nil {
 		sshPort = *req.SSHPort
 	}
+	token := randomHex(16)
+	workerURL := transport.NormalizeWorkerURL(req.WorkerURL)
+	workRoot := req.WorkRoot
+	dataDir := req.DataDir
+	if req.Kind == model.NodeKindDirect {
+		if workerURL == "" {
+			writeJSONError(w, http.StatusBadRequest, "worker_url is required for direct node")
+			return
+		}
+		if workRoot == "" {
+			workRoot = "workspaces"
+		}
+		if dataDir == "" {
+			dataDir = "data"
+		}
+		switch {
+		case strings.TrimSpace(req.Token) != "":
+			token = strings.TrimSpace(req.Token)
+		case req.Password != "":
+			enrolled, err := transport.EnrollDirectWorker(r.Context(), workerURL, req.Password, c.controllerClientID(r.Context()), req.RotateToken)
+			if err != nil {
+				writeJSONError(w, http.StatusBadGateway, fmt.Sprintf("enroll direct worker: %v", err))
+				return
+			}
+			token = enrolled.Token
+		default:
+			writeJSONError(w, http.StatusBadRequest, "token or password is required for direct node")
+			return
+		}
+	}
+
 	n := &model.Node{
 		ID:          req.ID,
 		Kind:        req.Kind,
+		WorkerURL:   workerURL,
 		SSHHost:     req.SSHHost,
 		SSHUser:     sshUser,
 		SSHPort:     sshPort,
 		AuthMode:    req.AuthMode,
 		PasswordEnc: req.Password,
-		WorkRoot:    req.WorkRoot,
-		DataDir:     req.DataDir,
+		WorkRoot:    workRoot,
+		DataDir:     dataDir,
 		NvidiaSMI:   req.NvidiaSMI,
 		Priority:    req.Priority,
 		IsDefault:   req.IsDefault,
 		Enabled:     enabled,
 		Tags:        req.Tags,
 		Env:         req.Env,
-		Token:       randomHex(16),
+		Token:       token,
 		WorkerPort:  req.WorkerPort,
 		Status:      model.NodeStatusOffline,
 	}
@@ -183,6 +219,9 @@ func (c *Controller) handleUpdateNode(w http.ResponseWriter, r *http.Request) {
 	if req.Kind != "" {
 		existing.Kind = req.Kind
 	}
+	if req.WorkerURL != "" {
+		existing.WorkerURL = transport.NormalizeWorkerURL(req.WorkerURL)
+	}
 	if req.SSHHost != "" {
 		existing.SSHHost = req.SSHHost
 	}
@@ -197,6 +236,22 @@ func (c *Controller) handleUpdateNode(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Password != "" {
 		existing.PasswordEnc = req.Password
+	}
+	if existing.Kind == model.NodeKindDirect {
+		if strings.TrimSpace(req.Token) != "" {
+			existing.Token = strings.TrimSpace(req.Token)
+		} else if req.Password != "" || (req.RotateToken && existing.PasswordEnc != "") {
+			pwd := req.Password
+			if pwd == "" {
+				pwd = existing.PasswordEnc
+			}
+			enrolled, err := transport.EnrollDirectWorker(r.Context(), existing.WorkerURL, pwd, c.controllerClientID(r.Context()), req.RotateToken)
+			if err != nil {
+				writeJSONError(w, http.StatusBadGateway, fmt.Sprintf("enroll direct worker: %v", err))
+				return
+			}
+			existing.Token = enrolled.Token
+		}
 	}
 	if req.WorkRoot != "" {
 		existing.WorkRoot = req.WorkRoot
@@ -396,6 +451,70 @@ func (c *Controller) handleTestNode(w http.ResponseWriter, r *http.Request) {
 			Arch:       runtime.GOARCH,
 			GPUCount:   len(gpus),
 			DiskFreeGB: diskFree,
+			LatencyMS:  time.Since(start).Milliseconds(),
+		})
+		return
+	}
+	if req.Kind == model.NodeKindDirect {
+		workerURL := transport.NormalizeWorkerURL(req.WorkerURL)
+		if workerURL == "" {
+			writeJSON(w, http.StatusOK, testResult{
+				OK:        false,
+				LatencyMS: time.Since(start).Milliseconds(),
+				Error:     "worker_url is required",
+			})
+			return
+		}
+		tok := strings.TrimSpace(req.Token)
+		if tok == "" && req.ID != "" {
+			if existing, err := c.store.GetNode(r.Context(), req.ID); err == nil && existing.Kind == model.NodeKindDirect {
+				tok = existing.Token
+			}
+		}
+		if tok == "" && req.Password != "" {
+			enrolled, err := transport.EnrollDirectWorker(r.Context(), workerURL, req.Password, c.controllerClientID(r.Context()), false)
+			if err != nil {
+				writeJSON(w, http.StatusOK, testResult{
+					OK:        false,
+					LatencyMS: time.Since(start).Milliseconds(),
+					Error:     err.Error(),
+				})
+				return
+			}
+			tok = enrolled.Token
+		}
+		if tok == "" {
+			writeJSON(w, http.StatusOK, testResult{
+				OK:        false,
+				LatencyMS: time.Since(start).Milliseconds(),
+				Error:     "token or password is required",
+			})
+			return
+		}
+		client := transport.NewHTTPWorkerClient(workerURL, tok, nil)
+		health, err := client.Health(r.Context())
+		if err != nil {
+			writeJSON(w, http.StatusOK, testResult{
+				OK:        false,
+				LatencyMS: time.Since(start).Milliseconds(),
+				Error:     err.Error(),
+			})
+			return
+		}
+		status, err := client.Status(r.Context())
+		if err != nil {
+			writeJSON(w, http.StatusOK, testResult{
+				OK:        false,
+				LatencyMS: time.Since(start).Milliseconds(),
+				Error:     err.Error(),
+			})
+			return
+		}
+		writeJSON(w, http.StatusOK, testResult{
+			OK:         true,
+			Arch:       health.Arch,
+			GPUCount:   len(status.GPUs),
+			DiskFreeGB: status.DiskFreeGB,
 			LatencyMS:  time.Since(start).Milliseconds(),
 		})
 		return
@@ -910,6 +1029,11 @@ func (c *Controller) handleCancelJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if job.Status == model.JobStatusQueued {
+		if job.AssignedNode != "" && job.ExecutionID != "" {
+			if client, ok := c.transport.Client(job.AssignedNode); ok {
+				_ = client.Cancel(r.Context(), job.ExecutionID)
+			}
+		}
 		job.Status = model.JobStatusCancelled
 		job.FinishedAt = model.NowUnix()
 		_ = c.store.UpdateJob(r.Context(), job)
@@ -973,6 +1097,88 @@ func (c *Controller) handlePriorityJob(w http.ResponseWriter, r *http.Request) {
 	}
 	c.events.Publish("job_updated", job)
 	writeJSON(w, http.StatusOK, job)
+}
+
+func (c *Controller) handleReorderJob(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var req model.WorkerReorderRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	job, err := c.store.GetJob(r.Context(), id)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if job.Status != model.JobStatusQueued {
+		writeJSONError(w, http.StatusConflict, "only queued jobs can be reordered")
+		return
+	}
+
+	// If already dispatched to a Worker's internal queue, forward reorder directly.
+	if job.AssignedNode != "" && job.ExecutionID != "" {
+		client, ok := c.transport.Client(job.AssignedNode)
+		if !ok {
+			writeJSONError(w, http.StatusBadGateway, "worker client is not connected")
+			return
+		}
+		resp, err := client.ReorderQueue(r.Context(), job.ExecutionID, req)
+		if err != nil {
+			writeJSONError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"job_id":         job.ID,
+			"execution_id":   resp.ExecutionID,
+			"queue_position": resp.QueuePosition,
+		})
+		return
+	}
+
+	// Otherwise adjust priority within the Controller's queued jobs.
+	queued, err := c.store.ListJobs(r.Context(), store.JobFilter{Status: model.JobStatusQueued})
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	minP, maxP := job.Priority, job.Priority
+	for _, q := range queued {
+		if q.Priority < minP {
+			minP = q.Priority
+		}
+		if q.Priority > maxP {
+			maxP = q.Priority
+		}
+	}
+	switch strings.ToLower(strings.TrimSpace(req.Action)) {
+	case "front":
+		job.Priority = maxP + 10
+	case "back":
+		job.Priority = minP - 10
+	case "up":
+		job.Priority++
+	case "down":
+		job.Priority--
+	case "position":
+		if req.Position <= 0 {
+			job.Priority = maxP + 10
+		} else {
+			job.Priority = minP - 10
+		}
+	default:
+		writeJSONError(w, http.StatusBadRequest, "action must be one of: front, back, up, down, position")
+		return
+	}
+	if err := c.store.UpdateJob(r.Context(), job); err != nil {
+		writeErr(w, err)
+		return
+	}
+	c.events.Publish("job_updated", job)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"job_id":   job.ID,
+		"priority": job.Priority,
+	})
 }
 
 func (c *Controller) handleJobLogs(w http.ResponseWriter, r *http.Request) {

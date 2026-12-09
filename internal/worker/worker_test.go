@@ -434,3 +434,198 @@ MemAvailable:    8192000 kB
 		t.Fatalf("unexpected formatOSInfo: %q", osInfo)
 	}
 }
+
+func TestPasswordEnrollRotateAndOwnerIsolation(t *testing.T) {
+	dataDir := t.TempDir()
+	srv, err := NewServer(Config{
+		ListenAddr:        "127.0.0.1:0",
+		Token:             "admin-tok",
+		Password:          "secret-pass",
+		DataDir:           dataDir,
+		NvidiaSMI:         "/nonexistent",
+		MaxCPUJobs:        2,
+		CancelGracePeriod: 200 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- srv.Start(ctx) }()
+	t.Cleanup(func() { cancel(); <-done })
+
+	var baseURL string
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if addr := srv.ListenAddr(); addr != "" && !strings.HasSuffix(addr, ":0") {
+			baseURL = "http://" + addr
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// Wrong password -> 401
+	resp := doAuthReq(t, "POST", baseURL+"/enroll", "", model.WorkerEnrollRequest{
+		Password: "wrong",
+		ClientID: "alice",
+	})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for wrong password, got %d", resp.StatusCode)
+	}
+
+	// Enroll alice & bob
+	enroll := func(clientID string, rotate bool) model.WorkerEnrollResponse {
+		r := doAuthReq(t, "POST", baseURL+"/enroll", "", model.WorkerEnrollRequest{
+			Password: "secret-pass",
+			ClientID: clientID,
+			Rotate:   rotate,
+		})
+		defer r.Body.Close()
+		if r.StatusCode != http.StatusOK {
+			t.Fatalf("enroll %s failed: %d", clientID, r.StatusCode)
+		}
+		var out model.WorkerEnrollResponse
+		if err := json.NewDecoder(r.Body).Decode(&out); err != nil {
+			t.Fatalf("decode enroll: %v", err)
+		}
+		return out
+	}
+
+	alice1 := enroll("alice", false)
+	aliceAgain := enroll("alice", false)
+	if alice1.Token == "" || alice1.Token != aliceAgain.Token {
+		t.Fatalf("expected stable token for repeat enroll: %+v vs %+v", alice1, aliceAgain)
+	}
+	aliceRotated := enroll("alice", true)
+	if aliceRotated.Token == alice1.Token {
+		t.Fatalf("expected rotated token to change")
+	}
+	// Old token must be rejected
+	oldResp := doAuthReq(t, "GET", baseURL+"/health", alice1.Token, nil)
+	oldResp.Body.Close()
+	if oldResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected old rotated token to fail with 401, got %d", oldResp.StatusCode)
+	}
+
+	bob := enroll("bob", false)
+
+	// Alice submits an exec
+	r := doAuthReq(t, "POST", baseURL+"/exec", aliceRotated.Token, model.WorkerExecRequest{
+		ExecutionID: "alice-exec-1",
+		JobID:       "j-alice-1",
+		Command:     []string{"sleep 2"},
+		OutputDir:   filepath.Join(dataDir, "alice-out"),
+	})
+	r.Body.Close()
+	if r.StatusCode != http.StatusCreated {
+		t.Fatalf("alice exec failed: %d", r.StatusCode)
+	}
+
+	// Bob cannot cancel or read Alice's logs -> 403
+	cResp := doAuthReq(t, "POST", baseURL+"/cancel/alice-exec-1", bob.Token, nil)
+	cResp.Body.Close()
+	if cResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for bob cancelling alice exec, got %d", cResp.StatusCode)
+	}
+	lResp := doAuthReq(t, "GET", baseURL+"/logs/alice-exec-1", bob.Token, nil)
+	lResp.Body.Close()
+	if lResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for bob reading alice logs, got %d", lResp.StatusCode)
+	}
+
+	// Admin can cancel Alice's exec
+	aResp := doAuthReq(t, "POST", baseURL+"/cancel/alice-exec-1", "admin-tok", nil)
+	aResp.Body.Close()
+	if aResp.StatusCode != http.StatusAccepted && aResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected admin cancel ok, got %d", aResp.StatusCode)
+	}
+}
+
+func TestWorkerQueueReorderAndCancelQueued(t *testing.T) {
+	_, baseURL := startTestServer(t, "tok-q", 150*time.Millisecond)
+	tmp := t.TempDir()
+
+	// Submit 3 CPU jobs (MaxCPUJobs defaults to 1):
+	// q1 runs immediately, q2 and q3 queue at positions 0 and 1.
+	r1 := doAuthReq(t, "POST", baseURL+"/exec", "tok-q", model.WorkerExecRequest{
+		ExecutionID: "q1",
+		JobID:       "j1",
+		Command:     []string{"sleep 3"},
+		OutputDir:   filepath.Join(tmp, "q1"),
+	})
+	var resp1 model.WorkerExecResponse
+	_ = json.NewDecoder(r1.Body).Decode(&resp1)
+	r1.Body.Close()
+	if resp1.Status != "running" {
+		t.Fatalf("expected q1 running, got %+v", resp1)
+	}
+
+	r2 := doAuthReq(t, "POST", baseURL+"/exec", "tok-q", model.WorkerExecRequest{
+		ExecutionID: "q2",
+		JobID:       "j2",
+		Command:     []string{"echo q2-ran"},
+		OutputDir:   filepath.Join(tmp, "q2"),
+	})
+	var resp2 model.WorkerExecResponse
+	_ = json.NewDecoder(r2.Body).Decode(&resp2)
+	r2.Body.Close()
+	if resp2.Status != "queued" || resp2.QueuePosition != 0 {
+		t.Fatalf("expected q2 queued at 0, got %+v", resp2)
+	}
+
+	r3 := doAuthReq(t, "POST", baseURL+"/exec", "tok-q", model.WorkerExecRequest{
+		ExecutionID: "q3",
+		JobID:       "j3",
+		Command:     []string{"echo q3-ran"},
+		OutputDir:   filepath.Join(tmp, "q3"),
+	})
+	var resp3 model.WorkerExecResponse
+	_ = json.NewDecoder(r3.Body).Decode(&resp3)
+	r3.Body.Close()
+	if resp3.Status != "queued" || resp3.QueuePosition != 1 {
+		t.Fatalf("expected q3 queued at 1, got %+v", resp3)
+	}
+
+	// Move q3 to front (position 0)
+	roResp := doAuthReq(t, "POST", baseURL+"/queue/q3/reorder", "tok-q", model.WorkerReorderRequest{Action: "front"})
+	var ro model.WorkerReorderResponse
+	_ = json.NewDecoder(roResp.Body).Decode(&ro)
+	roResp.Body.Close()
+	if roResp.StatusCode != http.StatusOK || ro.QueuePosition != 0 {
+		t.Fatalf("expected q3 at pos 0, got status=%d resp=%+v", roResp.StatusCode, ro)
+	}
+
+	// Cancel q2 while queued -> immediately cancelled
+	c2 := doAuthReq(t, "POST", baseURL+"/cancel/q2", "tok-q", nil)
+	c2.Body.Close()
+	if c2.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 cancelling queued q2, got %d", c2.StatusCode)
+	}
+
+	// Cancel running q1 -> q3 should automatically dequeue and run to completion
+	c1 := doAuthReq(t, "POST", baseURL+"/cancel/q1", "tok-q", nil)
+	c1.Body.Close()
+
+	deadline := time.Now().Add(4 * time.Second)
+	q3Done := false
+	for time.Now().Before(deadline) {
+		sResp := doAuthReq(t, "GET", baseURL+"/status", "tok-q", nil)
+		var st model.WorkerStatusResponse
+		_ = json.NewDecoder(sResp.Body).Decode(&st)
+		sResp.Body.Close()
+		for _, c := range st.Completed {
+			if c.ExecutionID == "q3" && c.ExitCode != nil && *c.ExitCode == 0 {
+				q3Done = true
+				break
+			}
+		}
+		if q3Done {
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if !q3Done {
+		t.Fatalf("expected q3 to dequeue and succeed after q1 cancelled")
+	}
+}

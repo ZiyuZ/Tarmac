@@ -27,11 +27,11 @@ func (s *Server) handleSyncPlan(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid json: %v", err))
 		return
 	}
-	if req.DestDir == "" || !filepath.IsAbs(req.DestDir) {
+	destDir := s.resolveWorkerPath(callerOwner(r.Context()), req.DestDir)
+	if destDir == "" || !filepath.IsAbs(destDir) {
 		writeJSONError(w, http.StatusBadRequest, "dest_dir must be an absolute path")
 		return
 	}
-	destDir := filepath.Clean(req.DestDir)
 	if err := os.MkdirAll(destDir, 0o755); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, fmt.Sprintf("mkdir dest_dir: %v", err))
 		return
@@ -109,12 +109,11 @@ func (s *Server) handleSyncPlan(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSyncApply(w http.ResponseWriter, r *http.Request) {
-	destDirRaw := r.URL.Query().Get("dest_dir")
-	if destDirRaw == "" || !filepath.IsAbs(destDirRaw) {
+	destDir := s.resolveWorkerPath(callerOwner(r.Context()), r.URL.Query().Get("dest_dir"))
+	if destDir == "" || !filepath.IsAbs(destDir) {
 		writeJSONError(w, http.StatusBadRequest, "dest_dir must be an absolute path")
 		return
 	}
-	destDir := filepath.Clean(destDirRaw)
 	if err := os.MkdirAll(destDir, 0o755); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, fmt.Sprintf("mkdir dest_dir: %v", err))
 		return

@@ -21,15 +21,18 @@ type apiClient struct {
 	http    *http.Client
 }
 
-func newAPIClient(serverURL string) *apiClient {
-	if serverURL == "" {
-		serverURL = os.Getenv("TARMAC_SERVER")
+func newAPIClient(address string) *apiClient {
+	if address == "" {
+		address = os.Getenv("TARMAC_ADDRESS")
 	}
-	if serverURL == "" {
-		serverURL = "http://127.0.0.1:7700"
+	if address == "" {
+		address = "http://127.0.0.1:7700"
+	}
+	if !strings.HasPrefix(address, "http://") && !strings.HasPrefix(address, "https://") {
+		address = "http://" + address
 	}
 	return &apiClient{
-		baseURL: strings.TrimRight(serverURL, "/"),
+		baseURL: strings.TrimRight(address, "/"),
 		http:    &http.Client{Timeout: 30 * time.Second},
 	}
 }

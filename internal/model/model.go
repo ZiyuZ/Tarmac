@@ -20,8 +20,9 @@ var (
 type NodeKind string
 
 const (
-	NodeKindLocal NodeKind = "local"
-	NodeKindSSH   NodeKind = "ssh"
+	NodeKindLocal  NodeKind = "local"
+	NodeKindSSH    NodeKind = "ssh"
+	NodeKindDirect NodeKind = "direct"
 )
 
 // AuthMode represents SSH authentication mode.
@@ -110,6 +111,7 @@ type GPUInfo struct {
 type Node struct {
 	ID            string            `json:"id"`
 	Kind          NodeKind          `json:"kind"`
+	WorkerURL     string            `json:"worker_url,omitempty"`
 	SSHHost       string            `json:"ssh_host,omitempty"`
 	SSHUser       string            `json:"ssh_user,omitempty"`
 	SSHPort       int               `json:"ssh_port"`
@@ -306,27 +308,59 @@ type NotificationLog struct {
 
 // WorkerHealthResponse is returned by GET /health.
 type WorkerHealthResponse struct {
-	Version  string `json:"version"`
-	Hostname string `json:"hostname"`
-	Arch     string `json:"arch"`
-	PID      int    `json:"pid"`
+	Version      string `json:"version"`
+	Hostname     string `json:"hostname"`
+	Arch         string `json:"arch"`
+	PID          int    `json:"pid"`
+	Owner        string `json:"owner,omitempty"`
+	DataDir      string `json:"data_dir,omitempty"`
+	MaxCPUJobs   int    `json:"max_cpu_jobs,omitempty"`
+	RunningCount int    `json:"running_count,omitempty"`
+	QueuedCount  int    `json:"queued_count,omitempty"`
 }
 
-// WorkerExecSummary describes a running or completed-unacked execution on the worker.
+// WorkerEnrollRequest exchanges a worker password for a persistent per-client token.
+type WorkerEnrollRequest struct {
+	Password string `json:"password"`
+	ClientID string `json:"client_id"`
+	Rotate   bool   `json:"rotate,omitempty"`
+}
+
+// WorkerEnrollResponse returns the enrolled owner name and bearer token.
+type WorkerEnrollResponse struct {
+	Owner string `json:"owner"`
+	Token string `json:"token"`
+}
+
+// WorkerReorderRequest moves a queued execution within the worker's internal queue.
+type WorkerReorderRequest struct {
+	Action   string `json:"action"` // "front" | "back" | "up" | "down" | "position"
+	Position int    `json:"position,omitempty"`
+}
+
+// WorkerReorderResponse returns the new 0-based queue position of a queued execution.
+type WorkerReorderResponse struct {
+	ExecutionID   string `json:"execution_id"`
+	QueuePosition int    `json:"queue_position"`
+}
+
+// WorkerExecSummary describes a queued, running, or completed-unacked execution on the worker.
 type WorkerExecSummary struct {
-	ExecutionID string   `json:"execution_id"`
-	JobID       string   `json:"job_id"`
-	BatchID     string   `json:"batch_id"`
-	JobName     string   `json:"job_name"`
-	GPUs        []string `json:"gpus,omitempty"`
-	Status      string   `json:"status"` // "running" | "completed"
-	StartedAt   int64    `json:"started_at"`
-	FinishedAt  int64    `json:"finished_at,omitempty"`
-	ExitCode    *int     `json:"exit_code,omitempty"`
-	Signal      string   `json:"signal,omitempty"`
-	OOMSuspect  bool     `json:"oom_suspected,omitempty"`
-	Cancelled   bool     `json:"cancelled,omitempty"`
-	OutputDir   string   `json:"output_dir"`
+	ExecutionID   string   `json:"execution_id"`
+	JobID         string   `json:"job_id"`
+	BatchID       string   `json:"batch_id"`
+	JobName       string   `json:"job_name"`
+	Owner         string   `json:"owner,omitempty"`
+	GPUs          []string `json:"gpus,omitempty"`
+	Status        string   `json:"status"` // "queued" | "running" | "completed"
+	QueuePosition int      `json:"queue_position,omitempty"`
+	StartedAt     int64    `json:"started_at"`
+	FinishedAt    int64    `json:"finished_at,omitempty"`
+	ExitCode      *int     `json:"exit_code,omitempty"`
+	Signal        string   `json:"signal,omitempty"`
+	OOMSuspect    bool     `json:"oom_suspected,omitempty"`
+	Cancelled     bool     `json:"cancelled,omitempty"`
+	OutputDir     string   `json:"output_dir"`
 }
 
 // WorkerStatusResponse is returned by GET /status.
@@ -340,6 +374,7 @@ type WorkerStatusResponse struct {
 	OSInfo      string              `json:"os_info,omitempty"`
 	Hostname    string              `json:"hostname,omitempty"`
 	Running     []WorkerExecSummary `json:"running"`
+	Queued      []WorkerExecSummary `json:"queued,omitempty"`
 	Completed   []WorkerExecSummary `json:"completed"`
 }
 
@@ -359,11 +394,12 @@ type WorkerExecRequest struct {
 
 // WorkerExecResponse is returned by POST /exec.
 type WorkerExecResponse struct {
-	ExecutionID string `json:"execution_id"`
-	PID         int    `json:"pid"`
-	StartedAt   int64  `json:"started_at"`
+	ExecutionID   string `json:"execution_id"`
+	Status        string `json:"status,omitempty"` // "queued" | "running"
+	QueuePosition int    `json:"queue_position,omitempty"`
+	PID           int    `json:"pid"`
+	StartedAt     int64  `json:"started_at"`
 }
-
 // WorkerLogsResponse is returned by GET /logs/{exec_id}.
 type WorkerLogsResponse struct {
 	Data       string `json:"data"`

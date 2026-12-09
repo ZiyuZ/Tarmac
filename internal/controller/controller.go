@@ -274,6 +274,14 @@ func (c *Controller) reconcileRunningExec(ctx context.Context, client transport.
 	if err != nil || job.ExecutionID != exec.ExecutionID {
 		return
 	}
+	if job.Status == model.JobStatusQueued {
+		job.Status = model.JobStatusRunning
+		if exec.StartedAt > 0 {
+			job.StartedAt = exec.StartedAt
+		}
+		_ = c.store.UpdateJob(ctx, job)
+		c.events.Publish("job_updated", job)
+	}
 
 	entries, err := client.Metrics(ctx, exec.ExecutionID)
 	if err != nil || len(entries) == 0 {
@@ -570,7 +578,7 @@ func (c *Controller) scheduleQueuedJobs(ctx context.Context) {
 	reservedGPUs := make(map[string]map[string]bool)
 	for _, j := range allJobs {
 		jobByID[j.ID] = j
-		if j.Status == model.JobStatusSyncing || j.Status == model.JobStatusRunning {
+		if j.Status == model.JobStatusSyncing || j.Status == model.JobStatusRunning || (j.Status == model.JobStatusQueued && j.ExecutionID != "") {
 			if j.AssignedNode != "" && j.WorkDir != "" {
 				activeProjects[j.AssignedNode+"|"+j.WorkDir] = true
 			}
@@ -597,6 +605,10 @@ func (c *Controller) scheduleQueuedJobs(ctx context.Context) {
 	})
 
 	for _, job := range queued {
+		if job.ExecutionID != "" {
+			// Already dispatched and queued inside the target Worker.
+			continue
+		}
 		ready, blocked := c.checkDepsReady(job, jobByID)
 		if blocked {
 			job.Status = model.JobStatusBlocked
@@ -719,11 +731,10 @@ func (c *Controller) dispatchJob(ctx context.Context, job *model.Job, node *mode
 
 	execID := fmt.Sprintf("%s-%d-%d", job.ID, job.Attempt+1, time.Now().UnixNano())
 	targetWorkDir := job.WorkDir
-	if node.Kind == model.NodeKindSSH && job.WorkDir != "" {
+	if node.Kind != model.NodeKindLocal && job.WorkDir != "" {
 		targetWorkDir = filepath.Join(node.WorkRoot, syncer.ResolveProjectName(job.WorkDir))
 	}
 	outputDir := filepath.Join(node.DataDir, "jobs", job.BatchID, job.Name)
-
 	job.Status = model.JobStatusSyncing
 	job.AssignedNode = node.ID
 	job.AssignedGPUs = gpus
@@ -762,7 +773,7 @@ func (c *Controller) dispatchJob(ctx context.Context, job *model.Job, node *mode
 		mergedEnv[k] = v
 	}
 
-	_, err = client.Exec(ctx, model.WorkerExecRequest{
+	execResp, err := client.Exec(ctx, model.WorkerExecRequest{
 		ExecutionID:  execID,
 		JobID:        job.ID,
 		BatchID:      job.BatchID,
@@ -784,10 +795,31 @@ func (c *Controller) dispatchJob(ctx context.Context, job *model.Job, node *mode
 		return err
 	}
 
-	job.Status = model.JobStatusRunning
+	if execResp != nil && execResp.Status == "queued" {
+		job.Status = model.JobStatusQueued
+	} else {
+		job.Status = model.JobStatusRunning
+	}
 	_ = c.store.UpdateJob(ctx, job)
 	c.events.Publish("job_updated", job)
 	return nil
+}
+
+// controllerClientID returns a stable identifier for this Controller used when enrolling with Direct Workers.
+func (c *Controller) controllerClientID(ctx context.Context) string {
+	kv, err := c.store.GetSettings(ctx)
+	if err == nil {
+		if id := strings.TrimSpace(kv["controller_id"]); id != "" {
+			return id
+		}
+	}
+	host, _ := os.Hostname()
+	if host == "" {
+		host = "controller"
+	}
+	id := fmt.Sprintf("%s-%s", host, randomHex(4))
+	_ = c.store.SetSettings(ctx, map[string]string{"controller_id": id})
+	return id
 }
 
 func hasAllTags(have, req []string) bool {

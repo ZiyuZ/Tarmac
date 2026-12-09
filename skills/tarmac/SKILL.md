@@ -9,7 +9,7 @@ Use this skill to queue, dispatch, and monitor shell commands, builds, evaluatio
 
 ## Connection
 
-By default, `tarmac` talks to `http://127.0.0.1:7700`. Override with `-s`/`--server <url>` (accepted before or after any subcommand) or `TARMAC_SERVER`.
+By default, `tarmac` talks to `http://127.0.0.1:7700`. Override with `-a`/`--address <url>` (accepted before or after any subcommand) or `TARMAC_ADDRESS`.
 Always prefer `-j`/`--json` on read/submit commands when parsing output programmatically.
 
 ## Core Workflow
@@ -95,6 +95,7 @@ curl -sf http://127.0.0.1:7700/api/batches/<batch_id>/metrics-summary
 ```bash
 tarmac cancel <job_id>
 tarmac retry <job_id>
+tarmac reorder <job_id> --front   # or --back, --up, --down, --pos <N>
 tarmac archive <batch_id>
 
 tarmac node start <node_id>
