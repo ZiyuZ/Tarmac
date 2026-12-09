@@ -112,7 +112,11 @@ export function NodesView({ nodes, theme, onRefresh }: NodesViewProps) {
                             </span>
                           )}
                           {node.os_info && <span>· {node.os_info}</span>}
-                          <span className="font-mono">· P{node.priority}</span>
+                          {node.priority !== 0 && (
+                            <span className="font-mono">
+                              · {t.nodes.priority} {node.priority}
+                            </span>
+                          )}
                           {node.last_seen_at ? (
                             <span>
                               · {t.nodes.seen}{' '}

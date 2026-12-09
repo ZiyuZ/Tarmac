@@ -89,7 +89,7 @@ export const en = {
   },
   newJob: {
     title: 'Submit New Job',
-    subtitle: 'Dispatch a GPU or CPU task to the Tarmac scheduler',
+    subtitle: 'Dispatch a task to the Tarmac scheduler',
     command: 'Command',
     commandHint: 'Executed via bash -lc in an isolated process group.',
     commandRequired: 'Command is required.',
@@ -182,8 +182,8 @@ export const en = {
     testSummary: 'Test / Final Summary',
   },
   nodes: {
-    title: 'Compute Nodes & GPUs',
-    subtitle: 'Manage local and SSH-hosted workers, VRAM telemetry, and scheduling tags.',
+    title: 'Compute Nodes',
+    subtitle: 'Manage local and SSH-hosted workers, resource telemetry, and scheduling tags.',
     addNode: 'Add Node',
     emptyTitle: 'No nodes configured',
     emptyDesc: 'Add a local or SSH worker node to begin dispatching jobs.',
@@ -206,7 +206,7 @@ export const en = {
     externalVramTip: 'External process usage',
     modalEditTitle: 'Edit Node: {id}',
     modalAddTitle: 'Add Compute Node',
-    modalSubtitle: 'Configure local or SSH-managed GPU worker',
+    modalSubtitle: 'Configure local or SSH-managed worker node',
     nodeId: 'Node ID',
     nodeIdRequired: 'Node ID is required.',
     kind: 'Connection Kind',

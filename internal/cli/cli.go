@@ -38,7 +38,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	var globalServer string
 	for len(args) > 0 {
 		switch {
-		case args[0] == "--server" || args[0] == "-server":
+		case args[0] == "--server" || args[0] == "-server" || args[0] == "-s":
 			if len(args) < 2 {
 				fmt.Fprintln(stderr, "error: --server requires a value")
 				return 1
@@ -50,6 +50,9 @@ func Run(args []string, stdout, stderr io.Writer) int {
 			args = args[1:]
 		case strings.HasPrefix(args[0], "-server="):
 			globalServer = strings.TrimPrefix(args[0], "-server=")
+			args = args[1:]
+		case strings.HasPrefix(args[0], "-s="):
+			globalServer = strings.TrimPrefix(args[0], "-s=")
 			args = args[1:]
 		default:
 			goto parsedGlobal
@@ -64,10 +67,10 @@ parsedGlobal:
 
 	sub := args[0]
 	rest := args[1:]
-	if globalServer != "" && sub != "server" && sub != "worker" && sub != "__askpass" && sub != "update" {
-		if sub == "node" && len(rest) >= 1 {
+	if globalServer != "" && sub != "server" && sub != "worker" && sub != "__askpass" && sub != "update" && sub != "skill" && sub != "-h" && sub != "--help" && sub != "help" && sub != "version" && sub != "--version" && sub != "-v" {
+		if sub == "node" && len(rest) >= 1 && rest[0] != "-h" && rest[0] != "--help" && rest[0] != "help" {
 			rest = append([]string{rest[0], "--server", globalServer}, rest[1:]...)
-		} else {
+		} else if sub != "node" {
 			rest = append([]string{"--server", globalServer}, rest...)
 		}
 	}
@@ -102,12 +105,20 @@ parsedGlobal:
 		err = cmdArchive(rest, stdout, stderr)
 	case "node":
 		err = cmdNode(rest, stdout, stderr)
+	case "skill":
+		err = cmdSkill(rest, stdout, stderr)
 	case "update":
 		err = cmdUpdate(rest, stdout, stderr)
 	case "version", "--version", "-v":
 		fmt.Fprintf(stdout, "tarmac %s\n", Version)
 		return 0
-	case "-h", "--help", "help":
+	case "-h", "--help":
+		printUsage(stdout)
+		return 0
+	case "help":
+		if len(rest) > 0 {
+			return Run(append(rest, "-h"), stdout, stderr)
+		}
 		printUsage(stdout)
 		return 0
 	default:
@@ -127,10 +138,15 @@ parsedGlobal:
 }
 
 func printUsage(w io.Writer) {
-	fmt.Fprintln(w, `Tarmac - Self-hosted GPU job queue and remote task runner
+	fmt.Fprintln(w, `Tarmac - Self-hosted job queue and remote task runner
 
 Usage:
-  tarmac <command> [flags]
+  tarmac [global flags] <command> [flags]
+
+Global Flags:
+  -s, --server <url>   Controller URL (default http://127.0.0.1:7700)
+  -v, --version        Print tarmac version
+  -h, --help           Show help
 
 Commands:
   server     Start the Tarmac Controller & Web UI
@@ -146,8 +162,11 @@ Commands:
   retry      Retry a job
   archive    Archive a batch
   node       Manage compute nodes (list, add, start, stop, pause, resume)
+  skill      Print or install the bundled Agent Skill (SKILL.md)
   update     Check for and install the latest tarmac release
-  version    Print tarmac version`)
+  version    Print tarmac version
+
+Run 'tarmac <command> -h' for command flags, or 'tarmac skill' for the full agent guide.`)
 }
 
 func defaultDataDir() string {
@@ -163,7 +182,9 @@ func cmdServer(args []string, stdout, stderr io.Writer) error {
 	fs.SetOutput(stderr)
 	defData := defaultDataDir()
 	listen := fs.String("listen", "127.0.0.1:7700", "Controller listen address")
+	fs.StringVar(listen, "l", "127.0.0.1:7700", "Shorthand for --listen")
 	dataDir := fs.String("data-dir", defData, "Controller data directory")
+	fs.StringVar(dataDir, "d", defData, "Shorthand for --data-dir")
 	dbPath := fs.String("db", "", "SQLite database path (default <data-dir>/tarmac.db)")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -229,8 +250,13 @@ func cmdWorker(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("worker", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	listen := fs.String("listen", "127.0.0.1:7701", "Worker listen address")
-	token := fs.String("token", os.Getenv("TARMAC_WORKER_TOKEN"), "Bearer auth token")
-	dataDir := fs.String("data-dir", defaultDataDir(), "Worker runtime directory")
+	fs.StringVar(listen, "l", "127.0.0.1:7701", "Shorthand for --listen")
+	defToken := os.Getenv("TARMAC_WORKER_TOKEN")
+	token := fs.String("token", defToken, "Bearer auth token")
+	fs.StringVar(token, "t", defToken, "Shorthand for --token")
+	defData := defaultDataDir()
+	dataDir := fs.String("data-dir", defData, "Worker runtime directory")
+	fs.StringVar(dataDir, "d", defData, "Shorthand for --data-dir")
 	diskPath := fs.String("disk-path", "", "Path whose mounted filesystem is monitored for free disk space")
 	nvidiaSMI := fs.String("nvidia-smi", "nvidia-smi", "Path to nvidia-smi")
 	if err := fs.Parse(args); err != nil {
@@ -276,20 +302,27 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	server := fs.String("server", "", "Controller URL")
+	fs.StringVar(server, "s", "", "Shorthand for --server")
 	batchID := fs.String("batch", "", "Batch ID")
+	fs.StringVar(batchID, "b", "", "Shorthand for --batch")
 	name := fs.String("name", "", "Job name")
+	fs.StringVar(name, "n", "", "Shorthand for --name")
 	node := fs.String("node", "auto", "Target node ID or 'auto'")
-	gpus := fs.Int("gpus", 1, "Number of GPUs (0 for CPU slot)")
+	gpus := fs.Int("gpus", 1, "Optional GPU slots to allocate (0 for CPU-only)")
+	fs.IntVar(gpus, "g", 1, "Shorthand for --gpus")
 	minVRAM := fs.Int("min-vram", 0, "Minimum free VRAM in MB")
 	minDisk := fs.Int("min-disk", 0, "Minimum free disk in GB")
 	retries := fs.Int("retries", 1, "Max retries on failure")
+	fs.IntVar(retries, "r", 1, "Shorthand for --retries")
 	collect := fs.String("collect", "", "Fallback artifact glob (e.g. '*.json,*.png')")
 	notifyRef := fs.String("notify", "", "Notifier reference (e.g. 'webhook:target')")
 	onFailure := fs.String("on-failure", "continue", "Batch failure policy (continue|stop_batch)")
 	notifyOn := fs.String("notify-on", "smart", "Notify policy (smart|batch_only|every_job|failure_only|none)")
 	cwd, _ := os.Getwd()
 	workDir := fs.String("work-dir", cwd, "Working directory")
+	fs.StringVar(workDir, "w", cwd, "Shorthand for --work-dir")
 	jsonOut := fs.Bool("json", false, "Output JSON")
+	fs.BoolVar(jsonOut, "j", false, "Shorthand for --json")
 
 	var after stringSliceFlag
 	var requireTags stringSliceFlag
@@ -304,7 +337,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 		cmdArgs = cmdArgs[1:]
 	}
 	if len(cmdArgs) == 0 {
-		return fmt.Errorf("command is required (e.g. tarmac run -- python train.py)")
+		return fmt.Errorf("command is required (e.g. tarmac run -- ./run.sh)")
 	}
 
 	payload := map[string]any{
@@ -370,7 +403,9 @@ func cmdSubmit(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("submit", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	server := fs.String("server", "", "Controller URL")
+	fs.StringVar(server, "s", "", "Shorthand for --server")
 	jsonOut := fs.Bool("json", false, "Output JSON")
+	fs.BoolVar(jsonOut, "j", false, "Shorthand for --json")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -418,7 +453,9 @@ func cmdExport(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("export", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	server := fs.String("server", "", "Controller URL")
+	fs.StringVar(server, "s", "", "Shorthand for --server")
 	format := fs.String("format", "yaml", "Output format (yaml|json)")
+	fs.StringVar(format, "f", "yaml", "Shorthand for --format")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -501,7 +538,9 @@ func cmdStatus(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("status", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	server := fs.String("server", "", "Controller URL")
+	fs.StringVar(server, "s", "", "Shorthand for --server")
 	jsonOut := fs.Bool("json", false, "Output JSON")
+	fs.BoolVar(jsonOut, "j", false, "Shorthand for --json")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -550,7 +589,9 @@ func cmdShow(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("show", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	server := fs.String("server", "", "Controller URL")
+	fs.StringVar(server, "s", "", "Shorthand for --server")
 	jsonOut := fs.Bool("json", false, "Output JSON")
+	fs.BoolVar(jsonOut, "j", false, "Shorthand for --json")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -605,8 +646,9 @@ func cmdLogs(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("logs", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	server := fs.String("server", "", "Controller URL")
+	fs.StringVar(server, "s", "", "Shorthand for --server")
 	follow := fs.Bool("follow", false, "Follow log stream")
-	followShort := fs.Bool("f", false, "Follow log stream")
+	fs.BoolVar(follow, "f", false, "Shorthand for --follow")
 	offset := fs.Int64("offset", 0, "Byte offset")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -618,7 +660,7 @@ func cmdLogs(args []string, stdout, stderr io.Writer) error {
 	client := newAPIClient(*server)
 	ctx := context.Background()
 
-	if *follow || *followShort {
+	if *follow {
 		return client.streamLogsSSE(ctx, jobID, *offset, stdout)
 	}
 
@@ -644,7 +686,9 @@ func cmdPull(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("pull", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	server := fs.String("server", "", "Controller URL")
-	dest := fs.String("o", ".", "Destination directory")
+	fs.StringVar(server, "s", "", "Shorthand for --server")
+	dest := fs.String("output", ".", "Destination directory")
+	fs.StringVar(dest, "o", ".", "Shorthand for --output")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -695,6 +739,7 @@ func cmdSimpleJobAction(action string, args []string, stdout, stderr io.Writer) 
 	fs := flag.NewFlagSet(action, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	server := fs.String("server", "", "Controller URL")
+	fs.StringVar(server, "s", "", "Shorthand for --server")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -715,6 +760,7 @@ func cmdArchive(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("archive", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	server := fs.String("server", "", "Controller URL")
+	fs.StringVar(server, "s", "", "Shorthand for --server")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -739,11 +785,25 @@ func cmdNode(args []string, stdout, stderr io.Writer) error {
 	rest := args[1:]
 
 	switch sub {
-	case "list":
+	case "-h", "--help", "help":
+		fmt.Fprintln(stdout, `Usage:
+  tarmac node <subcommand> [flags]
+
+Subcommands:
+  list (ls)  List configured nodes
+  add        Add a local or SSH node
+  start      Start a node worker
+  stop       Stop a node worker
+  pause      Pause job dispatch on a node
+  resume     Resume job dispatch on a node`)
+		return nil
+	case "list", "ls":
 		fs := flag.NewFlagSet("node list", flag.ContinueOnError)
 		fs.SetOutput(stderr)
 		server := fs.String("server", "", "Controller URL")
+		fs.StringVar(server, "s", "", "Shorthand for --server")
 		jsonOut := fs.Bool("json", false, "Output JSON")
+		fs.BoolVar(jsonOut, "j", false, "Shorthand for --json")
 		if err := fs.Parse(rest); err != nil {
 			return err
 		}
@@ -768,19 +828,25 @@ func cmdNode(args []string, stdout, stderr io.Writer) error {
 		fs := flag.NewFlagSet("node add", flag.ContinueOnError)
 		fs.SetOutput(stderr)
 		server := fs.String("server", "", "Controller URL")
+		fs.StringVar(server, "s", "", "Shorthand for --server")
 		id := fs.String("id", "", "Node ID")
 		kind := fs.String("kind", "ssh", "Node kind (local|ssh)")
+		fs.StringVar(kind, "k", "ssh", "Shorthand for --kind")
 		host := fs.String("host", "", "SSH host")
 		user := fs.String("user", "", "SSH user")
+		fs.StringVar(user, "u", "", "Shorthand for --user")
 		port := fs.Int("port", 22, "SSH port")
+		fs.IntVar(port, "p", 22, "Shorthand for --port")
 		workRoot := fs.String("work-root", "~/tarmac/workspaces", "Work root directory")
 		dataDir := fs.String("data-dir", "~/.local/share/tarmac", "Worker data directory")
+		fs.StringVar(dataDir, "d", "~/.local/share/tarmac", "Shorthand for --data-dir")
 		nvidiaSMI := fs.String("nvidia-smi", "nvidia-smi", "Path to nvidia-smi")
 		priority := fs.Int("priority", 0, "Scheduling priority")
 		isDefault := fs.Bool("default", false, "Set as default node")
 		var tags stringSliceFlag
 		fs.Var(&tags, "tags", "Comma-separated tags")
 		jsonOut := fs.Bool("json", false, "Output JSON")
+		fs.BoolVar(jsonOut, "j", false, "Shorthand for --json")
 		if err := fs.Parse(rest); err != nil {
 			return err
 		}
@@ -813,6 +879,7 @@ func cmdNode(args []string, stdout, stderr io.Writer) error {
 		fs := flag.NewFlagSet("node "+sub, flag.ContinueOnError)
 		fs.SetOutput(stderr)
 		server := fs.String("server", "", "Controller URL")
+		fs.StringVar(server, "s", "", "Shorthand for --server")
 		if err := fs.Parse(rest); err != nil {
 			return err
 		}

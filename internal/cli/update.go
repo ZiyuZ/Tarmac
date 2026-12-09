@@ -91,9 +91,12 @@ func runUpdate(args []string, stdout, stderr io.Writer, cfg updateConfig) error 
 	fs := flag.NewFlagSet("update", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	checkOnly := fs.Bool("check", false, "Check for updates without installing")
+	fs.BoolVar(checkOnly, "c", false, "Shorthand for --check")
 	targetVer := fs.String("version", "", "Install a specific release tag (e.g. v0.1.0)")
 	force := fs.Bool("force", false, "Reinstall even if already on the target version")
+	fs.BoolVar(force, "f", false, "Shorthand for --force")
 	jsonOut := fs.Bool("json", false, "Output JSON")
+	fs.BoolVar(jsonOut, "j", false, "Shorthand for --json")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}

@@ -1,44 +1,44 @@
 ---
 name: tarmac
-description: Operate Tarmac to submit single jobs or dependent batches, inspect GPU nodes and queues, stream logs, compare train/test metrics, fetch artifacts, and configure notifications.
+description: Operate Tarmac to submit single jobs or dependent batches, inspect local/SSH compute nodes and queues, stream logs, compare metrics, fetch artifacts, and configure notifications.
 ---
 
 # Tarmac Operator Skill
 
-Use this skill when running experiments, training/evaluation scripts, or batch pipelines across local or remote SSH GPU nodes managed by **Tarmac**.
+Use this skill to queue, dispatch, and monitor shell commands, builds, evaluations, data pipelines, or training runs across local and remote SSH nodes managed by **Tarmac**.
 
 ## Connection
 
-By default, `tarmac` talks to `http://127.0.0.1:7700`. Override with `--server <url>` (accepted before or after any subcommand) or `TARMAC_SERVER`.
-Always prefer `--json` on read/submit commands when parsing output programmatically.
+By default, `tarmac` talks to `http://127.0.0.1:7700`. Override with `-s`/`--server <url>` (accepted before or after any subcommand) or `TARMAC_SERVER`.
+Always prefer `-j`/`--json` on read/submit commands when parsing output programmatically.
 
 ## Core Workflow
 
 ### 1. Inspect Nodes & Queue First
-Before choosing a node or submitting GPU jobs, check which nodes are online, paused, or have GPUs occupied by external processes:
+Before choosing a node or submitting jobs, check which nodes are online, paused, or have busy resources:
 
 ```bash
-tarmac status --json
-tarmac node list --json
+tarmac status -j
+tarmac node list -j
 ```
 
 ### 2. Submit Jobs & Dependent Batches
-Every job belongs to a **batch** (omitting `--batch` creates a single-task batch). You can append new jobs to an existing batch at any time.
+Every job belongs to a **batch** (omitting `-b`/`--batch` creates a single-task batch). You can append new jobs to an existing batch at any time.
 
 ```bash
-# Single GPU job on a specific node (any language/runtime shell command)
-tarmac run --batch exp-v1 --name train-s42 --node gpu-01 --gpus 1 --json -- \
-  ./scripts/train.sh --seed 42
+# Single job on a specific node (any language/runtime shell command)
+tarmac run -b exp-v1 -n build-a --node worker-01 -g 0 -j -- \
+  ./scripts/run.sh --config a
 
-# CPU-only job depending on the training job
-tarmac run --batch exp-v1 --name eval-s42 --after <train_job_id> --gpus 0 --json -- \
-  ./scripts/eval.sh --seed 42
+# Dependent job running after an upstream job succeeds
+tarmac run -b exp-v1 -n verify-a --after <upstream_job_id> -g 0 -j -- \
+  ./scripts/verify.sh --config a
 
 # Submit a multi-job batch with dependencies from JSON or YAML (file or stdin)
-tarmac submit batch.yaml --json
+tarmac submit batch.yaml -j
 
 # Export an existing batch back to YAML/JSON for reproducibility
-tarmac export exp-v1 --format yaml
+tarmac export exp-v1 -f yaml
 ```
 
 Example `batch.yaml` schema for `tarmac submit`:
@@ -47,33 +47,35 @@ Example `batch.yaml` schema for `tarmac submit`:
 batch_id: exp-v1
 project_dir: /path/to/project
 jobs:
-  - name: train-s42
-    command: ["./scripts/train.sh", "--seed", "42"]
-    node: gpu-01              # node ID or "auto"
-    gpus: 1
-  - name: eval-s42
+  - name: step-1
+    command: ["./scripts/run.sh", "--seed", "42"]
+    node: worker-01            # node ID or "auto"
+    gpus: 0                    # optional: >0 to request GPU slots
+  - name: step-2
     command: ["./scripts/eval.sh", "--seed", "42"]
     node: auto
     gpus: 0
-    depends_on: ["train-s42"] # job name in this batch or existing job ID
+    depends_on: ["step-1"]     # job name in this batch or existing job ID
 ```
 
 Key flags for `tarmac run`:
-- `--batch <id>`: Group related jobs together (enables batch-level metrics comparison and coalesced notifications).
-- `--name <name>`: Unique readable name within the batch; named jobs reuse a stable `TARMAC_OUTPUT_DIR` for checkpoint recovery.
+- `-b, --batch <id>`: Group related jobs together (enables batch-level metrics comparison and coalesced notifications).
+- `-n, --name <name>`: Unique readable name within the batch; named jobs reuse a stable `TARMAC_OUTPUT_DIR` for recovery/caching.
 - `--node <id|auto>`: Target a specific node or let Tarmac pick by `--require` tags, default node, and priority.
-- `--gpus <N>`: Number of GPUs (`0` runs in the CPU slot without blocking GPU training).
+- `-g, --gpus <N>`: Optional GPU slots to allocate (`0` runs in the CPU slot without requiring GPUs).
+- `--min-vram <MB>`: Optional minimum free VRAM when requesting GPUs.
 - `--min-disk <GB>`: Require minimum free disk space on the target node.
+- `-w, --work-dir <dir>`: Working / project directory (defaults to cwd).
 - `--after <job_id>`: Comma-separated or repeated upstream job IDs (cycle-checked).
-- `--retries <N>`: Automatic retries on business failure (maintenance stops never consume retries).
+- `-r, --retries <N>`: Automatic retries on non-zero exit (maintenance stops never consume retries).
 - `--collect "<glob>"`: Optional fallback glob (e.g. `"*.json,*.png"`) to auto-collect files from `TARMAC_OUTPUT_DIR`.
 - `--notify <notifier[:target]>`, `--on-failure <continue|stop_batch>`, `--notify-on <smart|batch_only|every_job|failure_only|none>`.
 
 ### 3. Monitor Logs, Metrics & Artifacts
 
 ```bash
-# Detailed job info (status, GPU UUID, sync_summary, git snapshot, artifacts, failure_reason)
-tarmac show --json <job_id>
+# Detailed job info (status, assigned resources, sync_summary, git snapshot, artifacts, failure_reason)
+tarmac show -j <job_id>
 
 # View or follow live logs
 tarmac logs <job_id>
@@ -101,62 +103,37 @@ tarmac node pause <node_id>
 tarmac node resume <node_id>
 ```
 
-## Zero-Dependency Progress & Test Metrics Reporting
+## Zero-Dependency Progress & Metrics Reporting
 
 Tarmac injects these environment variables into every job subprocess:
 - `TARMAC_JOB_ID`, `TARMAC_JOB_NAME`, `TARMAC_BATCH_ID`
-- `TARMAC_OUTPUT_DIR`: Persistent output directory on the Worker (checkpoints, large outputs; browsable and downloadable via `tarmac pull`).
+- `TARMAC_OUTPUT_DIR`: Persistent output directory on the Worker (large outputs, checkpoints; browsable and downloadable via `tarmac pull`).
 - `TARMAC_ARTIFACTS_DIR`: Lightweight deliverables directory (files written or symlinked here are auto-collected back to Controller on completion).
-- `TARMAC_REPORT_URL`: Local HTTP endpoint for reporting progress and metrics.
+- `TARMAC_REPORT_URL`: Local HTTP endpoint for reporting progress and numeric metrics.
 
-When instrumenting a user's Python script (only if requested or appropriate), use standard library `urllib.request` with zero third-party dependencies:
+Any language or shell script can report progress and metrics with a plain HTTP JSON POST (ignore errors so reporting never breaks the job):
 
-```python
-import json
-import os
-import urllib.request
+```bash
+# During execution (plotted as live metric curves):
+if [ -n "$TARMAC_REPORT_URL" ]; then
+  curl -sfm 2 -X POST "$TARMAC_REPORT_URL" \
+    -H 'Content-Type: application/json' \
+    -d '{"phase":"train","step":10,"percent":50,"message":"step 10","metrics":{"loss":0.12,"score":0.85}}' \
+    >/dev/null || true
+fi
 
-
-def tarmac_report(
-    metrics: dict[str, float] | None = None,
-    *,
-    step: float | None = None,
-    percent: float | None = None,
-    message: str = "",
-    phase: str = "train",
-) -> None:
-    url = os.environ.get("TARMAC_REPORT_URL")
-    if not url:
-        return
-    payload: dict[str, object] = {
-        "phase": phase,
-        "message": message,
-        "metrics": metrics or {},
-    }
-    if step is not None:
-        payload["step"] = step
-    if percent is not None:
-        payload["percent"] = percent
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode(),
-        headers={"Content-Type": "application/json"},
-    )
-    try:
-        urllib.request.urlopen(req, timeout=2)
-    except Exception:
-        pass
-
-# During training (plotted on Observable Plot curves):
-# tarmac_report({"train_loss": 0.12, "val_mAP": 0.78}, step=epoch, percent=epoch * 100 / total)
-#
-# After final evaluation (shown in Test Summary & Batch Comparison table):
-# tarmac_report({"test_mAP": 0.874, "test_loss": 0.19}, phase="test")
+# Final summary (shown in Test / Final Summary & Batch Comparison table):
+if [ -n "$TARMAC_REPORT_URL" ]; then
+  curl -sfm 2 -X POST "$TARMAC_REPORT_URL" \
+    -H 'Content-Type: application/json' \
+    -d '{"phase":"test","metrics":{"accuracy":0.91,"latency_ms":14.2}}' \
+    >/dev/null || true
+fi
 ```
 
 ## Safety & Troubleshooting Guidelines
 
 - **Do not start/stop nodes or cancel running jobs** without explicit user authorization.
-- **Inspect `failure_reason` first**: `exit 137` indicates suspected host OOM / `SIGKILL` (check RAM or `/dev/shm` DataLoader workers).
-- **Check `sync_summary`** via `tarmac show --json <job_id>` to verify exactly which files were synced to remote nodes (no `rsync` or remote `git` required).
-- **External GPU busy**: If a job stays queued on an online node, inspect `tarmac node list --json` for `external_busy: true` (a non-Tarmac process is holding VRAM above the configured threshold).
+- **Inspect `failure_reason` first**: `exit 137` indicates suspected host OOM / `SIGKILL`.
+- **Check `sync_summary`** via `tarmac show -j <job_id>` to verify exactly which files were synced to remote nodes (no `rsync` or remote `git` required).
+- **Queued on an online node**: Inspect `tarmac node list -j` for paused state, disk space, or (for GPU jobs) `external_busy: true` when a non-Tarmac process is holding VRAM above the configured threshold.

@@ -91,7 +91,7 @@ export const zh: TranslationKeys = {
   },
   newJob: {
     title: '提交新任务',
-    subtitle: '向 Tarmac 调度器派发 GPU 或 CPU 计算任务',
+    subtitle: '向 Tarmac 调度器派发任务',
     command: '执行命令',
     commandHint: '将在独立进程组中通过 bash -lc 执行。',
     commandRequired: '请输入执行命令。',
@@ -184,8 +184,8 @@ export const zh: TranslationKeys = {
     testSummary: 'Test / 最终指标摘要',
   },
   nodes: {
-    title: '计算节点与 GPU',
-    subtitle: '管理本机与 SSH 远端 Worker、显存实时遥测及调度标签。',
+    title: '计算节点',
+    subtitle: '管理本机与 SSH 远端节点、资源遥测及调度标签。',
     addNode: '添加节点',
     emptyTitle: '尚未配置计算节点',
     emptyDesc: '添加本机或 SSH 远端节点以开始调度任务。',
@@ -208,7 +208,7 @@ export const zh: TranslationKeys = {
     externalVramTip: '外部进程占用',
     modalEditTitle: '编辑节点：{id}',
     modalAddTitle: '添加计算节点',
-    modalSubtitle: '配置本机或 SSH 托管 GPU Worker',
+    modalSubtitle: '配置本机或 SSH 托管执行节点',
     nodeId: '节点 ID',
     nodeIdRequired: '节点 ID 不能为空。',
     kind: '连接方式',

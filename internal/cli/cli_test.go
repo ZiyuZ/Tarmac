@@ -225,3 +225,101 @@ jobs:
 		t.Fatalf("unexpected export json: %s", expJSON)
 	}
 }
+
+func TestCLISkillAndHelpFlags(t *testing.T) {
+	// Root help: -h, --help, help
+	for _, args := range [][]string{{"-h"}, {"--help"}, {"help"}} {
+		out := runCLI(t, args...)
+		if !strings.Contains(out, "tarmac skill") {
+			t.Fatalf("%v output missing 'tarmac skill': %s", args, out)
+		}
+		if strings.Contains(out, "GPU job queue") {
+			t.Fatalf("%v output should not emphasize GPU job queue: %s", args, out)
+		}
+	}
+
+	// Subcommand help: node -h, skill -h, run -h, help run
+	for _, args := range [][]string{
+		{"node", "-h"},
+		{"node", "--help"},
+		{"skill", "-h"},
+		{"run", "-h"},
+		{"help", "run"},
+		{"help", "node"},
+	} {
+		var stdout, stderr bytes.Buffer
+		code := Run(args, &stdout, &stderr)
+		if code != 0 {
+			t.Fatalf("cli %v failed (code=%d): stderr=%s stdout=%s", args, code, stderr.String(), stdout.String())
+		}
+	}
+
+	// tarmac skill prints embedded SKILL.md
+	skillOut := runCLI(t, "skill")
+	if !strings.HasPrefix(skillOut, "---\nname: tarmac\n") {
+		t.Fatalf("unexpected skill output header: %q", skillOut[:min(60, len(skillOut))])
+	}
+	if !strings.Contains(skillOut, "TARMAC_REPORT_URL") {
+		t.Fatalf("skill output missing TARMAC_REPORT_URL")
+	}
+
+	// tarmac skill install -d <tmp>
+	tmpDir := t.TempDir()
+	instOut := runCLI(t, "skill", "install", "-d", tmpDir)
+	expectedPath := filepath.Join(tmpDir, "tarmac", "SKILL.md")
+	if !strings.Contains(instOut, "Installed "+expectedPath) {
+		t.Fatalf("unexpected install output: %s", instOut)
+	}
+	data, err := os.ReadFile(expectedPath)
+	if err != nil {
+		t.Fatalf("read installed skill: %v", err)
+	}
+	if string(data) != skillOut {
+		t.Fatalf("installed skill content mismatch")
+	}
+
+	// Re-install targeting <tmp>/tarmac directly with -j should not nest tarmac/tarmac
+	reinstOut := runCLI(t, "skill", "install", "-d", filepath.Join(tmpDir, "tarmac"), "-j")
+	var resp struct {
+		Path    string `json:"path"`
+		Updated bool   `json:"updated"`
+	}
+	if err := json.Unmarshal([]byte(reinstOut), &resp); err != nil {
+		t.Fatalf("unmarshal reinstall json: %v (%s)", err, reinstOut)
+	}
+	if resp.Path != expectedPath || !resp.Updated {
+		t.Fatalf("unexpected reinstall json: %+v", resp)
+	}
+}
+
+func TestCLIShorthandFlags(t *testing.T) {
+	serverURL := startCLIEnv(t)
+
+	// Global -s + node ls -j
+	nodeOut := runCLI(t, "-s", serverURL, "node", "ls", "-j")
+	if !strings.Contains(nodeOut, `"local"`) {
+		t.Fatalf("unexpected node ls -j output: %s", nodeOut)
+	}
+
+	// Global -s=... + status -j
+	stOut := runCLI(t, "-s="+serverURL, "status", "-j")
+	if !strings.Contains(stOut, `"nodes"`) {
+		t.Fatalf("unexpected status -j output: %s", stOut)
+	}
+
+	// run with -s, -b, -n, -g, -r, -j
+	runOut := runCLI(t, "run", "-s", serverURL, "-b", "short-b1", "-n", "short-job", "-g", "0", "-r", "0", "-j", "--", "echo", "ok")
+	var job model.Job
+	if err := json.Unmarshal([]byte(runOut), &job); err != nil {
+		t.Fatalf("unmarshal run -j output: %v (%s)", err, runOut)
+	}
+	if job.BatchID != "short-b1" || job.Name != "short-job" || job.GPUs != 0 {
+		t.Fatalf("unexpected job fields from short flags: %+v", job)
+	}
+
+	// export with -s and -f
+	expOut := runCLI(t, "export", "-s", serverURL, "-f", "json", "short-b1")
+	if !strings.Contains(expOut, `"batch_id": "short-b1"`) {
+		t.Fatalf("unexpected export -f json output: %s", expOut)
+	}
+}
