@@ -21,6 +21,7 @@ import {
   SelectValue,
 } from './ui/select';
 import { Switch } from './ui/switch';
+import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
 
 interface NodeModalProps {
   open: boolean;
@@ -273,30 +274,16 @@ export function NodeModal({ open, editingNode, onClose, onSaved }: NodeModalProp
 
             {kind === 'ssh' && (
               <div className="space-y-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 p-3">
-                <div className="inline-flex h-7 items-center rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-0.5 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => setSshMode('config')}
-                    className={`h-6 rounded px-2.5 font-medium transition-colors cursor-pointer ${
-                      sshMode === 'config'
-                        ? 'bg-zinc-900 text-zinc-50 dark:bg-zinc-100 dark:text-zinc-900'
-                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                    }`}
-                  >
-                    {t.nodes.sshModeConfig}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSshMode('manual')}
-                    className={`h-6 rounded px-2.5 font-medium transition-colors cursor-pointer ${
-                      sshMode === 'manual'
-                        ? 'bg-zinc-900 text-zinc-50 dark:bg-zinc-100 dark:text-zinc-900'
-                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                    }`}
-                  >
-                    {t.nodes.sshModeManual}
-                  </button>
-                </div>
+                <Tabs value={sshMode} onValueChange={(v) => setSshMode(v as SSHMode)}>
+                  <TabsList className="h-7">
+                    <TabsTrigger value="config" className="px-2.5 text-xs">
+                      {t.nodes.sshModeConfig}
+                    </TabsTrigger>
+                    <TabsTrigger value="manual" className="px-2.5 text-xs">
+                      {t.nodes.sshModeManual}
+                    </TabsTrigger>
+                  </TabsList>
+                </Tabs>
 
                 {sshMode === 'config' ? (
                   <div>

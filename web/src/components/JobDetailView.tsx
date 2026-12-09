@@ -485,32 +485,22 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
           {/* Contextual right-side tab action bar */}
           <div className="flex h-8 items-center gap-1">
             {tab === 'logs' && (
-              <div className="inline-flex h-7 items-center gap-0.5 rounded-lg bg-[var(--bg-subtle)]/70 p-0.5">
-                {(
-                  [
-                    ['all', t.jobDetail.logLevelAll],
-                    ['warn', t.jobDetail.logLevelWarn],
-                    ['error', t.jobDetail.logLevelError],
-                  ] as const
-                ).map(([level, label]) => {
-                  const active = logLevelFilter === level;
-                  return (
-                    <button
-                      key={level}
-                      type="button"
-                      onClick={() => setLogLevelFilter(level)}
-                      className={cn(
-                        'inline-flex h-6 items-center rounded-md px-2 text-[11px] font-medium transition-colors cursor-pointer select-none',
-                        active
-                          ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
-                          : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]',
-                      )}
-                    >
-                      {label}
-                    </button>
-                  );
-                })}
-              </div>
+              <Tabs
+                value={logLevelFilter}
+                onValueChange={(v) => setLogLevelFilter(v as 'all' | 'warn' | 'error')}
+              >
+                <TabsList className="h-7">
+                  <TabsTrigger value="all" className="px-2 text-[11px]">
+                    {t.jobDetail.logLevelAll}
+                  </TabsTrigger>
+                  <TabsTrigger value="warn" className="px-2 text-[11px]">
+                    {t.jobDetail.logLevelWarn}
+                  </TabsTrigger>
+                  <TabsTrigger value="error" className="px-2 text-[11px]">
+                    {t.jobDetail.logLevelError}
+                  </TabsTrigger>
+                </TabsList>
+              </Tabs>
             )}
 
             {tab === 'metrics' && (
