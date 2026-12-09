@@ -67,7 +67,7 @@ parsedGlobal:
 
 	sub := args[0]
 	rest := args[1:]
-	if globalAddr != "" && sub != "server" && sub != "worker" && sub != "__askpass" && sub != "update" && sub != "skill" && sub != "-h" && sub != "--help" && sub != "help" && sub != "version" && sub != "--version" && sub != "-v" {
+	if globalAddr != "" && sub != "server" && sub != "worker" && sub != "service" && sub != "__askpass" && sub != "update" && sub != "skill" && sub != "-h" && sub != "--help" && sub != "help" && sub != "version" && sub != "--version" && sub != "-v" {
 		if sub == "node" && len(rest) >= 1 && rest[0] != "-h" && rest[0] != "--help" && rest[0] != "help" {
 			rest = append([]string{rest[0], "--address", globalAddr}, rest[1:]...)
 		} else if sub != "node" {
@@ -107,6 +107,8 @@ parsedGlobal:
 		err = cmdArchive(rest, stdout, stderr)
 	case "node":
 		err = cmdNode(rest, stdout, stderr)
+	case "service":
+		err = cmdService(rest, stdout, stderr)
 	case "skill":
 		err = cmdSkill(rest, stdout, stderr)
 	case "update":
@@ -165,6 +167,7 @@ Commands:
   reorder    Move a queued job earlier or later in the queue
   archive    Archive a batch
   node       Manage compute nodes (list, add, start, stop, pause, resume)
+  service    Install, uninstall, restart, or inspect server/worker daemon
   skill      Print or install the bundled Agent Skill (SKILL.md)
   update     Check for and install the latest tarmac release
   version    Print tarmac version
@@ -173,6 +176,9 @@ Run 'tarmac <command> -h' for command flags, or 'tarmac skill' for the full agen
 }
 
 func defaultDataDir() string {
+	if v := strings.TrimSpace(os.Getenv("TARMAC_DATA_DIR")); v != "" {
+		return v
+	}
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
 		return "/tmp/tarmac"

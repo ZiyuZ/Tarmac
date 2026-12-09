@@ -1,3 +1,5 @@
+export CGO_ENABLED := "0"
+
 binary := "tarmac"
 
 default:
@@ -6,11 +8,18 @@ default:
 web:
     cd web && pnpm install --frozen-lockfile && pnpm run build
 
-build: web
-    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o {{binary}} ./cmd/tarmac
+web-build:
+    cd web && pnpm run build
+
+build-go:
+    go build -trimpath -ldflags="-s -w" -o {{binary}} ./cmd/tarmac
+
+build: web build-go
 
 test:
-    CGO_ENABLED=0 go test -count=1 ./...
+    go test -count=1 ./...
+
+check: test web-build
 
 clean:
     rm -f {{binary}}
