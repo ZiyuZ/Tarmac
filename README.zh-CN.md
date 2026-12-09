@@ -5,7 +5,7 @@
 <h1 align="center">Tarmac</h1>
 
 <p align="center">
-  面向 Coding Agent 与科研实验的轻量、自托管 GPU 任务队列与跨机执行工具。
+  面向 Coding Agent 与开发者的轻量、自托管任务队列与跨机执行工具。
 </p>
 
 <p align="center">
@@ -20,7 +20,7 @@
 
 ---
 
-Tarmac 通过单个可执行文件在本机和远端 Linux/WSL2 GPU 机器上排队、派发并监控 Shell 命令，适用于 Coding Agent 或研究者在本地迭代代码并将训练、评估与批量实验派发到 GPU 节点的场景，避免引入 Slurm 或 Kubernetes 等重型编排系统的运维开销。
+Tarmac 通过单个可执行文件在本机和远端 Linux/WSL2 机器上排队、派发并监控 Shell 命令，适用于 Coding Agent 或开发者在本地迭代代码并将构建、评测、批量流水线或 GPU 训练等任务派发到远端节点的场景，避免引入 Slurm 或 Kubernetes 等重型编排系统的运维开销。
 
 <p align="center">
   <img src="docs/assets/screenshot.webp" alt="Tarmac Web UI" width="100%" />
@@ -30,8 +30,8 @@ Tarmac 通过单个可执行文件在本机和远端 Linux/WSL2 GPU 机器上排
 
 Tarmac 优先面向 Coding Agent（Codex、Claude Code、Paseo、Antigravity 等）与人工协作流程设计：
 
-- **结构化 CLI（`--json`）**：全部查询与提交命令均输出规范 JSON，Agent 可直接查询节点状态、提交批次、拉取日志与读取指标。
-- **内置 Agent Skill**：提供标准 [skills/tarmac/SKILL.md](skills/tarmac/SKILL.md)，挂载后即可自动完成任务提交、日志排查与结果汇总。
+- **结构化 CLI（`-j` / `--json`）**：全部查询与提交命令均输出规范 JSON，Agent 可直接查询节点状态、提交批次、拉取日志与读取指标。
+- **内置 Agent Skill**：直接随二进制打包分发，执行 `tarmac skill` 即可输出完整操作指南，或执行 `tarmac skill install` 一键将 [skills/tarmac/SKILL.md](skills/tarmac/SKILL.md) 安装到 `~/.agents/skills/tarmac/`。
 - **防抖聚合回调通知**：支持通过本地命令钩子或 Webhook 在任务失败或整批结束时回调唤醒对应 Agent 会话，并自动合并短时间内的同类失败告警。
 
 ## 核心特性
@@ -39,7 +39,7 @@ Tarmac 优先面向 Coding Agent（Codex、Claude Code、Paseo、Antigravity 等
 - **单文件部署**：将控制面、执行端、CLI、SQLite 存储与 Web 界面打包为单一可执行文件，无需容器或外部数据库。
 - **SSH 托管节点**：在 Web 界面配置远端 Linux/WSL2 节点，自动通过 SSH 分发程序并维护隧道连接，断网后远端任务持续运行。
 - **增量工作区同步**：派发远端任务前自动同步改动文件，遵循 `.gitignore` 规则，无需手动同步代码。
-- **GPU 与主机资源监控**：按节点采集 GPU 利用率、显存、CPU、内存与磁盘剩余空间，通过 `CUDA_VISIBLE_DEVICES` 分配显卡，自动避开被外部进程占用的 GPU。
+- **主机与可选 GPU 资源监控**：按节点采集 CPU、内存、磁盘剩余空间，以及（若存在）GPU 利用率与显存，支持通过 `CUDA_VISIBLE_DEVICES` 分配显卡并自动避开外部进程占用的 GPU。
 - **批次管理与依赖**：支持将任务组织为批次、声明前置依赖（`--after`）、横向对比 train/test 指标，以及导出和重新提交批次清单。
 - **日志、指标与产物**：实时查看日志流与训练曲线，任务结束后自动回收轻量产物，按需拉取远端输出目录文件。
 
@@ -92,31 +92,35 @@ just build
 
 ```bash
 # 查看节点与队列状态
-tarmac status --json
+tarmac status -j
 
-# 向批次提交 GPU 任务（支持任意语言的 Shell 命令）
-tarmac run --batch exp-v1 --name train-s42 --node gpu-01 --gpus 1 -- \
-  ./scripts/train.sh --seed 42
+# 向批次提交任务（支持任意 Shell 命令；需要显卡时可指定 -g N）
+tarmac run -b exp-v1 -n run-a --node worker-01 -g 0 -- \
+  ./scripts/run.sh --seed 42
 
-# 向已有批次追加依赖前置任务的 CPU 任务（如评估或后处理）
-tarmac run --batch exp-v1 --name eval-s42 --after <train_job_id> --gpus 0 -- \
-  ./scripts/eval.sh --seed 42
+# 向已有批次追加依赖前置任务的下游任务（如评测、构建或后处理）
+tarmac run -b exp-v1 -n verify-a --after <upstream_job_id> -g 0 -- \
+  ./scripts/verify.sh --seed 42
 
 # 批量提交或导出批次清单
 tarmac submit batch.yaml
-tarmac export exp-v1 --format yaml
+tarmac export exp-v1 -f yaml
 
 # 实时日志、任务详情与产物拉取
 tarmac logs <job_id> -f
-tarmac show --json <job_id>
+tarmac show -j <job_id>
 tarmac pull <job_id> -o ./artifacts
+
+# 查看或一键安装内置 Agent Skill
+tarmac skill
+tarmac skill install
 
 # 队列与节点控制
 tarmac cancel <job_id>
 tarmac retry <job_id>
 tarmac archive <batch_id>
-tarmac node pause gpu-01
-tarmac node resume gpu-01
+tarmac node pause worker-01
+tarmac node resume worker-01
 ```
 
 ### 批次 YAML 格式示例
@@ -127,15 +131,15 @@ tarmac node resume gpu-01
 batch_id: exp-v1
 project_dir: /path/to/project
 jobs:
-  - name: train-s42
-    command: ["./scripts/train.sh", "--seed", "42"]
-    node: gpu-01              # 节点 ID 或 "auto"
-    gpus: 1
-  - name: eval-s42
+  - name: step-1
+    command: ["./scripts/run.sh", "--seed", "42"]
+    node: worker-01           # 节点 ID 或 "auto"
+    gpus: 0                   # 可选：>0 表示申请 GPU
+  - name: step-2
     command: ["./scripts/eval.sh", "--seed", "42"]
     node: auto
     gpus: 0
-    depends_on: ["train-s42"] # 可引用同批次内任务名或已有任务 ID
+    depends_on: ["step-1"]    # 可引用同批次内任务名或已有任务 ID
 ```
 
 ## 进度与指标上报

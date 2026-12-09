@@ -5,7 +5,7 @@
 <h1 align="center">Tarmac</h1>
 
 <p align="center">
-  A lightweight, self-hosted GPU job queue and remote task runner built for coding agents and researchers.
+  A lightweight, self-hosted job queue and remote task runner built for coding agents and developers.
 </p>
 
 <p align="center">
@@ -20,7 +20,7 @@
 
 ---
 
-Tarmac queues, dispatches, and monitors shell commands across local and remote Linux/WSL2 GPU machines from a single binary. It is built for workflows where coding agents or researchers iterate on code locally and offload training, evaluation, or batch experiments to dedicated GPU hosts without the overhead of Slurm or Kubernetes.
+Tarmac queues, dispatches, and monitors shell commands across local and remote Linux/WSL2 machines from a single binary. It is built for workflows where coding agents or developers iterate on code locally and offload builds, evaluations, batch pipelines, or GPU workloads to remote hosts without the overhead of Slurm or Kubernetes.
 
 <p align="center">
   <img src="docs/assets/screenshot.webp" alt="Tarmac Web UI" width="100%" />
@@ -30,8 +30,8 @@ Tarmac queues, dispatches, and monitors shell commands across local and remote L
 
 Tarmac is designed to be operated directly by coding agents (Codex, Claude Code, Paseo, Antigravity, etc.) as easily as by humans:
 
-- **Structured CLI (`--json`)**: Every query and submission command returns clean JSON so agents can inspect nodes, submit batches, stream logs, and read metrics without screen scraping.
-- **Bundled Agent Skill**: Drop [skills/tarmac/SKILL.md](skills/tarmac/SKILL.md) into your coding agent to enable end-to-end experiment execution, log inspection, and failure diagnosis.
+- **Structured CLI (`-j` / `--json`)**: Every query and submission command returns clean JSON so agents can inspect nodes, submit batches, stream logs, and read metrics without screen scraping.
+- **Bundled Agent Skill**: Embedded directly in the binary — run `tarmac skill` to print the full operator guide or `tarmac skill install` to install [skills/tarmac/SKILL.md](skills/tarmac/SKILL.md) into `~/.agents/skills/tarmac/`.
 - **Coalesced Callback Hooks**: Configure local command hooks or webhooks to notify an active agent session when a batch finishes or fails, with debounce merging to avoid alert floods.
 
 ## Features
@@ -39,7 +39,7 @@ Tarmac is designed to be operated directly by coding agents (Codex, Claude Code,
 - **Single binary**: Ships the controller, worker, CLI, SQLite store, and web interface in one executable with no container or database setup required.
 - **Managed SSH workers**: Configure remote Linux/WSL2 nodes in the web UI; Tarmac deploys the worker binary over SSH, maintains the tunnel, and keeps running jobs alive across disconnects.
 - **Incremental workspace sync**: Automatically syncs modified workspace files before dispatching remote jobs while respecting `.gitignore` rules, eliminating manual code copying.
-- **GPU and host telemetry**: Tracks GPU utilization, VRAM, CPU, memory, and disk space per node, assigns GPUs via `CUDA_VISIBLE_DEVICES`, and avoids GPUs occupied by external processes.
+- **Host & optional GPU telemetry**: Tracks CPU, memory, disk space, and (when present) GPU utilization and VRAM per node, assigning GPUs via `CUDA_VISIBLE_DEVICES` and avoiding GPUs occupied by external processes.
 - **Batches and dependencies**: Group jobs into batches, declare execution dependencies (`--after`), compare train and test metrics side by side, and export or resubmit batch manifests.
 - **Logs, metrics, and artifacts**: Stream live logs, plot training curves, collect lightweight artifacts automatically, and pull remote output files on demand.
 
@@ -92,31 +92,35 @@ Open `http://127.0.0.1:7700` to manage nodes, monitor queues, and view metrics. 
 
 ```bash
 # Check node and queue status
-tarmac status --json
+tarmac status -j
 
-# Submit a GPU job to a batch (any shell command works)
-tarmac run --batch exp-v1 --name train-s42 --node gpu-01 --gpus 1 -- \
-  ./scripts/train.sh --seed 42
+# Submit a job to a batch (any shell command works; add -g N if GPU slots are needed)
+tarmac run -b exp-v1 -n run-a --node worker-01 -g 0 -- \
+  ./scripts/run.sh --seed 42
 
-# Append a dependent CPU job (e.g. evaluation, build, or post-processing)
-tarmac run --batch exp-v1 --name eval-s42 --after <train_job_id> --gpus 0 -- \
-  ./scripts/eval.sh --seed 42
+# Append a dependent job (e.g. evaluation, build, or post-processing)
+tarmac run -b exp-v1 -n verify-a --after <upstream_job_id> -g 0 -- \
+  ./scripts/verify.sh --seed 42
 
 # Submit or export a batch manifest
 tarmac submit batch.yaml
-tarmac export exp-v1 --format yaml
+tarmac export exp-v1 -f yaml
 
 # Follow logs, inspect job details, and pull artifacts
 tarmac logs <job_id> -f
-tarmac show --json <job_id>
+tarmac show -j <job_id>
 tarmac pull <job_id> -o ./artifacts
+
+# Print or install the bundled Agent Skill
+tarmac skill
+tarmac skill install
 
 # Queue and node controls
 tarmac cancel <job_id>
 tarmac retry <job_id>
 tarmac archive <batch_id>
-tarmac node pause gpu-01
-tarmac node resume gpu-01
+tarmac node pause worker-01
+tarmac node resume worker-01
 ```
 
 ### Batch YAML Format
@@ -127,15 +131,15 @@ Use `tarmac submit batch.yaml` (or pipe via `tarmac submit -`) to submit multipl
 batch_id: exp-v1
 project_dir: /path/to/project
 jobs:
-  - name: train-s42
-    command: ["./scripts/train.sh", "--seed", "42"]
-    node: gpu-01              # node ID or "auto"
-    gpus: 1
-  - name: eval-s42
+  - name: step-1
+    command: ["./scripts/run.sh", "--seed", "42"]
+    node: worker-01           # node ID or "auto"
+    gpus: 0                   # optional: >0 to request GPU slots
+  - name: step-2
     command: ["./scripts/eval.sh", "--seed", "42"]
     node: auto
     gpus: 0
-    depends_on: ["train-s42"] # references a job name in this batch or an existing job ID
+    depends_on: ["step-1"]    # references a job name in this batch or an existing job ID
 ```
 
 ## Reporting Progress and Metrics
