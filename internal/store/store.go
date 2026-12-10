@@ -342,6 +342,40 @@ func (s *Store) UpdateNode(ctx context.Context, n *model.Node) error {
 	return nil
 }
 
+// UpdateNodeTelemetry updates only runtime status/telemetry columns for a node,
+// avoiding clobbering concurrent user config changes (paused, is_default, enabled, etc.).
+func (s *Store) UpdateNodeTelemetry(ctx context.Context, n *model.Node) error {
+	if n == nil || n.ID == "" {
+		return fmt.Errorf("%w: node id is required", model.ErrInvalidInput)
+	}
+	n.UpdatedAt = model.NowUnix()
+	gpuJSON, err := marshalJSONOrDefault(n.GPUSnapshot, "[]")
+	if err != nil {
+		return err
+	}
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE nodes SET
+			status = ?, last_error = ?, last_seen_at = ?,
+			gpu_snapshot_json = ?, cpu_percent = ?, mem_used_mb = ?, mem_total_mb = ?,
+			disk_free_gb = ?, disk_total_gb = ?, os_info = ?, hostname = ?, updated_at = ?
+		WHERE id = ?`,
+		string(n.Status), n.LastError, n.LastSeenAt,
+		gpuJSON, n.CPUPercent, n.MemUsedMB, n.MemTotalMB,
+		n.DiskFreeGB, n.DiskTotalGB, n.OSInfo, n.Hostname, n.UpdatedAt, n.ID,
+	)
+	if err != nil {
+		return err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return fmt.Errorf("%w: node %s", model.ErrNotFound, n.ID)
+	}
+	return nil
+}
+
 // DeleteNode deletes a node by ID.
 func (s *Store) DeleteNode(ctx context.Context, id string) error {
 	res, err := s.db.ExecContext(ctx, `DELETE FROM nodes WHERE id = ?`, id)

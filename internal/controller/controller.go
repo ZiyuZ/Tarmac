@@ -180,7 +180,7 @@ func (c *Controller) reconcileNodes(ctx context.Context) {
 		if !ok {
 			if node.Status == model.NodeStatusOnline {
 				node.Status = model.NodeStatusOffline
-				_ = c.store.UpdateNode(ctx, node)
+				_ = c.store.UpdateNodeTelemetry(ctx, node)
 				c.events.Publish("node_updated", node)
 			}
 			continue
@@ -190,7 +190,7 @@ func (c *Controller) reconcileNodes(ctx context.Context) {
 		if err != nil {
 			node.Status = model.NodeStatusOffline
 			node.LastError = err.Error()
-			_ = c.store.UpdateNode(ctx, node)
+			_ = c.store.UpdateNodeTelemetry(ctx, node)
 			c.events.Publish("node_updated", node)
 			continue
 		}
@@ -207,7 +207,7 @@ func (c *Controller) reconcileNodes(ctx context.Context) {
 		node.DiskTotalGB = status.DiskTotalGB
 		node.OSInfo = status.OSInfo
 		node.Hostname = status.Hostname
-		_ = c.store.UpdateNode(ctx, node)
+		_ = c.store.UpdateNodeTelemetry(ctx, node)
 
 		stateKey := fmt.Sprintf("%s|%d|%d", node.Status, len(status.Running), len(status.Completed))
 
@@ -260,11 +260,53 @@ func (c *Controller) reconcileNodes(ctx context.Context) {
 			c.events.Publish("node_updated", node)
 		}
 
+		activeExecs := make(map[string]struct{}, len(status.Running)+len(status.Queued)+len(status.Completed))
 		for _, exec := range status.Running {
+			activeExecs[exec.ExecutionID] = struct{}{}
 			c.reconcileRunningExec(ctx, client, exec)
 		}
+		for _, exec := range status.Queued {
+			activeExecs[exec.ExecutionID] = struct{}{}
+		}
 		for _, exec := range status.Completed {
+			activeExecs[exec.ExecutionID] = struct{}{}
 			c.reconcileCompletedExec(ctx, client, exec)
+		}
+		c.reconcileOrphanedJobs(ctx, node.ID, activeExecs)
+	}
+}
+
+// reconcileOrphanedJobs detects jobs that were dispatched to nodeID (queued on the worker or running)
+// but disappeared from the worker's reported state (e.g. after a worker restart).
+func (c *Controller) reconcileOrphanedJobs(ctx context.Context, nodeID string, activeExecs map[string]struct{}) {
+	for _, st := range []model.JobStatus{model.JobStatusQueued, model.JobStatusSyncing, model.JobStatusRunning} {
+		jobs, err := c.store.ListJobs(ctx, store.JobFilter{Status: st})
+		if err != nil {
+			continue
+		}
+		for _, job := range jobs {
+			if job.AssignedNode != nodeID || job.ExecutionID == "" {
+				continue
+			}
+			if _, ok := activeExecs[job.ExecutionID]; ok {
+				continue
+			}
+			if st == model.JobStatusQueued || st == model.JobStatusSyncing || job.Attempt <= job.MaxRetries {
+				job.Status = model.JobStatusQueued
+				job.ExecutionID = ""
+				job.AssignedNode = ""
+				job.AssignedGPUs = nil
+				job.StartedAt = 0
+				_ = c.store.UpdateJob(ctx, job)
+				c.events.Publish("job_updated", job)
+			} else {
+				job.Status = model.JobStatusFailed
+				job.FailureReason = "worker lost execution (restarted or crashed)"
+				job.FinishedAt = model.NowUnix()
+				_ = c.store.UpdateJob(ctx, job)
+				c.events.Publish("job_updated", job)
+				c.handleJobTerminal(ctx, job)
+			}
 		}
 	}
 }

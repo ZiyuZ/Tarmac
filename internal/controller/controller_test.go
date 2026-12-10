@@ -730,3 +730,59 @@ func TestSetDefaultNodeAndTelemetry(t *testing.T) {
 	}
 	t.Fatalf("expected exclusive default on gpu-02 and OSInfo/Hostname populated on local")
 }
+
+func TestReconcileOrphanedJobsAfterWorkerRestart(t *testing.T) {
+	env := setupTestController(t)
+	ctx := context.Background()
+
+	if err := env.store.CreateBatch(ctx, &model.Batch{ID: "b-orphan"}); err != nil {
+		t.Fatal(err)
+	}
+	queuedJob := &model.Job{
+		ID:           "j-orph-q",
+		BatchID:      "b-orphan",
+		Name:         "q1",
+		Command:      []string{"echo", "q"},
+		Status:       model.JobStatusQueued,
+		AssignedNode: "local",
+		ExecutionID:  "exec-lost-q",
+		Attempt:      1,
+		MaxRetries:   0,
+	}
+	runningJob := &model.Job{
+		ID:           "j-orph-r",
+		BatchID:      "b-orphan",
+		Name:         "r1",
+		Command:      []string{"echo", "r"},
+		Status:       model.JobStatusRunning,
+		AssignedNode: "local",
+		ExecutionID:  "exec-lost-r",
+		Attempt:      1,
+		MaxRetries:   0,
+	}
+	if err := env.store.CreateJob(ctx, queuedJob); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.store.CreateJob(ctx, runningJob); err != nil {
+		t.Fatal(err)
+	}
+
+	// Worker reports no active executions (simulating restart).
+	env.ctrl.reconcileOrphanedJobs(ctx, "local", map[string]struct{}{})
+
+	gotQ, err := env.store.GetJob(ctx, "j-orph-q")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotQ.Status != model.JobStatusQueued || gotQ.ExecutionID != "" || gotQ.AssignedNode != "" {
+		t.Fatalf("expected lost queued job to be reset for re-dispatch, got %+v", gotQ)
+	}
+
+	gotR, err := env.store.GetJob(ctx, "j-orph-r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotR.Status != model.JobStatusFailed || !strings.Contains(gotR.FailureReason, "worker lost execution") {
+		t.Fatalf("expected lost running job (no retries left) to fail, got %+v", gotR)
+	}
+}
