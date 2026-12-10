@@ -271,7 +271,7 @@ func (s *Syncer) Sync(ctx context.Context, client transport.WorkerClient, node *
 			if err != nil {
 				return nil, fmt.Errorf("post_sync hook %q: %w: %s", hook, err, strings.TrimSpace(string(out)))
 			}
-		} else {
+		} else if node == nil || node.Kind == model.NodeKindLocal {
 			if err := runLocalHook(ctx, targetDir, hook); err != nil {
 				return nil, fmt.Errorf("post_sync hook %q: %w", hook, err)
 			}

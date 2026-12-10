@@ -54,9 +54,10 @@ func (e *HTTPStatusError) Error() string {
 
 // HTTPWorkerClient implements WorkerClient over HTTP/JSON with Bearer auth.
 type HTTPWorkerClient struct {
-	baseURL string
-	token   string
-	client  *http.Client
+	baseURL      string
+	token        string
+	client       *http.Client
+	streamClient *http.Client
 }
 
 // NewHTTPWorkerClient creates a new HTTPWorkerClient.
@@ -64,10 +65,13 @@ func NewHTTPWorkerClient(baseURL, token string, httpClient *http.Client) *HTTPWo
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 15 * time.Second}
 	}
+	sc := *httpClient
+	sc.Timeout = 0
 	return &HTTPWorkerClient{
-		baseURL: strings.TrimRight(baseURL, "/"),
-		token:   token,
-		client:  httpClient,
+		baseURL:      strings.TrimRight(baseURL, "/"),
+		token:        token,
+		client:       httpClient,
+		streamClient: &sc,
 	}
 }
 
@@ -207,7 +211,7 @@ func (c *HTTPWorkerClient) DownloadFile(ctx context.Context, execID, relPath str
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
 	}
-	resp, err := c.client.Do(req)
+	resp, err := c.streamClient.Do(req)
 	if err != nil {
 		return 0, err
 	}
@@ -243,7 +247,7 @@ func (c *HTTPWorkerClient) SyncApply(ctx context.Context, destDir string, tarGz 
 	}
 	req.Header.Set("Content-Type", "application/gzip")
 
-	resp, err := c.client.Do(req)
+	resp, err := c.streamClient.Do(req)
 	if err != nil {
 		return err
 	}
