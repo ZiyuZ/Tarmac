@@ -124,13 +124,12 @@ func TestCLIEndToEndWorkflow(t *testing.T) {
 		t.Fatalf("expected 200 for embedded web UI, got %d", resp.StatusCode)
 	}
 
-	// 1. tarmac run --json
+	// 1. tarmac run (JSON by default)
 	out := runCLI(t,
 		"run", "--address", serverURL,
 		"--batch", "cli-b1",
 		"--name", "hello",
 		"--gpus", "0",
-		"--json",
 		"--",
 		`echo "cli-log-ok" && mkdir -p "$TARMAC_ARTIFACTS_DIR" && echo "art1" > "$TARMAC_ARTIFACTS_DIR/res.txt"`,
 	)
@@ -139,11 +138,11 @@ func TestCLIEndToEndWorkflow(t *testing.T) {
 		t.Fatalf("unmarshal run output: %v (%s)", err, out)
 	}
 
-	// Wait for job to succeed via status --json.
+	// Wait for job to succeed via status (JSON by default).
 	deadline := time.Now().Add(5 * time.Second)
 	var succeeded bool
 	for time.Now().Before(deadline) {
-		stOut := runCLI(t, "status", "--address", serverURL, "--json")
+		stOut := runCLI(t, "status", "--address", serverURL)
 		var st struct {
 			Jobs []*model.Job `json:"jobs"`
 		}
@@ -164,8 +163,8 @@ func TestCLIEndToEndWorkflow(t *testing.T) {
 		t.Fatalf("job %s did not succeed in time", job.ID)
 	}
 
-	// 2. tarmac show --json
-	showOut := runCLI(t, "show", "--address", serverURL, "--json", job.ID)
+	// 2. tarmac show (JSON by default)
+	showOut := runCLI(t, "show", "--address", serverURL, job.ID)
 	if !strings.Contains(showOut, `"hello"`) {
 		t.Fatalf("unexpected show output: %s", showOut)
 	}
@@ -194,7 +193,7 @@ jobs:
 	if err := os.WriteFile(yamlPath, []byte(yamlContent), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	subOut := runCLI(t, "submit", "--address", serverURL, "--json", yamlPath)
+	subOut := runCLI(t, "submit", "--address", serverURL, yamlPath)
 	var subResp struct {
 		BatchID string       `json:"batch_id"`
 		Jobs    []*model.Job `json:"jobs"`
@@ -210,8 +209,8 @@ jobs:
 	runCLI(t, "cancel", "--address", serverURL, sleeperID)
 	runCLI(t, "archive", "--address", serverURL, "cli-b2")
 
-	// 6. node list --json (also testing global --address before subcommand)
-	nodeOut := runCLI(t, "--address", serverURL, "node", "list", "--json")
+	// 6. node list (JSON by default, also testing global --address before subcommand)
+	nodeOut := runCLI(t, "--address", serverURL, "node", "list")
 	if !strings.Contains(nodeOut, `"local"`) {
 		t.Fatalf("unexpected node list: %s", nodeOut)
 	}
@@ -296,23 +295,31 @@ func TestCLISkillAndHelpFlags(t *testing.T) {
 func TestCLIShorthandFlags(t *testing.T) {
 	serverURL := startCLIEnv(t)
 
-	// Global -a + node ls -j
-	nodeOut := runCLI(t, "-a", serverURL, "node", "ls", "-j")
+	// Global -a + node ls (JSON by default) and -t (--text)
+	nodeOut := runCLI(t, "-a", serverURL, "node", "ls")
 	if !strings.Contains(nodeOut, `"local"`) {
-		t.Fatalf("unexpected node ls -j output: %s", nodeOut)
+		t.Fatalf("unexpected node ls output: %s", nodeOut)
+	}
+	nodeText := runCLI(t, "-a", serverURL, "node", "ls", "-t")
+	if !strings.Contains(nodeText, "ID") || !strings.Contains(nodeText, "local") {
+		t.Fatalf("unexpected node ls -t output: %s", nodeText)
 	}
 
-	// Global -a=... + status -j
-	stOut := runCLI(t, "-a="+serverURL, "status", "-j")
+	// Global -a=... + status (JSON by default) and -t (--text)
+	stOut := runCLI(t, "-a="+serverURL, "status")
 	if !strings.Contains(stOut, `"nodes"`) {
-		t.Fatalf("unexpected status -j output: %s", stOut)
+		t.Fatalf("unexpected status output: %s", stOut)
+	}
+	stText := runCLI(t, "-a="+serverURL, "status", "--text")
+	if !strings.Contains(stText, "NODES:") {
+		t.Fatalf("unexpected status --text output: %s", stText)
 	}
 
-	// run with -a, -b, -n, -g, -r, -j
-	runOut := runCLI(t, "run", "-a", serverURL, "-b", "short-b1", "-n", "short-job", "-g", "0", "-r", "0", "-j", "--", "echo", "ok")
+	// run with -a, -b, -n, -g, -r (JSON by default)
+	runOut := runCLI(t, "run", "-a", serverURL, "-b", "short-b1", "-n", "short-job", "-g", "0", "-r", "0", "--", "echo", "ok")
 	var job model.Job
 	if err := json.Unmarshal([]byte(runOut), &job); err != nil {
-		t.Fatalf("unmarshal run -j output: %v (%s)", err, runOut)
+		t.Fatalf("unmarshal run output: %v (%s)", err, runOut)
 	}
 	if job.BatchID != "short-b1" || job.Name != "short-job" || job.GPUs != 0 {
 		t.Fatalf("unexpected job fields from short flags: %+v", job)
@@ -372,13 +379,13 @@ func TestCLIDirectWorkerEnrollAndReorder(t *testing.T) {
 
 	// Pause node so jobs stay queued, then test tarmac reorder --front.
 	runCLI(t, "node", "pause", "-a", serverURL, "shared-w1")
-	out1 := runCLI(t, "run", "-a", serverURL, "-b", "ro-b1", "-n", "j1", "--node", "shared-w1", "-g", "0", "-j", "--", "echo", "j1")
-	out2 := runCLI(t, "run", "-a", serverURL, "-b", "ro-b1", "-n", "j2", "--node", "shared-w1", "-g", "0", "-j", "--", "echo", "j2")
+	out1 := runCLI(t, "run", "-a", serverURL, "-b", "ro-b1", "-n", "j1", "--node", "shared-w1", "--", "echo", "j1")
+	out2 := runCLI(t, "run", "-a", serverURL, "-b", "ro-b1", "-n", "j2", "--node", "shared-w1", "--", "echo", "j2")
 	var j1, j2 model.Job
 	_ = json.Unmarshal([]byte(out1), &j1)
 	_ = json.Unmarshal([]byte(out2), &j2)
 
-	roOut := runCLI(t, "reorder", "-a", serverURL, "--front", "-j", j2.ID)
+	roOut := runCLI(t, "reorder", "-a", serverURL, "--front", j2.ID)
 	if !strings.Contains(roOut, j2.ID) {
 		t.Fatalf("unexpected reorder output: %s", roOut)
 	}
@@ -388,7 +395,7 @@ func TestCLIDirectWorkerEnrollAndReorder(t *testing.T) {
 	deadline = time.Now().Add(5 * time.Second)
 	j2OK := false
 	for time.Now().Before(deadline) {
-		showOut := runCLI(t, "show", "-a", serverURL, "-j", j2.ID)
+		showOut := runCLI(t, "show", "-a", serverURL, j2.ID)
 		if strings.Contains(showOut, `"status": "succeeded"`) {
 			j2OK = true
 			break
@@ -430,7 +437,7 @@ func TestCLISubmitStrictParsingAndNodeField(t *testing.T) {
 	if err := os.WriteFile(yamlOK, []byte("batch_id: b-test\njobs:\n  - name: step-1\n    command: [\"echo\", \"hi\"]\n    node: carla\n    gpus: 0\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	runCLI(t, "submit", "-a", srv.URL, "-j", yamlOK)
+	runCLI(t, "submit", "-a", srv.URL, yamlOK)
 	if reqCount != 1 || len(lastPayload.Jobs) != 1 || lastPayload.Jobs[0].Node != "carla" {
 		t.Fatalf("YAML submit did not forward node=carla: count=%d payload=%+v", reqCount, lastPayload)
 	}
@@ -440,7 +447,7 @@ func TestCLISubmitStrictParsingAndNodeField(t *testing.T) {
 	if err := os.WriteFile(jsonOK, []byte(`{"batch_id":"b-test","jobs":[{"name":"step-1","command":["echo","hi"],"node":"carla","gpus":0}]}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	runCLI(t, "submit", "-a", srv.URL, "-j", jsonOK)
+	runCLI(t, "submit", "-a", srv.URL, jsonOK)
 	if reqCount != 2 || len(lastPayload.Jobs) != 1 || lastPayload.Jobs[0].Node != "carla" {
 		t.Fatalf("JSON submit did not forward node=carla as node_req: count=%d payload=%+v", reqCount, lastPayload)
 	}

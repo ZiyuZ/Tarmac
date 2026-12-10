@@ -30,7 +30,7 @@ Tarmac 通过单个可执行文件在本机和远端 Linux/WSL2 机器上排队�
 
 Tarmac 优先面向 Coding Agent（Codex、Claude Code、Paseo、Antigravity 等）与人工协作流程设计：
 
-- **结构化 CLI（`-j` / `--json`）**：全部查询与提交命令均输出规范 JSON，Agent 可直接查询节点状态、提交批次、拉取日志与读取指标。
+- **默认 JSON 的 CLI**：查询与控制命令默认直接输出规范 JSON，Agent 无需记忆额外参数；人工查看时可加 `-t` / `--text` 输出人类可读文本。
 - **内置 Agent Skill**：直接随二进制打包分发，执行 `tarmac skill` 即可输出完整操作指南，或执行 `tarmac skill install` 一键将 [skills/tarmac/SKILL.md](skills/tarmac/SKILL.md) 安装到 `~/.agents/skills/tarmac/`。
 - **防抖聚合回调通知**：支持通过本地命令钩子或 Webhook 在任务失败或整批结束时回调唤醒对应 Agent 会话，并自动合并短时间内的同类失败告警。
 
@@ -96,15 +96,16 @@ tarmac service install worker --listen 0.0.0.0:7701 --password <secret>
 ### 常用 CLI 命令
 
 ```bash
-# 查看节点与队列状态
-tarmac status -j
+# 查看节点与队列状态（默认输出 JSON；加 -t/--text 输出人类可读文本）
+tarmac status
+tarmac status -t
 
 # 向批次提交任务（支持任意 Shell 命令；需要显卡时可指定 -g N）
-tarmac run -b exp-v1 -n run-a --node worker-01 -g 0 -- \
+tarmac run -b exp-v1 -n run-a --node worker-01 -- \
   ./scripts/run.sh --seed 42
 
 # 向已有批次追加依赖前置任务的下游任务（如评测、构建或后处理）
-tarmac run -b exp-v1 -n verify-a --after <upstream_job_id> -g 0 -- \
+tarmac run -b exp-v1 -n verify-a --after <upstream_job_id> -- \
   ./scripts/verify.sh --seed 42
 
 # 批量提交或导出批次清单
@@ -113,7 +114,7 @@ tarmac export exp-v1 -f yaml
 
 # 实时日志、任务详情与产物拉取
 tarmac logs <job_id> -f
-tarmac show -j <job_id>
+tarmac show <job_id>
 tarmac pull <job_id> -o ./artifacts
 
 # 查看或一键安装内置 Agent Skill

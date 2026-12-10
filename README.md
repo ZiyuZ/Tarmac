@@ -30,7 +30,7 @@ Tarmac queues, dispatches, and monitors shell commands across local and remote L
 
 Tarmac is designed to be operated directly by coding agents (Codex, Claude Code, Paseo, Antigravity, etc.) as easily as by humans:
 
-- **Structured CLI (`-j` / `--json`)**: Every query and submission command returns clean JSON so agents can inspect nodes, submit batches, stream logs, and read metrics without screen scraping.
+- **JSON-first CLI**: Query and control commands output clean JSON by default so agents never have to remember flags; pass `-t` / `--text` for human-readable output.
 - **Bundled Agent Skill**: Embedded directly in the binary — run `tarmac skill` to print the full operator guide or `tarmac skill install` to install [skills/tarmac/SKILL.md](skills/tarmac/SKILL.md) into `~/.agents/skills/tarmac/`.
 - **Coalesced Callback Hooks**: Configure local command hooks or webhooks to notify an active agent session when a batch finishes or fails, with debounce merging to avoid alert floods.
 
@@ -96,15 +96,16 @@ Open `http://127.0.0.1:7700` to manage nodes, monitor queues, and view metrics. 
 ### CLI Examples
 
 ```bash
-# Check node and queue status
-tarmac status -j
+# Check node and queue status (JSON by default; pass -t/--text for human-readable output)
+tarmac status
+tarmac status -t
 
 # Submit a job to a batch (any shell command works; add -g N if GPU slots are needed)
-tarmac run -b exp-v1 -n run-a --node worker-01 -g 0 -- \
+tarmac run -b exp-v1 -n run-a --node worker-01 -- \
   ./scripts/run.sh --seed 42
 
 # Append a dependent job (e.g. evaluation, build, or post-processing)
-tarmac run -b exp-v1 -n verify-a --after <upstream_job_id> -g 0 -- \
+tarmac run -b exp-v1 -n verify-a --after <upstream_job_id> -- \
   ./scripts/verify.sh --seed 42
 
 # Submit or export a batch manifest
@@ -113,7 +114,7 @@ tarmac export exp-v1 -f yaml
 
 # Follow logs, inspect job details, and pull artifacts
 tarmac logs <job_id> -f
-tarmac show -j <job_id>
+tarmac show <job_id>
 tarmac pull <job_id> -o ./artifacts
 
 # Print or install the bundled Agent Skill

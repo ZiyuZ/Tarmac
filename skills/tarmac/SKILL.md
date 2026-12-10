@@ -5,13 +5,13 @@ description: Operate Tarmac CLI to queue, dispatch, monitor, and debug jobs or d
 
 # Tarmac
 
-Always pass `-j` (`--json`) when parsing output. Controller URL defaults to `http://127.0.0.1:7700`; override with `-a <url>` (before or after subcommand) or `TARMAC_ADDRESS`.
+All query and control commands output JSON by default (pass `-t` / `--text` for human-readable output). Controller URL defaults to `http://127.0.0.1:7700`; override with `-a <url>` (before or after subcommand) or `TARMAC_ADDRESS`.
 
 ## 1. Check Cluster State First
 
 ```bash
-tarmac status -j
-tarmac node ls -j
+tarmac status
+tarmac node ls
 ```
 
 Verify target node has `status: "online"`, `paused: false`, free disk, and (for GPU jobs) free GPUs without `external_busy: true`.
@@ -21,8 +21,8 @@ Verify target node has `status: "online"`, `paused: false`, free disk, and (for 
 ### Single job (`tarmac run`)
 
 ```bash
-tarmac run -b <batch_id> -n <name> --node <node_id|auto> -j -- <cmd...>
-tarmac run -b <batch_id> -n <step2> --after <upstream_job_id> -j -- <cmd...>
+tarmac run -b <batch_id> -n <name> --node <node_id|auto> -- <cmd...>
+tarmac run -b <batch_id> -n <step2> --after <upstream_job_id> -- <cmd...>
 ```
 
 Key flags:
@@ -38,7 +38,7 @@ Key flags:
 ### Multi-job batch (`tarmac submit`)
 
 ```bash
-tarmac submit batch.yaml -j     # accepts YAML or JSON from file or stdin (-)
+tarmac submit batch.yaml        # accepts YAML or JSON from file or stdin (-)
 tarmac export <batch_id> -f yaml
 ```
 
@@ -62,7 +62,7 @@ jobs:
 ## 3. Monitor, Debug & Fetch Outputs
 
 ```bash
-tarmac show -j <job_id>                  # status, failure_reason, sync_summary, artifacts
+tarmac show <job_id>                     # status, failure_reason, sync_summary, artifacts
 tarmac logs <job_id>                     # full log (-f to follow)
 tarmac pull <job_id> [subpath] -o ./out  # download artifacts or output files
 ```
@@ -100,5 +100,5 @@ Use `"phase": "test"` for final evaluation metrics shown in batch comparison tab
 
 - Do not start/stop nodes or cancel running jobs without explicit user approval.
 - `gpus` defaults to `0` (CPU-only); pass `-g N` / `gpus: N` when a job needs GPU slots.
-- On failure, inspect `failure_reason` and `sync_summary` in `tarmac show -j <job_id>` first (`exit 137` indicates OOM / `SIGKILL`).
+- On failure, inspect `failure_reason` and `sync_summary` in `tarmac show <job_id>` first (`exit 137` indicates OOM / `SIGKILL`).
 - For `tarmac submit`, use only the documented fields above (`node`, not `node_req`).

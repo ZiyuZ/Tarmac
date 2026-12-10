@@ -354,8 +354,8 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 	cwd, _ := os.Getwd()
 	workDir := fs.String("work-dir", cwd, "Working directory")
 	fs.StringVar(workDir, "w", cwd, "Shorthand for --work-dir")
-	jsonOut := fs.Bool("json", false, "Output JSON")
-	fs.BoolVar(jsonOut, "j", false, "Shorthand for --json")
+	textOut := fs.Bool("text", false, "Human-readable text output (default: JSON)")
+	fs.BoolVar(textOut, "t", false, "Shorthand for --text")
 
 	var after stringSliceFlag
 	var requireTags stringSliceFlag
@@ -398,11 +398,11 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if *jsonOut {
-		fmt.Fprintln(stdout, string(raw))
+	if *textOut {
+		fmt.Fprintf(stdout, "Submitted job %s (name=%s, batch=%s, status=%s)\n", job.ID, job.Name, job.BatchID, job.Status)
 		return nil
 	}
-	fmt.Fprintf(stdout, "Submitted job %s (name=%s, batch=%s, status=%s)\n", job.ID, job.Name, job.BatchID, job.Status)
+	fmt.Fprintln(stdout, string(raw))
 	return nil
 }
 
@@ -455,13 +455,13 @@ func cmdSubmit(args []string, stdout, stderr io.Writer) error {
 	fs.SetOutput(stderr)
 	address := fs.String("address", "", "Controller URL")
 	fs.StringVar(address, "a", "", "Shorthand for --address")
-	jsonOut := fs.Bool("json", false, "Output JSON")
-	fs.BoolVar(jsonOut, "j", false, "Shorthand for --json")
+	textOut := fs.Bool("text", false, "Human-readable text output (default: JSON)")
+	fs.BoolVar(textOut, "t", false, "Shorthand for --text")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() < 1 {
-		return fmt.Errorf("usage: tarmac submit <file|-> [--json]")
+		return fmt.Errorf("usage: tarmac submit <file|-> [--text]")
 	}
 	target := fs.Arg(0)
 
@@ -490,11 +490,11 @@ func cmdSubmit(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if *jsonOut {
-		fmt.Fprintln(stdout, string(raw))
+	if *textOut {
+		fmt.Fprintf(stdout, "Submitted batch %s (%d jobs)\n", resp.BatchID, len(resp.Jobs))
 		return nil
 	}
-	fmt.Fprintf(stdout, "Submitted batch %s (%d jobs)\n", resp.BatchID, len(resp.Jobs))
+	fmt.Fprintln(stdout, string(raw))
 	return nil
 }
 
@@ -588,8 +588,8 @@ func cmdStatus(args []string, stdout, stderr io.Writer) error {
 	fs.SetOutput(stderr)
 	address := fs.String("address", "", "Controller URL")
 	fs.StringVar(address, "a", "", "Shorthand for --address")
-	jsonOut := fs.Bool("json", false, "Output JSON")
-	fs.BoolVar(jsonOut, "j", false, "Shorthand for --json")
+	textOut := fs.Bool("text", false, "Human-readable text output (default: JSON)")
+	fs.BoolVar(textOut, "t", false, "Shorthand for --text")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -610,7 +610,7 @@ func cmdStatus(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 
-	if *jsonOut {
+	if !*textOut {
 		b, _ := json.MarshalIndent(map[string]any{
 			"nodes":   nodes,
 			"batches": batches,
@@ -639,13 +639,13 @@ func cmdShow(args []string, stdout, stderr io.Writer) error {
 	fs.SetOutput(stderr)
 	address := fs.String("address", "", "Controller URL")
 	fs.StringVar(address, "a", "", "Shorthand for --address")
-	jsonOut := fs.Bool("json", false, "Output JSON")
-	fs.BoolVar(jsonOut, "j", false, "Shorthand for --json")
+	textOut := fs.Bool("text", false, "Human-readable text output (default: JSON)")
+	fs.BoolVar(textOut, "t", false, "Shorthand for --text")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() < 1 {
-		return fmt.Errorf("usage: tarmac show <id> [--json]")
+		return fmt.Errorf("usage: tarmac show <id> [--text]")
 	}
 	id := fs.Arg(0)
 
@@ -657,7 +657,7 @@ func cmdShow(args []string, stdout, stderr io.Writer) error {
 	if err == nil {
 		var metrics []*model.JobMetric
 		_, _, _ = client.doJSON(ctx, http.MethodGet, "/api/jobs/"+url.PathEscape(id)+"/metrics", nil, &metrics)
-		if *jsonOut {
+		if !*textOut {
 			b, _ := json.MarshalIndent(map[string]any{
 				"job":           job,
 				"metrics_count": len(metrics),
@@ -682,7 +682,7 @@ func cmdShow(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if *jsonOut {
+	if !*textOut {
 		fmt.Fprintln(stdout, string(raw))
 		return nil
 	}
@@ -815,8 +815,8 @@ func cmdReorder(args []string, stdout, stderr io.Writer) error {
 	up := fs.Bool("up", false, "Move job one position earlier")
 	down := fs.Bool("down", false, "Move job one position later")
 	pos := fs.Int("pos", -1, "Move job to 0-based queue position")
-	jsonOut := fs.Bool("json", false, "Output JSON")
-	fs.BoolVar(jsonOut, "j", false, "Shorthand for --json")
+	textOut := fs.Bool("text", false, "Human-readable text output (default: JSON)")
+	fs.BoolVar(textOut, "t", false, "Shorthand for --text")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -849,11 +849,11 @@ func cmdReorder(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if *jsonOut {
-		fmt.Fprintln(stdout, string(raw))
+	if *textOut {
+		fmt.Fprintf(stdout, "Reordered job %s (%s)\n", id, action)
 		return nil
 	}
-	fmt.Fprintf(stdout, "Reordered job %s (%s)\n", id, action)
+	fmt.Fprintln(stdout, string(raw))
 	return nil
 }
 
@@ -903,8 +903,8 @@ Subcommands:
 		fs.SetOutput(stderr)
 		address := fs.String("address", "", "Controller URL")
 		fs.StringVar(address, "a", "", "Shorthand for --address")
-		jsonOut := fs.Bool("json", false, "Output JSON")
-		fs.BoolVar(jsonOut, "j", false, "Shorthand for --json")
+		textOut := fs.Bool("text", false, "Human-readable text output (default: JSON)")
+		fs.BoolVar(textOut, "t", false, "Shorthand for --text")
 		if err := fs.Parse(rest); err != nil {
 			return err
 		}
@@ -914,7 +914,7 @@ Subcommands:
 		if err != nil {
 			return err
 		}
-		if *jsonOut {
+		if !*textOut {
 			fmt.Fprintln(stdout, string(raw))
 			return nil
 		}
@@ -954,8 +954,8 @@ Subcommands:
 		isDefault := fs.Bool("default", false, "Set as default node")
 		var tags stringSliceFlag
 		fs.Var(&tags, "tags", "Comma-separated tags")
-		jsonOut := fs.Bool("json", false, "Output JSON")
-		fs.BoolVar(jsonOut, "j", false, "Shorthand for --json")
+		textOut := fs.Bool("text", false, "Human-readable text output (default: JSON)")
+		fs.BoolVar(textOut, "t", false, "Shorthand for --text")
 		if err := fs.Parse(rest); err != nil {
 			return err
 		}
@@ -991,11 +991,11 @@ Subcommands:
 		if err != nil {
 			return err
 		}
-		if *jsonOut {
-			fmt.Fprintln(stdout, string(raw))
+		if *textOut {
+			fmt.Fprintf(stdout, "Added node %s\n", *id)
 			return nil
 		}
-		fmt.Fprintf(stdout, "Added node %s\n", *id)
+		fmt.Fprintln(stdout, string(raw))
 		return nil
 
 	case "start", "stop", "pause", "resume":
