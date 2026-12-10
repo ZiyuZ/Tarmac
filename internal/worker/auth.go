@@ -192,10 +192,10 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) resolveWorkerPath(owner, rawPath string) string {
+func (s *Server) resolveWorkerPath(owner, rawPath string) (string, error) {
 	p := strings.TrimSpace(rawPath)
 	if p == "" {
-		return ""
+		return "", nil
 	}
 	if p == "~" || strings.HasPrefix(p, "~/") {
 		if home, err := os.UserHomeDir(); err == nil && home != "" {
@@ -206,12 +206,21 @@ func (s *Server) resolveWorkerPath(owner, rawPath string) string {
 			}
 		}
 	}
-	if !filepath.IsAbs(p) {
-		if owner != "" {
-			p = filepath.Join(s.cfg.DataDir, "owners", owner, p)
-		} else {
-			p = filepath.Join(s.cfg.DataDir, p)
-		}
+	if filepath.IsAbs(p) {
+		return filepath.Clean(p), nil
 	}
-	return filepath.Clean(p)
+	if owner != "" {
+		ownerRoot := filepath.Join(s.cfg.DataDir, "owners", owner)
+		if absRoot, err := filepath.Abs(ownerRoot); err == nil {
+			ownerRoot = absRoot
+		}
+		ownerRoot = filepath.Clean(ownerRoot)
+		resolved := filepath.Clean(filepath.Join(ownerRoot, p))
+		rel, err := filepath.Rel(ownerRoot, resolved)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return "", fmt.Errorf("relative path %q escapes owner workspace", rawPath)
+		}
+		return resolved, nil
+	}
+	return filepath.Clean(filepath.Join(s.cfg.DataDir, p)), nil
 }

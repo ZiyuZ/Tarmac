@@ -299,9 +299,28 @@ func TestFlockPreventsConcurrentExecInSameOutputDir(t *testing.T) {
 		t.Fatalf("expected 409 Conflict due to flock, got %d", resp2.StatusCode)
 	}
 
-	// Cancel first job to clean up quickly.
+	// Cancel first job and wait for exit.json to be written before t.TempDir cleanup.
 	cResp := doAuthReq(t, "POST", baseURL+"/cancel/exec-lock-1", "tok-flock", nil)
 	cResp.Body.Close()
+	waitExecCompleted(t, baseURL, "tok-flock", "exec-lock-1")
+}
+
+func waitExecCompleted(t *testing.T, baseURL, token, execID string) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		sResp := doAuthReq(t, "GET", baseURL+"/status", token, nil)
+		var st model.WorkerStatusResponse
+		_ = json.NewDecoder(sResp.Body).Decode(&st)
+		sResp.Body.Close()
+		for _, c := range st.Completed {
+			if c.ExecutionID == execID {
+				return
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("execution %s did not complete before cleanup", execID)
 }
 
 func TestCancelKillsProcessGroup(t *testing.T) {
@@ -515,7 +534,7 @@ func TestPasswordEnrollRotateAndOwnerIsolation(t *testing.T) {
 		ExecutionID: "alice-exec-1",
 		JobID:       "j-alice-1",
 		Command:     []string{"sleep 2"},
-		OutputDir:   filepath.Join(dataDir, "alice-out"),
+		OutputDir:   "jobs/alice-out",
 	})
 	r.Body.Close()
 	if r.StatusCode != http.StatusCreated {
@@ -540,6 +559,7 @@ func TestPasswordEnrollRotateAndOwnerIsolation(t *testing.T) {
 	if aResp.StatusCode != http.StatusAccepted && aResp.StatusCode != http.StatusOK {
 		t.Fatalf("expected admin cancel ok, got %d", aResp.StatusCode)
 	}
+	waitExecCompleted(t, baseURL, "admin-tok", "alice-exec-1")
 }
 
 func TestWorkerQueueReorderAndCancelQueued(t *testing.T) {
@@ -627,5 +647,40 @@ func TestWorkerQueueReorderAndCancelQueued(t *testing.T) {
 	}
 	if !q3Done {
 		t.Fatalf("expected q3 to dequeue and succeed after q1 cancelled")
+	}
+}
+
+func TestResolveWorkerPathOwnerConfinement(t *testing.T) {
+	dataDir := t.TempDir()
+	srv, err := NewServer(Config{
+		ListenAddr: "127.0.0.1:0",
+		Token:      "tok",
+		DataDir:    dataDir,
+		NvidiaSMI:  "/nonexistent",
+	})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+
+	// Enrolled owner: valid relative path stays strictly inside <dataDir>/owners/alice.
+	got, err := srv.resolveWorkerPath("alice", "workspaces/proj")
+	if err != nil {
+		t.Fatalf("expected valid relative path, got err: %v", err)
+	}
+	want := filepath.Join(dataDir, "owners", "alice", "workspaces", "proj")
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+
+	// Enrolled owner: explicit absolute path (e.g. mounted dataset/disk) is allowed.
+	if absGot, err := srv.resolveWorkerPath("alice", "/mnt/data/proj"); err != nil || absGot != "/mnt/data/proj" {
+		t.Fatalf("expected explicit absolute path to be allowed, got %q err=%v", absGot, err)
+	}
+
+	// Enrolled owner: relative .. traversal must be rejected.
+	for _, bad := range []string{"../bob/jobs", "workspaces/../../bob"} {
+		if p, err := srv.resolveWorkerPath("alice", bad); err == nil {
+			t.Fatalf("expected owner escape path %q to fail, got %q", bad, p)
+		}
 	}
 }

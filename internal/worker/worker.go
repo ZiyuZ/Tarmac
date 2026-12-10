@@ -322,14 +322,29 @@ func (s *Server) handleExec(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	caller := callerOwner(r.Context())
-	req.OutputDir = s.resolveWorkerPath(caller, req.OutputDir)
+	outDir, err := s.resolveWorkerPath(caller, req.OutputDir)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid output_dir: %v", err))
+		return
+	}
+	req.OutputDir = outDir
 	if req.ArtifactsDir == "" {
 		req.ArtifactsDir = filepath.Join(req.OutputDir, "artifacts")
 	} else {
-		req.ArtifactsDir = s.resolveWorkerPath(caller, req.ArtifactsDir)
+		artDir, err := s.resolveWorkerPath(caller, req.ArtifactsDir)
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid artifacts_dir: %v", err))
+			return
+		}
+		req.ArtifactsDir = artDir
 	}
 	if req.WorkDir != "" {
-		req.WorkDir = s.resolveWorkerPath(caller, req.WorkDir)
+		workDir, err := s.resolveWorkerPath(caller, req.WorkDir)
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid work_dir: %v", err))
+			return
+		}
+		req.WorkDir = workDir
 	}
 
 	s.mu.Lock()
