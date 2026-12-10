@@ -65,7 +65,7 @@ export function NewJobModal({
   const [commandText, setCommandText] = useState('');
   const [workDir, setWorkDir] = useState('');
   const [nodeReq, setNodeReq] = useState('auto');
-  const [gpus, setGpus] = useState(1);
+  const [gpus, setGpus] = useState(0);
   const [minVramMb, setMinVramMb] = useState(0);
   const [priority, setPriority] = useState(0);
   const [maxRetries, setMaxRetries] = useState(1);
@@ -79,8 +79,8 @@ export function NewJobModal({
   // Batch fields
   const [batchInputMode, setBatchInputMode] = useState<'rows' | 'json'>('rows');
   const [batchRows, setBatchRows] = useState<BatchJobRow[]>([
-    { name: 'step-1', commandText: '', gpus: 1, dependsPrev: false },
-    { name: 'step-2', commandText: '', gpus: 1, dependsPrev: true },
+    { name: 'step-1', commandText: '', gpus: 0, dependsPrev: false },
+    { name: 'step-2', commandText: '', gpus: 0, dependsPrev: true },
   ]);
   const [batchJsonText, setBatchJsonText] = useState('');
 
@@ -600,7 +600,7 @@ export function NewJobModal({
                           {
                             name: `step-${prev.length + 1}`,
                             commandText: '',
-                            gpus: 1,
+                            gpus: 0,
                             dependsPrev: true,
                           },
                         ])

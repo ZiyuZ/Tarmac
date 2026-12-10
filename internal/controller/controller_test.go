@@ -786,3 +786,39 @@ func TestReconcileOrphanedJobsAfterWorkerRestart(t *testing.T) {
 		t.Fatalf("expected lost running job (no retries left) to fail, got %+v", gotR)
 	}
 }
+
+func TestReorderQueuedJobsByPosition(t *testing.T) {
+	env := setupTestController(t)
+	ctx := context.Background()
+
+	if err := env.store.CreateBatch(ctx, &model.Batch{ID: "b-ro"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"j1", "j2", "j3"} {
+		if err := env.store.CreateJob(ctx, &model.Job{
+			ID:      "id-" + name,
+			BatchID: "b-ro",
+			Name:    name,
+			Command: []string{"echo", name},
+			Status:  model.JobStatusQueued,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Move j3 (index 2) to position 1 -> expected order: j1, j3, j2.
+	code, body := doJSONReq(t, "POST", env.baseURL+"/api/jobs/id-j3/reorder", map[string]any{
+		"action":   "position",
+		"position": 1,
+	})
+	if code != http.StatusOK {
+		t.Fatalf("reorder failed: %d %s", code, string(body))
+	}
+	queued, err := env.store.ListJobs(ctx, store.JobFilter{Status: model.JobStatusQueued})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(queued) != 3 || queued[0].ID != "id-j1" || queued[1].ID != "id-j3" || queued[2].ID != "id-j2" {
+		t.Fatalf("unexpected queue order after --pos 1: %v, %v, %v", queued[0].ID, queued[1].ID, queued[2].ID)
+	}
+}

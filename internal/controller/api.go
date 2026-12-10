@@ -828,7 +828,7 @@ func (c *Controller) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	gpus := 1
+	gpus := 0
 	if req.GPUs != nil {
 		gpus = *req.GPUs
 	}
@@ -935,7 +935,7 @@ func (c *Controller) handleSubmitBatch(w http.ResponseWriter, r *http.Request) {
 		if jr.Name == "" {
 			jr.Name = "job-" + randomHex(3)
 		}
-		gpus := 1
+		gpus := 0
 		if jr.GPUs != nil {
 			gpus = *jr.GPUs
 		}
@@ -1158,42 +1158,65 @@ func (c *Controller) handleReorderJob(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	minP, maxP := job.Priority, job.Priority
+	pending := make([]*model.Job, 0, len(queued))
+	curIdx := -1
 	for _, q := range queued {
-		if q.Priority < minP {
-			minP = q.Priority
+		if q.ExecutionID != "" {
+			continue
 		}
-		if q.Priority > maxP {
-			maxP = q.Priority
+		if q.ID == job.ID {
+			curIdx = len(pending)
+			continue
 		}
+		pending = append(pending, q)
 	}
+	if curIdx < 0 {
+		curIdx = len(pending)
+	}
+
+	var pos int
 	switch strings.ToLower(strings.TrimSpace(req.Action)) {
 	case "front":
-		job.Priority = maxP + 10
+		pos = 0
 	case "back":
-		job.Priority = minP - 10
+		pos = len(pending)
 	case "up":
-		job.Priority++
+		pos = curIdx - 1
 	case "down":
-		job.Priority--
+		pos = curIdx + 1
 	case "position":
-		if req.Position <= 0 {
-			job.Priority = maxP + 10
-		} else {
-			job.Priority = minP - 10
-		}
+		pos = req.Position
 	default:
 		writeJSONError(w, http.StatusBadRequest, "action must be one of: front, back, up, down, position")
 		return
 	}
-	if err := c.store.UpdateJob(r.Context(), job); err != nil {
-		writeErr(w, err)
-		return
+	if pos < 0 {
+		pos = 0
 	}
-	c.events.Publish("job_updated", job)
+	if pos > len(pending) {
+		pos = len(pending)
+	}
+
+	ordered := make([]*model.Job, 0, len(pending)+1)
+	ordered = append(ordered, pending[:pos]...)
+	ordered = append(ordered, job)
+	ordered = append(ordered, pending[pos:]...)
+
+	for idx, item := range ordered {
+		wantPriority := (len(ordered) - idx) * 10
+		if item.Priority != wantPriority {
+			item.Priority = wantPriority
+			if err := c.store.UpdateJob(r.Context(), item); err != nil {
+				writeErr(w, err)
+				return
+			}
+			c.events.Publish("job_updated", item)
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"job_id":   job.ID,
-		"priority": job.Priority,
+		"job_id":         job.ID,
+		"priority":       job.Priority,
+		"queue_position": pos,
 	})
 }
 

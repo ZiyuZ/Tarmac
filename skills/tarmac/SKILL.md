@@ -21,15 +21,15 @@ Verify target node has `status: "online"`, `paused: false`, free disk, and (for 
 ### Single job (`tarmac run`)
 
 ```bash
-tarmac run -b <batch_id> -n <name> --node <node_id|auto> -g 0 -j -- <cmd...>
-tarmac run -b <batch_id> -n <step2> --after <upstream_job_id> -g 0 -j -- <cmd...>
+tarmac run -b <batch_id> -n <name> --node <node_id|auto> -j -- <cmd...>
+tarmac run -b <batch_id> -n <step2> --after <upstream_job_id> -j -- <cmd...>
 ```
 
 Key flags:
 - `-b, --batch <id>`: batch ID (auto-generated if omitted).
 - `-n, --name <name>`: unique name in batch; reuses a stable `TARMAC_OUTPUT_DIR`.
 - `--node <id|auto>`: target node ID or `auto`.
-- `-g, --gpus <N>`: **defaults to `1`**. Always pass `-g 0` for CPU-only jobs.
+- `-g, --gpus <N>`: optional GPU slots to allocate (defaults to `0`).
 - `-w, --work-dir <dir>`: project directory (defaults to cwd; synced to remote nodes respecting `.gitignore`).
 - `--after <id>`: upstream job dependency (repeatable or comma-separated).
 - `--require <tags>`, `--min-vram <MB>`, `--min-disk <GB>`, `-r, --retries <N>`, `--collect "<glob>"`.
@@ -44,7 +44,7 @@ tarmac export <batch_id> -f yaml
 
 `tarmac submit` validates strictly and rejects unknown fields before sending any request:
 - Top-level fields: `batch_id`, `project_dir`, `on_failure`, `notify_on`, `notifier_ref`, `notify_debounce_sec`, `jobs`
-- Job fields: `name`, `command` (string array), `work_dir`, `node` (NOT `node_req`), `require_tags`, `gpus`, `min_vram_mb`, `min_disk_gb`, `collect_glob`, `env`, `priority`, `max_retries`, `depends_on` (job name in batch or job ID)
+- Job fields: `name`, `command` (string array), `work_dir`, `node` (NOT `node_req`), `require_tags`, `gpus` (default `0`), `min_vram_mb`, `min_disk_gb`, `collect_glob`, `env`, `priority`, `max_retries`, `depends_on` (job name in batch or job ID)
 
 ```yaml
 batch_id: exp-v1
@@ -53,11 +53,9 @@ jobs:
   - name: build
     command: ["./scripts/build.sh"]
     node: worker-01
-    gpus: 0
   - name: eval
     command: ["./scripts/eval.sh"]
     node: auto
-    gpus: 0
     depends_on: ["build"]
 ```
 
@@ -101,6 +99,6 @@ Use `"phase": "test"` for final evaluation metrics shown in batch comparison tab
 ## Rules & Gotchas
 
 - Do not start/stop nodes or cancel running jobs without explicit user approval.
-- `-g` / `gpus` defaults to `1`: forgetting `-g 0` (`gpus: 0`) on non-GPU jobs leaves them stuck in `queued` on CPU-only nodes.
+- `gpus` defaults to `0` (CPU-only); pass `-g N` / `gpus: N` when a job needs GPU slots.
 - On failure, inspect `failure_reason` and `sync_summary` in `tarmac show -j <job_id>` first (`exit 137` indicates OOM / `SIGKILL`).
 - For `tarmac submit`, use only the documented fields above (`node`, not `node_req`).
