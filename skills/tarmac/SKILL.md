@@ -1,11 +1,11 @@
 ---
 name: tarmac
-description: Operate Tarmac to submit single jobs or dependent batches, inspect local/SSH compute nodes and queues, stream logs, compare metrics, fetch artifacts, and configure notifications.
+description: Operate Tarmac to submit single jobs or dependent batches, manage local/SSH/direct compute nodes and queues, stream logs, compare metrics, fetch artifacts, and manage background services.
 ---
 
 # Tarmac Operator Skill
 
-Use this skill to queue, dispatch, and monitor shell commands, builds, evaluations, data pipelines, or training runs across local and remote SSH nodes managed by **Tarmac**.
+Use this skill to queue, dispatch, and monitor shell commands, builds, evaluations, data pipelines, or training runs across local, SSH, and direct worker nodes managed by **Tarmac**.
 
 ## Connection
 
@@ -41,7 +41,7 @@ tarmac submit batch.yaml -j
 tarmac export exp-v1 -f yaml
 ```
 
-Example `batch.yaml` schema for `tarmac submit`:
+Example `batch.yaml` schema for `tarmac submit` (both YAML and JSON are strictly validated — unknown fields fail before any request is sent):
 
 ```yaml
 batch_id: exp-v1
@@ -87,10 +87,10 @@ tarmac pull <job_id> [subpath] -o ./local-out
 
 For batch-level horizontal comparison of `test` vs `latest` metrics, query:
 ```bash
-curl -sf http://127.0.0.1:7700/api/batches/<batch_id>/metrics-summary
+curl -sf "${TARMAC_ADDRESS:-http://127.0.0.1:7700}/api/batches/<batch_id>/metrics-summary"
 ```
 
-### 4. Queue & Node Control
+### 4. Queue, Node & Service Control
 
 ```bash
 tarmac cancel <job_id>
@@ -98,10 +98,16 @@ tarmac retry <job_id>
 tarmac reorder <job_id> --front   # or --back, --up, --down, --pos <N>
 tarmac archive <batch_id>
 
+# Register a standalone direct worker node (no SSH required)
+tarmac node add --id shared-01 --kind direct --url http://host:7701 --password <pwd>
 tarmac node start <node_id>
 tarmac node stop <node_id>
 tarmac node pause <node_id>
 tarmac node resume <node_id>
+
+# Inspect or restart background controller/worker daemons
+tarmac service status
+tarmac service restart server     # or worker
 ```
 
 ## Zero-Dependency Progress & Metrics Reporting
