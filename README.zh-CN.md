@@ -37,7 +37,7 @@ Tarmac 优先面向 Coding Agent（Codex、Claude Code、Paseo、Antigravity 等
 ## 核心特性
 
 - **单文件部署**：将控制面、执行端、CLI、SQLite 存储与 Web 界面打包为单一可执行文件，无需容器或外部数据库。
-- **SSH 托管节点**：在 Web 界面配置远端 Linux/WSL2 节点，自动通过 SSH 分发程序并维护隧道连接，断网后远端任务持续运行。
+- **SSH 与直连 Worker**：既可通过 SSH 自动分发并维护远端节点隧道，也可在公用机器上常驻独立 `tarmac worker` 守护进程，通过密码签发专属 Token 免 SSH 接入，并按客户端隔离默认工作目录。
 - **增量工作区同步**：派发远端任务前自动同步改动文件，遵循 `.gitignore` 规则，无需手动同步代码。
 - **主机与可选 GPU 资源监控**：按节点采集 CPU、内存、磁盘剩余空间，以及（若存在）GPU 利用率与显存，支持通过 `CUDA_VISIBLE_DEVICES` 分配显卡并自动避开外部进程占用的 GPU。
 - **批次管理与依赖**：支持将任务组织为批次、声明前置依赖（`--after`）、横向对比 train/test 指标，以及导出和重新提交批次清单。
@@ -80,14 +80,19 @@ just build
 
 ## 快速开始
 
-启动控制面与 Web 界面：
+启动控制面与 Web 界面（也可通过 `tarmac service install server` 注册为后台常驻服务）：
 
 ```bash
 ./tarmac server --listen 127.0.0.1:7700
 ```
 
-打开 `http://127.0.0.1:7700` 即可管理节点、监控队列与查看指标。首次启动会自动注册本机节点；远端 SSH 节点可在 **节点** 页面直接添加、测试连接并一键启动。
+若希望多人共用远端机器且不暴露 SSH，可在该机器上注册独立的 Worker 后台服务：
 
+```bash
+tarmac service install worker --listen 0.0.0.0:7701 --password <secret>
+```
+
+打开 `http://127.0.0.1:7700` 即可管理节点、监控队列与查看指标。首次启动会自动注册本机节点；SSH 与直连 Worker 节点均可在 **节点** 页面直接添加、测试连接并一键启动。
 ### 常用 CLI 命令
 
 ```bash
@@ -115,12 +120,14 @@ tarmac pull <job_id> -o ./artifacts
 tarmac skill
 tarmac skill install
 
-# 队列与节点控制
+# 队列、节点与后台服务控制
 tarmac cancel <job_id>
 tarmac retry <job_id>
+tarmac reorder <job_id> --front
 tarmac archive <batch_id>
 tarmac node pause worker-01
 tarmac node resume worker-01
+tarmac service status
 ```
 
 ### 批次 YAML 格式示例

@@ -37,7 +37,7 @@ Tarmac is designed to be operated directly by coding agents (Codex, Claude Code,
 ## Features
 
 - **Single binary**: Ships the controller, worker, CLI, SQLite store, and web interface in one executable with no container or database setup required.
-- **Managed SSH workers**: Configure remote Linux/WSL2 nodes in the web UI; Tarmac deploys the worker binary over SSH, maintains the tunnel, and keeps running jobs alive across disconnects.
+- **SSH & direct workers**: Deploy workers over SSH with automatic tunneling, or run a standalone `tarmac worker` daemon with password-based token enrollment (no SSH keys required) and per-client workspace isolation.
 - **Incremental workspace sync**: Automatically syncs modified workspace files before dispatching remote jobs while respecting `.gitignore` rules, eliminating manual code copying.
 - **Host & optional GPU telemetry**: Tracks CPU, memory, disk space, and (when present) GPU utilization and VRAM per node, assigning GPUs via `CUDA_VISIBLE_DEVICES` and avoiding GPUs occupied by external processes.
 - **Batches and dependencies**: Group jobs into batches, declare execution dependencies (`--after`), compare train and test metrics side by side, and export or resubmit batch manifests.
@@ -80,14 +80,19 @@ This produces a standalone `./tarmac` binary.
 
 ## Quick Start
 
-Start the controller and web UI:
+Start the controller and web UI (or install it as a background daemon with `tarmac service install server`):
 
 ```bash
 ./tarmac server --listen 127.0.0.1:7700
 ```
 
-Open `http://127.0.0.1:7700` to manage nodes, monitor queues, and view metrics. A local worker is registered automatically on first launch; remote SSH nodes can be added and tested directly from the **Nodes** view.
+To share a remote machine without exposing SSH, run a standalone worker daemon with a password:
 
+```bash
+tarmac service install worker --listen 0.0.0.0:7701 --password <secret>
+```
+
+Open `http://127.0.0.1:7700` to manage nodes, monitor queues, and view metrics. A local worker is registered automatically on first launch; SSH and direct worker nodes can be added and tested directly from the **Nodes** view.
 ### CLI Examples
 
 ```bash
@@ -115,12 +120,14 @@ tarmac pull <job_id> -o ./artifacts
 tarmac skill
 tarmac skill install
 
-# Queue and node controls
+# Queue, node, and service controls
 tarmac cancel <job_id>
 tarmac retry <job_id>
+tarmac reorder <job_id> --front
 tarmac archive <batch_id>
 tarmac node pause worker-01
 tarmac node resume worker-01
+tarmac service status
 ```
 
 ### Batch YAML Format
