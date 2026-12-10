@@ -173,7 +173,7 @@ export interface CreateJobRequest {
   name?: string;
   command: string[];
   work_dir?: string;
-  node_req?: string;
+  node?: string;
   require_tags?: string[];
   gpus?: number;
   min_vram_mb?: number;

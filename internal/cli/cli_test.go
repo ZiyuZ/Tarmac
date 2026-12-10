@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -398,4 +399,82 @@ func TestCLIDirectWorkerEnrollAndReorder(t *testing.T) {
 		t.Fatalf("expected j2 to succeed on direct worker")
 	}
 	_ = j1
+}
+
+func TestCLISubmitStrictParsingAndNodeField(t *testing.T) {
+	var reqCount int
+	var lastPayload struct {
+		BatchID string `json:"batch_id"`
+		Jobs    []struct {
+			Name    string   `json:"name"`
+			Command []string `json:"command"`
+			Node    string   `json:"node"`
+		} `json:"jobs"`
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reqCount++
+		if err := json.NewDecoder(r.Body).Decode(&lastPayload); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"batch_id":"b-test","jobs":[{"id":"j-1","batch_id":"b-test","name":"step-1","status":"queued"}]}`))
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+
+	// 1. YAML with `node: carla` forwards `node_req: "carla"` in the submit payload.
+	yamlOK := filepath.Join(dir, "ok.yaml")
+	if err := os.WriteFile(yamlOK, []byte("batch_id: b-test\njobs:\n  - name: step-1\n    command: [\"echo\", \"hi\"]\n    node: carla\n    gpus: 0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runCLI(t, "submit", "-a", srv.URL, "-j", yamlOK)
+	if reqCount != 1 || len(lastPayload.Jobs) != 1 || lastPayload.Jobs[0].Node != "carla" {
+		t.Fatalf("YAML submit did not forward node=carla: count=%d payload=%+v", reqCount, lastPayload)
+	}
+
+	// 2. JSON with `"node": "carla"` forwards `node: "carla"` in the submit payload.
+	jsonOK := filepath.Join(dir, "ok.json")
+	if err := os.WriteFile(jsonOK, []byte(`{"batch_id":"b-test","jobs":[{"name":"step-1","command":["echo","hi"],"node":"carla","gpus":0}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runCLI(t, "submit", "-a", srv.URL, "-j", jsonOK)
+	if reqCount != 2 || len(lastPayload.Jobs) != 1 || lastPayload.Jobs[0].Node != "carla" {
+		t.Fatalf("JSON submit did not forward node=carla as node_req: count=%d payload=%+v", reqCount, lastPayload)
+	}
+
+	// 3. YAML with unknown field fails before sending any HTTP request and names the field.
+	yamlBad := filepath.Join(dir, "bad.yaml")
+	if err := os.WriteFile(yamlBad, []byte("batch_id: b-test\njobs:\n  - name: step-1\n    command: [\"echo\"]\n    node_id: carla\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out, errBuf bytes.Buffer
+	if code := Run([]string{"submit", "-a", srv.URL, yamlBad}, &out, &errBuf); code == 0 {
+		t.Fatalf("expected error for unknown YAML field, got exit 0")
+	}
+	if !strings.Contains(errBuf.String(), "node_id") {
+		t.Fatalf("expected error to mention unknown field 'node_id', got: %s", errBuf.String())
+	}
+	if reqCount != 2 {
+		t.Fatalf("expected no HTTP request on invalid YAML, got %d total requests", reqCount)
+	}
+
+	// 4. JSON with unknown field fails before sending any HTTP request (no fallback bypass) and names the field.
+	jsonBad := filepath.Join(dir, "bad.json")
+	if err := os.WriteFile(jsonBad, []byte(`{"batch_id":"b-test","jobs":[{"name":"step-1","command":["echo"],"bogus_field":"x"}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errBuf.Reset()
+	if code := Run([]string{"submit", "-a", srv.URL, jsonBad}, &out, &errBuf); code == 0 {
+		t.Fatalf("expected error for unknown JSON field, got exit 0")
+	}
+	if !strings.Contains(errBuf.String(), "bogus_field") {
+		t.Fatalf("expected error to mention unknown field 'bogus_field', got: %s", errBuf.String())
+	}
+	if reqCount != 2 {
+		t.Fatalf("expected no HTTP request on invalid JSON, got %d total requests", reqCount)
+	}
 }

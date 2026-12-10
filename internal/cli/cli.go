@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -381,7 +382,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 		"name":         *name,
 		"command":      cmdArgs,
 		"work_dir":     *workDir,
-		"node_req":     *node,
+		"node":         *node,
 		"require_tags": []string(requireTags),
 		"gpus":         *gpus,
 		"min_vram_mb":  *minVRAM,
@@ -409,7 +410,7 @@ type batchSubmitJobDoc struct {
 	Name        string            `json:"name" yaml:"name"`
 	Command     []string          `json:"command" yaml:"command"`
 	WorkDir     string            `json:"work_dir,omitempty" yaml:"work_dir,omitempty"`
-	NodeReq     string            `json:"node_req,omitempty" yaml:"node_req,omitempty"`
+	Node        string            `json:"node,omitempty" yaml:"node,omitempty"`
 	RequireTags []string          `json:"require_tags,omitempty" yaml:"require_tags,omitempty"`
 	GPUs        *int              `json:"gpus,omitempty" yaml:"gpus,omitempty"`
 	MinVRAMMB   int               `json:"min_vram_mb,omitempty" yaml:"min_vram_mb,omitempty"`
@@ -429,6 +430,24 @@ type batchSubmitDoc struct {
 	NotifierRef       string              `json:"notifier_ref,omitempty" yaml:"notifier_ref,omitempty"`
 	NotifyDebounceSec int                 `json:"notify_debounce_sec,omitempty" yaml:"notify_debounce_sec,omitempty"`
 	Jobs              []batchSubmitJobDoc `json:"jobs" yaml:"jobs"`
+}
+func parseBatchSubmitDoc(data []byte) (batchSubmitDoc, error) {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 {
+		return batchSubmitDoc{}, fmt.Errorf("batch file is empty")
+	}
+
+	var doc batchSubmitDoc
+	dec := yaml.NewDecoder(bytes.NewReader(trimmed))
+	dec.KnownFields(true)
+	if err := dec.Decode(&doc); err != nil {
+		return batchSubmitDoc{}, fmt.Errorf("parse batch file: %w", err)
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return batchSubmitDoc{}, fmt.Errorf("parse batch file: unexpected trailing document")
+	}
+	return doc, nil
 }
 
 func cmdSubmit(args []string, stdout, stderr io.Writer) error {
@@ -457,11 +476,9 @@ func cmdSubmit(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 
-	var doc batchSubmitDoc
-	if err := json.Unmarshal(data, &doc); err != nil {
-		if yErr := yaml.Unmarshal(data, &doc); yErr != nil {
-			return fmt.Errorf("parse batch file (json: %v, yaml: %v)", err, yErr)
-		}
+	doc, err := parseBatchSubmitDoc(data)
+	if err != nil {
+		return err
 	}
 
 	client := newAPIClient(*address)
@@ -534,7 +551,7 @@ func cmdExport(args []string, stdout, stderr io.Writer) error {
 			Name:        j.Name,
 			Command:     j.Command,
 			WorkDir:     j.WorkDir,
-			NodeReq:     j.NodeReq,
+			Node:        j.NodeReq,
 			RequireTags: j.RequireTags,
 			GPUs:        &gpus,
 			MinVRAMMB:   j.MinVRAMMB,

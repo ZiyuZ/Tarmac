@@ -768,7 +768,7 @@ type createJobRequest struct {
 	Name              string                   `json:"name"`
 	Command           []string                 `json:"command"`
 	WorkDir           string                   `json:"work_dir"`
-	NodeReq           string                   `json:"node_req"`
+	Node              string                   `json:"node"`
 	RequireTags       []string                 `json:"require_tags"`
 	GPUs              *int                     `json:"gpus"`
 	MinVRAMMB         int                      `json:"min_vram_mb"`
@@ -782,7 +782,9 @@ type createJobRequest struct {
 
 func (c *Controller) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 	var req createJobRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -834,6 +836,10 @@ func (c *Controller) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 	if req.MaxRetries != nil {
 		maxRetries = *req.MaxRetries
 	}
+	if gpus < 0 || maxRetries < 0 {
+		writeJSONError(w, http.StatusBadRequest, "gpus and max_retries must be >= 0")
+		return
+	}
 
 	job := &model.Job{
 		ID:          "j-" + randomHex(6),
@@ -841,7 +847,7 @@ func (c *Controller) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 		Name:        req.Name,
 		Command:     req.Command,
 		WorkDir:     req.WorkDir,
-		NodeReq:     req.NodeReq,
+		NodeReq:     req.Node,
 		RequireTags: req.RequireTags,
 		GPUs:        gpus,
 		MinVRAMMB:   req.MinVRAMMB,
@@ -881,7 +887,9 @@ type submitBatchRequest struct {
 
 func (c *Controller) handleSubmitBatch(w http.ResponseWriter, r *http.Request) {
 	var req submitBatchRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -935,6 +943,10 @@ func (c *Controller) handleSubmitBatch(w http.ResponseWriter, r *http.Request) {
 		if jr.MaxRetries != nil {
 			maxRetries = *jr.MaxRetries
 		}
+		if gpus < 0 || maxRetries < 0 {
+			writeJSONError(w, http.StatusBadRequest, "gpus and max_retries must be >= 0")
+			return
+		}
 		workDir := jr.WorkDir
 		if workDir == "" {
 			workDir = req.ProjectDir
@@ -945,7 +957,7 @@ func (c *Controller) handleSubmitBatch(w http.ResponseWriter, r *http.Request) {
 			Name:        jr.Name,
 			Command:     jr.Command,
 			WorkDir:     workDir,
-			NodeReq:     jr.NodeReq,
+			NodeReq:     jr.Node,
 			RequireTags: jr.RequireTags,
 			GPUs:        gpus,
 			MinVRAMMB:   jr.MinVRAMMB,
@@ -1028,7 +1040,7 @@ func (c *Controller) handleCancelJob(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, job)
 		return
 	}
-	if job.Status == model.JobStatusQueued {
+	if job.Status == model.JobStatusQueued || job.Status == model.JobStatusSyncing {
 		if job.AssignedNode != "" && job.ExecutionID != "" {
 			if client, ok := c.transport.Client(job.AssignedNode); ok {
 				_ = client.Cancel(r.Context(), job.ExecutionID)
@@ -1058,6 +1070,10 @@ func (c *Controller) handleRetryJob(w http.ResponseWriter, r *http.Request) {
 	job, err := c.store.GetJob(r.Context(), id)
 	if err != nil {
 		writeErr(w, err)
+		return
+	}
+	if !job.Status.IsTerminal() {
+		writeJSONError(w, http.StatusConflict, fmt.Sprintf("cannot retry job in status %q", job.Status))
 		return
 	}
 	job.Status = model.JobStatusQueued

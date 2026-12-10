@@ -121,7 +121,7 @@ export function NewJobModal({
         command: ['bash', '-lc', trimmed],
         work_dir: workDir.trim() || undefined,
         project_dir: workDir.trim() || undefined,
-        node_req: nodeReq === 'auto' ? '' : nodeReq,
+        node: nodeReq === 'auto' ? '' : nodeReq,
         require_tags: require_tags.length > 0 ? require_tags : undefined,
         gpus,
         min_vram_mb: minVramMb > 0 ? minVramMb : undefined,
