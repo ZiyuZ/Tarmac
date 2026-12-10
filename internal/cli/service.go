@@ -555,7 +555,7 @@ func installWindowsService(spec *serviceSpec, stdout io.Writer) error {
 	var b strings.Builder
 	b.WriteString("@echo off\r\n")
 	for k, v := range spec.Env {
-		b.WriteString(fmt.Sprintf("set \"%s=%s\"\r\n", k, v))
+		b.WriteString(fmt.Sprintf("set \"%s=%s\"\r\n", k, escapeCmdValue(v)))
 	}
 	parts := make([]string, 0, 1+len(spec.Args))
 	parts = append(parts, `"`+spec.ExePath+`"`)
@@ -581,8 +581,14 @@ func uninstallWindowsService(role string, stdout io.Writer) error {
 	if out, err := exec.Command("schtasks", "/Delete", "/F", "/TN", taskName).CombinedOutput(); err != nil {
 		return fmt.Errorf("schtasks delete: %s", strings.TrimSpace(string(out)))
 	}
+	_ = os.Remove(filepath.Join(defaultDataDir(), fmt.Sprintf("run-%s.cmd", role)))
 	fmt.Fprintf(stdout, "Uninstalled Windows task %s\n", taskName)
 	return nil
+}
+
+func escapeCmdValue(v string) string {
+	r := strings.NewReplacer("%", "%%", "^", "^^", "&", "^&", "|", "^|", "<", "^<", ">", "^>", "\"", "^\"")
+	return r.Replace(v)
 }
 
 func restartWindowsService(role string, stdout io.Writer) error {
