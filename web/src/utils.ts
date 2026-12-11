@@ -100,3 +100,12 @@ export function computeEMA(values: number[], smoothing: number): number[] {
   }
   return result;
 }
+
+/** Format a metric value: integers as-is, tiny/huge magnitudes in scientific notation, otherwise 4 decimals. */
+export function formatMetric(v: number): string {
+  if (!Number.isFinite(v)) return String(v);
+  if (Number.isInteger(v)) return String(v);
+  const abs = Math.abs(v);
+  if (abs < 1e-3 || abs >= 1e6) return v.toExponential(2);
+  return v.toFixed(4);
+}

@@ -22,6 +22,7 @@ import {
 } from './ui/select';
 import { Switch } from './ui/switch';
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
+import { Alert } from './ui/alert';
 
 interface NodeModalProps {
   open: boolean;
@@ -267,15 +268,15 @@ export function NodeModal({ open, editingNode, onClose, onSaved }: NodeModalProp
         <DialogBody>
           <form onSubmit={handleSubmit} className="space-y-4">
             {error && (
-              <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-600 dark:text-rose-300">
+              <Alert tone="danger">
                 {error}
-              </div>
+              </Alert>
             )}
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                  {t.nodes.nodeId} {!isEdit && <span className="text-rose-500">*</span>}
+                  {t.nodes.nodeId} {!isEdit && <span className="text-[var(--danger-text)]">*</span>}
                 </label>
                 <Input
                   disabled={isEdit}
@@ -321,7 +322,7 @@ export function NodeModal({ open, editingNode, onClose, onSaved }: NodeModalProp
               <div className="space-y-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 p-3">
                 <div>
                   <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                    {t.nodes.workerUrl} <span className="text-rose-500">*</span>
+                    {t.nodes.workerUrl} <span className="text-[var(--danger-text)]">*</span>
                   </label>
                   <Input
                     value={workerUrl}
@@ -395,7 +396,7 @@ export function NodeModal({ open, editingNode, onClose, onSaved }: NodeModalProp
                 {sshMode === 'config' ? (
                   <div>
                     <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                      {t.nodes.sshHostAlias} <span className="text-rose-500">*</span>
+                      {t.nodes.sshHostAlias} <span className="text-[var(--danger-text)]">*</span>
                     </label>
                     {selectableHosts.length > 0 ? (
                       <Select value={sshHost} onValueChange={handleSelectConfigHost}>
@@ -424,7 +425,7 @@ export function NodeModal({ open, editingNode, onClose, onSaved }: NodeModalProp
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-6">
                       <div className="sm:col-span-3">
                         <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                          {t.nodes.sshHost} <span className="text-rose-500">*</span>
+                          {t.nodes.sshHost} <span className="text-[var(--danger-text)]">*</span>
                         </label>
                         <Input
                           value={sshHost}
@@ -619,9 +620,10 @@ export function NodeModal({ open, editingNode, onClose, onSaved }: NodeModalProp
                             <Button
                               type="button"
                               size="icon-sm"
+                              aria-label={t.common.delete}
                               variant="ghost"
                               onClick={() => setEnvPairs((prev) => prev.filter((_, i) => i !== idx))}
-                              className="hover:text-rose-500"
+                              className="hover:text-[var(--danger-text)]"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </Button>
@@ -638,8 +640,8 @@ export function NodeModal({ open, editingNode, onClose, onSaved }: NodeModalProp
               <div
                 className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-xs ${
                   testResult.ok
-                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                    : 'border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-300'
+                    ? 'border-[var(--success-border)] bg-[var(--success-soft)] text-[var(--success-text)]'
+                    : 'border-[var(--danger-border)] bg-[var(--danger-soft)] text-[var(--danger-text)]'
                 }`}
               >
                 {testResult.ok ? (

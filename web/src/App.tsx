@@ -26,6 +26,7 @@ import { Badge } from './components/ui/badge';
 import { Button } from './components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from './components/ui/popover';
 import { Tooltip, TooltipContent, TooltipTrigger } from './components/ui/tooltip';
+import { Alert } from './components/ui/alert';
 
 type NavTab = 'batches' | 'nodes' | 'notifiers' | 'settings';
 const SIDEBAR_KEY = 'tarmac-sidebar-collapsed';
@@ -36,7 +37,9 @@ export function App() {
   const [nav, setNav] = useState<NavTab>('batches');
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     try {
-      return localStorage.getItem(SIDEBAR_KEY) === 'true';
+      const saved = localStorage.getItem(SIDEBAR_KEY);
+      if (saved !== null) return saved === 'true';
+      return window.innerWidth < 900;
     } catch {
       return false;
     }
@@ -517,9 +520,9 @@ export function App() {
 
         <main className="flex min-h-0 flex-1 flex-col overflow-hidden p-4 sm:p-5">
           {error && (
-            <div className="mb-3 shrink-0 rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-600 dark:text-rose-300">
+            <Alert tone="danger" className="mb-3 shrink-0">
               {error}
-            </div>
+            </Alert>
           )}
 
           {loading ? (
@@ -527,14 +530,18 @@ export function App() {
               {t.app.loading}
             </div>
           ) : (
-            <div className="min-h-0 flex-1 overflow-hidden">
+            <div key={nav} className="tarmac-view-enter min-h-0 flex-1 overflow-hidden">
               {nav === 'batches' && (
                 <div
                   className={`grid h-full min-h-0 gap-4 ${
                     selectedJob ? 'grid-cols-1 xl:grid-cols-12' : 'grid-cols-1'
                   }`}
                 >
-                  <div className={`min-h-0 overflow-hidden ${selectedJob ? 'xl:col-span-5' : ''}`}>
+                  <div
+                    className={`min-h-0 overflow-hidden ${
+                      selectedJob ? 'hidden xl:col-span-5 xl:block' : ''
+                    }`}
+                  >
                     <BatchesView
                       batches={batches}
                       jobs={jobs}
@@ -548,7 +555,7 @@ export function App() {
                     />
                   </div>
                   {selectedJob && (
-                    <div className="min-h-0 overflow-hidden xl:col-span-7">
+                    <div key={selectedJob.id} className="tarmac-view-enter min-h-0 overflow-hidden xl:col-span-7">
                       <JobDetailView
                         job={selectedJob}
                         theme={theme}

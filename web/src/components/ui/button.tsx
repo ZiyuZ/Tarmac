@@ -11,7 +11,7 @@ const buttonVariants = cva(
         default:
           'border border-transparent bg-zinc-900 text-zinc-50 hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 shadow-xs',
         destructive:
-          'border border-rose-500/30 bg-rose-500/10 text-rose-600 hover:bg-rose-500/20 dark:text-rose-300',
+          'border border-[var(--danger-border)] bg-[var(--danger-soft)] text-[var(--danger-text)] hover:bg-rose-500/20',
         outline:
           'border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]',
         secondary:

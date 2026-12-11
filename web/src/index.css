@@ -18,6 +18,15 @@
   --accent-soft: #eff6ff;
   --code-bg: #f4f4f2;
   --log-bg: #fafaf9;
+  --danger-text: #e11d48;
+  --danger-soft: rgba(244, 63, 94, 0.1);
+  --danger-border: rgba(244, 63, 94, 0.3);
+  --warning-text: #92400e;
+  --warning-soft: rgba(245, 158, 11, 0.1);
+  --warning-border: rgba(245, 158, 11, 0.3);
+  --success-text: #047857;
+  --success-soft: rgba(16, 185, 129, 0.1);
+  --success-border: rgba(16, 185, 129, 0.3);
 }
 
 .dark {
@@ -34,6 +43,9 @@
   --accent-soft: rgba(59, 130, 246, 0.14);
   --code-bg: #181b21;
   --log-bg: #0e1014;
+  --danger-text: #fda4af;
+  --warning-text: #fcd34d;
+  --success-text: #6ee7b7;
 }
 
 @layer base {
@@ -87,4 +99,39 @@
   height: auto;
   overflow: visible;
   font-family: var(--font-sans);
+}
+
+/* Overlay / dialog / toast motion */
+@keyframes tarmac-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes tarmac-fade-out { from { opacity: 1; } to { opacity: 0; } }
+@keyframes tarmac-pop-in {
+  from { opacity: 0; transform: translate(-50%, -48%) scale(0.97); }
+  to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+}
+@keyframes tarmac-pop-out {
+  from { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  to { opacity: 0; transform: translate(-50%, -48%) scale(0.97); }
+}
+@keyframes tarmac-toast-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes tarmac-toast-out {
+  from { opacity: 1; transform: translateY(0); }
+  to { opacity: 0; transform: translateY(4px); }
+}
+@keyframes tarmac-view-enter {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.tarmac-view-enter { animation: tarmac-view-enter 160ms ease-out; }
+.tarmac-overlay[data-state='open'] { animation: tarmac-fade-in 150ms ease-out; }
+.tarmac-overlay[data-state='closed'] { animation: tarmac-fade-out 120ms ease-in forwards; }
+.tarmac-dialog[data-state='open'] { animation: tarmac-pop-in 160ms cubic-bezier(0.16, 1, 0.3, 1); }
+.tarmac-dialog[data-state='closed'] { animation: tarmac-pop-out 120ms ease-in forwards; }
+.tarmac-toast[data-state='open'] { animation: tarmac-toast-in 180ms ease-out; }
+.tarmac-toast[data-state='closed'] { animation: tarmac-toast-out 170ms ease-in forwards; }
+
+@media (prefers-reduced-motion: reduce) {
+  .tarmac-overlay, .tarmac-dialog, .tarmac-toast, .tarmac-view-enter { animation: none !important; }
 }

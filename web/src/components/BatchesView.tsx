@@ -24,6 +24,7 @@ import {
   isOOMOrSigkill,
   isTerminalStatus,
 } from '../utils';
+import { errMessage, useFeedback } from './ui/feedback';
 import { BatchCompareModal } from './BatchCompareModal';
 import { JobStatusBadge } from './StatusBadge';
 import { Badge } from './ui/badge';
@@ -52,6 +53,7 @@ export function BatchesView({
   onRefresh,
 }: BatchesViewProps) {
   const { t } = useI18n();
+  const feedback = useFeedback();
   const [tab, setTab] = useState<'active' | 'archived'>('active');
   const [collapsedBatches, setCollapsedBatches] = useState<Record<string, boolean>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -105,6 +107,8 @@ export function BatchesView({
     try {
       await api.archiveBatch(id);
       onRefresh();
+    } catch (err) {
+      feedback.error(`${t.common.actionFailed}: ${errMessage(err)}`);
     } finally {
       setBusyId(null);
     }
@@ -115,15 +119,25 @@ export function BatchesView({
     try {
       await api.unarchiveBatch(id);
       onRefresh();
+    } catch (err) {
+      feedback.error(`${t.common.actionFailed}: ${errMessage(err)}`);
     } finally {
       setBusyId(null);
     }
   };
-  const handleCancelJob = async (id: string) => {
+  const handleCancelJob = async (id: string, name?: string) => {
+    const ok = await feedback.confirm({
+      title: interpolate(t.common.cancelJobConfirm, { name: name ?? id }),
+      confirmLabel: t.common.cancelJobAction,
+      destructive: true,
+    });
+    if (!ok) return;
     setBusyId(id);
     try {
       await api.cancelJob(id);
       onRefresh();
+    } catch (err) {
+      feedback.error(`${t.common.actionFailed}: ${errMessage(err)}`);
     } finally {
       setBusyId(null);
     }
@@ -134,6 +148,8 @@ export function BatchesView({
     try {
       await api.retryJob(id);
       onRefresh();
+    } catch (err) {
+      feedback.error(`${t.common.actionFailed}: ${errMessage(err)}`);
     } finally {
       setBusyId(null);
     }
@@ -144,6 +160,8 @@ export function BatchesView({
     try {
       await api.setJobPriority(job.id, job.priority + 10);
       onRefresh();
+    } catch (err) {
+      feedback.error(`${t.common.actionFailed}: ${errMessage(err)}`);
     } finally {
       setBusyId(null);
     }
@@ -245,6 +263,7 @@ export function BatchesView({
                           <TooltipTrigger asChild>
                             <Button
                               size="icon-sm"
+                              aria-label={t.batches.infoTooltip}
                               variant="ghost"
                               onClick={() =>
                                 setInfoOpenBatches((prev) => ({
@@ -267,6 +286,7 @@ export function BatchesView({
                           <TooltipTrigger asChild>
                             <Button
                               size="icon-sm"
+                              aria-label={t.batches.compareTooltip}
                               variant="ghost"
                               onClick={() => setCompareBatchId(batch.id)}
                               className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
@@ -294,6 +314,7 @@ export function BatchesView({
                             <TooltipTrigger asChild>
                               <Button
                                 size="icon-sm"
+                                aria-label={t.batches.unarchiveTooltip}
                                 variant="ghost"
                                 disabled={busyId === batch.id}
                                 onClick={() => handleUnarchiveBatch(batch.id)}
@@ -310,6 +331,7 @@ export function BatchesView({
                               <span>
                                 <Button
                                   size="icon-sm"
+                                  aria-label={counts.running > 0 || counts.queued > 0 ? t.batches.archiveActiveTooltip : t.batches.archiveTooltip}
                                   variant="ghost"
                                   disabled={
                                     busyId === batch.id || counts.running > 0 || counts.queued > 0
@@ -336,7 +358,7 @@ export function BatchesView({
                         <span
                           className={`rounded-full px-1.5 py-0.5 ${
                             counts.succeeded > 0
-                              ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                              ? 'bg-emerald-500/10 text-[var(--success-text)]'
                               : 'bg-[var(--bg-subtle)] text-[var(--text-muted)]'
                           }`}
                         >
@@ -354,7 +376,7 @@ export function BatchesView({
                         <span
                           className={`rounded-full px-1.5 py-0.5 ${
                             counts.queued > 0
-                              ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                              ? 'bg-amber-500/10 text-[var(--warning-text)]'
                               : 'bg-[var(--bg-subtle)] text-[var(--text-muted)]'
                           }`}
                         >
@@ -363,7 +385,7 @@ export function BatchesView({
                         <span
                           className={`rounded-full px-1.5 py-0.5 ${
                             counts.failed > 0
-                              ? 'bg-rose-500/10 text-rose-700 dark:text-rose-300'
+                              ? 'bg-rose-500/10 text-[var(--danger-text)]'
                               : 'bg-[var(--bg-subtle)] text-[var(--text-muted)]'
                           }`}
                         >
@@ -394,7 +416,7 @@ export function BatchesView({
 
                   {/* Collapsible Batch Configuration Strip */}
                   {infoOpenBatches[batch.id] && (
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 py-2 text-[11px] text-[var(--text-muted)]">
+                    <div className="tarmac-view-enter flex flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 py-2 text-[11px] text-[var(--text-muted)]">
                       <span>
                         {t.batches.configOnFailure}:{' '}
                         <span className="font-mono text-[var(--text-primary)]">
@@ -434,7 +456,7 @@ export function BatchesView({
 
                   {/* Jobs List */}
                   {!collapsed && (
-                    <div className="divide-y divide-[var(--border-hairline)]">
+                    <div className="tarmac-view-enter divide-y divide-[var(--border-hairline)]">
                       {visibleJobs.length === 0 ? (
                         <div className="px-4 py-4 text-xs text-[var(--text-muted)]">
                           {t.batches.noJobs}
@@ -504,7 +526,7 @@ export function BatchesView({
                                       {job.progress.message ?? ''}
                                     </span>
                                   ) : job.status === 'failed' && job.failure_reason ? (
-                                    <span className="min-w-0 truncate text-rose-500/90">
+                                    <span className="min-w-0 truncate text-[var(--danger-text)]/90">
                                       {job.failure_reason}
                                     </span>
                                   ) : (
@@ -524,6 +546,7 @@ export function BatchesView({
                                     <TooltipTrigger asChild>
                                       <Button
                                         size="icon-sm"
+                                        aria-label={t.batches.priorityTooltip}
                                         variant="ghost"
                                         disabled={busyId === job.id}
                                         onClick={() => handleBumpPriority(job)}
@@ -539,10 +562,11 @@ export function BatchesView({
                                     <TooltipTrigger asChild>
                                       <Button
                                         size="icon-sm"
+                                        aria-label={t.batches.cancelTooltip}
                                         variant="ghost"
                                         disabled={busyId === job.id}
-                                        onClick={() => handleCancelJob(job.id)}
-                                        className="hover:text-rose-500"
+                                        onClick={() => handleCancelJob(job.id, job.name)}
+                                        className="hover:text-[var(--danger-text)]"
                                       >
                                         <Square className="h-3.5 w-3.5" />
                                       </Button>
@@ -555,6 +579,7 @@ export function BatchesView({
                                     <TooltipTrigger asChild>
                                       <Button
                                         size="icon-sm"
+                                        aria-label={t.batches.retryTooltip}
                                         variant="ghost"
                                         disabled={busyId === job.id}
                                         onClick={() => handleRetryJob(job.id)}

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { formatMetric } from '../utils';
 import { api } from '../api';
 import { interpolate, useI18n } from '../i18n';
 import type { BatchMetricsSummary } from '../types';
@@ -20,6 +21,7 @@ import {
   TableRow,
 } from './ui/table';
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
+import { Alert } from './ui/alert';
 
 interface BatchCompareModalProps {
   batchId: string | null;
@@ -158,9 +160,9 @@ export function BatchCompareModal({
         </DialogHeader>
         <DialogBody>
           {error && (
-            <div className="mb-3 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-600 dark:text-rose-300">
+            <Alert tone="danger" className="mb-3">
               {error}
-            </div>
+            </Alert>
           )}
 
           {loading ? (
@@ -239,11 +241,11 @@ export function BatchCompareModal({
                               key={col}
                               className={`whitespace-nowrap text-right font-mono text-[11px] tabular-nums ${
                                 isBest
-                                  ? 'font-bold text-emerald-700 dark:text-emerald-300'
+                                  ? 'font-bold text-[var(--success-text)]'
                                   : 'text-[var(--text-secondary)]'
                               }`}
                             >
-                              {typeof val === 'number' ? val.toFixed(4) : '—'}
+                              {typeof val === 'number' ? formatMetric(val) : '—'}
                             </TableCell>
                           );
                         })}

@@ -30,6 +30,7 @@ import {
 } from './ui/select';
 import { Switch } from './ui/switch';
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
+import { Alert } from './ui/alert';
 
 interface NewJobModalProps {
   open: boolean;
@@ -230,9 +231,9 @@ export function NewJobModal({
 
         <DialogBody>
           {error && (
-            <div className="mb-4 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-600 dark:text-rose-300">
+            <Alert tone="danger" className="mb-4">
               {error}
-            </div>
+            </Alert>
           )}
 
           {mode === 'single' ? (
@@ -244,7 +245,7 @@ export function NewJobModal({
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                    {t.newJob.command} <span className="text-rose-500">*</span>
+                    {t.newJob.command} <span className="text-[var(--danger-text)]">*</span>
                   </label>
                   <Textarea
                     rows={2}
@@ -678,11 +679,12 @@ export function NewJobModal({
                           <Button
                             type="button"
                             size="icon-sm"
+                            aria-label={t.common.delete}
                             variant="ghost"
                             onClick={() =>
                               setBatchRows((prev) => prev.filter((_, i) => i !== idx))
                             }
-                            className="hover:text-rose-500"
+                            className="hover:text-[var(--danger-text)]"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </Button>

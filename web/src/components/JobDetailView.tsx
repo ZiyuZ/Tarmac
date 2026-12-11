@@ -21,16 +21,16 @@ import {
 import { api } from '../api';
 import { interpolate, useI18n } from '../i18n';
 import { cn } from '../lib/utils';
-import type { Job, JobMetric, WorkerFileEntry } from '../types';
+import type { Job, WorkerFileEntry } from '../types';
 import {
   formatBytes,
   formatDuration,
   formatTimestamp,
   isOOMOrSigkill,
   isTerminalStatus,
-  processLogLines,
-} from '../utils';
+  processLogLines, formatMetric } from '../utils';
 import type { Theme } from '../hooks/useTheme';
+import { useJobLogs, useJobMetrics } from '../hooks/useJobData';
 import { JobStatusBadge } from './StatusBadge';
 import { MetricsPlot } from './MetricsPlot';
 import { Badge } from './ui/badge';
@@ -39,6 +39,8 @@ import { Card } from './ui/card';
 import { ProgressBar } from './ui/progress';
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip';
+import { errMessage, useFeedback } from './ui/feedback';
+import { Alert } from './ui/alert';
 
 interface JobDetailViewProps {
   job: Job;
@@ -55,6 +57,7 @@ const WARN_LOG_RE = /\b(?:WARN|WARNING)\b/i;
 
 export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewProps) {
   const { t } = useI18n();
+  const feedback = useFeedback();
   const [tab, setTab] = useState<DetailTab>('logs');
   const [gitOpen, setGitOpen] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false);
@@ -62,14 +65,13 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
   const [copiedCmd, setCopiedCmd] = useState(false);
 
   // Logs state
-  const [rawLogs, setRawLogs] = useState('');
-  const [logError, setLogError] = useState('');
+  const { rawLogs, logError } = useJobLogs(job, tab === 'logs');
   const [autoScroll, setAutoScroll] = useState(true);
   const [logLevelFilter, setLogLevelFilter] = useState<LogLevelFilter>('all');
   const logContainerRef = useRef<HTMLDivElement>(null);
 
   // Metrics state
-  const [metrics, setMetrics] = useState<JobMetric[]>([]);
+  const { curveMetrics, testSummaryEntries, messageEntries } = useJobMetrics(job);
   const [metricsView, setMetricsView] = useState<'chart' | 'table'>('chart');
 
   // Files state
@@ -87,11 +89,8 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
 
   // Reset per-job state when job.id changes
   useEffect(() => {
-    setRawLogs('');
-    setLogError('');
     setAutoScroll(true);
     setLogLevelFilter('all');
-    setMetrics([]);
     setMetricsView('chart');
     setCurrentPath('');
     setFileEntries([]);
@@ -99,59 +98,6 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
   }, [job.id]);
 
   // Logs streaming via SSE with fallback to fetch
-  useEffect(() => {
-    if (tab !== 'logs') return;
-    if (!job.execution_id || !job.assigned_node) {
-      setRawLogs('');
-      return;
-    }
-
-    let cancelled = false;
-    let es: EventSource | null = null;
-
-    if (!isTerminalStatus(job.status)) {
-      es = new EventSource(`/api/jobs/${encodeURIComponent(job.id)}/logs?follow=1`);
-      es.addEventListener('log', (e) => {
-        if (cancelled) return;
-        try {
-          const payload = JSON.parse((e as MessageEvent).data) as { data: string };
-          if (payload.data) {
-            setRawLogs((prev) => prev + payload.data);
-          }
-        } catch {
-          // ignore
-        }
-      });
-      es.addEventListener('eof', () => {
-        es?.close();
-      });
-      es.onerror = () => {
-        es?.close();
-        api
-          .getJobLogs(job.id, 0)
-          .then((res) => {
-            if (!cancelled && res.data) setRawLogs(res.data);
-          })
-          .catch((err) => {
-            if (!cancelled) setLogError(err instanceof Error ? err.message : 'Failed to load logs');
-          });
-      };
-    } else {
-      api
-        .getJobLogs(job.id, 0)
-        .then((res) => {
-          if (!cancelled) setRawLogs(res.data ?? '');
-        })
-        .catch((err) => {
-          if (!cancelled) setLogError(err instanceof Error ? err.message : 'Failed to load logs');
-        });
-    }
-
-    return () => {
-      cancelled = true;
-      es?.close();
-    };
-  }, [tab, job.id, job.execution_id, job.assigned_node, job.status]);
 
   const logLines = useMemo(() => processLogLines(rawLogs), [rawLogs]);
 
@@ -178,21 +124,6 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
   };
 
   // Metrics fetch & refresh while running
-  const loadMetrics = useCallback(async () => {
-    try {
-      const data = await api.getJobMetrics(job.id, 0);
-      setMetrics(data);
-    } catch {
-      // ignore
-    }
-  }, [job.id]);
-
-  useEffect(() => {
-    loadMetrics();
-    if (isTerminalStatus(job.status)) return;
-    const timer = window.setInterval(loadMetrics, 2500);
-    return () => window.clearInterval(timer);
-  }, [job.status, loadMetrics]);
 
   // Files fetch
   const loadFiles = useCallback(
@@ -226,15 +157,6 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
 
   const oom = job.status === 'failed' && isOOMOrSigkill(job);
 
-  const messageEntries = useMemo(
-    () =>
-      metrics
-        .filter((m): m is JobMetric & { message: string } =>
-          Boolean(m.message && m.message.trim() !== ''),
-        )
-        .sort((a, b) => b.created_at - a.created_at || b.id - a.id),
-    [metrics],
-  );
 
   useEffect(() => {
     if (tab === 'messages' && messageEntries.length === 0) {
@@ -242,27 +164,6 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
     }
   }, [tab, messageEntries.length]);
 
-  const { curveMetrics, testSummaryEntries } = useMemo(() => {
-    const curve: JobMetric[] = [];
-    const summaryMap = new Map<string, number>();
-    for (const m of metrics) {
-      if (m.phase === 'test' || m.phase === 'summary') {
-        if (m.metrics) {
-          for (const [k, v] of Object.entries(m.metrics)) {
-            if (typeof v === 'number' && Number.isFinite(v)) {
-              summaryMap.set(k, v);
-            }
-          }
-        }
-      } else {
-        curve.push(m);
-      }
-    }
-    return {
-      curveMetrics: curve,
-      testSummaryEntries: Array.from(summaryMap.entries()),
-    };
-  }, [metrics]);
 
   return (
     <Card className="flex h-full min-h-0 flex-col overflow-hidden">
@@ -297,6 +198,7 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
                 <TooltipTrigger asChild>
                   <Button
                     size="icon-sm"
+                    aria-label={copiedCmd ? t.jobDetail.copied : t.jobDetail.copyCommand}
                     variant="ghost"
                     onClick={() => {
                       navigator.clipboard?.writeText(job.command.join(' '));
@@ -306,7 +208,7 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
                     className="absolute right-1.5 top-1.5"
                   >
                     {copiedCmd ? (
-                      <Check className="h-3.5 w-3.5 text-emerald-500" />
+                      <Check className="h-3.5 w-3.5 text-[var(--success-text)]" />
                     ) : (
                       <Copy className="h-3.5 w-3.5" />
                     )}
@@ -335,8 +237,18 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
               size="sm"
               variant="destructive"
               onClick={async () => {
-                await api.cancelJob(job.id);
-                onRefresh();
+                const ok = await feedback.confirm({
+                  title: interpolate(t.common.cancelJobConfirm, { name: job.name || job.id }),
+                  confirmLabel: t.common.cancelJobAction,
+                  destructive: true,
+                });
+                if (!ok) return;
+                try {
+                  await api.cancelJob(job.id);
+                  onRefresh();
+                } catch (err) {
+                  feedback.error(`${t.common.actionFailed}: ${errMessage(err)}`);
+                }
               }}
             >
               <Square className="h-3 w-3" />
@@ -347,8 +259,12 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
               size="sm"
               variant="outline"
               onClick={async () => {
-                await api.retryJob(job.id);
-                onRefresh();
+                try {
+                  await api.retryJob(job.id);
+                  onRefresh();
+                } catch (err) {
+                  feedback.error(`${t.common.actionFailed}: ${errMessage(err)}`);
+                }
               }}
             >
               <RotateCcw className="h-3 w-3" />
@@ -409,8 +325,8 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
         <div
           className={`flex shrink-0 items-start gap-2.5 border-b border-[var(--border-hairline)] px-5 py-2 text-xs ${
             oom
-              ? 'bg-rose-500/12 text-rose-700 dark:text-rose-300'
-              : 'bg-amber-500/10 text-amber-800 dark:text-amber-300'
+              ? 'bg-rose-500/12 text-[var(--danger-text)]'
+              : 'bg-amber-500/10 text-[var(--warning-text)]'
           }`}
         >
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -555,9 +471,9 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
         {tab === 'logs' && (
           <div className="relative flex min-h-0 flex-1 flex-col">
             {logError && (
-              <div className="mb-2 shrink-0 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-600 dark:text-rose-300">
+              <Alert tone="danger" className="mb-2 shrink-0">
                 {logError}
-              </div>
+              </Alert>
             )}
             <div
               ref={logContainerRef}
@@ -675,7 +591,7 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
                     <div key={key} className="min-w-[80px]">
                       <div className="font-mono text-[10px] text-[var(--text-muted)]">{key}</div>
                       <div className="font-mono text-sm font-semibold tabular-nums text-[var(--text-primary)]">
-                        {val.toFixed(4)}
+                        {formatMetric(val)}
                       </div>
                     </div>
                   ))}
@@ -734,14 +650,14 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
                             ) : (
                               <>
                                 {uploaded.length > 0 && (
-                                  <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-emerald-700 dark:text-emerald-300">
+                                  <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[var(--success-text)]">
                                     {interpolate(t.jobDetail.uploadedCount, {
                                       n: uploaded.length,
                                     })}
                                   </span>
                                 )}
                                 {deleted.length > 0 && (
-                                  <span className="rounded-full bg-rose-500/10 px-2 py-0.5 text-rose-700 dark:text-rose-300">
+                                  <span className="rounded-full bg-rose-500/10 px-2 py-0.5 text-[var(--danger-text)]">
                                     {interpolate(t.jobDetail.deletedCount, {
                                       n: deleted.length,
                                     })}
@@ -756,7 +672,7 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
                             {uploaded.map((file) => (
                               <div
                                 key={`up-${file}`}
-                                className="truncate text-emerald-700 dark:text-emerald-300"
+                                className="truncate text-[var(--success-text)]"
                               >
                                 + {file}
                               </div>
@@ -764,7 +680,7 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
                             {deleted.map((file) => (
                               <div
                                 key={`del-${file}`}
-                                className="truncate text-rose-700 dark:text-rose-300"
+                                className="truncate text-[var(--danger-text)]"
                               >
                                 - {file}
                               </div>

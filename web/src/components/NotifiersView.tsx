@@ -45,6 +45,8 @@ import {
 } from './ui/table';
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip';
+import { errMessage, useFeedback } from './ui/feedback';
+import { Alert } from './ui/alert';
 
 interface NotifiersViewProps {
   notifiers: Notifier[];
@@ -54,6 +56,7 @@ interface NotifiersViewProps {
 
 export function NotifiersView({ notifiers, nodes, onRefresh }: NotifiersViewProps) {
   const { t } = useI18n();
+  const feedback = useFeedback();
   const [tab, setTab] = useState<'history' | 'channels'>('history');
 
   // History state
@@ -175,9 +178,18 @@ export function NotifiersView({ notifiers, nodes, onRefresh }: NotifiersViewProp
   };
 
   const handleDelete = async (notifierName: string) => {
-    if (!window.confirm(interpolate(t.notifiers.confirmDelete, { name: notifierName }))) return;
-    await api.deleteNotifier(notifierName);
-    onRefresh();
+    const ok = await feedback.confirm({
+      title: interpolate(t.notifiers.confirmDelete, { name: notifierName }),
+      confirmLabel: t.common.delete,
+      destructive: true,
+    });
+    if (!ok) return;
+    try {
+      await api.deleteNotifier(notifierName);
+      onRefresh();
+    } catch (err) {
+      feedback.error(`${t.common.actionFailed}: ${errMessage(err)}`);
+    }
   };
 
   const handleTest = async (notifierName: string) => {
@@ -247,9 +259,9 @@ export function NotifiersView({ notifiers, nodes, onRefresh }: NotifiersViewProp
         {tab === 'history' && (
           <div className="space-y-3 pb-2">
             {historyError && (
-              <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-600 dark:text-rose-300">
+              <Alert tone="danger">
                 {historyError}
-              </div>
+              </Alert>
             )}
 
             {history.length === 0 ? (
@@ -321,7 +333,7 @@ export function NotifiersView({ notifiers, nodes, onRefresh }: NotifiersViewProp
                               <TableCell colSpan={7} className="p-3">
                                 <div className="space-y-2">
                                   {item.error && (
-                                    <div className="rounded-md border border-rose-500/25 bg-rose-500/10 px-2.5 py-1.5 font-mono text-[11px] text-rose-600 dark:text-rose-300">
+                                    <div className="rounded-md border border-[var(--danger-border)] bg-[var(--danger-soft)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--danger-text)]">
                                       {item.error}
                                     </div>
                                   )}
@@ -394,8 +406,8 @@ export function NotifiersView({ notifiers, nodes, onRefresh }: NotifiersViewProp
                         <span
                           className={`text-[11px] font-medium ${
                             testFeedback[n.name].ok
-                              ? 'text-emerald-600 dark:text-emerald-400'
-                              : 'text-rose-600 dark:text-rose-400'
+                              ? 'text-[var(--success-text)]'
+                              : 'text-[var(--danger-text)]'
                           }`}
                         >
                           {testFeedback[n.name].msg}
@@ -417,9 +429,10 @@ export function NotifiersView({ notifiers, nodes, onRefresh }: NotifiersViewProp
                         <TooltipTrigger asChild>
                           <Button
                             size="icon-sm"
+                            aria-label={t.notifiers.deleteTooltip}
                             variant="outline"
                             onClick={() => handleDelete(n.name)}
-                            className="hover:bg-rose-500/10 hover:text-rose-500"
+                            className="hover:bg-[var(--danger-soft)] hover:text-[var(--danger-text)]"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </Button>
@@ -445,15 +458,15 @@ export function NotifiersView({ notifiers, nodes, onRefresh }: NotifiersViewProp
           <DialogBody>
             <form onSubmit={handleSubmit} className="space-y-4">
               {error && (
-                <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-600 dark:text-rose-300">
+                <Alert tone="danger">
                   {error}
-                </div>
+                </Alert>
               )}
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                    {t.notifiers.presetName} <span className="text-rose-500">*</span>
+                    {t.notifiers.presetName} <span className="text-[var(--danger-text)]">*</span>
                   </label>
                   <Input
                     value={name}

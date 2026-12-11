@@ -11,6 +11,7 @@ import { Card } from './ui/card';
 import { Switch } from './ui/switch';
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip';
+import { Alert } from './ui/alert';
 
 interface SettingsViewProps {
   theme: Theme;
@@ -122,12 +123,14 @@ function NumericStepper({
   disabled?: boolean;
   onChange: (next: number) => void;
 }) {
+  const { t } = useI18n();
   return (
     <div className="inline-flex h-8 items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-0.5">
       <Button
         type="button"
         variant="ghost"
         size="icon-sm"
+        aria-label={t.common.decrease}
         disabled={disabled || value <= min}
         onClick={() => onChange(Math.max(min, value - 1))}
         className="h-7 w-7 rounded-md"
@@ -141,6 +144,7 @@ function NumericStepper({
         type="button"
         variant="ghost"
         size="icon-sm"
+        aria-label={t.common.increase}
         disabled={disabled || value >= max}
         onClick={() => onChange(Math.min(max, value + 1))}
         className="h-7 w-7 rounded-md"
@@ -214,7 +218,7 @@ export function SettingsView({ theme, onSetTheme, connected }: SettingsViewProps
 
   const SavedPill = ({ section }: { section: SectionKey }) =>
     savedSection === section ? (
-      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 transition-opacity dark:text-emerald-300">
+      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-[var(--success-text)] transition-opacity">
         <Check className="h-3 w-3" />
         {t.settings.saved}
       </span>
@@ -255,9 +259,9 @@ export function SettingsView({ theme, onSetTheme, connected }: SettingsViewProps
       <div className="min-h-0 flex-1 overflow-y-auto pr-1 pb-4">
         <div className="mx-auto w-full max-w-2xl space-y-4">
         {error && (
-          <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-600 dark:text-rose-300">
+          <Alert tone="danger">
             {error}
-          </div>
+          </Alert>
         )}
 
         {/* 1. Appearance & Language */}
@@ -350,10 +354,10 @@ export function SettingsView({ theme, onSetTheme, connected }: SettingsViewProps
 
         {/* Offline Notice + Backend Settings Cards */}
         {backendDisabled && (
-          <div className="flex items-center gap-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-800 dark:text-amber-300">
+          <Alert tone="warning" className="flex items-center gap-2.5">
             <WifiOff className="h-3.5 w-3.5 shrink-0" />
             <span>{t.settings.offlineNotice}</span>
-          </div>
+          </Alert>
         )}
 
         <div

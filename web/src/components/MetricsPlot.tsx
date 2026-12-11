@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import * as Plot from '@observablehq/plot';
 import { useI18n } from '../i18n';
 import type { JobMetric } from '../types';
-import { computeEMA } from '../utils';
+import { computeEMA, formatMetric } from '../utils';
 import { useChartPrefs } from '../hooks/useChartPrefs';
 import type { Theme } from '../hooks/useTheme';
 import { Card } from './ui/card';
@@ -160,11 +160,7 @@ export function MetricsPlot({ metrics, theme, viewMode = 'chart' }: MetricsPlotP
     }
 
     const fmtVal = (v: number) => {
-      if (Number.isInteger(v)) return String(v);
-      const abs = Math.abs(v);
-      if (abs >= 100) return v.toFixed(2);
-      if (abs >= 1) return v.toFixed(3);
-      return v.toFixed(4);
+      return formatMetric(v);
     };
 
     const byX = new Map<number, { x: number; maxVal: number; lines: string[] }>();
@@ -387,7 +383,7 @@ export function MetricsPlot({ metrics, theme, viewMode = 'chart' }: MetricsPlotP
                     const val = row.metrics?.[k];
                     return (
                       <TableCell key={k} className="text-[var(--text-secondary)]">
-                        {val !== undefined ? val.toFixed(4) : '—'}
+                        {val !== undefined ? formatMetric(val) : '—'}
                       </TableCell>
                     );
                   })}

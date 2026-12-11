@@ -1,4 +1,15 @@
 export const en = {
+  common: {
+    confirm: 'Confirm',
+    cancel: 'Cancel',
+    delete: 'Delete',
+    close: 'Close',
+    decrease: 'Decrease',
+    increase: 'Increase',
+    actionFailed: 'Action failed',
+    cancelJobConfirm: 'Cancel job "{name}"? This cannot be undone.',
+    cancelJobAction: 'Cancel job',
+  },
   app: {
     title: 'Tarmac',
     subtitle: '',

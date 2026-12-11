@@ -1,6 +1,17 @@
 import type { TranslationKeys } from './en';
 
 export const zh: TranslationKeys = {
+  common: {
+    confirm: '确认',
+    cancel: '取消',
+    delete: '删除',
+    close: '关闭',
+    decrease: '减少',
+    increase: '增加',
+    actionFailed: '操作失败',
+    cancelJobConfirm: '确定取消任务 "{name}"？此操作不可撤销。',
+    cancelJobAction: '取消任务',
+  },
   app: {
     title: 'Tarmac',
     subtitle: '',

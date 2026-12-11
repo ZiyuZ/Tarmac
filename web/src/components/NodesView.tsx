@@ -24,6 +24,8 @@ import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Card } from './ui/card';
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip';
+import { useFeedback } from './ui/feedback';
+import { Alert } from './ui/alert';
 
 interface NodesViewProps {
   nodes: Node[];
@@ -33,6 +35,7 @@ interface NodesViewProps {
 
 export function NodesView({ nodes, theme, onRefresh }: NodesViewProps) {
   const { t } = useI18n();
+  const feedback = useFeedback();
   const [modalOpen, setModalOpen] = useState(false);
   const [editingNode, setEditingNode] = useState<Node | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -68,9 +71,9 @@ export function NodesView({ nodes, theme, onRefresh }: NodesViewProps) {
       </div>
 
       {actionError && (
-        <div className="shrink-0 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-600 dark:text-rose-300">
+        <Alert tone="danger" className="shrink-0">
           {actionError}
-        </div>
+        </Alert>
       )}
 
       <div className="min-h-0 flex-1 overflow-y-auto pr-1">
@@ -138,7 +141,7 @@ export function NodesView({ nodes, theme, onRefresh }: NodesViewProps) {
                             variant="outline"
                             disabled={busy}
                             onClick={() => runAction(node.id, () => api.startNode(node.id))}
-                            className="border-emerald-500/30 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
+                            className="border-[var(--success-border)] bg-[var(--success-soft)] text-[var(--success-text)] hover:bg-emerald-500/20"
                           >
                             <Play className="h-3 w-3" />
                             {t.nodes.start}
@@ -161,7 +164,7 @@ export function NodesView({ nodes, theme, onRefresh }: NodesViewProps) {
                             variant="outline"
                             disabled={busy}
                             onClick={() => runAction(node.id, () => api.resumeNode(node.id))}
-                            className="border-amber-500/30 bg-amber-500/10 text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
+                            className="border-[var(--warning-border)] bg-[var(--warning-soft)] text-[var(--warning-text)] hover:bg-amber-500/20"
                           >
                             <Play className="h-3 w-3" />
                             {t.nodes.resume}
@@ -182,6 +185,7 @@ export function NodesView({ nodes, theme, onRefresh }: NodesViewProps) {
                           <TooltipTrigger asChild>
                             <Button
                               size="icon-sm"
+                              aria-label={node.is_default ? t.nodes.isDefaultTooltip : t.nodes.setDefaultTooltip}
                               variant="outline"
                               disabled={busy}
                               onClick={() => {
@@ -211,6 +215,7 @@ export function NodesView({ nodes, theme, onRefresh }: NodesViewProps) {
                           <TooltipTrigger asChild>
                             <Button
                               size="icon-sm"
+                              aria-label={t.nodes.editTooltip}
                               variant="outline"
                               onClick={() => {
                                 setEditingNode(node);
@@ -229,12 +234,16 @@ export function NodesView({ nodes, theme, onRefresh }: NodesViewProps) {
                               size="icon-sm"
                               variant="outline"
                               disabled={busy}
-                              onClick={() => {
-                                if (window.confirm(interpolate(t.nodes.confirmDelete, { id: node.id }))) {
-                                  runAction(node.id, () => api.deleteNode(node.id));
-                                }
+                              aria-label={t.common.delete}
+                              onClick={async () => {
+                                const ok = await feedback.confirm({
+                                  title: interpolate(t.nodes.confirmDelete, { id: node.id }),
+                                  confirmLabel: t.common.delete,
+                                  destructive: true,
+                                });
+                                if (ok) runAction(node.id, () => api.deleteNode(node.id));
                               }}
-                              className="hover:bg-rose-500/10 hover:text-rose-500"
+                              className="hover:bg-[var(--danger-soft)] hover:text-[var(--danger-text)]"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </Button>
@@ -245,7 +254,7 @@ export function NodesView({ nodes, theme, onRefresh }: NodesViewProps) {
                     </div>
 
                     {node.last_error && (
-                      <div className="mt-2.5 rounded-lg border border-rose-500/25 bg-rose-500/10 px-2.5 py-1.5 font-mono text-[11px] text-rose-600 dark:text-rose-300">
+                      <div className="mt-2.5 rounded-lg border border-[var(--danger-border)] bg-[var(--danger-soft)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--danger-text)]">
                         {node.last_error}
                       </div>
                     )}
