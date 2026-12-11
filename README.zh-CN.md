@@ -152,7 +152,9 @@ jobs:
 
 ## 进度与指标上报
 
-每个任务运行时会自动注入 `TARMAC_OUTPUT_DIR`、`TARMAC_ARTIFACTS_DIR` 与 `TARMAC_REPORT_URL` 环境变量。业务脚本无需引入 SDK，通过普通 HTTP 请求即可上报进度、训练曲线与最终测试指标。
+每个任务运行时会自动注入 `TARMAC_OUTPUT_DIR`、`TARMAC_ARTIFACTS_DIR` 与 `TARMAC_REPORT_URL` 环境变量。业务脚本无需引入 SDK，通过普通 HTTP 请求即可上报进度、阶段状态、训练曲线与最终测试指标。
+
+请将**进度**（`percent`、`step`）、**状态消息**（`message`，仅在阶段切换时发送）与**数值指标**（`metrics`，仅在产出指标时发送）分开上报——只有包含 `metrics` 的请求才会写入指标曲线与数据表，`phase: "test"` 则用于 Test Summary 卡片与批次对比表：
 
 **Python（使用 `httpx` / `requests` 精简写法）**
 
@@ -161,20 +163,18 @@ import os
 import httpx
 
 
-def report_progress(
-    metrics: dict[str, float] | None = None,
-    *,
-    step: float | None = None,
-    percent: float | None = None,
-    message: str = "",
-    phase: str = "train",
-) -> None:
+def report(payload: dict) -> None:
     if url := os.environ.get("TARMAC_REPORT_URL"):
-        httpx.post(
-            url,
-            json={"phase": phase, "step": step, "percent": percent, "message": message, "metrics": metrics or {}},
-            timeout=2,
-        )
+        try:
+            httpx.post(url, json=payload, timeout=2)
+        except Exception:
+            pass
+
+# 示例：
+# report({"message": "evaluating"})                                          # 阶段切换提示
+# report({"percent": 45, "step": 7})                                         # 进度条更新
+# report({"phase": "train", "step": 7, "metrics": {"loss": 0.62}})           # 指标曲线/数据表
+# report({"phase": "test", "metrics": {"test/AP": 0.87}})                    # 测试摘要与批次对比
 ```
 
 <details>

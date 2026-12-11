@@ -152,7 +152,9 @@ jobs:
 
 ## Reporting Progress and Metrics
 
-Each job receives `TARMAC_OUTPUT_DIR`, `TARMAC_ARTIFACTS_DIR`, and `TARMAC_REPORT_URL` in its environment. Scripts can post progress, training curves, and final evaluation metrics via plain HTTP without an SDK.
+Each job receives `TARMAC_OUTPUT_DIR`, `TARMAC_ARTIFACTS_DIR`, and `TARMAC_REPORT_URL` in its environment. Scripts can post progress, status transitions, training curves, and final evaluation metrics via plain HTTP without an SDK.
+
+Keep **progress** (`percent`, `step`), **status messages** (`message`, stage changes only), and **metrics** (`metrics`, numeric values only) separate — only payloads with `metrics` are recorded in the metrics chart/table, while `phase: "test"` populates the Test Summary and Batch Comparison columns:
 
 **Python (`httpx` / `requests`)**
 
@@ -161,20 +163,18 @@ import os
 import httpx
 
 
-def report_progress(
-    metrics: dict[str, float] | None = None,
-    *,
-    step: float | None = None,
-    percent: float | None = None,
-    message: str = "",
-    phase: str = "train",
-) -> None:
+def report(payload: dict) -> None:
     if url := os.environ.get("TARMAC_REPORT_URL"):
-        httpx.post(
-            url,
-            json={"phase": phase, "step": step, "percent": percent, "message": message, "metrics": metrics or {}},
-            timeout=2,
-        )
+        try:
+            httpx.post(url, json=payload, timeout=2)
+        except Exception:
+            pass
+
+# Examples:
+# report({"message": "evaluating"})                                          # stage transition
+# report({"percent": 45, "step": 7})                                         # progress bar
+# report({"phase": "train", "step": 7, "metrics": {"loss": 0.62}})           # metrics curve/table
+# report({"phase": "test", "metrics": {"test/AP": 0.87}})                    # Test Summary & Compare
 ```
 
 <details>
