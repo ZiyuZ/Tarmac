@@ -2,12 +2,14 @@ import { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Archive,
+  ArchiveRestore,
   ArrowUp,
   BarChart3,
   ChevronDown,
   ChevronRight,
   Cpu,
   FolderGit2,
+  Info,
   Plus,
   RotateCcw,
   Search,
@@ -55,7 +57,7 @@ export function BatchesView({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [compareBatchId, setCompareBatchId] = useState<string | null>(null);
-
+  const [infoOpenBatches, setInfoOpenBatches] = useState<Record<string, boolean>>({});
   const jobsByBatch = useMemo(() => {
     const map = new Map<string, Job[]>();
     for (const j of jobs) {
@@ -108,6 +110,15 @@ export function BatchesView({
     }
   };
 
+  const handleUnarchiveBatch = async (id: string) => {
+    setBusyId(id);
+    try {
+      await api.unarchiveBatch(id);
+      onRefresh();
+    } finally {
+      setBusyId(null);
+    }
+  };
   const handleCancelJob = async (id: string) => {
     setBusyId(id);
     try {
@@ -211,9 +222,9 @@ export function BatchesView({
 
               return (
                 <Card key={batch.id} className="overflow-hidden">
-                  {/* Batch Header */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)]/50 px-3.5 py-2">
-                    <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  {/* Batch Header: Line 1 = title + right-aligned actions; Line 2 = status counts + tail-preserved path + time */}
+                  <div className="space-y-1.5 border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)]/50 px-3.5 py-2">
+                    <div className="flex items-center justify-between gap-2">
                       <button
                         type="button"
                         onClick={() => toggleBatch(batch.id)}
@@ -224,13 +235,104 @@ export function BatchesView({
                         ) : (
                           <ChevronDown className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
                         )}
-                        <span className="font-mono text-xs font-semibold text-[var(--text-primary)]">
+                        <span className="truncate font-mono text-xs font-semibold text-[var(--text-primary)]">
                           {batch.id}
                         </span>
                       </button>
 
-                      {/* Restrained Status Pill Tags (Zero-Value Neutral Rule) */}
-                      <div className="flex items-center gap-1 text-[10px] font-medium tabular-nums">
+                      <div className="ml-auto flex shrink-0 items-center gap-1">
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <Button
+                              size="icon-sm"
+                              variant="ghost"
+                              onClick={() =>
+                                setInfoOpenBatches((prev) => ({
+                                  ...prev,
+                                  [batch.id]: !prev[batch.id],
+                                }))
+                              }
+                              className={
+                                infoOpenBatches[batch.id]
+                                  ? 'bg-[var(--bg-hover)] text-[var(--text-primary)]'
+                                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                              }
+                            >
+                              <Info className="h-3.5 w-3.5" />
+                            </Button>
+                          </TooltipTrigger>
+                          <TooltipContent>{t.batches.infoTooltip}</TooltipContent>
+                        </Tooltip>
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <Button
+                              size="icon-sm"
+                              variant="ghost"
+                              onClick={() => setCompareBatchId(batch.id)}
+                              className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                            >
+                              <BarChart3 className="h-3.5 w-3.5" />
+                            </Button>
+                          </TooltipTrigger>
+                          <TooltipContent>{t.batches.compareTooltip}</TooltipContent>
+                        </Tooltip>
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="h-7 px-2 text-xs"
+                              onClick={() => onOpenNewJob(batch.id)}
+                            >
+                              {t.batches.addJob}
+                            </Button>
+                          </TooltipTrigger>
+                          <TooltipContent>{t.batches.addJobTooltip}</TooltipContent>
+                        </Tooltip>
+                        {batch.archived ? (
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <Button
+                                size="icon-sm"
+                                variant="ghost"
+                                disabled={busyId === batch.id}
+                                onClick={() => handleUnarchiveBatch(batch.id)}
+                                className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                              >
+                                <ArchiveRestore className="h-3.5 w-3.5" />
+                              </Button>
+                            </TooltipTrigger>
+                            <TooltipContent>{t.batches.unarchiveTooltip}</TooltipContent>
+                          </Tooltip>
+                        ) : (
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <span>
+                                <Button
+                                  size="icon-sm"
+                                  variant="ghost"
+                                  disabled={
+                                    busyId === batch.id || counts.running > 0 || counts.queued > 0
+                                  }
+                                  onClick={() => handleArchiveBatch(batch.id)}
+                                  className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                                >
+                                  <Archive className="h-3.5 w-3.5" />
+                                </Button>
+                              </span>
+                            </TooltipTrigger>
+                            <TooltipContent>
+                              {counts.running > 0 || counts.queued > 0
+                                ? t.batches.archiveActiveTooltip
+                                : t.batches.archiveTooltip}
+                            </TooltipContent>
+                          </Tooltip>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                      <div className="flex items-center gap-1 font-medium tabular-nums">
                         <span
                           className={`rounded-full px-1.5 py-0.5 ${
                             counts.succeeded > 0
@@ -269,61 +371,66 @@ export function BatchesView({
                         </span>
                       </div>
 
-                      {batch.project_dir && (
-                        <span className="hidden max-w-[160px] items-center gap-1 truncate font-mono text-[11px] text-[var(--text-muted)] md:inline-flex">
-                          <FolderGit2 className="h-3 w-3 shrink-0" />
-                          <span className="truncate">{batch.project_dir}</span>
-                        </span>
-                      )}
-                      <span className="shrink-0 text-[11px] text-[var(--text-muted)]">
-                        · {formatRelativeTime(batch.created_at)}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-1">
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <Button
-                            size="icon-sm"
-                            variant="ghost"
-                            onClick={() => setCompareBatchId(batch.id)}
-                            className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                          >
-                            <BarChart3 className="h-3.5 w-3.5" />
-                          </Button>
-                        </TooltipTrigger>
-                        <TooltipContent>{t.batches.compareTooltip}</TooltipContent>
-                      </Tooltip>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => onOpenNewJob(batch.id)}
-                          >
-                            {t.batches.addJob}
-                          </Button>
-                        </TooltipTrigger>
-                        <TooltipContent>{t.batches.addJobTooltip}</TooltipContent>
-                      </Tooltip>
-                      {!batch.archived && (
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <Button
-                              size="icon-sm"
-                              variant="ghost"
-                              disabled={busyId === batch.id}
-                              onClick={() => handleArchiveBatch(batch.id)}
-                              className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      <div className="flex min-w-0 items-center gap-2 text-[11px] text-[var(--text-muted)]">
+                        {batch.project_dir && (() => {
+                          const parts = batch.project_dir.split(/[\\/]/).filter(Boolean);
+                          const shortPath = parts.length > 2 ? `…/${parts.slice(-2).join('/')}` : batch.project_dir;
+                          return (
+                            <span
+                              title={batch.project_dir}
+                              className="inline-flex max-w-[200px] items-center gap-1 truncate font-mono"
                             >
-                              <Archive className="h-3.5 w-3.5" />
-                            </Button>
-                          </TooltipTrigger>
-                          <TooltipContent>{t.batches.archiveTooltip}</TooltipContent>
-                        </Tooltip>
-                      )}
+                              <FolderGit2 className="h-3 w-3 shrink-0" />
+                              <span className="truncate">{shortPath}</span>
+                            </span>
+                          );
+                        })()}
+                        <span className="shrink-0 tabular-nums">
+                          {formatRelativeTime(batch.created_at)}
+                        </span>
+                      </div>
                     </div>
                   </div>
+
+                  {/* Collapsible Batch Configuration Strip */}
+                  {infoOpenBatches[batch.id] && (
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 py-2 text-[11px] text-[var(--text-muted)]">
+                      <span>
+                        {t.batches.configOnFailure}:{' '}
+                        <span className="font-mono text-[var(--text-primary)]">
+                          {batch.on_failure || 'continue'}
+                        </span>
+                      </span>
+                      <span>
+                        {t.batches.configNotifyOn}:{' '}
+                        <span className="font-mono text-[var(--text-primary)]">
+                          {batch.notify_on || 'smart'}
+                        </span>
+                      </span>
+                      {batch.notifier_ref && (
+                        <span>
+                          {t.batches.configNotifier}:{' '}
+                          <span className="font-mono text-[var(--text-primary)]">
+                            {batch.notifier_ref}
+                          </span>
+                        </span>
+                      )}
+                      <span>
+                        {t.batches.configDebounce}:{' '}
+                        <span className="font-mono text-[var(--text-primary)]">
+                          {batch.notify_debounce_sec}s
+                        </span>
+                      </span>
+                      {batch.project_dir && (
+                        <span className="min-w-0 truncate">
+                          {t.batches.configProjectDir}:{' '}
+                          <span className="font-mono text-[var(--text-primary)]">
+                            {batch.project_dir}
+                          </span>
+                        </span>
+                      )}
+                    </div>
+                  )}
 
                   {/* Jobs List */}
                   {!collapsed && (
@@ -336,58 +443,74 @@ export function BatchesView({
                         visibleJobs.map((job) => {
                           const isSelected = selectedJobId === job.id;
                           const oom = job.status === 'failed' && isOOMOrSigkill(job);
+                          const gpuCount = job.assigned_gpus?.length ?? 0;
                           return (
                             <div
                               key={job.id}
                               onClick={() => onSelectJob(job.id)}
-                              className={`group flex cursor-pointer flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5 transition-colors hover:bg-[var(--bg-hover)]/60 ${
+                              className={`group flex cursor-pointer items-center justify-between gap-2.5 px-3.5 py-2.5 transition-colors hover:bg-[var(--bg-hover)]/60 ${
                                 isSelected ? 'bg-[var(--accent-soft)]' : ''
                               }`}
                             >
                               <div className="min-w-0 flex-1 space-y-1">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <JobStatusBadge status={job.status} />
+                                {/* Line 1: status + name + critical badges (left) | inline progress (right) */}
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="flex min-w-0 items-center gap-2">
+                                    <JobStatusBadge status={job.status} />
+                                    <span className="truncate text-xs font-semibold text-[var(--text-primary)]">
+                                      {job.name}
+                                    </span>
+                                    {oom && (
+                                      <Badge variant="destructive" className="shrink-0 rounded px-1.5 py-0 text-[10px]">
+                                        <AlertTriangle className="h-3 w-3" />
+                                        {t.batches.oomBadge}
+                                      </Badge>
+                                    )}
+                                    {job.attempt > 1 && (
+                                      <Badge variant="warning" className="shrink-0 rounded px-1.5 py-0 font-mono text-[10px] tabular-nums">
+                                        {interpolate(t.batches.retryCount, {
+                                          n: job.attempt - 1,
+                                          max: job.max_retries,
+                                        })}
+                                      </Badge>
+                                    )}
+                                    {job.priority !== 0 && (
+                                      <Badge variant="default" className="shrink-0 rounded px-1.5 py-0 font-mono text-[10px] tabular-nums">
+                                        P{job.priority}
+                                      </Badge>
+                                    )}
+                                  </div>
                                   {!isTerminalStatus(job.status) && job.progress?.percent !== undefined && (
-                                    <InlineProgress percent={job.progress.percent} />
-                                  )}
-                                  <span className="text-xs font-semibold text-[var(--text-primary)]">
-                                    {job.name}
-                                  </span>
-                                  <span className="font-mono text-[11px] text-[var(--text-muted)]">
-                                    {job.id}
-                                  </span>
-                                  {oom && (
-                                    <Badge variant="destructive" className="rounded px-1.5 py-0 text-[10px]">
-                                      <AlertTriangle className="h-3 w-3" />
-                                      {t.batches.oomBadge}
-                                    </Badge>
-                                  )}
-                                  {job.priority !== 0 && (
-                                    <Badge variant="default" className="rounded px-1.5 py-0 font-mono text-[10px] tabular-nums">
-                                      P{job.priority}
-                                    </Badge>
+                                    <InlineProgress percent={job.progress.percent} className="shrink-0" />
                                   )}
                                 </div>
 
-                                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--text-muted)]">
-                                  <code className="max-w-md truncate font-mono text-[11px] text-[var(--text-secondary)]">
-                                    {job.command.join(' ')}
-                                  </code>
+                                {/* Line 2: node + duration + step/message or failure/command */}
+                                <div className="flex min-w-0 items-center gap-x-3 text-[11px] text-[var(--text-muted)]">
                                   {job.assigned_node && (
-                                    <span className="inline-flex items-center gap-1 font-mono">
+                                    <span className="inline-flex shrink-0 items-center gap-1 font-mono">
                                       <Cpu className="h-3 w-3" />
                                       {job.assigned_node}
-                                      {job.assigned_gpus?.length > 0 &&
-                                        ` (${job.assigned_gpus.length} ${t.batches.gpuUnit})`}
+                                      {gpuCount > 1 && ` ×${gpuCount}`}
                                     </span>
                                   )}
-                                  <span className="tabular-nums">
+                                  <span className="shrink-0 tabular-nums">
                                     {formatDuration(job.started_at, job.finished_at)}
                                   </span>
-                                  {job.progress?.step !== undefined && (
-                                    <span className="tabular-nums font-mono text-[var(--text-secondary)]">
-                                      {t.batches.step} {job.progress.step}
+                                  {!isTerminalStatus(job.status) && (job.progress?.step !== undefined || job.progress?.message) ? (
+                                    <span className="min-w-0 truncate font-mono text-[var(--text-secondary)]">
+                                      {job.progress.step !== undefined ? `${t.batches.step} ${job.progress.step}` : ''}
+                                      {job.progress.step !== undefined && job.progress.message ? ' · ' : ''}
+                                      {job.progress.message ?? ''}
                                     </span>
+                                  ) : job.status === 'failed' && job.failure_reason ? (
+                                    <span className="min-w-0 truncate text-rose-500/90">
+                                      {job.failure_reason}
+                                    </span>
+                                  ) : (
+                                    <code className="min-w-0 truncate font-mono text-[var(--text-secondary)]">
+                                      {job.command.join(' ')}
+                                    </code>
                                   )}
                                 </div>
                               </div>

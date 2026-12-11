@@ -338,26 +338,39 @@ func (c *Controller) reconcileRunningExec(ctx context.Context, client transport.
 		return
 	}
 
+	prog := &model.JobProgress{}
+	if job.Progress != nil {
+		*prog = *job.Progress
+	}
 	for _, entry := range entries[prevCount:] {
-		_ = c.store.InsertJobMetric(ctx, &model.JobMetric{
-			JobID:     job.ID,
-			Phase:     entry.Phase,
-			Step:      entry.Step,
-			Percent:   entry.Percent,
-			Message:   entry.Message,
-			Metrics:   entry.Metrics,
-			CreatedAt: entry.Timestamp,
-		})
+		if len(entry.Metrics) > 0 {
+			_ = c.store.InsertJobMetric(ctx, &model.JobMetric{
+				JobID:     job.ID,
+				Phase:     entry.Phase,
+				Step:      entry.Step,
+				Percent:   entry.Percent,
+				Message:   entry.Message,
+				Metrics:   entry.Metrics,
+				CreatedAt: entry.Timestamp,
+			})
+		}
+		if entry.Step != nil {
+			prog.Step = entry.Step
+		}
+		if entry.Percent != nil {
+			prog.Percent = entry.Percent
+		}
+		if entry.Message != "" {
+			prog.Message = entry.Message
+		}
+		if len(entry.Metrics) > 0 {
+			prog.Metrics = entry.Metrics
+		}
+		if entry.Timestamp > 0 {
+			prog.UpdatedAt = entry.Timestamp
+		}
 	}
-
-	last := entries[len(entries)-1]
-	job.Progress = &model.JobProgress{
-		Step:      last.Step,
-		Percent:   last.Percent,
-		Message:   last.Message,
-		Metrics:   last.Metrics,
-		UpdatedAt: last.Timestamp,
-	}
+	job.Progress = prog
 	_ = c.store.UpdateJob(ctx, job)
 
 	c.mu.Lock()
@@ -786,8 +799,17 @@ func (c *Controller) dispatchJob(ctx context.Context, job *model.Job, node *mode
 	job.StartedAt = model.NowUnix()
 	_ = c.store.UpdateJob(ctx, job)
 	c.events.Publish("job_updated", job)
+	if job.CleanWorkspace && node.Kind == model.NodeKindLocal && job.WorkDir != "" && filepath.Clean(targetWorkDir) == filepath.Clean(job.WorkDir) {
+		job.Status = model.JobStatusFailed
+		job.FailureReason = "clean_workspace cannot be used when local node shares the source work_dir"
+		job.FinishedAt = model.NowUnix()
+		_ = c.store.UpdateJob(ctx, job)
+		c.events.Publish("job_updated", job)
+		c.handleJobTerminal(ctx, job)
+		return fmt.Errorf("%s", job.FailureReason)
+	}
 
-	syncRes, err := c.syncer.Sync(ctx, client, node, job.WorkDir, targetWorkDir)
+	syncRes, err := c.syncer.SyncWithReset(ctx, client, node, job.WorkDir, targetWorkDir, job.CleanWorkspace)
 	if err != nil {
 		job.Status = model.JobStatusFailed
 		job.FailureReason = fmt.Sprintf("sync failed: %v", err)
@@ -797,6 +819,7 @@ func (c *Controller) dispatchJob(ctx context.Context, job *model.Job, node *mode
 		c.handleJobTerminal(ctx, job)
 		return err
 	}
+	job.CleanWorkspace = false
 	job.GitCommit = syncRes.Git.Commit
 	job.GitDirty = syncRes.Git.Dirty
 	job.GitDiff = syncRes.Git.Diff

@@ -55,6 +55,7 @@ CREATE TABLE IF NOT EXISTS jobs (
 	name TEXT NOT NULL,
 	command_json TEXT NOT NULL,
 	work_dir TEXT DEFAULT '',
+	clean_workspace INTEGER DEFAULT 0,
 	node_req TEXT DEFAULT 'auto',
 	require_tags_json TEXT DEFAULT '[]',
 	gpus INTEGER DEFAULT 1,

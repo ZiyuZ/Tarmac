@@ -95,6 +95,8 @@ export const api = {
     request<BatchMetricsSummary>(`/api/batches/${encodeURIComponent(id)}/metrics-summary`),
   archiveBatch: (id: string) =>
     request<Batch>(`/api/batches/${encodeURIComponent(id)}/archive`, { method: 'POST' }),
+  unarchiveBatch: (id: string) =>
+    request<Batch>(`/api/batches/${encodeURIComponent(id)}/unarchive`, { method: 'POST' }),
   submitBatch: (payload: SubmitBatchRequest) =>
     request<{ batch_id: string; jobs: Job[] }>('/api/batches/submit', {
       method: 'POST',

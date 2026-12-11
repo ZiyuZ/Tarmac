@@ -47,6 +47,7 @@ func (c *Controller) routes() *http.ServeMux {
 	mux.HandleFunc("GET /api/batches/{id}", c.handleGetBatch)
 	mux.HandleFunc("GET /api/batches/{id}/metrics-summary", c.handleBatchMetricsSummary)
 	mux.HandleFunc("POST /api/batches/{id}/archive", c.handleArchiveBatch)
+	mux.HandleFunc("POST /api/batches/{id}/unarchive", c.handleUnarchiveBatch)
 	mux.HandleFunc("POST /api/batches/submit", c.handleSubmitBatch)
 
 	// Jobs
@@ -677,7 +678,34 @@ func (c *Controller) handleArchiveBatch(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, err)
 		return
 	}
+	jobs, err := c.store.ListJobs(r.Context(), store.JobFilter{BatchID: id})
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	for _, j := range jobs {
+		if !j.Status.IsTerminal() {
+			writeJSONError(w, http.StatusConflict, fmt.Sprintf("cannot archive batch %s while job %s is %s", id, j.Name, j.Status))
+			return
+		}
+	}
 	batch.Archived = true
+	if err := c.store.UpdateBatch(r.Context(), batch); err != nil {
+		writeErr(w, err)
+		return
+	}
+	c.events.Publish("batch_updated", batch)
+	writeJSON(w, http.StatusOK, batch)
+}
+
+func (c *Controller) handleUnarchiveBatch(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	batch, err := c.store.GetBatch(r.Context(), id)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	batch.Archived = false
 	if err := c.store.UpdateBatch(r.Context(), batch); err != nil {
 		writeErr(w, err)
 		return
@@ -768,6 +796,7 @@ type createJobRequest struct {
 	Name              string                   `json:"name"`
 	Command           []string                 `json:"command"`
 	WorkDir           string                   `json:"work_dir"`
+	CleanWorkspace    bool                     `json:"clean_workspace"`
 	Node              string                   `json:"node"`
 	RequireTags       []string                 `json:"require_tags"`
 	GPUs              *int                     `json:"gpus"`
@@ -846,8 +875,9 @@ func (c *Controller) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 		BatchID:     req.BatchID,
 		Name:        req.Name,
 		Command:     req.Command,
-		WorkDir:     req.WorkDir,
-		NodeReq:     req.Node,
+		WorkDir:        req.WorkDir,
+		CleanWorkspace: req.CleanWorkspace,
+		NodeReq:        req.Node,
 		RequireTags: req.RequireTags,
 		GPUs:        gpus,
 		MinVRAMMB:   req.MinVRAMMB,
@@ -956,9 +986,9 @@ func (c *Controller) handleSubmitBatch(w http.ResponseWriter, r *http.Request) {
 			BatchID:     req.BatchID,
 			Name:        jr.Name,
 			Command:     jr.Command,
-			WorkDir:     workDir,
-			NodeReq:     jr.Node,
-			RequireTags: jr.RequireTags,
+			WorkDir:        workDir,
+			CleanWorkspace: jr.CleanWorkspace,
+			NodeReq:        jr.Node,
 			GPUs:        gpus,
 			MinVRAMMB:   jr.MinVRAMMB,
 			MinDiskGB:   jr.MinDiskGB,

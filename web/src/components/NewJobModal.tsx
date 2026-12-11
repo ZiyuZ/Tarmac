@@ -64,6 +64,7 @@ export function NewJobModal({
   const [batchId, setBatchId] = useState(defaultBatchId);
   const [commandText, setCommandText] = useState('');
   const [workDir, setWorkDir] = useState('');
+  const [cleanWorkspace, setCleanWorkspace] = useState(false);
   const [nodeReq, setNodeReq] = useState('auto');
   const [gpus, setGpus] = useState(0);
   const [minVramMb, setMinVramMb] = useState(0);
@@ -120,8 +121,8 @@ export function NewJobModal({
         batch_id: batchId.trim() || undefined,
         command: ['bash', '-lc', trimmed],
         work_dir: workDir.trim() || undefined,
+        clean_workspace: cleanWorkspace || undefined,
         project_dir: workDir.trim() || undefined,
-        node: nodeReq === 'auto' ? '' : nodeReq,
         require_tags: require_tags.length > 0 ? require_tags : undefined,
         gpus,
         min_vram_mb: minVramMb > 0 ? minVramMb : undefined,
@@ -480,10 +481,18 @@ export function NewJobModal({
                         </datalist>
                       </div>
                     </div>
+                    <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--text-secondary)]">
+                      <input
+                        type="checkbox"
+                        checked={cleanWorkspace}
+                        onChange={(e) => setCleanWorkspace(e.target.checked)}
+                        className="h-3.5 w-3.5 rounded border-[var(--border-default)] accent-[var(--accent)]"
+                      />
+                      <span>{t.newJob.cleanWorkspace}</span>
+                    </label>
                   </div>
                 )}
               </div>
-
               <div className="flex items-center justify-end gap-2 border-t border-[var(--border-hairline)] pt-3">
                 <Button type="button" variant="outline" onClick={onClose}>
                   {t.newJob.cancel}

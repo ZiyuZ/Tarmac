@@ -105,7 +105,9 @@ parsedGlobal:
 	case "reorder":
 		err = cmdReorder(rest, stdout, stderr)
 	case "archive":
-		err = cmdArchive(rest, stdout, stderr)
+		err = cmdArchive(rest, true, stdout, stderr)
+	case "unarchive":
+		err = cmdArchive(rest, false, stdout, stderr)
 	case "node":
 		err = cmdNode(rest, stdout, stderr)
 	case "service":
@@ -166,8 +168,8 @@ Commands:
   cancel     Cancel a queued or running job
   retry      Retry a job
   reorder    Move a queued job earlier or later in the queue
-  archive    Archive a batch
-  node       Manage compute nodes (list, add, start, stop, pause, resume)
+  archive    Archive a completed batch
+  unarchive  Restore an archived batch
   service    Install, uninstall, restart, or inspect server/worker daemon
   skill      Print or install the bundled Agent Skill (SKILL.md)
   update     Check for and install the latest tarmac release
@@ -354,6 +356,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 	cwd, _ := os.Getwd()
 	workDir := fs.String("work-dir", cwd, "Working directory")
 	fs.StringVar(workDir, "w", cwd, "Shorthand for --work-dir")
+	cleanWS := fs.Bool("clean", false, "Reset remote workspace before syncing (clean start)")
 	textOut := fs.Bool("text", false, "Human-readable text output (default: JSON)")
 	fs.BoolVar(textOut, "t", false, "Shorthand for --text")
 
@@ -381,8 +384,9 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 		"notifier_ref": *notifyRef,
 		"name":         *name,
 		"command":      cmdArgs,
-		"work_dir":     *workDir,
-		"node":         *node,
+		"work_dir":        *workDir,
+		"clean_workspace": *cleanWS,
+		"node":            *node,
 		"require_tags": []string(requireTags),
 		"gpus":         *gpus,
 		"min_vram_mb":  *minVRAM,
@@ -409,8 +413,9 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 type batchSubmitJobDoc struct {
 	Name        string            `json:"name" yaml:"name"`
 	Command     []string          `json:"command" yaml:"command"`
-	WorkDir     string            `json:"work_dir,omitempty" yaml:"work_dir,omitempty"`
-	Node        string            `json:"node,omitempty" yaml:"node,omitempty"`
+	WorkDir        string            `json:"work_dir,omitempty" yaml:"work_dir,omitempty"`
+	CleanWorkspace bool              `json:"clean_workspace,omitempty" yaml:"clean_workspace,omitempty"`
+	Node           string            `json:"node,omitempty" yaml:"node,omitempty"`
 	RequireTags []string          `json:"require_tags,omitempty" yaml:"require_tags,omitempty"`
 	GPUs        *int              `json:"gpus,omitempty" yaml:"gpus,omitempty"`
 	MinVRAMMB   int               `json:"min_vram_mb,omitempty" yaml:"min_vram_mb,omitempty"`
@@ -857,8 +862,12 @@ func cmdReorder(args []string, stdout, stderr io.Writer) error {
 	return nil
 }
 
-func cmdArchive(args []string, stdout, stderr io.Writer) error {
-	fs := flag.NewFlagSet("archive", flag.ContinueOnError)
+func cmdArchive(args []string, archive bool, stdout, stderr io.Writer) error {
+	action := "archive"
+	if !archive {
+		action = "unarchive"
+	}
+	fs := flag.NewFlagSet(action, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	address := fs.String("address", "", "Controller URL")
 	fs.StringVar(address, "a", "", "Shorthand for --address")
@@ -866,11 +875,11 @@ func cmdArchive(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	if fs.NArg() < 1 {
-		return fmt.Errorf("usage: tarmac archive <batch_id>")
+		return fmt.Errorf("usage: tarmac %s <batch_id>", action)
 	}
 	id := fs.Arg(0)
 	client := newAPIClient(*address)
-	_, raw, err := client.doJSON(context.Background(), http.MethodPost, fmt.Sprintf("/api/batches/%s/archive", url.PathEscape(id)), nil, nil)
+	_, raw, err := client.doJSON(context.Background(), http.MethodPost, fmt.Sprintf("/api/batches/%s/%s", url.PathEscape(id), action), nil, nil)
 	if err != nil {
 		return err
 	}

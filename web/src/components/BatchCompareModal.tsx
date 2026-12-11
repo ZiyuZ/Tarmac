@@ -243,7 +243,7 @@ export function BatchCompareModal({
                                   : 'text-[var(--text-secondary)]'
                               }`}
                             >
-                              {typeof val === 'number' ? val.toPrecision(5) : '—'}
+                              {typeof val === 'number' ? val.toFixed(4) : '—'}
                             </TableCell>
                           );
                         })}

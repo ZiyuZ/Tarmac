@@ -133,6 +133,7 @@ export interface Job {
   name: string;
   command: string[];
   work_dir?: string;
+  clean_workspace?: boolean;
   node_req: string;
   require_tags: string[];
   gpus: number;
@@ -173,6 +174,7 @@ export interface CreateJobRequest {
   name?: string;
   command: string[];
   work_dir?: string;
+  clean_workspace?: boolean;
   node?: string;
   require_tags?: string[];
   gpus?: number;

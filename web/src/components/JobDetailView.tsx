@@ -675,7 +675,7 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
                     <div key={key} className="min-w-[80px]">
                       <div className="font-mono text-[10px] text-[var(--text-muted)]">{key}</div>
                       <div className="font-mono text-sm font-semibold tabular-nums text-[var(--text-primary)]">
-                        {val.toPrecision(5)}
+                        {val.toFixed(4)}
                       </div>
                     </div>
                   ))}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -820,5 +821,110 @@ func TestReorderQueuedJobsByPosition(t *testing.T) {
 	}
 	if len(queued) != 3 || queued[0].ID != "id-j1" || queued[1].ID != "id-j3" || queued[2].ID != "id-j2" {
 		t.Fatalf("unexpected queue order after --pos 1: %v, %v, %v", queued[0].ID, queued[1].ID, queued[2].ID)
+	}
+}
+
+func TestReconcileRunningExecSeparatesProgressAndMetrics(t *testing.T) {
+	env := setupTestController(t)
+	ctx := context.Background()
+
+	if err := env.store.CreateBatch(ctx, &model.Batch{ID: "b-prog"}); err != nil {
+		t.Fatal(err)
+	}
+	job := &model.Job{
+		ID:          "id-prog",
+		BatchID:     "b-prog",
+		Name:        "train",
+		Command:     []string{"echo", "ok"},
+		Status:      model.JobStatusRunning,
+		ExecutionID: "exec-prog-1",
+	}
+	if err := env.store.CreateJob(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	// Report 1: status message only (no metrics)
+	// Report 2: progress only (no metrics)
+	// Report 3: metrics only (step + metrics)
+	step7 := 7.0
+	pct45 := 45.0
+	entries := []transport.WorkerMetricEntry{
+		{Timestamp: 100, Phase: "train", Message: "evaluating"},
+		{Timestamp: 101, Phase: "train", Step: &step7, Percent: &pct45},
+		{Timestamp: 102, Phase: "train", Step: &step7, Metrics: map[string]float64{"loss": 0.62}},
+	}
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(entries)
+	}))
+	defer ts.Close()
+	wc := transport.NewHTTPWorkerClient(ts.URL, "tok", nil)
+
+	env.ctrl.reconcileRunningExec(ctx, wc, model.WorkerExecSummary{
+		ExecutionID: "exec-prog-1",
+		JobID:       "id-prog",
+	})
+
+	storedMetrics, err := env.store.ListJobMetrics(ctx, "id-prog", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(storedMetrics) != 1 || storedMetrics[0].Metrics["loss"] != 0.62 {
+		t.Fatalf("expected only 1 metric row (ignoring progress/message-only entries), got %+v", storedMetrics)
+	}
+
+	gotJob, err := env.store.GetJob(ctx, "id-prog")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotJob.Progress == nil || gotJob.Progress.Message != "evaluating" ||
+		gotJob.Progress.Percent == nil || *gotJob.Progress.Percent != 45.0 ||
+		gotJob.Progress.Step == nil || *gotJob.Progress.Step != 7.0 {
+		t.Fatalf("expected merged progress preserving message/percent/step, got %+v", gotJob.Progress)
+	}
+}
+
+func TestArchiveActiveBatchConflictAndUnarchive(t *testing.T) {
+	env := setupTestController(t)
+	ctx := context.Background()
+
+	if err := env.store.CreateBatch(ctx, &model.Batch{ID: "b-arch"}); err != nil {
+		t.Fatal(err)
+	}
+	job := &model.Job{
+		ID:      "id-arch-1",
+		BatchID: "b-arch",
+		Name:    "step1",
+		Command: []string{"echo", "hi"},
+		Status:  model.JobStatusRunning,
+	}
+	if err := env.store.CreateJob(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+
+	code, _ := doJSONReq(t, "POST", env.baseURL+"/api/batches/b-arch/archive", nil)
+	if code != http.StatusConflict {
+		t.Fatalf("expected 409 Conflict when archiving active batch, got %d", code)
+	}
+
+	job.Status = model.JobStatusSucceeded
+	if err := env.store.UpdateJob(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+
+	code, _ = doJSONReq(t, "POST", env.baseURL+"/api/batches/b-arch/archive", nil)
+	if code != http.StatusOK {
+		t.Fatalf("expected 200 when archiving completed batch, got %d", code)
+	}
+	b, err := env.store.GetBatch(ctx, "b-arch")
+	if err != nil || !b.Archived {
+		t.Fatalf("expected batch to be archived, got %+v err=%v", b, err)
+	}
+
+	code, _ = doJSONReq(t, "POST", env.baseURL+"/api/batches/b-arch/unarchive", nil)
+	if code != http.StatusOK {
+		t.Fatalf("expected 200 when unarchiving batch, got %d", code)
+	}
+	b, err = env.store.GetBatch(ctx, "b-arch")
+	if err != nil || b.Archived {
+		t.Fatalf("expected batch to be unarchived, got %+v err=%v", b, err)
 	}
 }

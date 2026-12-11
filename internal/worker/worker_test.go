@@ -1,13 +1,16 @@
 package worker
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -682,5 +685,138 @@ func TestResolveWorkerPathOwnerConfinement(t *testing.T) {
 		if p, err := srv.resolveWorkerPath("alice", bad); err == nil {
 			t.Fatalf("expected owner escape path %q to fail, got %q", bad, p)
 		}
+	}
+}
+
+func TestSyncPreservesUntrackedFilesAndDeletesRemovedTrackedFiles(t *testing.T) {
+	_, baseURL := startTestServer(t, "tok-sync", 100*time.Millisecond)
+	destDir := t.TempDir()
+
+	// Pre-existing untracked environment files on the worker (e.g. .venv, cache).
+	venvBin := filepath.Join(destDir, ".venv", "bin", "python")
+	if err := os.MkdirAll(filepath.Dir(venvBin), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(venvBin, []byte("venv-python"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Sync 1: plan with two source files (a.py, b.py) and DeleteExtra=true.
+	plan1Resp := doAuthReq(t, "POST", baseURL+"/sync/plan", "tok-sync", model.SyncPlanRequest{
+		DestDir: destDir,
+		Files: []model.SyncFileMeta{
+			{Path: "a.py", Size: 1, SHA256: "00"},
+			{Path: "b.py", Size: 1, SHA256: "00"},
+		},
+		DeleteExtra: true,
+	})
+	var p1 model.SyncPlanResponse
+	if err := json.NewDecoder(plan1Resp.Body).Decode(&p1); err != nil {
+		t.Fatal(err)
+	}
+	plan1Resp.Body.Close()
+	if len(p1.ToDelete) != 0 {
+		t.Fatalf("expected untracked .venv to not be marked for deletion on first sync, got %v", p1.ToDelete)
+	}
+
+	// Apply Sync 1 via tar.gz upload.
+	applyTar := func(files map[string]string, toDelete []string) {
+		t.Helper()
+		var buf bytes.Buffer
+		gz := gzip.NewWriter(&buf)
+		tw := tar.NewWriter(gz)
+		for name, content := range files {
+			if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(content)), Typeflag: tar.TypeReg}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tw.Write([]byte(content)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if len(toDelete) > 0 {
+			delBytes, _ := json.Marshal(toDelete)
+			if err := tw.WriteHeader(&tar.Header{Name: "__tarmac_delete__.json", Mode: 0o644, Size: int64(len(delBytes)), Typeflag: tar.TypeReg}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tw.Write(delBytes); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_ = tw.Close()
+		_ = gz.Close()
+		req, _ := http.NewRequest(http.MethodPost, baseURL+"/sync/apply?dest_dir="+url.QueryEscape(destDir), &buf)
+		req.Header.Set("Authorization", "Bearer tok-sync")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("sync apply failed: %d", resp.StatusCode)
+		}
+	}
+
+	applyTar(map[string]string{"a.py": "print(1)", "b.py": "print(2)"}, nil)
+
+	// Sync 2: b.py removed from source; .venv must survive while b.py is scheduled for deletion.
+	plan2Resp := doAuthReq(t, "POST", baseURL+"/sync/plan", "tok-sync", model.SyncPlanRequest{
+		DestDir:     destDir,
+		Files:       []model.SyncFileMeta{{Path: "a.py", Size: 8, SHA256: "anything"}},
+		DeleteExtra: true,
+	})
+	var p2 model.SyncPlanResponse
+	if err := json.NewDecoder(plan2Resp.Body).Decode(&p2); err != nil {
+		t.Fatal(err)
+	}
+	plan2Resp.Body.Close()
+	if len(p2.ToDelete) != 1 || p2.ToDelete[0] != "b.py" {
+		t.Fatalf("expected only tracked b.py in ToDelete, got %v", p2.ToDelete)
+	}
+
+	applyTar(nil, p2.ToDelete)
+	if _, err := os.Stat(venvBin); err != nil {
+		t.Fatalf("expected .venv to be preserved across syncs: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(destDir, "b.py")); !os.IsNotExist(err) {
+		t.Fatalf("expected removed tracked file b.py to be deleted, err=%v", err)
+	}
+}
+
+func TestSyncResetWipesWorkspaceExceptLock(t *testing.T) {
+	_, baseURL := startTestServer(t, "tok-reset", 100*time.Millisecond)
+	destDir := t.TempDir()
+
+	venvFile := filepath.Join(destDir, ".venv", "pyvenv.cfg")
+	lockFile := filepath.Join(destDir, ".tarmac.lock")
+	if err := os.MkdirAll(filepath.Dir(venvFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(venvFile, []byte("home = /usr"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(lockFile, []byte("lock"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	resp := doAuthReq(t, "POST", baseURL+"/sync/plan", "tok-reset", model.SyncPlanRequest{
+		DestDir:     destDir,
+		Files:       []model.SyncFileMeta{{Path: "main.py", Size: 5, SHA256: "ab"}},
+		DeleteExtra: true,
+		Reset:       true,
+	})
+	var plan model.SyncPlanResponse
+	if err := json.NewDecoder(resp.Body).Decode(&plan); err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+
+	if len(plan.NeedUpload) != 1 || plan.NeedUpload[0] != "main.py" {
+		t.Fatalf("expected main.py in NeedUpload after reset, got %v", plan.NeedUpload)
+	}
+	if _, err := os.Stat(venvFile); !os.IsNotExist(err) {
+		t.Fatalf("expected .venv to be removed on reset, err=%v", err)
+	}
+	if _, err := os.Stat(lockFile); err != nil {
+		t.Fatalf("expected .tarmac.lock to be preserved on reset: %v", err)
 	}
 }

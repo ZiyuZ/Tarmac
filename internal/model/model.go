@@ -211,8 +211,9 @@ type Job struct {
 	BatchID       string            `json:"batch_id"`
 	Name          string            `json:"name"`
 	Command       []string          `json:"command"`
-	WorkDir       string            `json:"work_dir,omitempty"`
-	NodeReq       string            `json:"node_req"`
+	WorkDir        string            `json:"work_dir,omitempty"`
+	CleanWorkspace bool              `json:"clean_workspace,omitempty"`
+	NodeReq        string            `json:"node_req"`
 	RequireTags   []string          `json:"require_tags"`
 	GPUs          int               `json:"gpus"`
 	MinVRAMMB     int               `json:"min_vram_mb"`
@@ -455,6 +456,7 @@ type SyncPlanRequest struct {
 	DestDir     string         `json:"dest_dir"`
 	Files       []SyncFileMeta `json:"files"`
 	DeleteExtra bool           `json:"delete_extra"`
+	Reset       bool           `json:"reset,omitempty"`
 }
 
 // SyncPlanResponse is returned by POST /sync/plan.

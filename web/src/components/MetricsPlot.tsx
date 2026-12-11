@@ -225,6 +225,7 @@ export function MetricsPlot({ metrics, theme, viewMode = 'chart' }: MetricsPlotP
       x: {
         label: t.metrics.step,
         grid: false,
+        tickFormat: (d: number) => (Number.isInteger(d) ? String(d) : ''),
       },
       y: {
         label: t.metrics.value,
@@ -386,7 +387,7 @@ export function MetricsPlot({ metrics, theme, viewMode = 'chart' }: MetricsPlotP
                     const val = row.metrics?.[k];
                     return (
                       <TableCell key={k} className="text-[var(--text-secondary)]">
-                        {val !== undefined ? val.toPrecision(5) : '—'}
+                        {val !== undefined ? val.toFixed(4) : '—'}
                       </TableCell>
                     );
                   })}

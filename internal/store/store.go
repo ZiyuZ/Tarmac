@@ -111,7 +111,9 @@ func initOrValidateSchema(db *sql.DB, dsn string) error {
 	if _, err := db.Exec(`ALTER TABLE nodes ADD COLUMN worker_url TEXT DEFAULT '';`); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
 		return fmt.Errorf("migrate nodes.worker_url in %s: %w", dbLoc, err)
 	}
-
+	if _, err := db.Exec(`ALTER TABLE jobs ADD COLUMN clean_workspace INTEGER DEFAULT 0;`); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
+		return fmt.Errorf("migrate jobs.clean_workspace in %s: %w", dbLoc, err)
+	}
 	for table, wantCols := range requiredSchemaColumns {
 		rows, err := db.Query(fmt.Sprintf(`PRAGMA table_info(%s);`, table))
 		if err != nil {
@@ -143,6 +145,7 @@ func initOrValidateSchema(db *sql.DB, dsn string) error {
 			}
 		}
 	}
+	_, _ = db.Exec(`DELETE FROM job_metrics WHERE metrics_json IN ('', 'null', '{}')`)
 	return nil
 }
 
@@ -663,14 +666,14 @@ func (s *Store) CreateJob(ctx context.Context, j *model.Job) error {
 
 	_, err = s.db.ExecContext(ctx, `
 		INSERT INTO jobs (
-			id, batch_id, name, command_json, work_dir, node_req, require_tags_json,
+			id, batch_id, name, command_json, work_dir, clean_workspace, node_req, require_tags_json,
 			gpus, min_vram_mb, min_disk_gb, collect_glob, env_json, priority, status,
 			assigned_node, assigned_gpus_json, execution_id, attempt, max_retries,
 			exit_code, failure_reason, git_commit, git_dirty, git_diff, sync_summary_json,
 			output_dir, artifacts_json, progress_json,
 			started_at, finished_at, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		j.ID, j.BatchID, j.Name, cmdJSON, j.WorkDir, j.NodeReq, reqTagsJSON,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		j.ID, j.BatchID, j.Name, cmdJSON, j.WorkDir, boolToInt(j.CleanWorkspace), j.NodeReq, reqTagsJSON,
 		j.GPUs, j.MinVRAMMB, j.MinDiskGB, j.CollectGlob, envJSON, j.Priority, string(j.Status),
 		j.AssignedNode, assignedGPUsJSON, j.ExecutionID, j.Attempt, j.MaxRetries,
 		exitCode, j.FailureReason, j.GitCommit, boolToInt(j.GitDirty), j.GitDiff, syncSummaryJSON,
@@ -687,7 +690,7 @@ func (s *Store) CreateJob(ctx context.Context, j *model.Job) error {
 }
 
 const jobSelectCols = `
-	id, batch_id, name, command_json, work_dir, node_req, require_tags_json,
+	id, batch_id, name, command_json, work_dir, clean_workspace, node_req, require_tags_json,
 	gpus, min_vram_mb, min_disk_gb, collect_glob, env_json, priority, status,
 	assigned_node, assigned_gpus_json, execution_id, attempt, max_retries,
 	exit_code, failure_reason, git_commit, git_dirty, git_diff, sync_summary_json,
@@ -818,14 +821,14 @@ func (s *Store) UpdateJob(ctx context.Context, j *model.Job) error {
 
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE jobs SET
-			name = ?, command_json = ?, work_dir = ?, node_req = ?, require_tags_json = ?,
+			name = ?, command_json = ?, work_dir = ?, clean_workspace = ?, node_req = ?, require_tags_json = ?,
 			gpus = ?, min_vram_mb = ?, min_disk_gb = ?, collect_glob = ?, env_json = ?,
 			priority = ?, status = ?, assigned_node = ?, assigned_gpus_json = ?,
 			execution_id = ?, attempt = ?, max_retries = ?, exit_code = ?, failure_reason = ?,
 			git_commit = ?, git_dirty = ?, git_diff = ?, sync_summary_json = ?, output_dir = ?, artifacts_json = ?,
 			progress_json = ?, started_at = ?, finished_at = ?, updated_at = ?
 		WHERE id = ?`,
-		j.Name, cmdJSON, j.WorkDir, j.NodeReq, reqTagsJSON,
+		j.Name, cmdJSON, j.WorkDir, boolToInt(j.CleanWorkspace), j.NodeReq, reqTagsJSON,
 		j.GPUs, j.MinVRAMMB, j.MinDiskGB, j.CollectGlob, envJSON,
 		j.Priority, string(j.Status), j.AssignedNode, assignedGPUsJSON,
 		j.ExecutionID, j.Attempt, j.MaxRetries, exitCode, j.FailureReason,
@@ -866,10 +869,10 @@ func scanJob(row scanner) (*model.Job, error) {
 	var cmdJSON, reqTagsJSON, envJSON, assignedGPUsJSON, artifactsJSON, progressJSON, syncSummaryJSON string
 	var status string
 	var exitCode sql.NullInt64
-	var gitDirty int
+	var cleanWorkspace, gitDirty int
 
 	err := row.Scan(
-		&j.ID, &j.BatchID, &j.Name, &cmdJSON, &j.WorkDir, &j.NodeReq, &reqTagsJSON,
+		&j.ID, &j.BatchID, &j.Name, &cmdJSON, &j.WorkDir, &cleanWorkspace, &j.NodeReq, &reqTagsJSON,
 		&j.GPUs, &j.MinVRAMMB, &j.MinDiskGB, &j.CollectGlob, &envJSON, &j.Priority, &status,
 		&j.AssignedNode, &assignedGPUsJSON, &j.ExecutionID, &j.Attempt, &j.MaxRetries,
 		&exitCode, &j.FailureReason, &j.GitCommit, &gitDirty, &j.GitDiff, &syncSummaryJSON,
@@ -880,12 +883,12 @@ func scanJob(row scanner) (*model.Job, error) {
 		return nil, err
 	}
 	j.Status = model.JobStatus(status)
+	j.CleanWorkspace = cleanWorkspace != 0
 	j.GitDirty = gitDirty != 0
 	if exitCode.Valid {
 		v := int(exitCode.Int64)
 		j.ExitCode = &v
 	}
-
 	if err := json.Unmarshal([]byte(cmdJSON), &j.Command); err != nil {
 		j.Command = []string{}
 	}
@@ -1027,6 +1030,9 @@ func (s *Store) RemoveJobDep(ctx context.Context, jobID, dependsOnJobID string) 
 func (s *Store) InsertJobMetric(ctx context.Context, m *model.JobMetric) error {
 	if m == nil || m.JobID == "" {
 		return fmt.Errorf("%w: job_id is required", model.ErrInvalidInput)
+	}
+	if len(m.Metrics) == 0 {
+		return nil
 	}
 	if m.CreatedAt == 0 {
 		m.CreatedAt = model.NowUnix()

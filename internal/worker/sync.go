@@ -15,9 +15,51 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/ZiyuZ/Tarmac/internal/model"
 )
+
+const syncedFilesManifest = ".tarmac/synced-files.json"
+
+var syncManifestMu sync.Mutex
+
+func loadSyncedFilesManifest(destDir string) (map[string]bool, bool) {
+	p := filepath.Join(destDir, filepath.FromSlash(syncedFilesManifest))
+	data, err := os.ReadFile(p)
+	if err != nil {
+		return nil, false
+	}
+	var list []string
+	if err := json.Unmarshal(data, &list); err != nil {
+		return nil, false
+	}
+	set := make(map[string]bool, len(list))
+	for _, rel := range list {
+		rel = filepath.ToSlash(filepath.Clean(rel))
+		if rel != "" && rel != "." {
+			set[rel] = true
+		}
+	}
+	return set, true
+}
+
+func saveSyncedFilesManifest(destDir string, tracked map[string]bool) error {
+	list := make([]string, 0, len(tracked))
+	for rel := range tracked {
+		list = append(list, rel)
+	}
+	sort.Strings(list)
+	data, err := json.Marshal(list)
+	if err != nil {
+		return err
+	}
+	p := filepath.Join(destDir, filepath.FromSlash(syncedFilesManifest))
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(p, data, 0o644)
+}
 
 const syncDeleteManifestName = "__tarmac_delete__.json"
 
@@ -39,6 +81,20 @@ func (s *Server) handleSyncPlan(w http.ResponseWriter, r *http.Request) {
 	if err := os.MkdirAll(destDir, 0o755); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, fmt.Sprintf("mkdir dest_dir: %v", err))
 		return
+	}
+
+	if req.Reset {
+		syncManifestMu.Lock()
+		entries, readErr := os.ReadDir(destDir)
+		if readErr == nil {
+			for _, ent := range entries {
+				if ent.Name() == ".tarmac.lock" {
+					continue
+				}
+				_ = os.RemoveAll(filepath.Join(destDir, ent.Name()))
+			}
+		}
+		syncManifestMu.Unlock()
 	}
 
 	existing := make(map[string]fs.FileInfo)
@@ -98,12 +154,21 @@ func (s *Server) handleSyncPlan(w http.ResponseWriter, r *http.Request) {
 
 	toDelete := make([]string, 0)
 	if req.DeleteExtra {
-		for rel := range existing {
-			if !wanted[rel] {
-				toDelete = append(toDelete, rel)
+		syncManifestMu.Lock()
+		tracked, ok := loadSyncedFilesManifest(destDir)
+		if ok {
+			for rel := range tracked {
+				if !wanted[rel] {
+					if _, exists := existing[rel]; exists {
+						toDelete = append(toDelete, rel)
+					}
+				}
 			}
+			sort.Strings(toDelete)
+		} else if len(needUpload) == 0 && len(wanted) > 0 {
+			_ = saveSyncedFilesManifest(destDir, wanted)
 		}
-		sort.Strings(toDelete)
+		syncManifestMu.Unlock()
 	}
 
 	writeJSON(w, http.StatusOK, model.SyncPlanResponse{
@@ -134,6 +199,12 @@ func (s *Server) handleSyncApply(w http.ResponseWriter, r *http.Request) {
 	}
 	defer gz.Close()
 
+	syncManifestMu.Lock()
+	defer syncManifestMu.Unlock()
+	tracked, ok := loadSyncedFilesManifest(destDir)
+	if !ok {
+		tracked = make(map[string]bool)
+	}
 	tr := tar.NewReader(gz)
 	for {
 		hdr, err := tr.Next()
@@ -159,6 +230,7 @@ func (s *Server) handleSyncApply(w http.ResponseWriter, r *http.Request) {
 				}
 				_ = os.Remove(target)
 				pruneEmptyParents(filepath.Dir(target), destDir)
+				delete(tracked, filepath.ToSlash(filepath.Clean(rel)))
 			}
 			continue
 		}
@@ -193,9 +265,11 @@ func (s *Server) handleSyncApply(w http.ResponseWriter, r *http.Request) {
 				writeJSONError(w, http.StatusInternalServerError, err.Error())
 				return
 			}
+			tracked[filepath.ToSlash(filepath.Clean(hdr.Name))] = true
 		}
 	}
 
+	_ = saveSyncedFilesManifest(destDir, tracked)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 

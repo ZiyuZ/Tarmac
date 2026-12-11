@@ -170,6 +170,11 @@ func runGit(ctx context.Context, dir string, args ...string) (string, error) {
 
 // Sync performs pure-Go incremental Sync-on-Dispatch over WorkerClient and captures its Git snapshot.
 func (s *Syncer) Sync(ctx context.Context, client transport.WorkerClient, node *model.Node, srcDir, targetDir string) (*SyncResult, error) {
+	return s.SyncWithReset(ctx, client, node, srcDir, targetDir, false)
+}
+
+// SyncWithReset performs Sync-on-Dispatch, optionally wiping the remote targetDir first.
+func (s *Syncer) SyncWithReset(ctx context.Context, client transport.WorkerClient, node *model.Node, srcDir, targetDir string, reset bool) (*SyncResult, error) {
 	if srcDir == "" {
 		return &SyncResult{SkippedSync: true, SkippedLocal: true, TargetDir: targetDir}, nil
 	}
@@ -220,6 +225,7 @@ func (s *Syncer) Sync(ctx context.Context, client transport.WorkerClient, node *
 		DestDir:     targetDir,
 		Files:       files,
 		DeleteExtra: true,
+		Reset:       reset,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("sync plan: %w", err)
