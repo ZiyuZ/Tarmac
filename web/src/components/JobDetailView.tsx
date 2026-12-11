@@ -1,15 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
-  ArrowDown,
   Check,
   ChevronDown,
   ChevronRight,
   Copy,
-  Download,
-  FileText,
-  Folder,
-  FolderSync,
   GitCommit,
   LineChart,
   RotateCcw,
@@ -21,18 +16,20 @@ import {
 import { api } from '../api';
 import { interpolate, useI18n } from '../i18n';
 import { cn } from '../lib/utils';
-import type { Job, WorkerFileEntry } from '../types';
+import type { Job } from '../types';
 import {
-  formatBytes,
   formatDuration,
   formatTimestamp,
   isOOMOrSigkill,
   isTerminalStatus,
-  processLogLines, formatMetric } from '../utils';
+} from '../utils';
 import type { Theme } from '../hooks/useTheme';
 import { useJobLogs, useJobMetrics } from '../hooks/useJobData';
+import { FilesPanel } from './job-detail/FilesPanel';
+import { LogsPanel, type LogLevelFilter } from './job-detail/LogsPanel';
+import { MessagesPanel } from './job-detail/MessagesPanel';
+import { MetricsPanel } from './job-detail/MetricsPanel';
 import { JobStatusBadge } from './StatusBadge';
-import { MetricsPlot } from './MetricsPlot';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Card } from './ui/card';
@@ -40,7 +37,6 @@ import { ProgressBar } from './ui/progress';
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip';
 import { errMessage, useFeedback } from './ui/feedback';
-import { Alert } from './ui/alert';
 
 interface JobDetailViewProps {
   job: Job;
@@ -50,34 +46,23 @@ interface JobDetailViewProps {
 }
 
 type DetailTab = 'logs' | 'messages' | 'metrics' | 'files';
-type LogLevelFilter = 'all' | 'warn' | 'error';
-
-const ERROR_LOG_RE = /\b(?:ERROR|FATAL|CRITICAL)\b|Traceback|Exception|[A-Z][A-Za-z0-9]*Error\b/;
-const WARN_LOG_RE = /\b(?:WARN|WARNING)\b/i;
 
 export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewProps) {
   const { t } = useI18n();
   const feedback = useFeedback();
   const [tab, setTab] = useState<DetailTab>('logs');
   const [gitOpen, setGitOpen] = useState(false);
-  const [syncOpen, setSyncOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
   const [copiedCmd, setCopiedCmd] = useState(false);
 
   // Logs state
   const { rawLogs, logError } = useJobLogs(job, tab === 'logs');
-  const [autoScroll, setAutoScroll] = useState(true);
+
   const [logLevelFilter, setLogLevelFilter] = useState<LogLevelFilter>('all');
-  const logContainerRef = useRef<HTMLDivElement>(null);
 
   // Metrics state
   const { curveMetrics, testSummaryEntries, messageEntries } = useJobMetrics(job);
   const [metricsView, setMetricsView] = useState<'chart' | 'table'>('chart');
-
-  // Files state
-  const [currentPath, setCurrentPath] = useState('');
-  const [fileEntries, setFileEntries] = useState<WorkerFileEntry[]>([]);
-  const [filesError, setFilesError] = useState('');
 
   // Live duration tick
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
@@ -87,83 +72,13 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
     return () => window.clearInterval(timer);
   }, [job.status]);
 
-  // Reset per-job state when job.id changes
-  useEffect(() => {
-    setAutoScroll(true);
-    setLogLevelFilter('all');
-    setMetricsView('chart');
-    setCurrentPath('');
-    setFileEntries([]);
-    setFilesError('');
-  }, [job.id]);
-
-  // Logs streaming via SSE with fallback to fetch
-
-  const logLines = useMemo(() => processLogLines(rawLogs), [rawLogs]);
-
-  const filteredLogLines = useMemo(() => {
-    if (logLevelFilter === 'all') return logLines;
-    return logLines.filter((line) => {
-      if (ERROR_LOG_RE.test(line)) return true;
-      if (logLevelFilter === 'warn' && WARN_LOG_RE.test(line)) return true;
-      return false;
-    });
-  }, [logLines, logLevelFilter]);
-
-  useEffect(() => {
-    if (autoScroll && logContainerRef.current) {
-      logContainerRef.current.scrollTop = logContainerRef.current.scrollHeight;
-    }
-  }, [filteredLogLines, autoScroll]);
-
-  const handleLogScroll = () => {
-    const el = logContainerRef.current;
-    if (!el) return;
-    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 28;
-    setAutoScroll(atBottom);
-  };
-
-  // Metrics fetch & refresh while running
-
-  // Files fetch
-  const loadFiles = useCallback(
-    async (path: string) => {
-      setFilesError('');
-      try {
-        const res = await api.listJobFiles(job.id, path);
-        setCurrentPath(res.path);
-        setFileEntries(res.entries ?? []);
-      } catch (err) {
-        setFilesError(err instanceof Error ? err.message : 'Unable to list worker files');
-        setFileEntries([]);
-      }
-    },
-    [job.id],
-  );
-
-  useEffect(() => {
-    if (tab !== 'files') return;
-    loadFiles(currentPath);
-  }, [tab, currentPath, loadFiles]);
-
-  const triggerDownload = (url: string) => {
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = '';
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-  };
-
   const oom = job.status === 'failed' && isOOMOrSigkill(job);
-
 
   useEffect(() => {
     if (tab === 'messages' && messageEntries.length === 0) {
       setTab('logs');
     }
   }, [tab, messageEntries.length]);
-
 
   return (
     <Card className="flex h-full min-h-0 flex-col overflow-hidden">
@@ -469,348 +384,23 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
       {/* Tab Body (internal scroll container) */}
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden p-4">
         {tab === 'logs' && (
-          <div className="relative flex min-h-0 flex-1 flex-col">
-            {logError && (
-              <Alert tone="danger" className="mb-2 shrink-0">
-                {logError}
-              </Alert>
-            )}
-            <div
-              ref={logContainerRef}
-              onScroll={handleLogScroll}
-              className="min-h-0 flex-1 overflow-auto rounded-lg border border-[var(--border-hairline)] bg-[var(--log-bg)] p-3 font-mono text-[11.5px] leading-5 text-[var(--text-primary)]"
-            >
-              {logLines.length === 0 || (logLines.length === 1 && logLines[0] === '') ? (
-                <span className="text-[var(--text-muted)]">
-                  {job.execution_id ? t.jobDetail.waitingLogs : t.jobDetail.notStartedLogs}
-                </span>
-              ) : filteredLogLines.length === 0 ? (
-                <span className="text-[var(--text-muted)]">{t.jobDetail.noMatchingLogs}</span>
-              ) : (
-                filteredLogLines.map((line, i) => (
-                  <div key={i} className="whitespace-pre-wrap break-all">
-                    {line || '\u00A0'}
-                  </div>
-                ))
-              )}
-            </div>
-            {!autoScroll && (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  setAutoScroll(true);
-                  if (logContainerRef.current) {
-                    logContainerRef.current.scrollTop = logContainerRef.current.scrollHeight;
-                  }
-                }}
-                className="absolute bottom-3 right-4 rounded-full shadow-md"
-              >
-                <ArrowDown className="h-3 w-3" />
-                {t.jobDetail.resumeAutoScroll}
-              </Button>
-            )}
-          </div>
+          <LogsPanel job={job} rawLogs={rawLogs} logError={logError} levelFilter={logLevelFilter} />
         )}
 
         {tab === 'messages' && messageEntries.length > 0 && (
-          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
-            {/* Latest message card */}
-            {(() => {
-              const latest = messageEntries[0];
-              const hasPercent =
-                typeof latest.percent === 'number' && Number.isFinite(latest.percent);
-              return (
-                <div className="rounded-lg border border-[var(--border-hairline)] border-l-2 border-l-[var(--accent)] bg-[var(--bg-subtle)]/40 px-4 py-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="inline-flex items-center rounded-md bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--accent)]">
-                      {t.jobDetail.latestMessage}
-                    </span>
-                    <div className="flex flex-wrap items-center gap-2.5 font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
-                      {latest.step !== undefined && (
-                        <span className="text-[var(--text-secondary)]">
-                          {t.batches.step} {latest.step}
-                        </span>
-                      )}
-                      {hasPercent && (
-                        <span className="text-[var(--text-secondary)]">
-                          {Math.min(100, Math.max(0, latest.percent!)).toFixed(1)}%
-                        </span>
-                      )}
-                      <span>{formatTimestamp(latest.created_at)}</span>
-                    </div>
-                  </div>
-                  <p className="mt-2 whitespace-pre-wrap break-words text-xs font-medium leading-relaxed text-[var(--text-primary)]">
-                    {latest.message}
-                  </p>
-                </div>
-              );
-            })()}
-
-            {/* Earlier messages timeline */}
-            {messageEntries.length > 1 && (
-              <div className="space-y-2.5">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  {t.jobDetail.earlierMessages}
-                </div>
-                <div className="ml-1.5 space-y-3 border-l border-[var(--border-hairline)] pl-4">
-                  {messageEntries.slice(1).map((entry) => (
-                    <div key={entry.id} className="relative space-y-1">
-                      <span
-                        aria-hidden="true"
-                        className="absolute -left-[20.5px] top-1.5 h-2 w-2 rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)]"
-                      />
-                      <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
-                        <span>{formatTimestamp(entry.created_at)}</span>
-                        {entry.step !== undefined && (
-                          <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--text-secondary)]">
-                            {t.batches.step} {entry.step}
-                          </span>
-                        )}
-                      </div>
-                      <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-[var(--text-secondary)]">
-                        {entry.message}
-                      </p>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
+          <MessagesPanel messageEntries={messageEntries} />
         )}
 
         {tab === 'metrics' && (
-          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
-            {testSummaryEntries.length > 0 && (
-              <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 px-4 py-3">
-                <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  {t.metrics.testSummary}
-                </div>
-                <div className="flex flex-wrap gap-x-6 gap-y-2">
-                  {testSummaryEntries.map(([key, val]) => (
-                    <div key={key} className="min-w-[80px]">
-                      <div className="font-mono text-[10px] text-[var(--text-muted)]">{key}</div>
-                      <div className="font-mono text-sm font-semibold tabular-nums text-[var(--text-primary)]">
-                        {formatMetric(val)}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-            <MetricsPlot metrics={curveMetrics} theme={theme} viewMode={metricsView} />
-          </div>
+          <MetricsPanel
+            curveMetrics={curveMetrics}
+            testSummaryEntries={testSummaryEntries}
+            theme={theme}
+            viewMode={metricsView}
+          />
         )}
 
-        {tab === 'files' && (
-          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
-            {job.sync_summary && (
-              <div className="overflow-hidden rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/30">
-                {job.sync_summary.skipped_local ? (
-                  <div className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
-                    <span className="flex items-center gap-2 font-medium text-[var(--text-secondary)]">
-                      <FolderSync className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-                      {t.jobDetail.syncedCode}
-                    </span>
-                    <span className="text-[11px] text-[var(--text-muted)]">
-                      {t.jobDetail.skippedLocal}
-                    </span>
-                  </div>
-                ) : (
-                  (() => {
-                    const uploaded = job.sync_summary.uploaded ?? [];
-                    const deleted = job.sync_summary.deleted ?? [];
-                    const hasChanges = uploaded.length > 0 || deleted.length > 0;
-                    return (
-                      <div>
-                        <button
-                          type="button"
-                          onClick={() => hasChanges && setSyncOpen((v) => !v)}
-                          className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-xs ${
-                            hasChanges ? 'cursor-pointer hover:bg-[var(--bg-hover)]/40' : ''
-                          }`}
-                        >
-                          <span className="flex items-center gap-2 font-medium text-[var(--text-secondary)]">
-                            {hasChanges ? (
-                              syncOpen ? (
-                                <ChevronDown className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-                              ) : (
-                                <ChevronRight className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-                              )
-                            ) : (
-                              <FolderSync className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-                            )}
-                            {t.jobDetail.syncedCode}
-                          </span>
-                          <div className="flex items-center gap-1.5 tabular-nums text-[10px] font-medium">
-                            {!hasChanges ? (
-                              <span className="text-[var(--text-muted)]">
-                                {t.jobDetail.noSyncChanges}
-                              </span>
-                            ) : (
-                              <>
-                                {uploaded.length > 0 && (
-                                  <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[var(--success-text)]">
-                                    {interpolate(t.jobDetail.uploadedCount, {
-                                      n: uploaded.length,
-                                    })}
-                                  </span>
-                                )}
-                                {deleted.length > 0 && (
-                                  <span className="rounded-full bg-rose-500/10 px-2 py-0.5 text-[var(--danger-text)]">
-                                    {interpolate(t.jobDetail.deletedCount, {
-                                      n: deleted.length,
-                                    })}
-                                  </span>
-                                )}
-                              </>
-                            )}
-                          </div>
-                        </button>
-                        {syncOpen && hasChanges && (
-                          <div className="max-h-48 overflow-y-auto border-t border-[var(--border-hairline)] bg-[var(--code-bg)] px-3 py-2 font-mono text-[11px] leading-5">
-                            {uploaded.map((file) => (
-                              <div
-                                key={`up-${file}`}
-                                className="truncate text-[var(--success-text)]"
-                              >
-                                + {file}
-                              </div>
-                            ))}
-                            {deleted.map((file) => (
-                              <div
-                                key={`del-${file}`}
-                                className="truncate text-[var(--danger-text)]"
-                              >
-                                - {file}
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })()
-                )}
-              </div>
-            )}
-
-            {job.artifacts && job.artifacts.length > 0 && (
-              <div>
-                <h3 className="mb-2 text-xs font-semibold text-[var(--text-secondary)]">
-                  {t.jobDetail.collectedArtifacts}
-                </h3>
-                <div className="divide-y divide-[var(--border-hairline)] rounded-lg border border-[var(--border-hairline)]">
-                  {job.artifacts.map((art) => (
-                    <div
-                      key={art.path}
-                      className="flex items-center justify-between px-3 py-2 text-xs"
-                    >
-                      <span className="flex items-center gap-2 font-mono text-[var(--text-primary)]">
-                        <FileText className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-                        {art.path}
-                      </span>
-                      <div className="flex items-center gap-3">
-                        <span className="tabular-nums text-[11px] text-[var(--text-muted)]">
-                          {formatBytes(art.size_bytes)}
-                        </span>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() =>
-                            triggerDownload(api.downloadJobFileUrl(job.id, `artifacts/${art.path}`))
-                          }
-                        >
-                          <Download className="h-3 w-3" />
-                          {t.jobDetail.download}
-                        </Button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            <div>
-              <div className="mb-2 flex items-center justify-between">
-                <h3 className="text-xs font-semibold text-[var(--text-secondary)]">
-                  {t.jobDetail.remoteOutputDir}
-                  {currentPath && (
-                    <span className="ml-2 font-mono font-normal text-[var(--text-muted)]">
-                      /{currentPath}
-                    </span>
-                  )}
-                </h3>
-                {currentPath && (
-                  <Button
-                    variant="ghost"
-                    size="xs"
-                    onClick={() => {
-                      const parts = currentPath.split('/').filter(Boolean);
-                      parts.pop();
-                      setCurrentPath(parts.join('/'));
-                    }}
-                  >
-                    {t.jobDetail.upOneLevel}
-                  </Button>
-                )}
-              </div>
-
-              {filesError ? (
-                <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/50 px-4 py-6 text-center text-xs text-[var(--text-muted)]">
-                  {filesError}
-                </div>
-              ) : fileEntries.length === 0 ? (
-                <div className="rounded-lg border border-dashed border-[var(--border-hairline)] px-4 py-6 text-center text-xs text-[var(--text-muted)]">
-                  {t.jobDetail.noFiles}
-                </div>
-              ) : (
-                <div className="divide-y divide-[var(--border-hairline)] rounded-lg border border-[var(--border-hairline)]">
-                  {fileEntries.map((entry) => (
-                    <div
-                      key={entry.path}
-                      className="flex items-center justify-between px-3 py-2 text-xs hover:bg-[var(--bg-hover)]/50"
-                    >
-                      {entry.is_dir ? (
-                        <button
-                          type="button"
-                          onClick={() => setCurrentPath(entry.path)}
-                          className="flex items-center gap-2 font-mono font-medium text-[var(--text-primary)] hover:text-[var(--text-secondary)] cursor-pointer"
-                        >
-                          <Folder className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-                          {entry.name}/
-                        </button>
-                      ) : (
-                        <span className="flex items-center gap-2 font-mono text-[var(--text-primary)]">
-                          <FileText className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-                          {entry.name}
-                        </span>
-                      )}
-                      <div className="flex items-center gap-3">
-                        {!entry.is_dir && (
-                          <>
-                            <span className="tabular-nums text-[11px] text-[var(--text-muted)]">
-                              {formatBytes(entry.size_bytes)}
-                            </span>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() =>
-                                triggerDownload(api.downloadJobFileUrl(job.id, entry.path))
-                              }
-                            >
-                              <Download className="h-3 w-3" />
-                              {t.jobDetail.download}
-                            </Button>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        )}
+        {tab === 'files' && <FilesPanel job={job} />}
       </div>
     </Card>
   );
