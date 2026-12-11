@@ -389,7 +389,7 @@ export function NodesView({ nodes, theme, onRefresh }: NodesViewProps) {
                                     </div>
                                     <div className="flex items-center gap-1.5 tabular-nums text-[11px] text-[var(--text-secondary)]">
                                       {gpu.external_busy && (
-                                        <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+                                        <span className="h-1.5 w-1.5 rounded-full bg-zinc-500" />
                                       )}
                                       <span className="font-mono">
                                         {usedGB} / {totalGB} GB · {gpu.utilization}%
@@ -401,8 +401,8 @@ export function NodesView({ nodes, theme, onRefresh }: NodesViewProps) {
                                     <div
                                       className={`h-full rounded-full transition-all ${
                                         gpu.external_busy
-                                          ? 'bg-amber-500/80 dark:bg-amber-400/80'
-                                          : 'bg-zinc-800 dark:bg-zinc-200'
+                                          ? 'bg-zinc-500/70 dark:bg-zinc-600'
+                                          : 'bg-amber-500/80 dark:bg-amber-400/80'
                                       }`}
                                       style={{ width: `${vramPct}%` }}
                                     />
