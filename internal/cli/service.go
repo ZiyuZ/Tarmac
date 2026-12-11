@@ -41,10 +41,10 @@ func cmdService(args []string, stdout, stderr io.Writer) error {
 		return cmdServiceSimple("uninstall", rest, stdout, stderr)
 	case "status":
 		return cmdServiceStatus(rest, stdout, stderr)
-	case "restart":
-		return cmdServiceSimple("restart", rest, stdout, stderr)
+	case "restart", "start", "stop", "logs":
+		return cmdServiceSimple(sub, rest, stdout, stderr)
 	default:
-		return fmt.Errorf("unknown service subcommand: %s (usage: tarmac service <install|uninstall|status|restart> <server|worker>)", sub)
+		return fmt.Errorf("unknown service subcommand: %s (usage: tarmac service <install|uninstall|status|start|stop|restart|logs> <server|worker>)", sub)
 	}
 }
 
@@ -53,7 +53,10 @@ func printServiceUsage(w io.Writer) {
   tarmac service install <server|worker> [flags]   Register and start as a background daemon
   tarmac service uninstall <server|worker> [flags] Stop and remove the background service
   tarmac service status [server|worker] [flags]    Show background service status
+  tarmac service start <server|worker> [flags]     Start the background service
+  tarmac service stop <server|worker> [flags]      Stop the background service
   tarmac service restart <server|worker> [flags]   Restart the background service
+  tarmac service logs <server|worker> [-f] [-n N]  Show service logs (Linux journalctl)
 
 Notes:
   - Worker services require --password (or TARMAC_WORKER_PASSWORD); the internal admin
@@ -198,22 +201,54 @@ func cmdServiceSimple(action string, args []string, stdout, stderr io.Writer) er
 	fs := flag.NewFlagSet("service "+action, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	system := fs.Bool("system", false, "Target system-wide systemd service (Linux)")
+	follow := fs.Bool("f", false, "Follow logs (logs only)")
+	lines := fs.Int("n", 100, "Number of log lines (logs only)")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
 
+	if action == "logs" {
+		if runtime.GOOS != "linux" {
+			return fmt.Errorf("service logs is only supported on Linux (journalctl); on %s check the service's own log output", runtime.GOOS)
+		}
+		jargs := []string{"-u", systemdUnitName(role), "-n", fmt.Sprint(*lines), "--no-pager"}
+		if !*system {
+			jargs = append([]string{"--user"}, jargs...)
+		}
+		if *follow {
+			jargs = append(jargs, "-f")
+		}
+		cmd := exec.Command("journalctl", jargs...)
+		cmd.Stdout, cmd.Stderr, cmd.Stdin = stdout, stderr, os.Stdin
+		return cmd.Run()
+	}
+
 	switch runtime.GOOS {
 	case "linux":
+		if action == "start" || action == "stop" {
+			unitName := systemdUnitName(role)
+			if _, err := runSystemctl(*system, action, unitName); err != nil {
+				return err
+			}
+			fmt.Fprintf(stdout, "%s %s\n", map[string]string{"start": "Started", "stop": "Stopped"}[action], unitName)
+			return nil
+		}
 		if action == "uninstall" {
 			return uninstallSystemdService(role, *system, stdout)
 		}
 		return restartSystemdService(role, *system, stdout)
 	case "darwin":
+		if action == "start" || action == "stop" {
+			return startStopLaunchdService(role, action, stdout)
+		}
 		if action == "uninstall" {
 			return uninstallLaunchdService(role, stdout)
 		}
 		return restartLaunchdService(role, stdout)
 	case "windows":
+		if action == "start" || action == "stop" {
+			return startStopWindowsService(role, action, stdout)
+		}
 		if action == "uninstall" {
 			return uninstallWindowsService(role, stdout)
 		}
@@ -653,4 +688,38 @@ func detectInstalledServices() []string {
 		}
 	}
 	return hints
+}
+
+func startStopLaunchdService(role, action string, stdout io.Writer) error {
+	label := launchdLabel(role)
+	if action == "stop" {
+		target := fmt.Sprintf("gui/%d/%s", os.Getuid(), label)
+		if out, err := exec.Command("launchctl", "kill", "SIGTERM", target).CombinedOutput(); err != nil {
+			return fmt.Errorf("launchctl kill: %s", strings.TrimSpace(string(out)))
+		}
+		fmt.Fprintf(stdout, "Stopped %s (launchd may respawn it if KeepAlive is set; use uninstall to remove)\n", label)
+		return nil
+	}
+	target := fmt.Sprintf("gui/%d/%s", os.Getuid(), label)
+	if out, err := exec.Command("launchctl", "kickstart", target).CombinedOutput(); err != nil {
+		return fmt.Errorf("launchctl kickstart: %s", strings.TrimSpace(string(out)))
+	}
+	fmt.Fprintf(stdout, "Started %s\n", label)
+	return nil
+}
+
+func startStopWindowsService(role, action string, stdout io.Writer) error {
+	taskName := windowsTaskName(role)
+	if action == "stop" {
+		if out, err := exec.Command("schtasks", "/End", "/TN", taskName).CombinedOutput(); err != nil {
+			return fmt.Errorf("schtasks end: %s", strings.TrimSpace(string(out)))
+		}
+		fmt.Fprintf(stdout, "Stopped Windows task %s\n", taskName)
+		return nil
+	}
+	if out, err := exec.Command("schtasks", "/Run", "/TN", taskName).CombinedOutput(); err != nil {
+		return fmt.Errorf("schtasks run: %s", strings.TrimSpace(string(out)))
+	}
+	fmt.Fprintf(stdout, "Started Windows task %s\n", taskName)
+	return nil
 }

@@ -16,6 +16,13 @@ build-go:
 
 build: web build-go
 
+# Build web UI, install binary via go install, and restart the local server daemon
+install: web
+    go install ./cmd/tarmac
+
+dev-restart: install
+    tarmac service restart server
+
 test:
     go test -count=1 ./...
 
