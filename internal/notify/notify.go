@@ -89,7 +89,9 @@ func (e *Engine) OnJobTerminal(ctx context.Context, job *model.Job) {
 		}
 		return
 	case model.NotifyEveryJob:
-		e.send(ctx, batch, "job_done", []*model.Job{job}, fmt.Sprintf("Job %s (%s) finished: %s", job.Name, job.ID, job.Status))
+		if !job.CancelAcknowledged() {
+			e.send(ctx, batch, "job_done", []*model.Job{job}, fmt.Sprintf("Job %s (%s) finished: %s", job.Name, job.ID, job.Status))
+		}
 	case model.NotifySmart, model.NotifyBatchOnly:
 	default:
 		return
@@ -201,7 +203,7 @@ func (e *Engine) checkBatch(ctx context.Context, batch *model.Batch, job *model.
 	}
 	var delta []*model.Job
 	for _, j := range jobs {
-		if !sent[j.ID] {
+		if !sent[j.ID] && !j.CancelAcknowledged() {
 			delta = append(delta, j)
 		}
 	}

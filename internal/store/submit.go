@@ -137,16 +137,7 @@ func (s *Store) RetryJob(ctx context.Context, id string) (*model.Job, *model.Bat
 	if !job.Status.IsTerminal() {
 		return nil, nil, fmt.Errorf("%w: cannot retry job in status %q", model.ErrConflict, job.Status)
 	}
-	job.Status = model.JobStatusQueued
-	job.AssignedNode = ""
-	job.AssignedGPUs = nil
-	job.ExecutionID = ""
-	job.Artifacts = nil
-	job.ExitCode = nil
-	job.FailureReason = ""
-	job.StartedAt = 0
-	job.Progress = nil
-	job.FinishedAt = 0
+	resetForRetry(job)
 	if err := updateJob(ctx, tx, job); err != nil {
 		return nil, nil, err
 	}
@@ -168,4 +159,18 @@ func commitQueuedJobs(ctx context.Context, tx *sql.Tx, batchID string) (*model.B
 		return nil, err
 	}
 	return restored, nil
+}
+
+func resetForRetry(job *model.Job) {
+	job.Status = model.JobStatusQueued
+	job.SilentCancel = false
+	job.AssignedNode = ""
+	job.AssignedGPUs = nil
+	job.ExecutionID = ""
+	job.Artifacts = nil
+	job.ExitCode = nil
+	job.FailureReason = ""
+	job.StartedAt = 0
+	job.Progress = nil
+	job.FinishedAt = 0
 }

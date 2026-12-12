@@ -66,12 +66,13 @@ func Open(dbPath string) (*Store, error) {
 	return &Store{db: db}, nil
 }
 
-const currentSchemaVersion = 4
+const currentSchemaVersion = 5
 
 var requiredSchemaColumns = map[string][]string{
 	"nodes":             {"id", "kind", "worker_url", "cpu_percent", "mem_used_mb", "disk_free_gb", "os_info", "hostname"},
 	"batches":           {"id", "on_failure", "notify_on", "summary_cursor_at"},
-	"jobs":              {"id", "batch_id", "name", "sync_summary_json", "status", "clean_workspace", "attempt", "execution_id"},
+	"jobs":              {"id", "batch_id", "name", "sync_summary_json", "status", "clean_workspace", "attempt", "execution_id", "silent_cancel"},
+	"job_attempts":      {"job_id", "attempt", "execution_id", "status", "assigned_node", "exit_code", "failure_reason", "started_at", "finished_at"},
 	"job_deps":          {"job_id", "depends_on_job_id"},
 	"job_metrics":       {"id", "job_id", "execution_id", "report_index", "phase", "message", "metrics_json", "config_json", "conclusion"},
 	"notifiers":         {"name", "kind", "config_json"},
@@ -118,6 +119,16 @@ func initOrValidateSchema(db *sql.DB, dsn string) error {
 	case 3:
 		if _, err := tx.Exec(`ALTER TABLE notification_logs ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;` + notificationArchiveIndex); err != nil {
 			return fmt.Errorf("upgrade notification history in %s: %w", dbLoc, err)
+		}
+		fallthrough
+	case 4:
+		// Only the last execution still present in jobs has a known outcome.
+		if _, err := tx.Exec(`ALTER TABLE jobs ADD COLUMN silent_cancel INTEGER NOT NULL DEFAULT 0;` + jobAttemptsSchema +
+			`INSERT INTO job_attempts (job_id, ` + attemptColumns + `)
+			SELECT id, ` + attemptColumns + ` FROM jobs
+			WHERE attempt > 0 AND execution_id <> ''
+			  AND status IN ('succeeded', 'failed', 'cancelled', 'blocked');`); err != nil {
+			return fmt.Errorf("upgrade job attempts in %s: %w", dbLoc, err)
 		}
 	case currentSchemaVersion:
 	default:
@@ -713,7 +724,7 @@ type JobFilter struct {
 
 // CreateJob inserts a new job.
 func (s *Store) CreateJob(ctx context.Context, j *model.Job) error {
-	return insertJob(ctx, s.db, j)
+	return s.persistJob(ctx, j, insertJob)
 }
 
 func insertJob(ctx context.Context, db executor, j *model.Job) error {
@@ -799,7 +810,7 @@ const jobSelectCols = `
 	assigned_node, assigned_gpus_json, execution_id, attempt, max_retries,
 	exit_code, failure_reason, git_commit, git_dirty, git_diff, sync_summary_json,
 	output_dir, artifacts_json, progress_json,
-	started_at, finished_at, created_at, updated_at`
+	started_at, finished_at, created_at, updated_at, silent_cancel`
 
 // GetJob fetches a job by ID (including its DependsOn list).
 func (s *Store) GetJob(ctx context.Context, id string) (*model.Job, error) {
@@ -888,7 +899,7 @@ func (s *Store) ListJobs(ctx context.Context, filter JobFilter) ([]*model.Job, e
 
 // UpdateJob updates a job's mutable fields.
 func (s *Store) UpdateJob(ctx context.Context, j *model.Job) error {
-	return updateJob(ctx, s.db, j)
+	return s.persistJob(ctx, j, updateJob)
 }
 
 func updateJob(ctx context.Context, db executor, j *model.Job) error {
@@ -938,14 +949,16 @@ func updateJob(ctx context.Context, db executor, j *model.Job) error {
 			priority = ?, status = ?, assigned_node = ?, assigned_gpus_json = ?,
 			execution_id = ?, attempt = ?, max_retries = ?, exit_code = ?, failure_reason = ?,
 			git_commit = ?, git_dirty = ?, git_diff = ?, sync_summary_json = ?, output_dir = ?, artifacts_json = ?,
-			progress_json = ?, started_at = ?, finished_at = ?, updated_at = ?
+			progress_json = ?, started_at = ?, finished_at = ?, updated_at = ?,
+			silent_cancel = CASE WHEN ? THEN 0 WHEN ? THEN 1 ELSE silent_cancel END
 		WHERE id = ?`,
 		j.Name, cmdJSON, j.WorkDir, boolToInt(j.CleanWorkspace), j.NodeReq, reqTagsJSON,
 		j.GPUs, j.MinVRAMMB, j.MinDiskGB, j.CollectGlob, envJSON,
 		j.Priority, string(j.Status), j.AssignedNode, assignedGPUsJSON,
 		j.ExecutionID, j.Attempt, j.MaxRetries, exitCode, j.FailureReason,
 		j.GitCommit, boolToInt(j.GitDirty), j.GitDiff, syncSummaryJSON, j.OutputDir, artifactsJSON,
-		progressJSON, j.StartedAt, j.FinishedAt, j.UpdatedAt, j.ID,
+		progressJSON, j.StartedAt, j.FinishedAt, j.UpdatedAt,
+		j.Status == model.JobStatusQueued && j.ExecutionID == "", j.CancelAcknowledged(), j.ID,
 	)
 	if err != nil {
 		return err
@@ -989,7 +1002,7 @@ func scanJob(row scanner) (*model.Job, error) {
 		&j.AssignedNode, &assignedGPUsJSON, &j.ExecutionID, &j.Attempt, &j.MaxRetries,
 		&exitCode, &j.FailureReason, &j.GitCommit, &gitDirty, &j.GitDiff, &syncSummaryJSON,
 		&j.OutputDir, &artifactsJSON, &progressJSON,
-		&j.StartedAt, &j.FinishedAt, &j.CreatedAt, &j.UpdatedAt,
+		&j.StartedAt, &j.FinishedAt, &j.CreatedAt, &j.UpdatedAt, &j.SilentCancel,
 	)
 	if err != nil {
 		return nil, err

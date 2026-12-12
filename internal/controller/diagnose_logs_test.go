@@ -61,7 +61,7 @@ func TestDiagnoseRetryArchivesPreviousErrors(t *testing.T) {
 	env := setupTestController(t)
 	ctx := t.Context()
 	job := &model.Job{
-		ID: "training", Name: "training", BatchID: "batch", Attempt: 1, ExecutionID: "first-run",
+		ID: "training", Name: "training", BatchID: "batch", Attempt: 1, ExecutionID: "first-run", FailureReason: "first reason",
 		Command: []string{"train"}, Status: model.JobStatusFailed, CleanWorkspace: true, WorkDir: t.TempDir(),
 	}
 	if err := env.store.CreateBatch(ctx, &model.Batch{ID: job.BatchID}); err != nil {
@@ -96,6 +96,24 @@ func TestDiagnoseRetryArchivesPreviousErrors(t *testing.T) {
 	if code, body := doJSONReq(t, "POST", endpoint+"/retry", nil); code != 200 {
 		t.Fatalf("retry: %d %s", code, body)
 	}
+	checkFirst := func() {
+		t.Helper()
+		code, body := doJSONReq(t, "GET", endpoint+"/attempts", nil)
+		var rows []attemptInfo
+		if code != 200 || json.Unmarshal(body, &rows) != nil || len(rows) == 0 {
+			t.Fatalf("list: %d %s", code, body)
+		}
+		first := rows[len(rows)-1]
+		if first.Attempt != 1 || !first.LogAvailable || first.FailureReason != "first reason" {
+			t.Fatalf("first attempt: %+v", first)
+		}
+		code, body = doJSONReq(t, "GET", endpoint+"/logs?attempt=1&level=ERROR&tail=1", nil)
+		var page model.WorkerLogsResponse
+		if code != 200 || json.Unmarshal(body, &page) != nil || page.Data != "ERROR newest\n" || !page.EOF || page.NextOffset != int64(len(content)) {
+			t.Fatalf("read: %d %s", code, body)
+		}
+	}
+	checkFirst()
 	if got := diagnose(); got != "" {
 		t.Fatal("queued retry exposed previous errors")
 	}
@@ -123,6 +141,12 @@ func TestDiagnoseRetryArchivesPreviousErrors(t *testing.T) {
 	}
 	if code, body := doJSONReq(t, "GET", endpoint+"/logs?level=ERROR", nil); code != 200 || strings.Contains(string(body), "previous") {
 		t.Fatalf("stale log: %d %s", code, body)
+	}
+	checkFirst()
+	for q, want := range map[string]int{"0": 400, "-1": 400, "1&attempt=2": 400, "1&follow=1": 400, "3": 404, "x": 400} {
+		if code, body := doJSONReq(t, "GET", endpoint+"/logs?attempt="+q, nil); code != want {
+			t.Fatalf("attempt %s: %d %s", q, code, body)
+		}
 	}
 	history, err := filepath.Glob(filepath.Join(filepath.Dir(logPath), "*.attempt-1-*", filepath.Base(logPath)))
 	if err != nil || len(history) != 1 {

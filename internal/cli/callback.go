@@ -35,14 +35,10 @@ func (flags callbackFlags) resolve(fileRef, filePolicy string) (string, string, 
 		if ref != "" {
 			return "", "", fmt.Errorf("use either --notify-self or --notify")
 		}
-		if ref = strings.TrimSpace(os.Getenv("TARMAC_NOTIFY_REF")); ref != "" {
-			if name, target := model.ParseNotifierRef(ref); name == "" || target == "" {
-				return "", "", fmt.Errorf("TARMAC_NOTIFY_REF must be a registered name:target")
-			}
-		} else if id := strings.TrimSpace(os.Getenv("PASEO_AGENT_ID")); id != "" && !strings.ContainsAny(id, " \t\r\n") {
-			ref = "paseo:" + id
-		} else {
-			return "", "", fmt.Errorf("--notify-self requires TARMAC_NOTIFY_REF=name:target or PASEO_AGENT_ID. Alternatively use --notify name:target")
+		var err error
+		ref, err = selfRef()
+		if err != nil {
+			return "", "", err
 		}
 	}
 	if ref != "" && fileRef != "" {
@@ -70,4 +66,18 @@ func (flags callbackFlags) resolve(fileRef, filePolicy string) (string, string, 
 		}
 	}
 	return ref, policy, nil
+}
+
+func selfRef() (string, error) {
+	var ref string
+	if ref = strings.TrimSpace(os.Getenv("TARMAC_NOTIFY_REF")); ref != "" {
+		if name, target := model.ParseNotifierRef(ref); name == "" || target == "" {
+			return "", fmt.Errorf("TARMAC_NOTIFY_REF must be a registered name:target")
+		}
+	} else if id := strings.TrimSpace(os.Getenv("PASEO_AGENT_ID")); id != "" && !strings.ContainsAny(id, " \t\r\n") {
+		ref = "paseo:" + id
+	} else {
+		return "", fmt.Errorf("--notify-self requires TARMAC_NOTIFY_REF=name:target or PASEO_AGENT_ID. Alternatively use --notify name:target")
+	}
+	return ref, nil
 }

@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"text/tabwriter"
@@ -179,7 +180,7 @@ Commands:
   result     Summarize a job or batch, including config, metrics and artifacts
   compare    Compare a batch or multiple jobs against a baseline
   diagnose   Inspect queue reasons, worker activity and recent errors
-  logs       View or follow job logs
+  logs       View logs, follow a job or list its executions
   pull       Download job artifacts or output files
   cancel     Cancel a queued or running job
   retry      Retry a job
@@ -745,6 +746,16 @@ func cmdLogs(args []string, stdout, stderr io.Writer) error {
 	fs.StringVar(address, "a", "", "Shorthand for --address")
 	follow := fs.Bool("follow", false, "Follow log stream")
 	fs.BoolVar(follow, "f", false, "Shorthand for --follow")
+	attempt := 0
+	fs.Func("attempt", "Read the log for one execution (1-based)", func(value string) error {
+		n, err := strconv.Atoi(value)
+		if err != nil || n < 1 {
+			return fmt.Errorf("expected a positive execution number")
+		}
+		attempt = n
+		return nil
+	})
+	listAttempts := fs.Bool("list-attempts", false, "Show completed executions and archived logs")
 	var query logpage.Query
 	fs.Int64Var(&query.Offset, "offset", 0, "Start at this byte offset in the original log")
 	tail := fs.Int64("tail", 0, "Last N matching lines (0 skips existing output)")
@@ -754,7 +765,7 @@ func cmdLogs(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	if fs.NArg() != 1 {
-		return fmt.Errorf("usage: tarmac logs [-f|--follow] [--offset N] [--tail N] [--level ERROR] [--logger train] <job_id>")
+		return fmt.Errorf("usage: tarmac logs [--list-attempts|--attempt N|-f|--follow] [--offset N] [--tail N] [--level ERROR] [--logger train] <job_id>")
 	}
 	if query.Offset < 0 || *tail < 0 {
 		return fmt.Errorf("--offset and --tail must be non-negative")
@@ -768,13 +779,30 @@ func cmdLogs(args []string, stdout, stderr io.Writer) error {
 	client := newAPIClient(*address)
 	ctx := context.Background()
 
+	if *listAttempts {
+		if *follow || attempt > 0 || query.Offset != 0 || query.Tail != nil || query.Level != "" || query.Logger != "" {
+			return fmt.Errorf("--list-attempts cannot be combined with log options")
+		}
+		_, raw, err := client.doJSON(ctx, http.MethodGet, "/api/jobs/"+url.PathEscape(jobID)+"/attempts", nil, nil)
+		if err == nil {
+			_, err = fmt.Fprintln(stdout, string(raw))
+		}
+		return err
+	}
 	if *follow {
+		if attempt > 0 {
+			return fmt.Errorf("--attempt cannot be combined with --follow")
+		}
 		return client.streamLogsSSE(ctx, jobID, query, stdout)
 	}
 
 	for {
 		var resp model.WorkerLogsResponse
-		path := "/api/jobs/" + url.PathEscape(jobID) + "/logs?" + query.Values().Encode()
+		values := query.Values()
+		if attempt > 0 {
+			values.Set("attempt", strconv.Itoa(attempt))
+		}
+		path := "/api/jobs/" + url.PathEscape(jobID) + "/logs?" + values.Encode()
 		if _, _, err := client.doJSON(ctx, http.MethodGet, path, nil, &resp); err != nil {
 			return err
 		}
@@ -863,7 +891,13 @@ func cmdSimpleJobAction(action string, args []string, stdout, stderr io.Writer) 
 	}
 	id := fs.Arg(0)
 	client := newAPIClient(*address)
-	_, raw, err := client.doJSON(context.Background(), http.MethodPost, fmt.Sprintf("/api/jobs/%s/%s", url.PathEscape(id), action), nil, nil)
+	var body any
+	if action == "cancel" {
+		if ref, err := selfRef(); err == nil {
+			body = map[string]string{"acknowledged_by": ref}
+		}
+	}
+	_, raw, err := client.doJSON(context.Background(), http.MethodPost, fmt.Sprintf("/api/jobs/%s/%s", url.PathEscape(id), action), body, nil)
 	if err != nil {
 		return err
 	}

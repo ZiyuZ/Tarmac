@@ -10,9 +10,9 @@ import (
 
 func TestQueryRead(t *testing.T) {
 	const (
-		train    = "{\"tarmac_log\":1,\"logger\":\"train\",\"level\":\"error\",\"message\":\"错误\"}\r\n"
-		info     = "{\"tarmac_log\":1,\"logger\":\"train\",\"level\":\"INFO\",\"message\":\"ERROR cleared\"}\n"
-		val      = "{\"tarmac_log\":1,\"logger\":\"val\",\"level\":\"ERROR\",\"message\":\"failed\"}\n"
+		train    = "{\"tarmac_log\":1,\"time\":\"2026-05-01T00:00:00Z\",\"logger\":\"train\",\"level\":\"error\",\"message\":\"错误\"}\r\n"
+		info     = "{\"tarmac_log\":1,\"time\":\"2026-05-01T00:00:00Z\",\"logger\":\"train\",\"level\":\"INFO\",\"message\":\"ERROR cleared\"}\n"
+		val      = "{\"tarmac_log\":1,\"time\":\"2026-05-01T00:00:00Z\",\"logger\":\"val\",\"level\":\"ERROR\",\"message\":\"failed\"}\n"
 		ordinary = "loading...\nWARNING disk\nERROR: plain\nValueError: wrong\n"
 		input    = ordinary + train + info + val + "last line"
 	)
@@ -70,7 +70,7 @@ func TestQueryRead(t *testing.T) {
 
 func TestFilteredLivePartialLine(t *testing.T) {
 	before := "WARNING wrong\nERROR old\n"
-	after := "{\"tarmac_log\":1,\"level\":\"ERROR\",\"logger\":\"train\",\"message\":\"now\"}\n"
+	after := "{\"tarmac_log\":1,\"time\":\"2026-05-01T00:00:00Z\",\"level\":\"ERROR\",\"logger\":\"train\",\"message\":\"now\"}\n"
 	r := strings.NewReader(before + after)
 	n := int64(1)
 	query := Query{Tail: &n, Level: "ERROR"}

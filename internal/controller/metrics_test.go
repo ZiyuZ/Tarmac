@@ -69,6 +69,17 @@ assert job.metrics(step=1, loss=0.2)
 	if history[0].ExecutionID == "" || history[0].ExecutionID == job.ExecutionID || history[0].Metrics["loss"] != 0.8 || history[2].ExecutionID != job.ExecutionID {
 		t.Fatalf("expected both attempts: %+v", history)
 	}
+	attempts, err := env.store.ListJobAttempts(t.Context(), job.ID)
+	if err != nil || len(attempts) != 2 {
+		t.Fatalf("expected both outcomes: %+v, %v", attempts, err)
+	}
+	first, last := attempts[0], attempts[1]
+	if first.Attempt != 1 || first.ExecutionID != history[0].ExecutionID || first.Status != model.JobStatusFailed ||
+		first.FailureReason != "exit 1" || first.ExitCode == nil || *first.ExitCode != 1 || first.AssignedNode == "" ||
+		last.Attempt != 2 || last.ExecutionID != job.ExecutionID || last.Status != model.JobStatusSucceeded ||
+		last.FailureReason != "" || last.ExitCode == nil || *last.ExitCode != 0 {
+		t.Fatalf("incorrect execution history: %+v", attempts)
+	}
 	reports("?attempt=all&include_messages=1", 5)
 	reports("?attempt=current", 1)
 	current := reports("?attempt=current&include_messages=1", 2)

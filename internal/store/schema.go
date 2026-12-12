@@ -6,6 +6,21 @@ const metricSourceIndex = `CREATE UNIQUE INDEX IF NOT EXISTS idx_job_metric_sour
 const notificationArchiveIndex = `CREATE INDEX IF NOT EXISTS idx_notification_logs_archive
     ON notification_logs(archived, id);`
 
+const jobAttemptsSchema = `
+CREATE TABLE job_attempts (
+	job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+	attempt INTEGER NOT NULL,
+	execution_id TEXT NOT NULL,
+	status TEXT NOT NULL,
+	assigned_node TEXT NOT NULL,
+	exit_code INTEGER,
+	failure_reason TEXT NOT NULL,
+	started_at INTEGER NOT NULL,
+	finished_at INTEGER NOT NULL,
+	PRIMARY KEY (job_id, attempt)
+);
+`
+
 const schemaSQL = `
 CREATE TABLE IF NOT EXISTS nodes (
 	id TEXT PRIMARY KEY,
@@ -76,6 +91,7 @@ CREATE TABLE IF NOT EXISTS jobs (
 	execution_id TEXT DEFAULT '',
 	attempt INTEGER DEFAULT 0,
 	max_retries INTEGER DEFAULT 1,
+	silent_cancel INTEGER NOT NULL DEFAULT 0,
 	exit_code INTEGER,
 	failure_reason TEXT DEFAULT '',
 	git_commit TEXT DEFAULT '',
@@ -95,6 +111,7 @@ CREATE TABLE IF NOT EXISTS jobs (
 CREATE INDEX IF NOT EXISTS idx_jobs_batch ON jobs(batch_id);
 CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);
 
+` + jobAttemptsSchema + `
 CREATE TABLE IF NOT EXISTS job_deps (
 	job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
 	depends_on_job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,

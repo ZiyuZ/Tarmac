@@ -686,6 +686,16 @@ func (s *Server) handleCancel(w http.ResponseWriter, r *http.Request) {
 	execID := r.PathValue("exec_id")
 	caller := callerOwner(r.Context())
 
+	grace := s.cfg.CancelGracePeriod
+	if params := r.URL.Query(); params.Has("grace_seconds") {
+		seconds, err := strconv.Atoi(params.Get("grace_seconds"))
+		if err != nil || seconds < 1 || seconds > 120 {
+			writeJSONError(w, http.StatusBadRequest, "grace_seconds must be between 1 and 120")
+			return
+		}
+		grace = time.Duration(seconds) * time.Second
+	}
+
 	s.mu.Lock()
 	ex, ok := s.execs[execID]
 	if !ok {
@@ -740,7 +750,6 @@ func (s *Server) handleCancel(w http.ResponseWriter, r *http.Request) {
 
 	terminateProcessTree(pgid)
 
-	grace := s.cfg.CancelGracePeriod
 	go func() {
 		timer := time.NewTimer(grace)
 		defer timer.Stop()

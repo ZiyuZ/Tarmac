@@ -65,6 +65,7 @@ func (c *Controller) routes() http.Handler {
 	mux.HandleFunc("POST /api/jobs/{id}/retry", c.handleRetryJob)
 	mux.HandleFunc("POST /api/jobs/{id}/priority", c.handlePriorityJob)
 	mux.HandleFunc("POST /api/jobs/{id}/reorder", c.handleReorderJob)
+	mux.HandleFunc("GET /api/jobs/{id}/attempts", c.handleJobAttempts)
 	mux.HandleFunc("GET /api/jobs/{id}/logs", c.handleJobLogs)
 	mux.HandleFunc("GET /api/jobs/{id}/metrics", c.handleJobMetrics)
 	mux.HandleFunc("GET /api/jobs/{id}/files", c.handleJobFiles)
@@ -929,8 +930,28 @@ func (c *Controller) handleCancelJob(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, job)
 		return
 	}
+	var request struct {
+		AcknowledgedBy string `json:"acknowledged_by"`
+	}
+	if r.ContentLength != 0 {
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	silent := false
+	if name, target := model.ParseNotifierRef(request.AcknowledgedBy); name != "" && target != "" && !job.SilentCancel {
+		batch, err := c.store.GetBatch(r.Context(), job.BatchID)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		receiver, destination := model.ParseNotifierRef(batch.NotifierRef)
+		silent = name == receiver && target == destination
+	}
 	// Worker-queued jobs, like running ones, become terminal on acknowledgement.
 	if (job.Status == model.JobStatusQueued && job.ExecutionID == "") || job.Status == model.JobStatusSyncing {
+		job.SilentCancel = job.SilentCancel || silent
 		job.Status = model.JobStatusCancelled
 		job.FinishedAt = model.NowUnix()
 		if err := c.store.UpdateJob(r.Context(), job); err != nil {
@@ -942,13 +963,23 @@ func (c *Controller) handleCancelJob(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, job)
 		return
 	}
-	if job.AssignedNode != "" && job.ExecutionID != "" {
-		if client, ok := c.transport.Client(job.AssignedNode); ok {
-			if err := client.Cancel(r.Context(), job.ExecutionID); err != nil {
-				writeJSONError(w, http.StatusBadGateway, err.Error())
-				return
-			}
+	client, ok := c.transport.Client(job.AssignedNode)
+	if !ok || job.ExecutionID == "" {
+		writeJSONError(w, http.StatusServiceUnavailable, "worker unavailable")
+		return
+	}
+	if silent {
+		if err := c.store.SetSilentCancel(r.Context(), job, true); err != nil {
+			writeErr(w, err)
+			return
 		}
+	}
+	if err := client.Cancel(r.Context(), job.ExecutionID, c.getSettings().CancelGraceSeconds); err != nil {
+		if silent {
+			_ = c.store.SetSilentCancel(context.WithoutCancel(r.Context()), job, false)
+		}
+		writeJSONError(w, http.StatusBadGateway, err.Error())
+		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]string{"status": "cancelling", "job_id": job.ID})
 }
@@ -1104,9 +1135,32 @@ func (c *Controller) handleJobLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var archive *os.File
+	if values := r.URL.Query(); values.Has("attempt") {
+		n, err := strconv.Atoi(values.Get("attempt"))
+		if err != nil || n < 1 || len(values["attempt"]) != 1 || values.Get("follow") == "1" {
+			writeJSONError(w, http.StatusBadRequest, "attempt must be a positive integer and cannot be followed")
+			return
+		}
+		if n != job.Attempt || job.ExecutionID == "" {
+			archive, err = c.openAttemptLog(r, n)
+			if err != nil {
+				writeErr(w, err)
+				return
+			}
+			defer archive.Close()
+		}
+	}
 	client, online := c.transport.Client(job.AssignedNode)
 	remote := online && job.ExecutionID != ""
 	readPage := func() (*model.WorkerLogsResponse, error) {
+		if archive != nil {
+			stat, err := archive.Stat()
+			if err != nil {
+				return nil, err
+			}
+			return query.Read(r.Context(), archive, 65536, stat.Size(), true)
+		}
 		if remote {
 			logs, err := client.Logs(r.Context(), job.ExecutionID, query, 65536)
 			if err == nil || errors.Is(err, logpage.ErrRecordTooLarge) {

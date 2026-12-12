@@ -22,7 +22,7 @@ type WorkerClient interface {
 	Health(ctx context.Context) (*model.WorkerHealthResponse, error)
 	Status(ctx context.Context) (*model.WorkerStatusResponse, error)
 	Exec(ctx context.Context, req model.WorkerExecRequest) (*model.WorkerExecResponse, error)
-	Cancel(ctx context.Context, execID string) error
+	Cancel(ctx context.Context, execID string, graceSeconds int) error
 	ReorderQueue(ctx context.Context, execID string, req model.WorkerReorderRequest) (*model.WorkerReorderResponse, error)
 	Logs(ctx context.Context, execID string, query logpage.Query, limit int64) (*model.WorkerLogsResponse, error)
 	Metrics(ctx context.Context, execID string) ([]model.WorkerMetricEntry, error)
@@ -97,8 +97,8 @@ func (c *HTTPWorkerClient) Exec(ctx context.Context, req model.WorkerExecRequest
 	return &out, nil
 }
 
-func (c *HTTPWorkerClient) Cancel(ctx context.Context, execID string) error {
-	return c.doJSON(ctx, http.MethodPost, "/cancel/"+url.PathEscape(execID), nil, nil)
+func (c *HTTPWorkerClient) Cancel(ctx context.Context, execID string, graceSeconds int) error {
+	return c.doJSON(ctx, http.MethodPost, "/cancel/"+url.PathEscape(execID)+"?grace_seconds="+strconv.Itoa(graceSeconds), nil, nil)
 }
 
 func (c *HTTPWorkerClient) ReorderQueue(ctx context.Context, execID string, req model.WorkerReorderRequest) (*model.WorkerReorderResponse, error) {

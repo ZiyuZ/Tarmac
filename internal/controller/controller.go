@@ -308,25 +308,20 @@ func (c *Controller) reconcileOrphanedJobs(ctx context.Context, nodeID string, a
 			c.mu.Lock()
 			delete(c.metricCursors, job.ExecutionID)
 			c.mu.Unlock()
-			switch {
-			case st == model.JobStatusCollecting:
+			job.Status = model.JobStatusFailed
+			save := c.store.UpdateJob
+			if st == model.JobStatusCollecting {
 				// Preserve the recorded exit code and time. Missing results alone
 				// must never trigger a second training run.
-				job.Status = model.JobStatusFailed
 				job.FailureReason = "worker lost execution before final metrics were collected. Command not retried."
-			case st == model.JobStatusQueued || st == model.JobStatusSyncing || job.Attempt <= job.MaxRetries:
-				job.Status = model.JobStatusQueued
-				job.ExecutionID = ""
-				job.AssignedNode = ""
-				job.AssignedGPUs = nil
-				job.StartedAt = 0
-				job.Progress = nil
-			default:
-				job.Status = model.JobStatusFailed
+			} else {
 				job.FailureReason = "worker lost execution (restarted or crashed)"
 				job.FinishedAt = model.NowUnix()
+				if st == model.JobStatusQueued || st == model.JobStatusSyncing || job.Attempt <= job.MaxRetries {
+					save = c.store.RequeueFailedJob
+				}
 			}
-			if err := c.store.UpdateJob(ctx, job); err != nil {
+			if err := save(ctx, job); err != nil {
 				continue
 			}
 			c.events.Publish("job_updated", job)
@@ -453,41 +448,26 @@ func (c *Controller) reconcileCompletedExec(ctx context.Context, client transpor
 	job.Artifacts = c.collectArtifacts(ctx, client, job, exec.ExecutionID)
 	c.collectFinalLog(ctx, client, job, exec.ExecutionID)
 
-	terminal := false
+	save := c.store.UpdateJob
 	if exec.Cancelled {
 		job.Status = model.JobStatusCancelled
-		terminal = true
 	} else if exec.ExitCode != nil && *exec.ExitCode == 0 {
 		job.Status = model.JobStatusSucceeded
 		job.FailureReason = ""
-		terminal = true
 	} else {
-		reason := "execution failed"
+		job.Status = model.JobStatusFailed
+		job.FailureReason = "execution failed"
 		if exec.OOMSuspect {
-			reason = "exit 137 (suspected OOM/SIGKILL)"
+			job.FailureReason = "exit 137 (suspected OOM/SIGKILL)"
 		} else if exec.ExitCode != nil {
-			reason = fmt.Sprintf("exit %d", *exec.ExitCode)
+			job.FailureReason = fmt.Sprintf("exit %d", *exec.ExitCode)
 		}
 		if job.Attempt <= job.MaxRetries {
-			// Requeue for automatic retry without firing terminal failure notification.
-			job.Status = model.JobStatusQueued
-			job.FailureReason = reason
-			job.AssignedNode = ""
-			job.AssignedGPUs = nil
-			job.ExecutionID = ""
-			job.Artifacts = nil
-			job.StartedAt = 0
-			job.FinishedAt = 0
-			job.ExitCode = nil
-			job.Progress = nil
-		} else {
-			job.Status = model.JobStatusFailed
-			job.FailureReason = reason
-			terminal = true
+			save = c.store.RequeueFailedJob
 		}
 	}
 
-	if err := c.store.UpdateJob(ctx, job); err != nil {
+	if err := save(ctx, job); err != nil {
 		return
 	}
 	c.events.Publish("job_updated", job)
@@ -497,7 +477,7 @@ func (c *Controller) reconcileCompletedExec(ctx context.Context, client transpor
 	delete(c.metricCursors, exec.ExecutionID)
 	c.mu.Unlock()
 
-	if terminal {
+	if job.Status.IsTerminal() {
 		c.handleJobTerminal(ctx, job)
 	}
 }
@@ -621,7 +601,13 @@ func matchesAnyGlob(name string, globs []string) bool {
 
 func (c *Controller) handleJobTerminal(ctx context.Context, job *model.Job) {
 	if job.Status == model.JobStatusFailed || job.Status == model.JobStatusCancelled || job.Status == model.JobStatusBlocked {
-		c.blockDownstream(ctx, job.ID)
+		if job.Status == model.JobStatusCancelled && !job.SilentCancel {
+			// The final worker poll may have started before the cancel request.
+			if current, err := c.store.GetJob(ctx, job.ID); err == nil && current.Attempt == job.Attempt {
+				job.SilentCancel = current.SilentCancel
+			}
+		}
+		c.blockDownstream(ctx, job)
 	}
 
 	if job.Status == model.JobStatusFailed {
@@ -633,8 +619,8 @@ func (c *Controller) handleJobTerminal(ctx context.Context, job *model.Job) {
 	c.notify.OnJobTerminal(ctx, job)
 }
 
-func (c *Controller) blockDownstream(ctx context.Context, upstreamID string) {
-	dependents, err := c.store.ListJobDependents(ctx, upstreamID)
+func (c *Controller) blockDownstream(ctx context.Context, upstream *model.Job) {
+	dependents, err := c.store.ListJobDependents(ctx, upstream.ID)
 	if err != nil {
 		return
 	}
@@ -644,12 +630,15 @@ func (c *Controller) blockDownstream(ctx context.Context, upstreamID string) {
 		if err != nil || depJob.Status.IsTerminal() {
 			continue
 		}
+		depJob.SilentCancel = upstream.CancelAcknowledged() && upstream.BatchID == depJob.BatchID
 		depJob.Status = model.JobStatusBlocked
 		depJob.FailureReason = "upstream job failed/cancelled"
 		depJob.FinishedAt = now
-		_ = c.store.UpdateJob(ctx, depJob)
+		if err := c.store.UpdateJob(ctx, depJob); err != nil {
+			continue
+		}
 		c.events.Publish("job_updated", depJob)
-		c.blockDownstream(ctx, depJob.ID)
+		c.blockDownstream(ctx, depJob)
 		c.notify.OnJobTerminal(ctx, depJob)
 	}
 }
@@ -788,7 +777,9 @@ func (c *Controller) dispatchJob(ctx context.Context, candidate *model.Job, plan
 		job.Status = model.JobStatusFailed
 		job.FailureReason = fmt.Sprintf("sync failed: %v", err)
 		job.FinishedAt = model.NowUnix()
-		_ = c.store.UpdateJob(ctx, job)
+		if saveErr := c.store.UpdateJob(ctx, job); saveErr != nil {
+			return errors.Join(err, saveErr)
+		}
 		c.events.Publish("job_updated", job)
 		c.handleJobTerminal(ctx, job)
 		return err
@@ -845,7 +836,9 @@ func (c *Controller) dispatchJob(ctx context.Context, candidate *model.Job, plan
 		job.Status = model.JobStatusFailed
 		job.FailureReason = fmt.Sprintf("worker exec failed: %v", err)
 		job.FinishedAt = model.NowUnix()
-		_ = c.store.UpdateJob(ctx, job)
+		if saveErr := c.store.UpdateJob(ctx, job); saveErr != nil {
+			return errors.Join(err, saveErr)
+		}
 		c.events.Publish("job_updated", job)
 		c.handleJobTerminal(ctx, job)
 		return err

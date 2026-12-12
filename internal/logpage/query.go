@@ -4,12 +4,10 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 
@@ -64,52 +62,6 @@ func (q Query) Values() url.Values {
 }
 
 func (q Query) filtered() bool { return q.Level != "" || q.Logger != "" }
-
-var (
-	loguruHeader = regexp.MustCompile(`^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d+)?(?: ?(?:Z|[+-]\d\d:?\d\d))?\s+\|\s+(TRACE|DEBUG|INFO|SUCCESS|WARN|WARNING|ERROR|CRITICAL|FATAL)\s+\|\s+([^\s:|]+):[^\s:|]+:\d+ -(?: |$)`)
-	plainError   = regexp.MustCompile(`\b(?:ERROR|FATAL|CRITICAL)\b|Traceback|Exception|[A-Z][A-Za-z0-9]*Error\b`)
-	plainWarning = regexp.MustCompile(`(?i)\bWARN(?:ING)?\b`)
-	plainLevel   = regexp.MustCompile(`(?i)^\[?(INFO|DEBUG|TRACE)\b`)
-)
-
-func normalizedLevel(level string) string {
-	level = strings.ToUpper(strings.TrimSpace(level))
-	if level == "WARN" {
-		return "WARNING"
-	}
-	return level
-}
-
-// A tagged log record's level takes precedence over words inside its message.
-// Untagged terminal output follows the web viewer's severity conventions.
-func (q Query) matches(line []byte) bool {
-	line = bytes.TrimSpace(line)
-	if len(line) > 0 && line[0] == '{' && bytes.Contains(line, []byte(`"tarmac_log"`)) {
-		var record struct {
-			Version int    `json:"tarmac_log"`
-			Level   string `json:"level"`
-			Logger  string `json:"logger"`
-		}
-		if json.Unmarshal(line, &record) == nil && record.Version == 1 {
-			return (q.Logger == "" || q.Logger == record.Logger) && (q.Level == "" || normalizedLevel(record.Level) == q.Level)
-		}
-	}
-	if m := loguruHeader.FindSubmatch(line); m != nil {
-		return (q.Logger == "" || q.Logger == string(m[2])) && (q.Level == "" || normalizedLevel(string(m[1])) == q.Level)
-	}
-	if q.Logger != "" {
-		return false
-	}
-	switch {
-	case plainError.Match(line):
-		return q.Level == "ERROR"
-	case plainWarning.Match(line):
-		return q.Level == "WARNING"
-	default:
-		m := plainLevel.FindSubmatch(line)
-		return len(m) > 1 && strings.EqualFold(string(m[1]), q.Level)
-	}
-}
 
 // Read returns one bounded page. Apply filters at the file so a sparse tail
 // does not transfer the whole log between the worker, controller and CLI.

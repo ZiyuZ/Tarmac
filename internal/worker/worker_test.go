@@ -367,7 +367,14 @@ wait $CHILD
 		t.Fatalf("child.pid not written in time")
 	}
 
-	cResp := doAuthReq(t, "POST", baseURL+"/cancel/exec-cancel-1", "tok-cancel", nil)
+	invalid := doAuthReq(t, "POST", baseURL+"/cancel/exec-cancel-1?grace_seconds=0", "tok-cancel", nil)
+	invalid.Body.Close()
+	if invalid.StatusCode != http.StatusBadRequest {
+		t.Fatalf("invalid grace accepted: %d", invalid.StatusCode)
+	}
+
+	requestedAt := time.Now()
+	cResp := doAuthReq(t, "POST", baseURL+"/cancel/exec-cancel-1?grace_seconds=1", "tok-cancel", nil)
 	cResp.Body.Close()
 	if cResp.StatusCode != http.StatusAccepted {
 		t.Fatalf("expected 202 from /cancel, got %d", cResp.StatusCode)
@@ -383,6 +390,9 @@ wait $CHILD
 		sResp.Body.Close()
 		if len(st.Completed) == 1 {
 			finished = true
+			if time.Since(requestedAt) < time.Second {
+				t.Fatal("worker ignored requested grace period")
+			}
 			if !st.Completed[0].Cancelled || st.Completed[0].OOMSuspect {
 				t.Fatalf("expected Cancelled=true and OOMSuspect=false, got %+v", st.Completed[0])
 			}

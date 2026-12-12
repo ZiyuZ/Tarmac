@@ -235,6 +235,19 @@ type QueueReason struct {
 	Detail string `json:"detail,omitempty"`
 }
 
+// JobAttempt is an immutable outcome of one dispatch, including failures
+// before the worker started the command. A missing exit code is not success.
+type JobAttempt struct {
+	Attempt       int       `json:"attempt"`
+	ExecutionID   string    `json:"execution_id,omitempty"`
+	Status        JobStatus `json:"status,omitempty"`
+	AssignedNode  string    `json:"assigned_node,omitempty"`
+	ExitCode      *int      `json:"exit_code,omitempty"`
+	FailureReason string    `json:"failure_reason,omitempty"`
+	StartedAt     int64     `json:"started_at,omitempty"`
+	FinishedAt    int64     `json:"finished_at,omitempty"`
+}
+
 // Job represents a single execution task within a batch.
 type Job struct {
 	ID             string            `json:"id"`
@@ -252,6 +265,7 @@ type Job struct {
 	Env            map[string]string `json:"env"`
 	Priority       int               `json:"priority"`
 	Status         JobStatus         `json:"status"`
+	SilentCancel   bool              `json:"-"`
 	QueueReasons   []QueueReason     `json:"queue_reasons,omitempty"`
 	AssignedNode   string            `json:"assigned_node,omitempty"`
 	AssignedGPUs   []string          `json:"assigned_gpus"`
@@ -272,6 +286,12 @@ type Job struct {
 	FinishedAt     int64             `json:"finished_at,omitempty"`
 	CreatedAt      int64             `json:"created_at"`
 	UpdatedAt      int64             `json:"updated_at"`
+}
+
+// CancelAcknowledged only suppresses the requested cancellation and its
+// blocked dependents. A success or failure racing with cancellation still counts.
+func (j *Job) CancelAcknowledged() bool {
+	return j.SilentCancel && (j.Status == JobStatusCancelled || j.Status == JobStatusBlocked)
 }
 
 // MetricPhase defines the reporting namespace. A missing phase denotes training.

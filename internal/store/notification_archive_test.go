@@ -8,7 +8,7 @@ import (
 )
 
 // Older fixtures start from a fresh schema and remove objects added later.
-const dropNotificationArchive = `DROP INDEX idx_notification_logs_archive;
+const dropNotificationArchive = dropJobAttempts + `DROP INDEX idx_notification_logs_archive;
 ALTER TABLE notification_logs DROP COLUMN archived;
 `
 

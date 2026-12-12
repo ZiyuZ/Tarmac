@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -54,7 +55,7 @@ func TestLocalLogStreamSpansMultipleUTF8Pages(t *testing.T) {
 }
 
 func TestOfflineLogQuery(t *testing.T) {
-	const last = "{\"tarmac_log\":1,\"logger\":\"train\",\"level\":\"ERROR\",\"message\":\"last\"}\n"
+	const last = "{\"tarmac_log\":1,\"time\":\"2026-05-01T00:00:00Z\",\"logger\":\"train\",\"level\":\"ERROR\",\"message\":\"last\"}\n"
 	content := "ERROR first\n" + last + "ERROR third\n"
 	endpoint := offlineLogURL(t, content)
 	code, body := doJSONReq(t, "GET", endpoint+"?tail=1&logger=train&level=ERROR", nil)
@@ -65,6 +66,44 @@ func TestOfflineLogQuery(t *testing.T) {
 	for _, bad := range []string{"tail=-1", "tail=invalid", "offset=-10"} {
 		if code, _ := doJSONReq(t, "GET", endpoint+"?"+bad, nil); code != 400 {
 			t.Fatalf("%s: HTTP %d", bad, code)
+		}
+	}
+}
+
+func TestAttemptWithLogOnly(t *testing.T) {
+	env := setupTestController(t)
+	job := &model.Job{ID: "log-only", BatchID: "old", Name: "previous", Attempt: 2, Status: model.JobStatusQueued, Command: []string{"true"}}
+	if err := env.store.CreateBatch(t.Context(), &model.Batch{ID: job.BatchID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.store.CreateJob(t.Context(), job); err != nil {
+		t.Fatal(err)
+	}
+	path := env.ctrl.logPath(job.ID)
+	dir := filepath.Join(filepath.Dir(path), job.ID+".attempt-1-archive")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, filepath.Base(path)), []byte("old record"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("recent record"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	url := env.baseURL + "/api/jobs/" + job.ID
+	code, body := doJSONReq(t, "GET", url+"/attempts", nil)
+	var rows []attemptInfo
+	if code != 200 || json.Unmarshal(body, &rows) != nil || len(rows) != 2 || rows[0].Attempt != 2 || rows[1].Attempt != 1 {
+		t.Fatalf("history: %d %s", code, body)
+	}
+	for i, want := range []string{"recent record", "old record"} {
+		if !rows[i].LogAvailable || rows[i].Status != "" || rows[i].ExitCode != nil {
+			t.Fatalf("unexpected metadata: %+v", rows[i])
+		}
+		code, body := doJSONReq(t, "GET", url+"/logs?attempt="+strconv.Itoa(rows[i].Attempt), nil)
+		var page model.WorkerLogsResponse
+		if code != 200 || json.Unmarshal(body, &page) != nil || page.Data != want || !page.EOF {
+			t.Fatalf("attempt %d: %d %s", rows[i].Attempt, code, body)
 		}
 	}
 }

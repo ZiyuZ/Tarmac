@@ -395,6 +395,10 @@ func TestCycleRejectionCancelAndPriority(t *testing.T) {
 		_, b := doJSONReq(t, "GET", env.baseURL+"/api/jobs/"+job.ID, nil)
 		_ = json.Unmarshal(b, &job)
 		if job.Status == model.JobStatusCancelled {
+			attempts, err := env.store.ListJobAttempts(t.Context(), job.ID)
+			if err != nil || len(attempts) != 1 || attempts[0].Status != model.JobStatusCancelled || attempts[0].ExecutionID != job.ExecutionID {
+				t.Fatalf("missing cancelled execution: %+v, %v", attempts, err)
+			}
 			return
 		}
 		time.Sleep(30 * time.Millisecond)
@@ -789,6 +793,13 @@ func TestReconcileOrphanedJobsAfterWorkerRestart(t *testing.T) {
 	}
 	if gotR.Status != model.JobStatusFailed || !strings.Contains(gotR.FailureReason, "worker lost execution") {
 		t.Fatalf("expected lost running job (no retries left) to fail, got %+v", gotR)
+	}
+	for _, job := range []*model.Job{queuedJob, runningJob} {
+		attempts, err := env.store.ListJobAttempts(ctx, job.ID)
+		if err != nil || len(attempts) != 1 || attempts[0].ExecutionID != job.ExecutionID || attempts[0].ExitCode != nil ||
+			attempts[0].Status != model.JobStatusFailed || !strings.Contains(attempts[0].FailureReason, "worker lost execution") {
+			t.Fatalf("missing lost execution: %+v, %v", attempts, err)
+		}
 	}
 }
 

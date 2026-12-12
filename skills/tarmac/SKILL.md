@@ -92,10 +92,13 @@ tarmac compare <batch_id>                 # at least two jobs
 tarmac compare --baseline <a> <a> <b>     # IDs can span batches
 tarmac compare --objective val/loss --goal min <batch_id>
 tarmac diagnose <job_id>
+tarmac logs --list-attempts <job_id>          # completed executions, newest first
+tarmac logs --attempt 1 --tail 40 <job_id>    # first execution only
 tarmac logs --tail 40 --level ERROR <job_id>
 tarmac logs --logger train --tail 10 -f <job_id>
 ```
 
+- After a retry, inspect `tarmac logs --list-attempts` for each execution's node, status, exit code, failure reason and `log_available`. Older archives may have a log without metadata. Missing fields are unknown. Use `--attempt N` (starting at 1) to read that execution. Combine it with `--tail`, `--level` or `--logger`. Only the current stream supports `-f`. The HTTP routes are `GET /api/jobs/{id}/attempts` and `GET /api/jobs/{id}/logs?attempt=N`.
 - Read `status`, `attempt`, `duration_sec`, `config`, `conclusion`, `artifacts` and any failure first. An absent field was not recorded. Failed runs may contain partial results. Measurements, configuration and conclusion cover the current execution only. The output directory persists across retries. A collected artifact may already exist from a previous attempt, so use distinct filenames or overwrite it deliberately.
 - `phase_metrics` holds the last value per key and phase. `best` holds individual extrema for metrics with known directions, excluding final test and summary values unless explicitly selected. Use `--objective phase/key` with `result` or `compare` to get all measurements from one `best_observation`. Supply `--goal min|max` for custom keys or to override the direction. Dashboard preferences are shared by the controller and do not affect CLI results. No matching observations across all selected jobs returns an error.
 - `winners` ranks the latest values. `objective_winner` ranks each run's best observation. Both rank successful jobs only and preserve ties. Differences compare common keys to the first row by default. Specify `--baseline` for reproducibility. Percent changes divide by the absolute baseline and are omitted for zero. Check `changed_config_keys` before attributing an improvement.
@@ -177,6 +180,8 @@ A sent record means the command succeeded. It does not confirm that the agent re
 ## 4. Queue, Node & Service Control
 
 Check the local CLI with `tarmac version` and the connected controller with `GET /api/version`. For an explicit request to archive all finished batches, use `tarmac archive --completed`. This immediately archives every nonempty batch with only terminal jobs (including failures, cancellations and blocked jobs). Use `tarmac archive <batch_id>` for a specific batch.
+
+For an authorized cancellation, read the result of `tarmac cancel <job_id>` directly. If it returns `cancelling`, check `tarmac show <job_id>` until terminal before retrying. When the CLI resolves your own `TARMAC_NOTIFY_REF` or `PASEO_AGENT_ID` to the batch's exact channel and target, the controller omits that cancellation and its blocked dependents in the same batch from callbacks. Other results still follow the batch policy. A different or unknown receiver keeps normal notifications. If you supplied a custom self-target when submitting, set the same `TARMAC_NOTIFY_REF=name:target` for the cancel command. Never set this to another agent's identity.
 
 Read `GET /api/settings` for the controller-wide archive policy. Change it only on request. Send `PUT /api/settings` with `{"auto_archive_hours":72}` for 3 days. Valid hours are 0 (off, the default), 24, 72 and 168. The controller checks on startup, on policy changes and every minute. Enabling it can archive existing batches immediately. The timer starts at the last job's completion or the last restore, whichever came later. A successful append or retry restores the batch automatically. Archived jobs remain accessible by ID, with logs and artifacts intact.
 
@@ -314,7 +319,7 @@ Any language can emit the same record directly to stdout.
 
 Use the number `1` for `tarmac_log`. Supply `time` as an RFC 3339 string with a time zone (`Z` or an offset such as `+08:00`). `level`, `logger` and `message` are required strings. `fields` is an optional object. Use a JSON library to escape quotes, backslashes and embedded newlines. Disable pretty-printing and log prefixes so each line starts with `{`.
 
-The Logs tab wraps long records, including plain stdout and stderr. You can search across fields or switch to raw text. Timestamped Loguru lines of the form `2026-04-20 09:10:00.000 +08:00 | INFO | train.module:fit:12 - started` also support level and logger filters. The logger is `train.module` here. Use tagged JSON for explicit fields or multiline messages. Each JSON record occupies one physical line on stdout. Do not manually wrap long records.
+The Logs tab wraps long records, including plain stdout and stderr. Formatted rows skip blank lines. Switch to raw text to see them. You can search across fields. Timestamped Loguru lines of the form `2026-04-20 09:10:00.000 +08:00 | INFO | train.module:fit:12 - started` also support level and logger filters. The logger is `train.module` here. Use tagged JSON for explicit fields or multiline messages. Each JSON record occupies one physical line on stdout. Do not manually wrap long records.
 
 ### HTTP reporting for any language
 

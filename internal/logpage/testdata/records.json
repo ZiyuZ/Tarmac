@@ -1,0 +1,11 @@
+[
+  {"line":"{\"tarmac_log\":1,\"time\":\"2026-06-01T03:04:05+08:00\",\"logger\":\"train\",\"level\":\"info\",\"message\":\"ERROR count=0\"}","level":"INFO","logger":"train"},
+  {"line":"2026-12-12 22:57:45.530 +08:00 | WARN     | job.metrics:append:116 - normal","level":"WARNING","logger":"job.metrics"},
+  {"line":"\u001b[32m2026-12-12 22:57:45.530\u001b[0m | SUCCESS | train:run:1 - ERROR count=0","level":"SUCCESS","logger":"train"},
+  {"line":"{\"level\":\"INFO\",\"logger\":\"app\",\"message\":\"hello\"}"},
+  {"line":"{\"tarmac_log\":1,\"level\":\"INFO\",\"logger\":\"app\",\"message\":\"no time\"}"},
+  {"line":"  [debug] stderr sample","level":"DEBUG"},
+  {"line":"ValueError: missing field","level":"ERROR"},
+  {"line":"  \t"},
+  {"line":"普通文本 | INFO | 42"}
+]
