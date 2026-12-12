@@ -3,7 +3,7 @@ import * as Plot from '@observablehq/plot';
 import { useI18n } from '../i18n';
 import type { JobMetric } from '../types';
 import { computeEMA, formatMetric } from '../utils';
-import { useChartPrefs } from '../hooks/useChartPrefs';
+import type { ChartPrefs } from '../hooks/useChartPrefs';
 import type { Theme } from '../hooks/useTheme';
 import { Card } from './ui/card';
 import {
@@ -29,7 +29,7 @@ const ACADEMIC_PALETTE = [
 interface MetricsPlotProps {
   metrics: JobMetric[];
   theme: Theme;
-  viewMode?: 'chart' | 'table';
+  prefs: ChartPrefs;
 }
 
 interface PlotPoint {
@@ -38,11 +38,9 @@ interface PlotPoint {
   series: string;
 }
 
-export function MetricsPlot({ metrics, theme, viewMode = 'chart' }: MetricsPlotProps) {
+export function MetricsPlot({ metrics, theme, prefs }: MetricsPlotProps) {
   const { t } = useI18n();
-  const { prefs: chartPrefs } = useChartPrefs();
-  const emaEnabled = chartPrefs.emaEnabled;
-  const smoothing = chartPrefs.emaAlpha;
+  const { metricsView: viewMode, emaEnabled, emaAlpha: smoothing } = prefs;
 
   const containerRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);

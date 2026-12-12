@@ -1146,6 +1146,7 @@ func (c *Controller) handleRetryJob(w http.ResponseWriter, r *http.Request) {
 	job.ExitCode = nil
 	job.FailureReason = ""
 	job.StartedAt = 0
+	job.Progress = nil
 	job.FinishedAt = 0
 	if err := c.store.UpdateJob(r.Context(), job); err != nil {
 		writeErr(w, err)

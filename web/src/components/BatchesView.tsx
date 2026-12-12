@@ -21,7 +21,8 @@ import { statuses, useBatchFilter } from '../hooks/useBatchFilter';
 import { QueueReasons } from './QueueReasons';
 import { api } from '../api';
 import { interpolate, useI18n } from '../i18n';
-import type { Batch, Job } from '../types';
+import { JobActivity } from './JobActivity';
+import type { Batch, Job, Node } from '../types';
 import {
   formatDuration,
   formatRelativeTime,
@@ -37,13 +38,14 @@ import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Card } from './ui/card';
 import { Input } from './ui/input';
-import { InlineProgress } from './ui/progress';
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip';
 
 interface BatchesViewProps {
   batches: Batch[];
   jobs: Job[];
+  nodes: Node[];
+  connected: boolean;
   selectedJobId: string | null;
   onSelectJob: (jobId: string) => void;
   onOpenNewJob: (batchId?: string, source?: Job) => void;
@@ -55,6 +57,8 @@ interface BatchesViewProps {
 export function BatchesView({
   batches,
   jobs,
+  nodes,
+  connected,
   selectedJobId,
   onSelectJob,
   onOpenNewJob,
@@ -485,41 +489,36 @@ export function BatchesView({
                                   onChange={() => selection.toggle([job])} />
                               )}
                               <div className="min-w-0 flex-1 space-y-1">
-                                {/* Line 1: status + name + critical badges (left) | inline progress (right) */}
-                                <div className="flex items-center justify-between gap-2">
-                                  <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                                    <div className="flex min-w-0 items-center gap-2">
-                                      <JobStatusBadge status={job.status} />
-                                      <button type="button" title={job.name} aria-current={isSelected || undefined}
-                                        disabled={selection.working}
-                                        aria-pressed={selection.ids?.has(job.id)}
-                                        onClick={() => selection.ids ? selection.toggle([job]) : onSelectJob(job.id)}
-                                        className="cursor-pointer truncate text-left text-xs font-semibold text-[var(--text-primary)] after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-[var(--accent)]">
-                                        {job.name}
-                                      </button>
-                                    </div>
-                                    {oom && (
-                                      <Badge variant="destructive" className="shrink-0 rounded px-1.5 py-0 text-[10px]">
-                                        <AlertTriangle className="h-3 w-3" />
-                                        {t.batches.oomBadge}
-                                      </Badge>
-                                    )}
-                                    {job.attempt > 1 && (
-                                      <Badge variant="warning" className="shrink-0 rounded px-1.5 py-0 font-mono text-[10px] tabular-nums">
-                                        {interpolate(t.batches.retryCount, {
-                                          n: job.attempt - 1,
-                                          max: job.max_retries,
-                                        })}
-                                      </Badge>
-                                    )}
-                                    {job.priority !== 0 && (
-                                      <Badge variant="default" className="shrink-0 rounded px-1.5 py-0 font-mono text-[10px] tabular-nums">
-                                        P{job.priority}
-                                      </Badge>
-                                    )}
+                                {/* Status, name and critical badges */}
+                                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                                  <div className="flex min-w-0 items-center gap-2">
+                                    <JobStatusBadge status={job.status} />
+                                    <button type="button" title={job.name} aria-current={isSelected || undefined}
+                                      disabled={selection.working}
+                                      aria-pressed={selection.ids?.has(job.id)}
+                                      onClick={() => selection.ids ? selection.toggle([job]) : onSelectJob(job.id)}
+                                      className="cursor-pointer truncate text-left text-xs font-semibold text-[var(--text-primary)] after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-[var(--accent)]">
+                                      {job.name}
+                                    </button>
                                   </div>
-                                  {!isTerminalStatus(job.status) && job.progress?.percent !== undefined && (
-                                    <InlineProgress percent={job.progress.percent} className="shrink-0 @max-[420px]:[&>span:first-child]:hidden" />
+                                  {oom && (
+                                    <Badge variant="destructive" className="shrink-0 rounded px-1.5 py-0 text-[10px]">
+                                      <AlertTriangle className="h-3 w-3" />
+                                      {t.batches.oomBadge}
+                                    </Badge>
+                                  )}
+                                  {job.attempt > 1 && (
+                                    <Badge variant="warning" className="shrink-0 rounded px-1.5 py-0 font-mono text-[10px] tabular-nums">
+                                      {interpolate(t.batches.retryCount, {
+                                        n: job.attempt - 1,
+                                        max: job.max_retries,
+                                      })}
+                                    </Badge>
+                                  )}
+                                  {job.priority !== 0 && (
+                                    <Badge variant="default" className="shrink-0 rounded px-1.5 py-0 font-mono text-[10px] tabular-nums">
+                                      P{job.priority}
+                                    </Badge>
                                   )}
                                 </div>
 
@@ -555,70 +554,78 @@ export function BatchesView({
                                     </code>
                                   )}
                                 </div>
+                                {job.status === 'running' && (
+                                  <JobActivity job={job} node={nodes.find((n) => n.id === job.assigned_node)} connected={connected} />
+                                )}
                               </div>
 
-                              {!selection.ids && <div
-                                className="relative flex items-center gap-0.5 opacity-80 transition-opacity group-hover:opacity-100"
-                              >
-                                <Tooltip>
-                                  <TooltipTrigger asChild>
-                                    <Button size="icon-sm" variant="ghost" aria-label={t.jobActions.copy}
-                                      onClick={() => onOpenNewJob('', job)}>
-                                      <Copy className="h-3.5 w-3.5" />
-                                    </Button>
-                                  </TooltipTrigger>
-                                  <TooltipContent>{t.jobActions.copy}</TooltipContent>
-                                </Tooltip>
-                                {job.status === 'queued' && (
+                              <div className="flex shrink-0 items-center gap-1">
+                                {!isTerminalStatus(job.status) && job.progress?.percent !== undefined && (
+                                  <span className="min-w-[4ch] text-right text-xs font-medium tabular-nums text-[var(--text-secondary)]">
+                                    {Math.round(job.progress.percent)}%
+                                  </span>
+                                )}
+                                {!selection.ids && <div className="relative flex items-center gap-0.5 opacity-80 transition-opacity group-hover:opacity-100">
                                   <Tooltip>
                                     <TooltipTrigger asChild>
-                                      <Button
-                                        size="icon-sm"
-                                        aria-label={t.batches.priorityTooltip}
-                                        variant="ghost"
-                                        disabled={busyId === job.id}
-                                        onClick={() => handleBumpPriority(job)}
-                                      >
-                                        <ArrowUp className="h-3.5 w-3.5" />
+                                      <Button size="icon-sm" variant="ghost" aria-label={t.jobActions.copy}
+                                        onClick={() => onOpenNewJob('', job)}>
+                                        <Copy className="h-3.5 w-3.5" />
                                       </Button>
                                     </TooltipTrigger>
-                                    <TooltipContent>{t.batches.priorityTooltip}</TooltipContent>
+                                    <TooltipContent>{t.jobActions.copy}</TooltipContent>
                                   </Tooltip>
-                                )}
-                                {!isTerminalStatus(job.status) && (
-                                  <Tooltip>
-                                    <TooltipTrigger asChild>
-                                      <Button
-                                        size="icon-sm"
-                                        aria-label={t.batches.cancelTooltip}
-                                        variant="ghost"
-                                        disabled={busyId === job.id}
-                                        onClick={() => handleCancelJob(job.id, job.name)}
-                                        className="hover:text-[var(--danger-text)]"
-                                      >
-                                        <Square className="h-3.5 w-3.5" />
-                                      </Button>
-                                    </TooltipTrigger>
-                                    <TooltipContent>{t.batches.cancelTooltip}</TooltipContent>
-                                  </Tooltip>
-                                )}
-                                {isTerminalStatus(job.status) && (
-                                  <Tooltip>
-                                    <TooltipTrigger asChild>
-                                      <Button
-                                        size="icon-sm"
-                                        aria-label={t.batches.retryTooltip}
-                                        variant="ghost"
-                                        disabled={busyId === job.id}
-                                        onClick={() => handleRetryJob(job.id)}
-                                      >
-                                        <RotateCcw className="h-3.5 w-3.5" />
-                                      </Button>
-                                    </TooltipTrigger>
-                                    <TooltipContent>{t.batches.retryTooltip}</TooltipContent>
-                                  </Tooltip>
-                                )}
-                              </div>}
+                                  {job.status === 'queued' && (
+                                    <Tooltip>
+                                      <TooltipTrigger asChild>
+                                        <Button
+                                          size="icon-sm"
+                                          aria-label={t.batches.priorityTooltip}
+                                          variant="ghost"
+                                          disabled={busyId === job.id}
+                                          onClick={() => handleBumpPriority(job)}
+                                        >
+                                          <ArrowUp className="h-3.5 w-3.5" />
+                                        </Button>
+                                      </TooltipTrigger>
+                                      <TooltipContent>{t.batches.priorityTooltip}</TooltipContent>
+                                    </Tooltip>
+                                  )}
+                                  {!isTerminalStatus(job.status) && (
+                                    <Tooltip>
+                                      <TooltipTrigger asChild>
+                                        <Button
+                                          size="icon-sm"
+                                          aria-label={t.batches.cancelTooltip}
+                                          variant="ghost"
+                                          disabled={busyId === job.id}
+                                          onClick={() => handleCancelJob(job.id, job.name)}
+                                          className="hover:text-[var(--danger-text)]"
+                                        >
+                                          <Square className="h-3.5 w-3.5" />
+                                        </Button>
+                                      </TooltipTrigger>
+                                      <TooltipContent>{t.batches.cancelTooltip}</TooltipContent>
+                                    </Tooltip>
+                                  )}
+                                  {isTerminalStatus(job.status) && (
+                                    <Tooltip>
+                                      <TooltipTrigger asChild>
+                                        <Button
+                                          size="icon-sm"
+                                          aria-label={t.batches.retryTooltip}
+                                          variant="ghost"
+                                          disabled={busyId === job.id}
+                                          onClick={() => handleRetryJob(job.id)}
+                                        >
+                                          <RotateCcw className="h-3.5 w-3.5" />
+                                        </Button>
+                                      </TooltipTrigger>
+                                      <TooltipContent>{t.batches.retryTooltip}</TooltipContent>
+                                    </Tooltip>
+                                  )}
+                                </div>}
+                              </div>
                             </div>
                           );
                         })

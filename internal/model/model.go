@@ -109,6 +109,10 @@ type GPUInfo struct {
 
 // Node represents a compute node (local or remote SSH).
 type Node struct {
+	// Live telemetry only, keyed by execution ID to isolate retries.
+	WorkerTime        int64                        `json:"worker_time,omitempty"`
+	ExecutionActivity map[string]ExecutionActivity `json:"execution_activity,omitempty"`
+
 	ID            string            `json:"id"`
 	Kind          NodeKind          `json:"kind"`
 	WorkerURL     string            `json:"worker_url,omitempty"`
@@ -357,27 +361,41 @@ type WorkerReorderResponse struct {
 	QueuePosition int    `json:"queue_position"`
 }
 
+// ExecutionActivity is a live snapshot of one attempt. Timestamps use the
+// worker clock. An absent process sample does not imply a stopped process.
+type ExecutionActivity struct {
+	SampledAt      int64 `json:"sampled_at,omitempty"`
+	LogAt          int64 `json:"log_at,omitempty"`
+	CPUAt          int64 `json:"cpu_at,omitempty"`
+	ReportAt       int64 `json:"report_at,omitempty"`
+	ProcessSampled bool  `json:"process_sampled,omitempty"`
+	Stopped        bool  `json:"stopped,omitempty"`
+	BlockedSince   int64 `json:"blocked_since,omitempty"`
+}
+
 // WorkerExecSummary describes a queued, running, or completed-unacked execution on the worker.
 type WorkerExecSummary struct {
-	ExecutionID   string   `json:"execution_id"`
-	JobID         string   `json:"job_id"`
-	BatchID       string   `json:"batch_id"`
-	JobName       string   `json:"job_name"`
-	Owner         string   `json:"owner,omitempty"`
-	GPUs          []string `json:"gpus,omitempty"`
-	Status        string   `json:"status"` // "queued" | "running" | "completed"
-	QueuePosition int      `json:"queue_position,omitempty"`
-	StartedAt     int64    `json:"started_at"`
-	FinishedAt    int64    `json:"finished_at,omitempty"`
-	ExitCode      *int     `json:"exit_code,omitempty"`
-	Signal        string   `json:"signal,omitempty"`
-	OOMSuspect    bool     `json:"oom_suspected,omitempty"`
-	Cancelled     bool     `json:"cancelled,omitempty"`
-	OutputDir     string   `json:"output_dir"`
+	Activity      *ExecutionActivity `json:"activity,omitempty"`
+	ExecutionID   string             `json:"execution_id"`
+	JobID         string             `json:"job_id"`
+	BatchID       string             `json:"batch_id"`
+	JobName       string             `json:"job_name"`
+	Owner         string             `json:"owner,omitempty"`
+	GPUs          []string           `json:"gpus,omitempty"`
+	Status        string             `json:"status"` // "queued" | "running" | "completed"
+	QueuePosition int                `json:"queue_position,omitempty"`
+	StartedAt     int64              `json:"started_at"`
+	FinishedAt    int64              `json:"finished_at,omitempty"`
+	ExitCode      *int               `json:"exit_code,omitempty"`
+	Signal        string             `json:"signal,omitempty"`
+	OOMSuspect    bool               `json:"oom_suspected,omitempty"`
+	Cancelled     bool               `json:"cancelled,omitempty"`
+	OutputDir     string             `json:"output_dir"`
 }
 
 // WorkerStatusResponse is returned by GET /status.
 type WorkerStatusResponse struct {
+	WorkerTime    int64  `json:"worker_time,omitempty"`
 	GPUProbeError string `json:"gpu_probe_error,omitempty"`
 	GPUSampledAt  int64  `json:"gpu_sampled_at,omitempty"`
 

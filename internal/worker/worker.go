@@ -53,27 +53,28 @@ type ackedRecord struct {
 }
 
 type execution struct {
-	mu           sync.Mutex
-	owner        string
-	req          model.WorkerExecRequest
-	artifactsDir string
-	logPath      string
-	metricsPath  string
-	metricsStart int64
-	exitPath     string
-	lockFile     *os.File
-	cmd          *exec.Cmd
-	pid          int
-	pgid         int
-	queued       bool
-	queuedAt     int64
-	startedAt    int64
-	finishedAt   int64
-	done         bool
-	cancelled    bool
-	exitInfo     *model.WorkerExitInfo
-	latestReport *model.WorkerReportRequest
-	doneCh       chan struct{}
+	mu            sync.Mutex
+	owner         string
+	req           model.WorkerExecRequest
+	artifactsDir  string
+	logPath       string
+	metricsPath   string
+	metricsStart  int64
+	exitPath      string
+	lockFile      *os.File
+	cmd           *exec.Cmd
+	pid           int
+	pgid          int
+	queued        bool
+	queuedAt      int64
+	startedAt     int64
+	finishedAt    int64
+	done          bool
+	cancelled     bool
+	exitInfo      *model.WorkerExitInfo
+	activity      model.ExecutionActivity
+	previousTicks uint64
+	doneCh        chan struct{}
 }
 
 // Server implements the Tarmac Worker HTTP API and subprocess lifecycle.
@@ -176,6 +177,7 @@ func (s *Server) Start(ctx context.Context) error {
 	if timeout <= 0 {
 		timeout = 5 * time.Second
 	}
+	go s.monitorActivity(probeCtx)
 	go s.gpuCache.run(probeCtx, 2*time.Second, timeout, func(ctx context.Context) ([]model.GPUInfo, error) {
 		return s.detector.Detect(ctx, nil)
 	})
@@ -318,6 +320,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	diskFree, diskTotal := readDiskGB(s.cfg.DiskPath)
 	hostname, _ := os.Hostname()
 	writeJSON(w, http.StatusOK, model.WorkerStatusResponse{
+		WorkerTime:    model.NowUnix(),
 		GPUs:          gpus,
 		GPUProbeError: probeErr, GPUSampledAt: sampledAt,
 		DiskFreeGB:  diskFree,
@@ -1026,10 +1029,12 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ex.mu.Lock()
-	ex.latestReport = &report
 	f, err := os.OpenFile(ex.metricsPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err == nil {
 		_, err = f.Write(append(line, '\n'))
+		if err == nil {
+			ex.activity.ReportAt = record.Timestamp
+		}
 		_ = f.Close()
 	}
 	ex.mu.Unlock()
@@ -1184,6 +1189,10 @@ func (ex *execution) summaryLocked() model.WorkerExecSummary {
 		Status:      status,
 		StartedAt:   ex.startedAt,
 		OutputDir:   ex.req.OutputDir,
+	}
+	if status == "running" && !ex.done {
+		snapshot := ex.activity
+		s.Activity = &snapshot
 	}
 	if ex.done && ex.exitInfo != nil {
 		s.Status = "completed"

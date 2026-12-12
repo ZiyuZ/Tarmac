@@ -28,7 +28,19 @@ export interface GPUInfo {
   assigned_job_id?: string;
 }
 
+export interface ExecutionActivity {
+  sampled_at?: number;
+  log_at?: number;
+  cpu_at?: number;
+  report_at?: number;
+  process_sampled?: boolean;
+  stopped?: boolean;
+  blocked_since?: number;
+}
+
 export interface Node {
+  worker_time?: number;
+  execution_activity?: Record<string, ExecutionActivity>;
   id: string;
   kind: NodeKind;
   worker_url?: string;

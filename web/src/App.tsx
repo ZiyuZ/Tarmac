@@ -590,6 +590,8 @@ export function App() {
                       <BatchesView
                         batches={batches}
                         jobs={jobs}
+                        nodes={nodes}
+                        connected={connected}
                         selectedJobId={selectedJobId}
                         onSelectJob={(id) => setSelectedJobId(id)}
                         onOpenNewJob={create}
@@ -602,6 +604,8 @@ export function App() {
                       <div key={selectedJob.id} className="tarmac-view-enter min-h-0 overflow-hidden xl:col-span-7">
                         <JobDetailView
                           job={selectedJob}
+                          node={nodes.find((n) => n.id === selectedJob.assigned_node)}
+                          connected={connected}
                           theme={theme}
                           onClose={() => setSelectedJobId(null)}
                           onRefresh={refreshAll}

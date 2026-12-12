@@ -24,7 +24,7 @@ export function MessagesPanel({ messageEntries }: { messageEntries: JobMetric[] 
                 )}
                 {hasPercent && (
                   <span className="text-[var(--text-secondary)]">
-                    {Math.min(100, Math.max(0, latest.percent!)).toFixed(1)}%
+                    {Number(Math.min(100, Math.max(0, latest.percent!)).toFixed(1))}%
                   </span>
                 )}
                 <span>{formatTimestamp(latest.created_at)}</span>

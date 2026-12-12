@@ -16,8 +16,9 @@ import {
 import { QueueReasons } from './QueueReasons';
 import { api } from '../api';
 import { interpolate, useI18n } from '../i18n';
-import { cn } from '../lib/utils';
-import type { Job } from '../types';
+import { useChartPrefs } from '../hooks/useChartPrefs';
+import { JobActivity } from './JobActivity';
+import type { Job, Node } from '../types';
 import {
   formatDuration,
   formatTimestamp,
@@ -41,6 +42,8 @@ import { errMessage, useFeedback } from './ui/feedback';
 
 interface JobDetailViewProps {
   job: Job;
+  node?: Node;
+  connected: boolean;
   theme: Theme;
   onClose: () => void;
   onRefresh: () => void;
@@ -48,7 +51,7 @@ interface JobDetailViewProps {
 
 type DetailTab = 'logs' | 'messages' | 'metrics' | 'files';
 
-export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewProps) {
+export function JobDetailView({ job, node, connected, theme, onClose, onRefresh }: JobDetailViewProps) {
   const { t } = useI18n();
   const feedback = useFeedback();
   const [tab, setTab] = useState<DetailTab>('logs');
@@ -65,7 +68,7 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
 
   // Metrics state
   const { curveMetrics, testSummaryEntries, messageEntries } = useJobMetrics(job);
-  const [metricsView, setMetricsView] = useState<'chart' | 'table'>('chart');
+  const { prefs, updatePrefs } = useChartPrefs();
 
   // Live duration tick
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
@@ -192,6 +195,7 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
             </div>
           )}
           <QueueReasons job={job} />
+          {job.status === 'running' && <JobActivity job={job} node={node} connected={connected} />}
           {job.progress && job.status !== 'queued' && (
             <ProgressBar
               percent={job.progress.percent}
@@ -342,47 +346,28 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
 
             {tab === 'metrics' && (
               <div className="flex items-center gap-1">
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={t.jobDetail.viewChart}
-                      aria-pressed={metricsView === 'chart'}
-                      onClick={() => setMetricsView('chart')}
-                      className={cn(
-                        metricsView === 'chart'
-                          ? 'bg-zinc-900 text-zinc-50 hover:bg-zinc-800 hover:text-zinc-50 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 dark:hover:text-zinc-900'
-                          : 'text-[var(--text-muted)]',
-                      )}
-                    >
-                      <LineChart className="h-3.5 w-3.5" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>{t.jobDetail.viewChart}</TooltipContent>
-                </Tooltip>
-
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={t.jobDetail.viewTable}
-                      aria-pressed={metricsView === 'table'}
-                      onClick={() => setMetricsView('table')}
-                      className={cn(
-                        metricsView === 'table'
-                          ? 'bg-zinc-900 text-zinc-50 hover:bg-zinc-800 hover:text-zinc-50 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 dark:hover:text-zinc-900'
-                          : 'text-[var(--text-muted)]',
-                      )}
-                    >
-                      <Table2 className="h-3.5 w-3.5" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>{t.jobDetail.viewTable}</TooltipContent>
-                </Tooltip>
+                {(['chart', 'table'] as const).map((mode) => {
+                  const label = mode === 'chart' ? t.jobDetail.viewChart : t.jobDetail.viewTable;
+                  const Icon = mode === 'chart' ? LineChart : Table2;
+                  return (
+                    <Tooltip key={mode}>
+                      <TooltipTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          aria-label={label}
+                          aria-pressed={prefs.metricsView === mode}
+                          onClick={() => updatePrefs({ metricsView: mode })}
+                          className="text-[var(--text-muted)] aria-pressed:bg-[var(--text-primary)] aria-pressed:text-[var(--bg-surface)]"
+                        >
+                          <Icon className="h-3.5 w-3.5" />
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent>{label}</TooltipContent>
+                    </Tooltip>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -404,7 +389,7 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
             curveMetrics={curveMetrics}
             testSummaryEntries={testSummaryEntries}
             theme={theme}
-            viewMode={metricsView}
+            prefs={prefs}
           />
         )}
 

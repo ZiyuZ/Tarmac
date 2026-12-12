@@ -1,6 +1,7 @@
 import { lazy, Suspense } from 'react';
 import { useI18n } from '../../i18n';
 import type { JobMetric } from '../../types';
+import type { ChartPrefs } from '../../hooks/useChartPrefs';
 import type { Theme } from '../../hooks/useTheme';
 import { formatMetric } from '../../utils';
 
@@ -10,14 +11,14 @@ interface MetricsPanelProps {
   curveMetrics: JobMetric[];
   testSummaryEntries: [string, number][];
   theme: Theme;
-  viewMode: 'chart' | 'table';
+  prefs: ChartPrefs;
 }
 
 export function MetricsPanel({
   curveMetrics,
   testSummaryEntries,
   theme,
-  viewMode,
+  prefs,
 }: MetricsPanelProps) {
   const { t } = useI18n();
   return (
@@ -40,7 +41,7 @@ export function MetricsPanel({
         </div>
       )}
       <Suspense fallback={<span role="status">{t.app.loading}</span>}>
-        <MetricsPlot metrics={curveMetrics} theme={theme} viewMode={viewMode} />
+        <MetricsPlot metrics={curveMetrics} theme={theme} prefs={prefs} />
       </Suspense>
     </div>
   );

@@ -40,7 +40,7 @@ export function ProgressBar({
             />
           </div>
           <span className="shrink-0 tabular-nums font-mono text-[11px] font-medium text-[var(--text-primary)]">
-            {clamped.toFixed(1)}%
+            {Number(clamped.toFixed(1))}%
           </span>
         </div>
       )}
@@ -59,31 +59,5 @@ export function ProgressBar({
         </div>
       )}
     </div>
-  );
-}
-
-export function InlineProgress({
-  percent,
-  className,
-}: {
-  percent?: number;
-  className?: string;
-}) {
-  if (typeof percent !== 'number' || !Number.isFinite(percent)) {
-    return null;
-  }
-  const clamped = Math.min(100, Math.max(0, percent));
-  return (
-    <span className={cn('inline-flex items-center gap-1.5', className)}>
-      <span className="h-1 w-20 overflow-hidden rounded-full bg-[var(--bg-subtle)] ring-1 ring-inset ring-[var(--border-hairline)]">
-        <span
-          className="block h-full rounded-full bg-zinc-700 transition-all duration-300 dark:bg-zinc-300"
-          style={{ width: `${clamped}%` }}
-        />
-      </span>
-      <span className="tabular-nums font-mono text-[10px] text-[var(--text-muted)]">
-        {clamped.toFixed(0)}%
-      </span>
-    </span>
   );
 }

@@ -308,6 +308,7 @@ func (c *Controller) reconcileOrphanedJobs(ctx context.Context, nodeID string, a
 				job.AssignedNode = ""
 				job.AssignedGPUs = nil
 				job.StartedAt = 0
+				job.Progress = nil
 				_ = c.store.UpdateJob(ctx, job)
 				c.events.Publish("job_updated", job)
 			} else {
@@ -453,6 +454,8 @@ func (c *Controller) reconcileCompletedExec(ctx context.Context, client transpor
 			job.AssignedNode = ""
 			job.AssignedGPUs = nil
 			job.ExecutionID = ""
+			job.StartedAt = 0
+			job.Progress = nil
 		} else {
 			job.Status = model.JobStatusFailed
 			job.FailureReason = reason
@@ -623,9 +626,20 @@ func (c *Controller) publishNode(node *model.Node) {
 func (c *Controller) decorateNode(node *model.Node) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
+	node.ExecutionActivity = nil
+	node.WorkerTime = 0
 	if st := c.nodeStatuses[node.ID]; st != nil && node.Status == model.NodeStatusOnline {
 		node.GPUProbeError = st.GPUProbeError
 		node.GPUSampledAt = st.GPUSampledAt
+		node.WorkerTime = st.WorkerTime
+		for _, exec := range st.Running {
+			if exec.Activity != nil {
+				if node.ExecutionActivity == nil {
+					node.ExecutionActivity = make(map[string]model.ExecutionActivity)
+				}
+				node.ExecutionActivity[exec.ExecutionID] = *exec.Activity
+			}
+		}
 	}
 	applyGPUThreshold(node, c.settings)
 }
