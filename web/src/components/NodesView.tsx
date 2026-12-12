@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import {
   Activity,
   ChevronDown,
@@ -18,7 +18,6 @@ import type { Node } from '../types';
 import type { Theme } from '../hooks/useTheme';
 import { formatRelativeTime } from '../utils';
 import { NodeModal } from './NodeModal';
-import { NodeUsagePlot } from './NodeUsagePlot';
 import { NodeStatusBadge } from './StatusBadge';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
@@ -26,6 +25,8 @@ import { Card } from './ui/card';
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip';
 import { useFeedback } from './ui/feedback';
 import { Alert } from './ui/alert';
+
+const NodeUsagePlot = lazy(() => import('./NodeUsagePlot').then((m) => ({ default: m.NodeUsagePlot })));
 
 interface NodesViewProps {
   nodes: Node[];
@@ -398,7 +399,7 @@ export function NodesView({ nodes, theme, onRefresh }: NodesViewProps) {
                                     </div>
                                     <div className="flex items-center gap-1.5 tabular-nums text-[11px] text-[var(--text-secondary)]">
                                       {gpu.external_busy && (
-                                        <span className="h-1.5 w-1.5 rounded-full bg-zinc-500" />
+                                        <span className="font-medium text-[var(--warning-text)]">{t.nodes.externalBusy}</span>
                                       )}
                                       <span className="font-mono">
                                         {usedGB} / {totalGB} GB · {gpu.utilization}%
@@ -449,7 +450,7 @@ export function NodesView({ nodes, theme, onRefresh }: NodesViewProps) {
                           {t.nodes.usageHistory}
                         </button>
                         {expandedUsage[node.id] && (
-                          <NodeUsagePlot nodeId={node.id} theme={theme} />
+                          <Suspense fallback={<span role="status">{t.app.loading}</span>}><NodeUsagePlot nodeId={node.id} theme={theme} /></Suspense>
                         )}
                       </div>
                     </div>

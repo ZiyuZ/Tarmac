@@ -47,47 +47,47 @@ export function LogsPanel({ job, rawLogs, logError, levelFilter }: LogsPanelProp
   };
 
   return (
-          <div className="relative flex min-h-0 flex-1 flex-col">
-            {logError && (
-              <Alert tone="danger" className="mb-2 shrink-0">
-                {logError}
-              </Alert>
-            )}
-            <div
-              ref={logContainerRef}
-              onScroll={handleLogScroll}
-              className="min-h-0 flex-1 overflow-auto rounded-lg border border-[var(--border-hairline)] bg-[var(--log-bg)] p-3 font-mono text-[11.5px] leading-5 text-[var(--text-primary)]"
-            >
-              {logLines.length === 0 || (logLines.length === 1 && logLines[0] === '') ? (
-                <span className="text-[var(--text-muted)]">
-                  {job.execution_id ? t.jobDetail.waitingLogs : t.jobDetail.notStartedLogs}
-                </span>
-              ) : filteredLogLines.length === 0 ? (
-                <span className="text-[var(--text-muted)]">{t.jobDetail.noMatchingLogs}</span>
-              ) : (
-                filteredLogLines.map((line, i) => (
-                  <div key={i} className="whitespace-pre-wrap break-all">
-                    {line || '\u00A0'}
-                  </div>
-                ))
-              )}
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      {logError && (
+        <Alert tone="danger" className="mb-2 shrink-0">
+          {logError}
+        </Alert>
+      )}
+      <div
+        ref={logContainerRef}
+        onScroll={handleLogScroll}
+        className="min-h-0 flex-1 overflow-auto rounded-lg border border-[var(--border-hairline)] bg-[var(--log-bg)] p-3 font-mono text-[11.5px] leading-5 text-[var(--text-primary)]"
+      >
+        {logLines.length === 0 || (logLines.length === 1 && logLines[0] === '') ? (
+          <span className="text-[var(--text-muted)]">
+            {job.execution_id ? t.jobDetail.waitingLogs : t.jobDetail.notStartedLogs}
+          </span>
+        ) : filteredLogLines.length === 0 ? (
+          <span className="text-[var(--text-muted)]">{t.jobDetail.noMatchingLogs}</span>
+        ) : (
+          filteredLogLines.map((line, i) => (
+            <div key={i} className="whitespace-pre-wrap break-all">
+              {line || '\u00A0'}
             </div>
-            {!autoScroll && (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  setAutoScroll(true);
-                  if (logContainerRef.current) {
-                    logContainerRef.current.scrollTop = logContainerRef.current.scrollHeight;
-                  }
-                }}
-                className="absolute bottom-3 right-4 rounded-full shadow-md"
-              >
-                <ArrowDown className="h-3 w-3" />
-                {t.jobDetail.resumeAutoScroll}
-              </Button>
-            )}
-          </div>
+          ))
+        )}
+      </div>
+      {!autoScroll && (
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            setAutoScroll(true);
+            if (logContainerRef.current) {
+              logContainerRef.current.scrollTop = logContainerRef.current.scrollHeight;
+            }
+          }}
+          className="absolute bottom-3 right-4 rounded-full shadow-md"
+        >
+          <ArrowDown className="h-3 w-3" />
+          {t.jobDetail.resumeAutoScroll}
+        </Button>
+      )}
+    </div>
   );
 }

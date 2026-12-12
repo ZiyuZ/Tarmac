@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Bell,
   Cpu,
@@ -17,16 +17,20 @@ import type { Batch, Job, JobProgressEvent, Node, Notifier } from './types';
 import { useTheme } from './hooks/useTheme';
 import { useGlobalSSE } from './hooks/useSSE';
 import { BatchesView } from './components/BatchesView';
-import { JobDetailView } from './components/JobDetailView';
-import { NodesView } from './components/NodesView';
-import { NotifiersView } from './components/NotifiersView';
 import { NewJobModal } from './components/NewJobModal';
-import { SettingsView } from './components/SettingsView';
 import { Badge } from './components/ui/badge';
 import { Button } from './components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from './components/ui/popover';
 import { Tooltip, TooltipContent, TooltipTrigger } from './components/ui/tooltip';
 import { Alert } from './components/ui/alert';
+
+const SettingsView = lazy(() => import('./components/SettingsView').then((m) => ({ default: m.SettingsView })));
+
+const NotifiersView = lazy(() => import('./components/NotifiersView').then((m) => ({ default: m.NotifiersView })));
+
+const NodesView = lazy(() => import('./components/NodesView').then((m) => ({ default: m.NodesView })));
+
+const JobDetailView = lazy(() => import('./components/JobDetailView').then((m) => ({ default: m.JobDetailView })));
 
 type NavTab = 'batches' | 'nodes' | 'notifiers' | 'settings';
 const SIDEBAR_KEY = 'tarmac-sidebar-collapsed';
@@ -530,55 +534,57 @@ export function App() {
               {t.app.loading}
             </div>
           ) : (
-            <div key={nav} className="tarmac-view-enter min-h-0 flex-1 overflow-hidden">
-              {nav === 'batches' && (
-                <div
-                  className={`grid h-full min-h-0 gap-4 ${
-                    selectedJob ? 'grid-cols-1 xl:grid-cols-12' : 'grid-cols-1'
-                  }`}
-                >
+            <Suspense fallback={<span role="status">{t.app.loading}</span>}>
+              <div key={nav} className="tarmac-view-enter min-h-0 flex-1 overflow-hidden">
+                {nav === 'batches' && (
                   <div
-                    className={`min-h-0 overflow-hidden ${
-                      selectedJob ? 'hidden xl:col-span-5 xl:block' : ''
+                    className={`grid h-full min-h-0 gap-4 ${
+                      selectedJob ? 'grid-cols-1 xl:grid-cols-12' : 'grid-cols-1'
                     }`}
                   >
-                    <BatchesView
-                      batches={batches}
-                      jobs={jobs}
-                      selectedJobId={selectedJobId}
-                      onSelectJob={(id) => setSelectedJobId(id)}
-                      onOpenNewJob={(batchId) => {
-                        setNewJobBatchId(batchId ?? '');
-                        setNewJobOpen(true);
-                      }}
-                      onRefresh={refreshAll}
-                    />
-                  </div>
-                  {selectedJob && (
-                    <div key={selectedJob.id} className="tarmac-view-enter min-h-0 overflow-hidden xl:col-span-7">
-                      <JobDetailView
-                        job={selectedJob}
-                        theme={theme}
-                        onClose={() => setSelectedJobId(null)}
+                    <div
+                      className={`min-h-0 overflow-hidden ${
+                        selectedJob ? 'hidden xl:col-span-5 xl:block' : ''
+                      }`}
+                    >
+                      <BatchesView
+                        batches={batches}
+                        jobs={jobs}
+                        selectedJobId={selectedJobId}
+                        onSelectJob={(id) => setSelectedJobId(id)}
+                        onOpenNewJob={(batchId) => {
+                          setNewJobBatchId(batchId ?? '');
+                          setNewJobOpen(true);
+                        }}
                         onRefresh={refreshAll}
                       />
                     </div>
-                  )}
-                </div>
-              )}
+                    {selectedJob && (
+                      <div key={selectedJob.id} className="tarmac-view-enter min-h-0 overflow-hidden xl:col-span-7">
+                        <JobDetailView
+                          job={selectedJob}
+                          theme={theme}
+                          onClose={() => setSelectedJobId(null)}
+                          onRefresh={refreshAll}
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
 
-              {nav === 'nodes' && (
-                <NodesView nodes={nodes} theme={theme} onRefresh={refreshAll} />
-              )}
+                {nav === 'nodes' && (
+                  <NodesView nodes={nodes} theme={theme} onRefresh={refreshAll} />
+                )}
 
-              {nav === 'notifiers' && (
-                <NotifiersView notifiers={notifiers} nodes={nodes} onRefresh={refreshAll} />
-              )}
+                {nav === 'notifiers' && (
+                  <NotifiersView notifiers={notifiers} nodes={nodes} onRefresh={refreshAll} />
+                )}
 
-              {nav === 'settings' && (
-                <SettingsView theme={theme} onSetTheme={setTheme} connected={connected} />
-              )}
-            </div>
+                {nav === 'settings' && (
+                  <SettingsView theme={theme} onSetTheme={setTheme} connected={connected} />
+                )}
+              </div>
+            </Suspense>
           )}
         </main>
       </div>

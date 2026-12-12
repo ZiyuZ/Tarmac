@@ -10,8 +10,10 @@ export function useJobLogs(job: Job, enabled: boolean) {
 
   useEffect(() => {
     if (!enabled) return;
+    // Each new stream starts at byte zero.
+    setRawLogs('');
+    setLogError('');
     if (!job.execution_id || !job.assigned_node) {
-      setRawLogs('');
       return;
     }
 

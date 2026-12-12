@@ -51,6 +51,8 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
   const { t } = useI18n();
   const feedback = useFeedback();
   const [tab, setTab] = useState<DetailTab>('logs');
+  const [currentPath, setCurrentPath] = useState('');
+  const [syncOpen, setSyncOpen] = useState(false);
   const [gitOpen, setGitOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
   const [copiedCmd, setCopiedCmd] = useState(false);
@@ -400,7 +402,7 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
           />
         )}
 
-        {tab === 'files' && <FilesPanel job={job} />}
+        {tab === 'files' && <FilesPanel job={job} currentPath={currentPath} setCurrentPath={setCurrentPath} syncOpen={syncOpen} onToggleSync={() => setSyncOpen((v) => !v)} />}
       </div>
     </Card>
   );
