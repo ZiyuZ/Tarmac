@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
@@ -10,7 +11,27 @@ import (
 	"github.com/ZiyuZ/Tarmac/internal/gpu"
 	"github.com/ZiyuZ/Tarmac/internal/model"
 	"github.com/ZiyuZ/Tarmac/internal/store"
+	"github.com/ZiyuZ/Tarmac/internal/syncer"
 )
+
+// A placement identifies the workspace the worker will actually modify.
+// Different source directories may resolve to the same remote project.
+type workspace struct{ nodeID, dir string }
+type placement struct {
+	node      *model.Node
+	gpus      []string
+	targetDir string
+}
+
+func workspaceDir(node *model.Node, source string) string {
+	if source == "" {
+		return ""
+	}
+	if node.Kind == model.NodeKindLocal {
+		return filepath.Clean(source)
+	}
+	return filepath.Join(node.WorkRoot, syncer.ResolveProjectName(source))
+}
 
 func (c *Controller) scheduleQueuedJobs(ctx context.Context) {
 	queued, err := c.store.ListJobs(ctx, store.JobFilter{Status: model.JobStatusQueued})
@@ -35,13 +56,13 @@ func (c *Controller) scheduleQueuedJobs(ctx context.Context) {
 
 	jobByID := make(map[string]*model.Job, len(allJobs))
 	// Track active (node, workDir) pairs and reserved GPUs in this scheduling pass.
-	activeProjects := make(map[string]bool)
+	activeProjects := make(map[workspace]bool)
 	reservedGPUs := make(map[string]map[string]bool)
 	for _, j := range allJobs {
 		jobByID[j.ID] = j
 		if j.Status == model.JobStatusSyncing || j.Status == model.JobStatusRunning || (j.Status == model.JobStatusQueued && j.ExecutionID != "") {
-			if j.AssignedNode != "" && j.WorkDir != "" {
-				activeProjects[j.AssignedNode+"|"+j.WorkDir] = true
+			if j.AssignedNode != "" && j.SyncSummary != nil && j.SyncSummary.TargetDir != "" {
+				activeProjects[workspace{j.AssignedNode, j.SyncSummary.TargetDir}] = true
 			}
 			if j.AssignedNode != "" {
 				if reservedGPUs[j.AssignedNode] == nil {
@@ -86,20 +107,21 @@ func (c *Controller) scheduleQueuedJobs(ctx context.Context) {
 			continue
 		}
 
-		node, gpus, why := c.matchNode(job, nodes, activeProjects, reservedGPUs)
-		if node == nil {
+		plan, why := c.matchNode(job, nodes, activeProjects, reservedGPUs)
+		if plan == nil {
 			reasons[job.ID] = why
 			continue
 		}
 
-		if err := c.dispatchJob(ctx, job, node, gpus); err == nil {
-			if job.WorkDir != "" {
-				activeProjects[node.ID+"|"+job.WorkDir] = true
+		if err := c.dispatchJob(ctx, job, plan); err == nil {
+			node := plan.node
+			if plan.targetDir != "" {
+				activeProjects[workspace{node.ID, plan.targetDir}] = true
 			}
 			if reservedGPUs[node.ID] == nil {
 				reservedGPUs[node.ID] = make(map[string]bool)
 			}
-			for _, g := range gpus {
+			for _, g := range plan.gpus {
 				reservedGPUs[node.ID][g] = true
 			}
 		}
@@ -152,9 +174,7 @@ func pendingDependency(job *model.Job, jobByID map[string]*model.Job) (waiting s
 
 // Return the first matching node in scheduler order. If none qualify, retain
 // one specific constraint per candidate, using the same checks as dispatch.
-func (c *Controller) matchNode(job *model.Job, nodes []*model.Node, activeProjects map[string]bool, reservedGPUs map[string]map[string]bool) (*model.Node, []string, []model.QueueReason) {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
+func (c *Controller) matchNode(job *model.Job, nodes []*model.Node, activeProjects map[workspace]bool, reservedGPUs map[string]map[string]bool) (*placement, []model.QueueReason) {
 	var reasons []model.QueueReason
 	for _, node := range nodes {
 		if job.NodeReq != "" && job.NodeReq != "auto" && node.ID != job.NodeReq {
@@ -162,7 +182,11 @@ func (c *Controller) matchNode(job *model.Job, nodes []*model.Node, activeProjec
 		}
 		reason := model.QueueReason{Node: node.ID}
 		free := node.DiskFreeGB
+		targetDir := workspaceDir(node, job.WorkDir)
+		c.mu.RLock()
 		st := c.nodeStatuses[node.ID]
+		settings := c.settings
+		c.mu.RUnlock()
 		if st != nil && st.DiskFreeGB > 0 {
 			free = st.DiskFreeGB
 		}
@@ -175,9 +199,9 @@ func (c *Controller) matchNode(job *model.Job, nodes []*model.Node, activeProjec
 			reason.Code = "paused"
 		case node.Status != model.NodeStatusOnline:
 			reason.Code = "offline"
-		case job.WorkDir != "" && activeProjects[node.ID+"|"+job.WorkDir]:
+		case targetDir != "" && activeProjects[workspace{node.ID, targetDir}]:
 			reason.Code = "workspace"
-		case job.GPUs > 0 && st != nil && st.GPUProbeError != "":
+		case job.GPUs > 0 && gpuProbeProblem(st) != "":
 			reason.Code = "gpu_probe"
 		case job.MinDiskGB > 0 && free > 0 && free < float64(job.MinDiskGB):
 			reason.Code = "disk"
@@ -186,9 +210,9 @@ func (c *Controller) matchNode(job *model.Job, nodes []*model.Node, activeProjec
 			if _, ok := c.transport.Client(node.ID); !ok {
 				reason.Code = "offline"
 			} else {
-				ids, why := selectGPUs(job, node.GPUSnapshot, reservedGPUs[node.ID], c.settings)
+				ids, why := selectGPUs(job, node.GPUSnapshot, reservedGPUs[node.ID], settings)
 				if why.Code == "" {
-					return node, ids, nil
+					return &placement{node: node, gpus: ids, targetDir: targetDir}, nil
 				}
 				reason = why
 				reason.Node = node.ID
@@ -199,7 +223,45 @@ func (c *Controller) matchNode(job *model.Job, nodes []*model.Node, activeProjec
 	if len(reasons) == 0 {
 		reasons = append(reasons, model.QueueReason{Code: "no_node", Detail: job.NodeReq})
 	}
-	return nil, nil, reasons
+	return nil, reasons
+}
+
+// Compare the sample with the worker's own clock. WSL and the controller
+// may disagree on wall time.
+func gpuProbeProblem(st *model.WorkerStatusResponse) string {
+	if st == nil {
+		return "pending"
+	}
+	if st.GPUProbeError != "" {
+		return st.GPUProbeError
+	}
+	if st.GPUSampledAt <= 0 || st.WorkerTime < st.GPUSampledAt || st.WorkerTime-st.GPUSampledAt >= 15 {
+		return "no recent GPU sample"
+	}
+	return ""
+}
+
+// Check the original selection against a fresh worker snapshot after sync.
+// Never silently swap a reserved device or reuse a failed probe.
+func placementStillValid(job *model.Job, ids []string, status *model.WorkerStatusResponse, settings model.Settings) bool {
+	if gpuProbeProblem(status) != "" {
+		return false
+	}
+	selected := make([]model.GPUInfo, 0, len(ids))
+	for _, device := range status.GPUs {
+		if slices.Contains(ids, deviceID(device)) {
+			selected = append(selected, device)
+		}
+	}
+	_, why := selectGPUs(job, selected, nil, settings)
+	return why.Code == ""
+}
+
+func deviceID(g model.GPUInfo) string {
+	if g.UUID != "" {
+		return g.UUID
+	}
+	return strconv.Itoa(g.Index)
 }
 
 func selectGPUs(job *model.Job, devices []model.GPUInfo, reserved map[string]bool, settings model.Settings) ([]string, model.QueueReason) {
@@ -212,19 +274,18 @@ func selectGPUs(job *model.Job, devices []model.GPUInfo, reserved map[string]boo
 	var available []string
 	reason := model.QueueReason{Code: "gpu_busy"}
 	for _, g := range devices {
-		id := g.UUID
-		if id == "" {
-			id = strconv.Itoa(g.Index)
-		}
+		id := deviceID(g)
 		if g.AssignedJobID != "" || reserved[id] {
 			continue
 		}
-		if gpu.ExternallyBusy(g, settings.ExternalGPUBusyPercent, settings.ExternalGPUBusyMB) {
+		gpu.ApplyVRAMLimit(&g, settings.ExternalGPUBusyPercent)
+		if g.VRAMCapacityPending {
+			reason = model.QueueReason{Code: "vram_capacity", Detail: fmt.Sprintf("GPU %d", g.Index)}
+			continue
+		}
+		if g.ExternalBusy {
 			reason.Code = "external"
-			reason.Detail = fmt.Sprintf("GPU %d · %d > %d MiB", g.Index, g.MemoryUsedMB, settings.ExternalGPUBusyMB)
-			if settings.ExternalGPUBusyPercent > 0 && g.MemoryTotalMB > 0 {
-				reason.Detail = fmt.Sprintf("GPU %d · %d / %d MiB > %d%%", g.Index, g.MemoryUsedMB, g.MemoryTotalMB, settings.ExternalGPUBusyPercent)
-			}
+			reason.Detail = fmt.Sprintf("GPU %d · %d / %d MiB > %d%%", g.Index, g.MemoryUsedMB, g.MemoryTotalMB, settings.ExternalGPUBusyPercent)
 			continue
 		}
 		if g.MemoryFreeMB < job.MinVRAMMB {

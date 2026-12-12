@@ -14,7 +14,11 @@ tarmac status
 tarmac node ls
 ```
 
-Verify target node has `status: "online"`, `paused: false`, free disk, and (for GPU jobs) free GPUs without `external_busy: true`. A node can stay online with `gpu_probe_error`. New GPU jobs then wait for a fresh sample. For a queued job inspect `job.queue_reasons` from `tarmac show`.
+Check that the node is enabled, online, unpaused and has enough free disk. For a queued job read `job.queue_reasons` from `tarmac show`.
+
+- GPU capacity is checked per card. The controller skips unassigned cards above `external_gpu_busy_percent` (default 50, 0 disables the check). If capacity is unknown, the card reports `vram_capacity_pending` and the job can wait with reason `vram_capacity`. Use `--min-vram 16384` for a job needing 16 GiB free on each card. Avoid changing the cluster policy for a single job.
+- A node can stay online with `gpu_probe_error`. New GPU jobs wait for fresh telemetry. CPU jobs and existing runs can continue.
+- Keep the controller and workers on the same release. Check `tarmac version` and `GET /api/version`. Connection checks reject different versions. Let active jobs finish and back up the database before upgrading. Restart the controller, then use `tarmac node start <node_id>` to deploy the matching SSH worker. Upgrade and restart standalone workers on their own hosts.
 
 ## 2. Submit Jobs
 
@@ -37,6 +41,8 @@ Key flags:
 - `--require <tags>`, `--min-vram <MB>`, `--min-disk <GB>`, `-r, --retries <N>`, `--collect "<glob>"`.
 - `--on-failure <continue|stop_batch>`, `--notify <ref>`, `--notify-on <smart|batch_only|every_job|failure_only|none>`.
 
+Omit retry, failure and notification options to inherit controller defaults. Existing batches retain their own policies. Use `--retries 0` to prevent automatic retries. For different projects with the same directory name, give each a distinct `project = "name"` in `.tarmac.toml`. The scheduler reserves the resolved workspace on each node, including during sync.
+
 ### Multi-job batch (`tarmac submit`)
 
 ```bash
@@ -44,7 +50,9 @@ tarmac submit batch.yaml        # accepts YAML or JSON from file or stdin (-)
 tarmac export -f yaml <batch_id>
 ```
 
-`tarmac submit` validates strictly and rejects unknown fields before sending any request:
+Batch submission is atomic. A validation or write failure leaves no new jobs. Forward references within the batch are allowed. A network timeout can leave delivery uncertain, so check the batch before resubmitting. All requested node tags must match.
+
+`tarmac submit` rejects unknown fields.
 - Top-level fields: `batch_id`, `project_dir`, `on_failure`, `notify_on`, `notifier_ref`, `notify_debounce_sec`, `jobs`
 - Job fields: `name`, `command` (string array), `work_dir`, `clean_workspace` (bool), `node` (NOT `node_req`), `require_tags`, `gpus` (default `0`), `min_vram_mb`, `min_disk_gb`, `collect_glob`, `env`, `priority`, `max_retries`, `depends_on` (job name in batch or job ID)
 
@@ -68,6 +76,12 @@ tarmac show <job_id>                     # status, failure_reason, sync_summary,
 tarmac logs <job_id>                     # full log (-f to follow)
 tarmac pull -o ./out <job_id> [subpath]  # download artifacts or output files
 ```
+
+### Diagnose a slow run
+
+- Inspect `job.progress` and node telemetry. `updated_at` is the last report. `advanced_at` records an increase in epoch, step or percent within a phase. Plain logs, messages, repeated values and changing loss alone do not reset this timer. The controller aligns new reports, execution times and node samples to its own clock using each worker heartbeat.
+- The queue flags unchanged progress after roughly three typical intervals, bounded to 5–60 minutes. Check heartbeat freshness, logs and process activity. A warning alone does not establish a hung job. Without explicit progress, describe the available signals and leave progress unknown.
+- During `collecting` the process has exited. A failed final metrics read is retried before the worker is acknowledged. Inspect `exit_code`, `failure_reason` and artifacts before considering a rerun.
 
 ### Notify the requesting agent on completion
 
@@ -137,19 +151,21 @@ Every job receives:
 
 ### Integrate an existing uv + Python project
 
-**1. Instrument the entry point.** For Python 3.9+, add `import tarmac_job as job` to the script the project already runs. Updated workers append the bundled module to `PYTHONPATH`. The SDK reads the environment above automatically. Keep the existing training loop, adapting this runnable example to its real steps and measurements.
+**1. Instrument the entry point.** For Python 3.9+, add `import tarmac_job as job` to the script the project already runs. Workers append the bundled module to `PYTHONPATH`. The SDK reads the environment above automatically. Keep the existing training loop, adapting this runnable example to its real steps and measurements.
 
 ```python
 import tarmac_job as job
 
 job.message("training")
 for epoch in range(1, 11):
-    loss = 1 / epoch  # replace with the measured value
-    job.progress(step=epoch, total=10)
-    job.metrics(step=epoch, loss=loss)
-    job.log("epoch finished", epoch=epoch, loss=loss)
+    # Replace these example values with measurements from the training loop.
+    job.metrics(epoch=epoch, loss=1 / epoch)
+    job.metrics(epoch=epoch, phase="val", loss=1.2 / epoch, AP=epoch / 12)
+    job.progress(100 * epoch / 10)
+    job.log("epoch finished", epoch=epoch)
 job.message("evaluating")
-job.summary({"test/accuracy": 0.93})
+job.metrics(phase="test", accuracy=0.93)
+job.summary(best_epoch=10)
 job.artifact("results/score.txt").write_text("0.93\n")
 ```
 
@@ -171,47 +187,42 @@ For a single GPU add `-g 1` before `--`. The equivalent batch job uses `command:
 
 #### Choosing a module source
 
-- **Updated worker.** Prefer its bundled module. A dependency on a sibling checkout can cause uv to fail before Python starts because the remote sync normally includes only the job's working directory.
+- **Worker environment.** Prefer its bundled module. A dependency on a sibling checkout can cause uv to fail before Python starts because the remote sync normally includes only the job's working directory.
 - **Persistent local dependency.** Use `uv add ../Tarmac/python`, or `uv add --editable ../Tarmac/python` for SDK development. uv accepts a directory directly. No manual wheel build or PyPI release is needed. A saved path must resolve on each node running the project.
 - **Shared project dependency.** If all nodes can access the repository, `uv add "git+https://github.com/ZiyuZ/Tarmac.git#subdirectory=python"` records the package source without relying on a local checkout. Sync `uv.lock`. The worker's `PYTHONPATH` can take precedence over installed packages. Check `job.__file__` if the version matters.
-- **Older worker.** Run `test -e tarmac_job.py || tarmac python > tarmac_job.py` beside the entry script with a recent CLI and include the file in the sync. For isolated Python (`python -I`), install the package in the target environment.
+- **Standalone module.** To vendor a copy for offline development, run `test -e tarmac_job.py || tarmac python > tarmac_job.py` next to the entry script. For isolated Python (`python -I`), install the package in the target environment.
 
-#### Reporting details
+### Choose the reporting frequency
 
-- Use `job.job_id`, `job.job_name`, `job.batch_id`, `job.output_dir` and `job.artifacts_dir`. Both directories are pathlib paths. `artifact()` creates parent directories and returns a file path.
-- Pass the epoch or training step as `step` to `job.metrics()`. The training table and curves share this value. In **Settings → Appearance & Language**, choose **Epoch** (default) or **Step** and 1–6 decimal places (default 4). Integers display without decimals. Keep the full precision when reporting.
-- `percent` only updates job progress. `report(step=7, percent=45, metrics={"loss": 0.62})` combines updates into one request. Emit from rank zero for distributed training. Throttle tight loops.
-- After a retry, the dashboard shows only the current attempt's metrics. `GET /api/jobs/{id}/metrics` includes earlier attempts. Append `?attempt=current` to match the dashboard.
-- Reports return a delivery boolean. No URL or network failure returns False by default. Use `job.Reporter.from_env(strict=True)` for diagnostics. Invalid data such as non-finite metrics raises.
-- Plain stdout/stderr works. For structured logs use `job.log("retry", level="WARNING", attempt=2)`, `job.get_logger("train").info("step %d", step)` or `job.LogFormatter()` on an existing logging handler. Logs stay in the log stream. `message()` records stage history separately.
+Use the smallest coordinate set that describes the measurement. Send numeric values at full precision, once from rank zero. Throttle frequent updates.
 
-### Direct HTTP fallback
+| Training loop | Python call | What the user sees |
+| --- | --- | --- |
+| Once per pass over the dataset | `job.metrics(epoch=epoch, loss=loss)` | Epoch |
+| Per optimizer update | `job.metrics(step=global_step, loss=loss)` | Step |
+| Updates numbered within each epoch | `job.metrics(epoch=epoch, step=batch, loss=loss)` | Observation order if steps reset, with both original counters |
+| No explicit counter | `job.metrics(loss=loss)` | Observation order |
+| Progress only | `job.progress(45)` or `job.progress(step=done, total=count)` | Queue progress |
+| Several fields in one POST | `job.report(percent=45, metrics={"epoch": 9, "loss": 0.62})` | Progress and a curve point |
 
-Keep **progress**, **status messages**, and **metrics** strictly separate — each drives a different UI surface and partial payloads merge without overwriting other fields:
+### Interpret metrics and outputs
 
-1. **Progress** (frequent updates → drives the progress bar & step counter):
-   ```bash
-   curl -sS -X POST "$TARMAC_REPORT_URL" -H 'Content-Type: application/json' \
-     -d '{"percent": 45, "step": 7}'
-   ```
-   - Do **not** put `"epoch 7, 45%"` into `message`.
-2. **Status Message** (rare, stage transitions only → short status hint next to progress):
-   ```bash
-   curl -sS -X POST "$TARMAC_REPORT_URL" -H 'Content-Type: application/json' \
-     -d '{"message": "evaluating"}'
-   ```
-3. **Metrics** (only when numeric metrics are actually computed → plotted in `Metrics` chart/table, never send empty `metrics` if only updating progress):
-   - `phase: "train"` (default) → plotted as time-series curves & rows in the Job Detail `Metrics` tab and `Latest` column in Batch Compare:
-     ```bash
-     curl -sS -X POST "$TARMAC_REPORT_URL" -H 'Content-Type: application/json' \
-       -d '{"phase": "train", "step": 7, "metrics": {"loss": 0.62, "val/AP": 0.83}}'
-     ```
-   - `phase: "test"` (or `"summary"`) → aggregated into **Test Summary** cards & **Test / Final** columns in Batch Compare:
-     ```bash
-     curl -sS -X POST "$TARMAC_REPORT_URL" -H 'Content-Type: application/json' \
-       -d '{"phase": "test", "metrics": {"test/AP": 0.87, "test/loss": 0.19}}'
-     ```
-4. **Logs**: print normal text output to `stdout`/`stderr` (streamed to `Logs` tab); write deliverable files to `$TARMAC_ARTIFACTS_DIR`.
+- Use the same metric key for comparable measurements, e.g. `loss` with `phase="train"` and `phase="val"`. The phase identifies the series. Use `phase="test"` for held-out evaluation and `job.summary(...)` for final run-level values. The two appear separately. Use validation results to select a checkpoint. Report its actual path only when the script saved one.
+- A numbered observation is identified by execution, phase, epoch and step. Split payloads at the same coordinate merge for display, with the last value winning for each key. Never send the same measurement both as `loss` and `train/loss`. Use a group prefix for related measurements or a family such as `AP@1s`, `AP@2s`.
+- Users can star metrics, select a primary metric and its direction per project, pin a point, compare linked panels, or switch to the table. The highlighted row gives the values from one observation. Column extrema may come from different rows. Display precision is configurable from 1–6 places, default 4. Ranking and CSV use raw values.
+- Query `GET /api/jobs/{id}/metrics?attempt=current` for the dashboard's execution. Add `&include_messages=1` or `&after_id=N` as needed. The default is the current attempt. Use `attempt=all` for all recorded attempts. Retried jobs also have a history download in the Metrics tab. Keep records with unknown execution IDs out of current-run analysis. Batch comparison reads `GET /api/batches/{id}/metrics-summary` and returns `rows[].phase_metrics[phase][key]` with `value` and the reported coordinates.
+- Read `job.job_id`, `job.job_name`, `job.batch_id`, `job.output_dir` and `job.artifacts_dir`. Both directories are pathlib paths. `job.artifact("results/score.json")` creates parent folders for a lightweight deliverable. Keep large checkpoints in durable storage.
+- Reporting returns a delivery boolean. No URL or network failure returns False by default. Use `job.Reporter.from_env(strict=True)` for diagnostics. Invalid input such as a non-finite metric raises.
+- Plain stdout/stderr still works. For structured logs use `job.log("retry", level="WARNING", attempt=2)`, `job.get_logger("train").info("step %d", step)` or `job.LogFormatter()` on an existing handler. Use `job.message("evaluating")` for stage history.
+
+### HTTP reporting for any language
+
+POST JSON to `$TARMAC_REPORT_URL`. The SDK uses the same contract. Put `epoch` inside `metrics`, and `step`, `percent`, `message` and `phase` at the top level. Omit fields you do not have.
+
+```bash
+curl -fsS "$TARMAC_REPORT_URL" -H 'Content-Type: application/json' \
+  -d '{"phase":"val","percent":70,"metrics":{"epoch":7,"loss":0.62,"AP":0.83}}'
+```
 
 ## Rules & Gotchas
 

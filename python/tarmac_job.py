@@ -173,7 +173,11 @@ class Reporter:
         phase: str = "train",
         **named: float,
     ) -> bool:
-        """Send a curve point. A mapping supports names like 'val/AP'."""
+        """Send one point. Use epoch=n per pass or step=n per optimizer update.
+
+        Use the same name with phase="train" and phase="val" to compare
+        measurements. A mapping supports names like "AP@1s".
+        """
         return self.report(metrics={**(values or {}), **named}, step=step, phase=phase)
 
     def summary(

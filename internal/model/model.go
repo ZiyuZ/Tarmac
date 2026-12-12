@@ -3,6 +3,7 @@ package model
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -96,21 +97,21 @@ const (
 
 // GPUInfo describes a single GPU device reported by nvidia-smi and enriched by worker state.
 type GPUInfo struct {
-	Index         int    `json:"index"`
-	UUID          string `json:"uuid"`
-	Name          string `json:"name"`
-	MemoryTotalMB int    `json:"memory_total_mb"`
-	MemoryFreeMB  int    `json:"memory_free_mb"`
-	MemoryUsedMB  int    `json:"memory_used_mb"`
-	Utilization   int    `json:"utilization"`
-	ExternalBusy  bool   `json:"external_busy"`
-	AssignedJobID string `json:"assigned_job_id,omitempty"`
+	Index               int    `json:"index"`
+	UUID                string `json:"uuid"`
+	Name                string `json:"name"`
+	MemoryTotalMB       int    `json:"memory_total_mb"`
+	MemoryFreeMB        int    `json:"memory_free_mb"`
+	MemoryUsedMB        int    `json:"memory_used_mb"`
+	Utilization         int    `json:"utilization"`
+	ExternalBusy        bool   `json:"external_busy"`
+	VRAMCapacityPending bool   `json:"vram_capacity_pending,omitempty"`
+	AssignedJobID       string `json:"assigned_job_id,omitempty"`
 }
 
 // Node represents a compute node (local or remote SSH).
 type Node struct {
 	// Live telemetry only, keyed by execution ID to isolate retries.
-	WorkerTime        int64                        `json:"worker_time,omitempty"`
 	ExecutionActivity map[string]ExecutionActivity `json:"execution_activity,omitempty"`
 
 	ID            string            `json:"id"`
@@ -172,7 +173,6 @@ type Settings struct {
 	DefaultNotifyDebounceSec int    `json:"default_notify_debounce_sec"`
 	CancelGraceSeconds       int    `json:"cancel_grace_seconds"`
 	ExternalGPUBusyPercent   int    `json:"external_gpu_busy_percent"`
-	ExternalGPUBusyMB        int    `json:"external_gpu_busy_mb"`
 	ArtifactMaxMB            int    `json:"artifact_max_mb"`
 }
 
@@ -192,11 +192,15 @@ type Batch struct {
 
 // JobProgress captures the latest step/percent/message reported by a running job.
 type JobProgress struct {
+	Epoch     *float64           `json:"epoch,omitempty"`
 	Step      *float64           `json:"step,omitempty"`
 	Percent   *float64           `json:"percent,omitempty"`
 	Message   string             `json:"message,omitempty"`
 	Metrics   map[string]float64 `json:"metrics,omitempty"`
 	UpdatedAt int64              `json:"updated_at,omitempty"`
+	// Worker time of the first progress sample or the latest forward movement.
+	AdvancedAt  int64 `json:"advanced_at,omitempty"`
+	IntervalSec int64 `json:"interval_sec,omitempty"` // Typical interval in the advancing phase.
 }
 
 // ArtifactInfo describes a collected artifact file.
@@ -207,6 +211,7 @@ type ArtifactInfo struct {
 
 // SyncSummary records which files were synced (or skipped on local same-path) for a job.
 type SyncSummary struct {
+	TargetDir    string   `json:"target_dir,omitempty"`
 	Uploaded     []string `json:"uploaded,omitempty"`
 	Deleted      []string `json:"deleted,omitempty"`
 	SkippedLocal bool     `json:"skipped_local,omitempty"`
@@ -259,13 +264,31 @@ type Job struct {
 	UpdatedAt      int64             `json:"updated_at"`
 }
 
+// MetricPhase defines the reporting namespace. A missing phase denotes training.
+func MetricPhase(phase string) string {
+	if phase = strings.ToLower(strings.TrimSpace(phase)); phase == "" {
+		return "train"
+	}
+	return phase
+}
+
+// WorkerMetricEntry represents a metric point returned by GET /metrics/{exec_id}.
+type WorkerMetricEntry struct {
+	Timestamp int64              `json:"timestamp"`
+	Phase     string             `json:"phase"`
+	Step      *float64           `json:"step,omitempty"`
+	Percent   *float64           `json:"percent,omitempty"`
+	Message   string             `json:"message,omitempty"`
+	Metrics   map[string]float64 `json:"metrics,omitempty"`
+}
+
 // JobMetric represents a single time-series metric data point for a job.
 type JobMetric struct {
 	ExecutionID string             `json:"execution_id,omitempty"`
 	ReportIndex int                `json:"-"` // one-based position in the worker's per-execution log
 	ID          int64              `json:"id"`
 	JobID       string             `json:"job_id"`
-	Phase       string             `json:"phase,omitempty"`
+	Phase       string             `json:"phase"`
 	Step        *float64           `json:"step,omitempty"`
 	Percent     *float64           `json:"percent,omitempty"`
 	Message     string             `json:"message,omitempty"`
@@ -273,22 +296,27 @@ type JobMetric struct {
 	CreatedAt   int64              `json:"created_at"`
 }
 
-// JobMetricsSummaryRow represents one job's test and latest train/val metrics for batch comparison.
+// MetricSample is the last observation of one metric in one phase.
+// Keep the original coordinates since not every metric updates on every report.
+type MetricSample struct {
+	Value float64  `json:"value"`
+	Epoch *float64 `json:"epoch,omitempty"`
+	Step  *float64 `json:"step,omitempty"`
+}
+
+// JobMetricsSummaryRow contains per-phase observations for a single job.
 type JobMetricsSummaryRow struct {
-	JobID         string             `json:"job_id"`
-	JobName       string             `json:"job_name"`
-	Status        JobStatus          `json:"status"`
-	Node          string             `json:"node,omitempty"`
-	TestMetrics   map[string]float64 `json:"test_metrics"`
-	LatestMetrics map[string]float64 `json:"latest_metrics"`
+	JobID        string                             `json:"job_id"`
+	JobName      string                             `json:"job_name"`
+	Status       JobStatus                          `json:"status"`
+	Node         string                             `json:"node,omitempty"`
+	PhaseMetrics map[string]map[string]MetricSample `json:"phase_metrics"`
 }
 
 // BatchMetricsSummary is returned by GET /api/batches/{id}/metrics-summary.
 type BatchMetricsSummary struct {
-	BatchID       string                 `json:"batch_id"`
-	TestColumns   []string               `json:"test_columns"`
-	LatestColumns []string               `json:"latest_columns"`
-	Rows          []JobMetricsSummaryRow `json:"rows"`
+	BatchID string                 `json:"batch_id"`
+	Rows    []JobMetricsSummaryRow `json:"rows"`
 }
 
 // NotifierConfig stores kind-specific configuration for a notifier.
@@ -397,7 +425,7 @@ type WorkerExecSummary struct {
 
 // WorkerStatusResponse is returned by GET /status.
 type WorkerStatusResponse struct {
-	WorkerTime    int64  `json:"worker_time,omitempty"`
+	WorkerTime    int64  `json:"worker_time"`
 	GPUProbeError string `json:"gpu_probe_error,omitempty"`
 	GPUSampledAt  int64  `json:"gpu_sampled_at,omitempty"`
 

@@ -20,6 +20,7 @@ import { useChartPrefs } from '../hooks/useChartPrefs';
 import { JobActivity } from './JobActivity';
 import type { Job, Node } from '../types';
 import {
+  canCancelJob,
   formatDuration,
   formatTimestamp,
   isOOMOrSigkill,
@@ -65,16 +66,16 @@ export function JobDetailView({ job, node, connected, onClose, onRefresh }: JobD
   const [logLevelFilter, setLogLevelFilter] = useState<LogLevelFilter>('all');
 
   // Metrics state
-  const { curveMetrics, testSummaryEntries, messageEntries } = useJobMetrics(job);
+  const { curveMetrics, summaries, messageEntries } = useJobMetrics(job);
   const { prefs, updatePrefs } = useChartPrefs();
 
   // Live duration tick
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
   useEffect(() => {
-    if (isTerminalStatus(job.status)) return;
+    if (job.finished_at || isTerminalStatus(job.status)) return;
     const timer = window.setInterval(() => setNowSec(Math.floor(Date.now() / 1000)), 1000);
     return () => window.clearInterval(timer);
-  }, [job.status]);
+  }, [job.status, job.finished_at]);
 
   const command = job.command.join(' ');
   const oom = job.status === 'failed' && isOOMOrSigkill(job);
@@ -95,7 +96,7 @@ export function JobDetailView({ job, node, connected, onClose, onRefresh }: JobD
           <span className="font-mono text-[11px] text-[var(--text-muted)] [overflow-wrap:anywhere]">{job.id}</span>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
-          {!isTerminalStatus(job.status) ? (
+          {canCancelJob(job.status) && (
             <Button
               size="sm"
               variant="destructive"
@@ -117,7 +118,8 @@ export function JobDetailView({ job, node, connected, onClose, onRefresh }: JobD
               <Square className="h-3 w-3" />
               {t.batches.cancel}
             </Button>
-          ) : (
+          )}
+          {isTerminalStatus(job.status) && (
             <Button
               size="sm"
               variant="outline"
@@ -193,13 +195,19 @@ export function JobDetailView({ job, node, connected, onClose, onRefresh }: JobD
             </div>
           )}
           <QueueReasons job={job} />
+          {job.status === 'collecting' && (
+            <p role="status" className="text-xs text-[var(--text-secondary)]">
+              {job.exit_code !== undefined && `${t.jobDetail.exitCode} ${job.exit_code} · `}
+              {t.jobDetail.collectingHint}
+            </p>
+          )}
           {job.status === 'running' && <JobActivity job={job} node={node} connected={connected} />}
-          {job.progress && job.status !== 'queued' && (
+          {job.progress && job.status !== 'queued' && job.status !== 'collecting' && (
             <ProgressBar
               percent={job.progress.percent}
-              step={job.progress.step}
+              step={job.progress.epoch ?? job.progress.step}
               message={job.progress.message}
-              stepLabel={t.batches.step}
+              stepLabel={job.progress.epoch !== undefined ? 'Epoch' : t.batches.step}
               className="pt-1.5"
             />
           )}
@@ -385,7 +393,8 @@ export function JobDetailView({ job, node, connected, onClose, onRefresh }: JobD
         {tab === 'metrics' && (
           <MetricsPanel
             curveMetrics={curveMetrics}
-            testSummaryEntries={testSummaryEntries}
+            job={job}
+            summaries={summaries}
             updatePrefs={updatePrefs}
             prefs={prefs}
           />

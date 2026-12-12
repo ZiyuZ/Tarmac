@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/crc32"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -56,10 +57,10 @@ type Controller struct {
 	listenAddr      string
 	queueReasons    map[string][]model.QueueReason
 	nodeStatuses    map[string]*model.WorkerStatusResponse
-	metricCursors   map[string]int    // execution_id -> reports processed, including progress-only entries
-	lastUsageAt     map[string]int64  // node_id -> unix timestamp of last node_usage sample
-	lastNodeEventAt map[string]int64  // node_id -> unix timestamp of last node_updated SSE event
-	lastNodeState   map[string]string // node_id -> state key for throttling idle SSE events
+	metricCursors   map[string]metricCursor // execution_id -> reports and progress per phase
+	lastUsageAt     map[string]int64        // node_id -> unix timestamp of last node_usage sample
+	lastNodeEventAt map[string]int64        // node_id -> unix timestamp of last node_updated SSE event
+	lastNodeState   map[string]string       // node_id -> state key for throttling idle SSE events
 	settings        model.Settings
 }
 
@@ -81,7 +82,7 @@ func New(cfg Config, st *store.Store, tm *transport.Manager, sy *syncer.Syncer, 
 		cfg.ArtifactLimitBytes = defaultArtifactLimitBytes
 	}
 	if tm == nil {
-		tm = transport.NewManager(transport.ManagerConfig{})
+		tm = transport.NewManager(transport.ManagerConfig{Version: cfg.Version})
 	}
 	if sy == nil {
 		sy = syncer.New("")
@@ -99,7 +100,7 @@ func New(cfg Config, st *store.Store, tm *transport.Manager, sy *syncer.Syncer, 
 		events:          NewEventHub(),
 		listenAddr:      cfg.ListenAddr,
 		nodeStatuses:    make(map[string]*model.WorkerStatusResponse),
-		metricCursors:   make(map[string]int),
+		metricCursors:   make(map[string]metricCursor),
 		lastUsageAt:     make(map[string]int64),
 		lastNodeEventAt: make(map[string]int64),
 		lastNodeState:   make(map[string]string),
@@ -207,10 +208,9 @@ func (c *Controller) reconcileNodes(ctx context.Context) {
 		node.Status = model.NodeStatusOnline
 		node.LastError = ""
 		node.LastSeenAt = now
-		node.GPUProbeError = status.GPUProbeError
-		node.GPUSampledAt = status.GPUSampledAt
+		node.GPUProbeError = gpuProbeProblem(status)
+		offset := workerOffset(now - status.WorkerTime)
 		node.GPUSnapshot = status.GPUs
-		applyGPUThreshold(node, c.getSettings())
 		node.CPUPercent = status.CPUPercent
 		node.MemUsedMB = status.MemUsedMB
 		node.MemTotalMB = status.MemTotalMB
@@ -220,7 +220,7 @@ func (c *Controller) reconcileNodes(ctx context.Context) {
 		node.Hostname = status.Hostname
 		_ = c.store.UpdateNodeTelemetry(ctx, node)
 
-		stateKey := fmt.Sprintf("%s|%d|%d|%s", node.Status, len(status.Running), len(status.Completed), status.GPUProbeError)
+		stateKey := fmt.Sprintf("%s|%d|%d|%s", node.Status, len(status.Running), len(status.Completed), node.GPUProbeError)
 
 		c.mu.Lock()
 		c.nodeStatuses[node.ID] = status
@@ -274,23 +274,22 @@ func (c *Controller) reconcileNodes(ctx context.Context) {
 		activeExecs := make(map[string]struct{}, len(status.Running)+len(status.Queued)+len(status.Completed))
 		for _, exec := range status.Running {
 			activeExecs[exec.ExecutionID] = struct{}{}
-			c.reconcileRunningExec(ctx, client, exec)
+			c.reconcileRunningExec(ctx, client, exec, offset)
 		}
 		for _, exec := range status.Queued {
 			activeExecs[exec.ExecutionID] = struct{}{}
 		}
 		for _, exec := range status.Completed {
 			activeExecs[exec.ExecutionID] = struct{}{}
-			c.reconcileCompletedExec(ctx, client, exec)
+			c.reconcileCompletedExec(ctx, client, exec, offset)
 		}
 		c.reconcileOrphanedJobs(ctx, node.ID, activeExecs)
 	}
 }
 
-// reconcileOrphanedJobs detects jobs that were dispatched to nodeID (queued on the worker or running)
-// but disappeared from the worker's reported state (e.g. after a worker restart).
+// Only a successful status response can tell us an execution has disappeared.
 func (c *Controller) reconcileOrphanedJobs(ctx context.Context, nodeID string, activeExecs map[string]struct{}) {
-	for _, st := range []model.JobStatus{model.JobStatusQueued, model.JobStatusSyncing, model.JobStatusRunning} {
+	for _, st := range []model.JobStatus{model.JobStatusQueued, model.JobStatusSyncing, model.JobStatusRunning, model.JobStatusCollecting} {
 		jobs, err := c.store.ListJobs(ctx, store.JobFilter{Status: st})
 		if err != nil {
 			continue
@@ -302,28 +301,39 @@ func (c *Controller) reconcileOrphanedJobs(ctx context.Context, nodeID string, a
 			if _, ok := activeExecs[job.ExecutionID]; ok {
 				continue
 			}
-			if st == model.JobStatusQueued || st == model.JobStatusSyncing || job.Attempt <= job.MaxRetries {
+			c.mu.Lock()
+			delete(c.metricCursors, job.ExecutionID)
+			c.mu.Unlock()
+			switch {
+			case st == model.JobStatusCollecting:
+				// Preserve the recorded exit code and time. Missing results alone
+				// must never trigger a second training run.
+				job.Status = model.JobStatusFailed
+				job.FailureReason = "worker lost execution before final metrics were collected. Command not retried."
+			case st == model.JobStatusQueued || st == model.JobStatusSyncing || job.Attempt <= job.MaxRetries:
 				job.Status = model.JobStatusQueued
 				job.ExecutionID = ""
 				job.AssignedNode = ""
 				job.AssignedGPUs = nil
 				job.StartedAt = 0
 				job.Progress = nil
-				_ = c.store.UpdateJob(ctx, job)
-				c.events.Publish("job_updated", job)
-			} else {
+			default:
 				job.Status = model.JobStatusFailed
 				job.FailureReason = "worker lost execution (restarted or crashed)"
 				job.FinishedAt = model.NowUnix()
-				_ = c.store.UpdateJob(ctx, job)
-				c.events.Publish("job_updated", job)
+			}
+			if err := c.store.UpdateJob(ctx, job); err != nil {
+				continue
+			}
+			c.events.Publish("job_updated", job)
+			if job.Status == model.JobStatusFailed {
 				c.handleJobTerminal(ctx, job)
 			}
 		}
 	}
 }
 
-func (c *Controller) reconcileRunningExec(ctx context.Context, client transport.WorkerClient, exec model.WorkerExecSummary) {
+func (c *Controller) reconcileRunningExec(ctx context.Context, client transport.WorkerClient, exec model.WorkerExecSummary, offset workerOffset) {
 	job, err := c.store.GetJob(ctx, exec.JobID)
 	if err != nil || job.ExecutionID != exec.ExecutionID {
 		return
@@ -331,39 +341,43 @@ func (c *Controller) reconcileRunningExec(ctx context.Context, client transport.
 	if job.Status == model.JobStatusQueued {
 		job.Status = model.JobStatusRunning
 		if exec.StartedAt > 0 {
-			job.StartedAt = exec.StartedAt
+			job.StartedAt = offset.at(exec.StartedAt)
 		}
 		_ = c.store.UpdateJob(ctx, job)
 		c.events.Publish("job_updated", job)
 	}
 
-	_ = c.mergeReports(ctx, client, job)
+	_ = c.mergeReports(ctx, client, job, offset)
 }
 
-func (c *Controller) mergeReports(ctx context.Context, client transport.WorkerClient, job *model.Job) error {
+func (c *Controller) mergeReports(ctx context.Context, client transport.WorkerClient, job *model.Job, offset workerOffset) error {
 	execID := job.ExecutionID
 	entries, err := client.Metrics(ctx, execID)
 	if err != nil || len(entries) == 0 {
-		return nil
+		return err
 	}
 
 	c.mu.Lock()
-	prevCount := c.metricCursors[execID]
+	cursor := c.metricCursors[execID]
 	c.mu.Unlock()
 
-	if len(entries) <= prevCount {
+	if len(entries) <= cursor.count {
 		return nil
 	}
 
+	// Rebuild from worker history on restart. Do not advance the saved
+	// phase counters if persisting this batch fails.
+	cursor.phases = maps.Clone(cursor.phases)
 	prog := &model.JobProgress{}
-	if job.Progress != nil {
+	if cursor.count > 0 && job.Progress != nil {
 		*prog = *job.Progress
 	}
-	for i, entry := range entries[prevCount:] {
+	for i, entry := range entries[cursor.count:] {
+		entry.Timestamp = offset.at(entry.Timestamp)
 		if len(entry.Metrics) > 0 || entry.Message != "" {
 			if err := c.store.InsertJobMetric(ctx, &model.JobMetric{
 				ExecutionID: execID,
-				ReportIndex: prevCount + i + 1,
+				ReportIndex: cursor.count + i + 1,
 				JobID:       job.ID,
 				Phase:       entry.Phase,
 				Step:        entry.Step,
@@ -376,21 +390,7 @@ func (c *Controller) mergeReports(ctx context.Context, client transport.WorkerCl
 				return err
 			}
 		}
-		if entry.Step != nil {
-			prog.Step = entry.Step
-		}
-		if entry.Percent != nil {
-			prog.Percent = entry.Percent
-		}
-		if entry.Message != "" {
-			prog.Message = entry.Message
-		}
-		if len(entry.Metrics) > 0 {
-			prog.Metrics = entry.Metrics
-		}
-		if entry.Timestamp > 0 {
-			prog.UpdatedAt = entry.Timestamp
-		}
+		cursor.mergeProgress(prog, entry)
 	}
 	job.Progress = prog
 	if err := c.store.UpdateJob(ctx, job); err != nil {
@@ -398,18 +398,20 @@ func (c *Controller) mergeReports(ctx context.Context, client transport.WorkerCl
 	}
 
 	c.mu.Lock()
-	c.metricCursors[execID] = len(entries)
+	cursor.count = len(entries)
+	c.metricCursors[execID] = cursor
 	c.mu.Unlock()
 
 	c.events.Publish("job_progress", map[string]any{
-		"job_id":   job.ID,
-		"batch_id": job.BatchID,
-		"progress": job.Progress,
+		"job_id":       job.ID,
+		"batch_id":     job.BatchID,
+		"execution_id": execID,
+		"progress":     job.Progress,
 	})
 	return nil
 }
 
-func (c *Controller) reconcileCompletedExec(ctx context.Context, client transport.WorkerClient, exec model.WorkerExecSummary) {
+func (c *Controller) reconcileCompletedExec(ctx context.Context, client transport.WorkerClient, exec model.WorkerExecSummary, offset workerOffset) {
 	job, err := c.store.GetJob(ctx, exec.JobID)
 	if err != nil {
 		if errors.Is(err, model.ErrNotFound) {
@@ -417,40 +419,41 @@ func (c *Controller) reconcileCompletedExec(ctx context.Context, client transpor
 		}
 		return
 	}
-	if job.ExecutionID != exec.ExecutionID {
-		// Stale execution from a previous attempt; ack and ignore.
+	if job.ExecutionID != exec.ExecutionID || job.Status.IsTerminal() {
+		// A previous attempt, or an ACK lost after the terminal update.
 		_ = client.Ack(ctx, exec.ExecutionID)
 		return
 	}
 
-	// Keep the execution available for replay if a local write failed.
-	if err := c.mergeReports(ctx, client, job); err != nil {
+	// The process has exited, even if collecting its results takes several polls.
+	job.ExitCode = exec.ExitCode
+	job.StartedAt = offset.at(exec.StartedAt)
+	job.FinishedAt = offset.at(exec.FinishedAt)
+	if job.Status != model.JobStatusCollecting {
+		job.Status = model.JobStatusCollecting
+		job.FailureReason = ""
+		if err := c.store.UpdateJob(ctx, job); err != nil {
+			return
+		}
+		c.events.Publish("job_updated", job)
+	}
+
+	// The worker retains unacknowledged executions. Retry on the next poll
+	// after a failed fetch or write, without retrying the command itself.
+	if err := c.mergeReports(ctx, client, job, offset); err != nil {
 		return
 	}
 
-	// Collect lightweight artifacts before acknowledging.
-	job.Status = model.JobStatusCollecting
-	_ = c.store.UpdateJob(ctx, job)
-	c.events.Publish("job_updated", job)
-
-	artifacts := c.collectArtifacts(ctx, client, job, exec.ExecutionID)
-	job.Artifacts = artifacts
+	job.Artifacts = c.collectArtifacts(ctx, client, job, exec.ExecutionID)
 	c.collectFinalLog(ctx, client, job, exec.ExecutionID)
-
-	if exec.ExitCode != nil {
-		code := *exec.ExitCode
-		job.ExitCode = &code
-	}
 
 	terminal := false
 	if exec.Cancelled {
 		job.Status = model.JobStatusCancelled
-		job.FinishedAt = exec.FinishedAt
 		terminal = true
 	} else if exec.ExitCode != nil && *exec.ExitCode == 0 {
 		job.Status = model.JobStatusSucceeded
 		job.FailureReason = ""
-		job.FinishedAt = exec.FinishedAt
 		terminal = true
 	} else {
 		reason := "execution failed"
@@ -467,11 +470,12 @@ func (c *Controller) reconcileCompletedExec(ctx context.Context, client transpor
 			job.AssignedGPUs = nil
 			job.ExecutionID = ""
 			job.StartedAt = 0
+			job.FinishedAt = 0
+			job.ExitCode = nil
 			job.Progress = nil
 		} else {
 			job.Status = model.JobStatusFailed
 			job.FailureReason = reason
-			job.FinishedAt = exec.FinishedAt
 			terminal = true
 		}
 	}
@@ -641,27 +645,31 @@ func (c *Controller) decorateNode(node *model.Node) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	node.ExecutionActivity = nil
-	node.WorkerTime = 0
-	if st := c.nodeStatuses[node.ID]; st != nil && node.Status == model.NodeStatusOnline {
-		node.GPUProbeError = st.GPUProbeError
-		node.GPUSampledAt = st.GPUSampledAt
-		node.WorkerTime = st.WorkerTime
+	node.GPUSampledAt = 0
+	st := c.nodeStatuses[node.ID]
+	if node.Status == model.NodeStatusOnline {
+		node.GPUProbeError = gpuProbeProblem(st)
+	}
+	if st != nil && node.Status == model.NodeStatusOnline {
+		offset := workerOffset(node.LastSeenAt - st.WorkerTime)
+		node.GPUSampledAt = offset.at(st.GPUSampledAt)
 		for _, exec := range st.Running {
 			if exec.Activity != nil {
 				if node.ExecutionActivity == nil {
 					node.ExecutionActivity = make(map[string]model.ExecutionActivity)
 				}
-				node.ExecutionActivity[exec.ExecutionID] = *exec.Activity
+				node.ExecutionActivity[exec.ExecutionID] = offset.activity(*exec.Activity)
 			}
 		}
 	}
 	applyGPUThreshold(node, c.settings)
 }
 
-// Workers may report a busy flag computed with a different or older default.
+// Persist raw telemetry. Derive eligibility when rendering or scheduling so
+// settings changes take effect without waiting for another GPU sample.
 func applyGPUThreshold(node *model.Node, settings model.Settings) {
-	for i, g := range node.GPUSnapshot {
-		node.GPUSnapshot[i].ExternalBusy = gpu.ExternallyBusy(g, settings.ExternalGPUBusyPercent, settings.ExternalGPUBusyMB)
+	for i := range node.GPUSnapshot {
+		gpu.ApplyVRAMLimit(&node.GPUSnapshot[i], settings.ExternalGPUBusyPercent)
 	}
 }
 
@@ -671,7 +679,8 @@ func (c *Controller) dispatchLock(id string) *sync.Mutex {
 	return &c.dispatchLocks[crc32.ChecksumIEEE([]byte(id))%uint32(len(c.dispatchLocks))]
 }
 
-func (c *Controller) claimJob(ctx context.Context, candidate *model.Job, node *model.Node, gpus []string) (*model.Job, error) {
+func (c *Controller) claimJob(ctx context.Context, candidate *model.Job, plan *placement) (*model.Job, error) {
+	node := plan.node
 	lock := c.dispatchLock(candidate.ID)
 	lock.Lock()
 	defer lock.Unlock()
@@ -684,7 +693,8 @@ func (c *Controller) claimJob(ctx context.Context, candidate *model.Job, node *m
 	}
 	job.Status = model.JobStatusSyncing
 	job.AssignedNode = node.ID
-	job.AssignedGPUs = gpus
+	job.AssignedGPUs = plan.gpus
+	job.SyncSummary = &model.SyncSummary{TargetDir: plan.targetDir}
 	job.Attempt++
 	job.ExecutionID = fmt.Sprintf("%s-%d-%d", job.ID, job.Attempt, time.Now().UnixNano())
 	job.OutputDir = filepath.Join(node.DataDir, "jobs", job.BatchID, job.Name)
@@ -705,21 +715,23 @@ func (c *Controller) claimJob(ctx context.Context, candidate *model.Job, node *m
 	return job, nil
 }
 
-func (c *Controller) dispatchJob(ctx context.Context, candidate *model.Job, node *model.Node, gpus []string) error {
+func (c *Controller) dispatchJob(ctx context.Context, candidate *model.Job, plan *placement) error {
+	node, gpus := plan.node, plan.gpus
 	client, ok := c.transport.Client(node.ID)
 	if !ok {
 		return fmt.Errorf("no worker client for node %s", node.ID)
 	}
-	job, err := c.claimJob(ctx, candidate, node, gpus)
+	job, err := c.claimJob(ctx, candidate, plan)
 	if err != nil {
 		return err
 	}
 	execID, outputDir := job.ExecutionID, job.OutputDir
-	targetWorkDir := job.WorkDir
-	if node.Kind != model.NodeKindLocal && job.WorkDir != "" {
-		targetWorkDir = filepath.Join(node.WorkRoot, syncer.ResolveProjectName(job.WorkDir))
+	syncRes, err := c.syncer.SyncWithReset(ctx, client, node, job.WorkDir, plan.targetDir, job.CleanWorkspace)
+	var status *model.WorkerStatusResponse
+	if err == nil && job.GPUs > 0 {
+		// Status reads the worker cache, never a synchronous nvidia-smi call.
+		status, _ = client.Status(ctx)
 	}
-	syncRes, err := c.syncer.SyncWithReset(ctx, client, node, job.WorkDir, targetWorkDir, job.CleanWorkspace)
 	lock := c.dispatchLock(job.ID)
 	lock.Lock()
 	defer lock.Unlock()
@@ -746,11 +758,28 @@ func (c *Controller) dispatchJob(ctx context.Context, candidate *model.Job, node
 	job.GitDirty = syncRes.Git.Dirty
 	job.GitDiff = syncRes.Git.Diff
 	job.SyncSummary = &model.SyncSummary{
+		TargetDir:    syncRes.TargetDir,
 		Uploaded:     syncRes.Uploaded,
 		Deleted:      syncRes.Deleted,
 		SkippedLocal: syncRes.SkippedLocal,
 	}
-	_ = c.store.UpdateJob(ctx, job)
+	if job.GPUs > 0 && !placementStillValid(job, gpus, status, c.getSettings()) {
+		// No process started. Release the reservation without spending a retry.
+		job.Status = model.JobStatusQueued
+		job.AssignedNode = ""
+		job.AssignedGPUs = nil
+		job.ExecutionID = ""
+		job.Attempt--
+		job.StartedAt = 0
+		if err := c.store.UpdateJob(ctx, job); err != nil {
+			return err
+		}
+		c.events.Publish("job_updated", job)
+		return errors.New("GPU placement changed during sync")
+	}
+	if err := c.store.UpdateJob(ctx, job); err != nil {
+		return err
+	}
 
 	mergedEnv := make(map[string]string)
 	for k, v := range node.Env {
@@ -784,8 +813,10 @@ func (c *Controller) dispatchJob(ctx context.Context, candidate *model.Job, node
 
 	if execResp != nil && execResp.Status == "queued" {
 		job.Status = model.JobStatusQueued
+		job.StartedAt = 0
 	} else {
 		job.Status = model.JobStatusRunning
+		job.StartedAt = model.NowUnix()
 	}
 	_ = c.store.UpdateJob(ctx, job)
 	c.events.Publish("job_updated", job)

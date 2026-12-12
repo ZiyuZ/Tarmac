@@ -1,23 +1,48 @@
 import { useEffect, useRef, useState } from 'react';
+import { useI18n } from '../i18n';
 import { formatMetric } from '../utils';
 import * as Plot from '@observablehq/plot';
 
+export const palette = [
+  '#3784df',
+  '#dd7534',
+  '#14a083',
+  '#9b72e5',
+  '#df568d',
+  '#0798af',
+  '#ba9515',
+  '#d05b54',
+  '#779e36',
+  '#6682b7',
+  '#b66db9',
+  '#bd7953',
+  '#579b9a',
+];
+
 export interface MetricSeries {
   name: string;
-  key: string;
   color: string;
-  points: { x: number; value: number; raw: number }[];
+  points: {
+    x: number;
+    value: number;
+    raw: number;
+    detail: string;
+    outlier?: boolean;
+    focused?: boolean;
+  }[];
 }
 
 interface Props {
   series: MetricSeries[];
   axis: string;
-  decimals: number;
   compact?: boolean;
   domain?: [number, number];
   onCursor?: (x: number | null) => void;
   cursor?: number | null;
   smooth: boolean;
+  pinned: number | null;
+  onPin: (x: number) => void;
+  bestX?: number;
 }
 interface Tip {
   left: number;
@@ -25,19 +50,25 @@ interface Tip {
   label: string;
   x: number;
   value: number;
+  raw: number;
+  detail: string;
 }
 
 export function MetricChart({
   series,
   axis,
-  decimals,
   compact,
   smooth,
+  pinned,
+  onPin,
+  bestX,
   domain,
   cursor,
   onCursor,
 }: Props) {
+  const { t } = useI18n();
   const ref = useRef<HTMLDivElement>(null);
+  const nearest = useRef<number | null>(null);
   const [xScale, setXScale] = useState<Plot.Scale>();
   const [tip, setTip] = useState<Tip | null>(null);
 
@@ -51,6 +82,7 @@ export function MetricChart({
       if (!width || previousWidth === width) return;
       previousWidth = width;
       setTip(null);
+      nearest.current = null;
 
       const wholeSteps = series.every((s) => s.points.every((p) => Number.isInteger(p.x)));
       const marks: Plot.Markish[] = [
@@ -81,6 +113,18 @@ export function MetricChart({
         }
       }
       const data = series.flatMap((line, i) => line.points.map((point) => ({ ...point, i })));
+      const outliers = data.filter((p) => p.outlier);
+      if (outliers.length) {
+        marks.push(
+          Plot.dot(outliers, {
+            x: 'x',
+            y: 'value',
+            r: (p) => (p.focused ? 7 : 4.5),
+            stroke: 'var(--danger-text)',
+            strokeWidth: 1.5,
+          }),
+        );
+      }
       const pointer = compact ? Plot.pointerX : Plot.pointer;
       marks.push(
         Plot.dot(
@@ -100,7 +144,7 @@ export function MetricChart({
         width,
         height,
         marginTop: 14,
-        marginBottom: 30,
+        marginBottom: compact ? 30 : 46,
         marginLeft: 63,
         marginRight: 18,
         ariaLabel: series.map((s) => s.name).join(', '),
@@ -115,7 +159,10 @@ export function MetricChart({
           ticks: Math.max(2, Math.floor((width - 70) / 58)),
           tickSize: 0,
           tickPadding: 10,
-          label: null,
+          label: compact ? null : axis,
+          labelAnchor: 'center',
+          labelArrow: false,
+          labelOffset: 39,
           line: true,
           inset: 5,
           tickFormat: (d: number) => (wholeSteps && !Number.isInteger(d) ? '' : String(d)),
@@ -136,10 +183,11 @@ export function MetricChart({
       });
 
       // Keep the tooltip inside the panel even with long names and many series.
-      if (compact) setXScale(chart.scale('x'));
+      setXScale(chart.scale('x'));
       const paths = series.map((_, i) => chart.querySelectorAll<SVGElement>('.curve-' + i));
       chart.addEventListener('input', () => {
         const point = chart.value as (typeof data)[number] | null;
+        nearest.current = point?.x ?? null;
         if (onCursor) {
           onCursor(point?.x ?? null);
           return;
@@ -159,8 +207,10 @@ export function MetricChart({
           label: series[point.i].name + (smooth ? ' · EMA' : ''),
           x: point.x,
           value: point.value,
-          left: Math.min(Math.max(0, x - 80), Math.max(0, width - 164)),
-          top: y < 75 ? y + 9 : y - 65,
+          raw: point.raw,
+          detail: point.detail,
+          left: Math.min(Math.max(0, x - 80), Math.max(0, width - 205)),
+          top: y < 102 ? y + 9 : y - 102,
         });
       });
       host.replaceChildren(chart);
@@ -170,32 +220,53 @@ export function MetricChart({
       observer.disconnect();
       host.replaceChildren();
     };
-  }, [series, compact, smooth, domain, onCursor]);
+  }, [series, compact, smooth, domain, onCursor, axis]);
 
+  const position = cursor ?? pinned;
+  const inside = (x: number) =>
+    xScale &&
+    x >= Math.min(...(xScale.domain as number[])) &&
+    x <= Math.max(...(xScale.domain as number[]));
   return (
     <div className="relative min-w-0 tabular-nums">
-      <div ref={ref} className={compact ? 'tarmac-plot h-[158px]' : 'tarmac-plot h-[290px]'} />
-      {xScale && cursor != null && (
+      <div
+        ref={ref}
+        onClick={() => {
+          if (nearest.current != null) onPin(nearest.current);
+        }}
+        className={compact ? 'tarmac-plot h-[158px]' : 'tarmac-plot h-[290px]'}
+      />
+      {xScale && bestX != null && inside(bestX) && (
         <span
-          className="pointer-events-none absolute top-3 bottom-7 border-l border-dashed border-[var(--text-muted)]"
-          style={{ left: xScale.apply(cursor) }}
+          className="pointer-events-none absolute top-3 w-2 -translate-x-1/2 rounded bg-[var(--accent)] opacity-10"
+          style={{ left: xScale.apply(bestX), bottom: compact ? 30 : 46 }}
+        />
+      )}
+      {xScale && position != null && inside(position) && (
+        <span
+          className="pointer-events-none absolute top-3 border-l border-dashed border-[var(--text-muted)]"
+          style={{ left: xScale.apply(position), bottom: compact ? 30 : 46 }}
         />
       )}
       {tip && (
         <div
           role="tooltip"
           style={{ left: tip.left, top: tip.top }}
-          className="pointer-events-none absolute z-10 w-[164px] max-w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[11px] shadow-md"
+          className="pointer-events-none absolute z-10 w-[205px] max-w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[11px] shadow-md"
         >
           <div className="truncate font-medium">{tip.label}</div>
           <div className="flex justify-between gap-2 text-[var(--text-secondary)]">
             <span>
               {axis} {tip.x}
             </span>
-            <strong className="text-[var(--text-primary)]">
-              {formatMetric(tip.value, decimals)}
-            </strong>
+            <strong className="text-[var(--text-primary)]">{formatMetric(tip.value, 6)}</strong>
           </div>
+          {tip.detail && <div>{tip.detail}</div>}
+          {smooth && (
+            <div>
+              {t.metrics.rawValue} · {formatMetric(tip.raw, 6)}
+            </div>
+          )}
         </div>
       )}
     </div>

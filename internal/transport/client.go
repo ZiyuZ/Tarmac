@@ -15,16 +15,6 @@ import (
 	"github.com/ZiyuZ/Tarmac/internal/model"
 )
 
-// WorkerMetricEntry represents a metric point returned by GET /metrics/{exec_id}.
-type WorkerMetricEntry struct {
-	Timestamp int64              `json:"timestamp"`
-	Phase     string             `json:"phase,omitempty"`
-	Step      *float64           `json:"step,omitempty"`
-	Percent   *float64           `json:"percent,omitempty"`
-	Message   string             `json:"message,omitempty"`
-	Metrics   map[string]float64 `json:"metrics,omitempty"`
-}
-
 // WorkerClient defines the HTTP RPC interface to a Tarmac Worker.
 type WorkerClient interface {
 	BaseURL() string
@@ -34,7 +24,7 @@ type WorkerClient interface {
 	Cancel(ctx context.Context, execID string) error
 	ReorderQueue(ctx context.Context, execID string, req model.WorkerReorderRequest) (*model.WorkerReorderResponse, error)
 	Logs(ctx context.Context, execID string, offset int64, limit int64) (*model.WorkerLogsResponse, error)
-	Metrics(ctx context.Context, execID string) ([]WorkerMetricEntry, error)
+	Metrics(ctx context.Context, execID string) ([]model.WorkerMetricEntry, error)
 	FilesList(ctx context.Context, execID, relPath string) (*model.WorkerFilesListResponse, error)
 	DownloadFile(ctx context.Context, execID, relPath string, dst io.Writer) (int64, error)
 	Ack(ctx context.Context, execID string) error
@@ -91,6 +81,9 @@ func (c *HTTPWorkerClient) Status(ctx context.Context) (*model.WorkerStatusRespo
 	var out model.WorkerStatusResponse
 	if err := c.doJSON(ctx, http.MethodGet, "/status", nil, &out); err != nil {
 		return nil, err
+	}
+	if out.WorkerTime <= 0 {
+		return nil, fmt.Errorf("invalid /status: missing worker_time")
 	}
 	return &out, nil
 }
@@ -179,8 +172,8 @@ func (c *HTTPWorkerClient) Logs(ctx context.Context, execID string, offset int64
 	return &out, nil
 }
 
-func (c *HTTPWorkerClient) Metrics(ctx context.Context, execID string) ([]WorkerMetricEntry, error) {
-	var out []WorkerMetricEntry
+func (c *HTTPWorkerClient) Metrics(ctx context.Context, execID string) ([]model.WorkerMetricEntry, error) {
+	var out []model.WorkerMetricEntry
 	if err := c.doJSON(ctx, http.MethodGet, "/metrics/"+url.PathEscape(execID), nil, &out); err != nil {
 		return nil, err
 	}

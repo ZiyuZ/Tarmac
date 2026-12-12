@@ -24,6 +24,7 @@ import { interpolate, useI18n } from '../i18n';
 import { JobActivity } from './JobActivity';
 import type { Batch, Job, Node } from '../types';
 import {
+  canCancelJob,
   formatDuration,
   formatRelativeTime,
   isOOMOrSigkill,
@@ -475,6 +476,8 @@ export function BatchesView({
                           const isSelected = selectedJobId === job.id;
                           const oom = job.status === 'failed' && isOOMOrSigkill(job);
                           const gpuCount = job.assigned_gpus?.length ?? 0;
+                          const position = job.progress?.epoch ?? job.progress?.step;
+                          const unit = job.progress?.epoch !== undefined ? 'Epoch' : t.batches.step;
                           return (
                             <div
                               key={job.id}
@@ -538,11 +541,13 @@ export function BatchesView({
                                   )}
                                   {job.status === 'queued' && job.queue_reasons?.length ? (
                                     <QueueReasons job={job} compact />
-                                  ) : !isTerminalStatus(job.status) && (job.progress?.step !== undefined || job.progress?.message) ? (
+                                  ) : job.status === 'collecting' && job.exit_code !== undefined ? (
+                                    <span>{t.jobDetail.exitCode} {job.exit_code}</span>
+                                  ) : job.status === 'running' && (position !== undefined || job.progress?.message) ? (
                                     <span className="min-w-0 truncate font-mono text-[var(--text-secondary)]">
-                                      {job.progress.step !== undefined ? `${t.batches.step} ${job.progress.step}` : ''}
-                                      {job.progress.step !== undefined && job.progress.message ? ' · ' : ''}
-                                      {job.progress.message ?? ''}
+                                      {position !== undefined && `${unit} ${position}`}
+                                      {position !== undefined && job.progress?.message && ' · '}
+                                      {job.progress?.message}
                                     </span>
                                   ) : job.status === 'failed' && job.failure_reason ? (
                                     <span className="min-w-0 truncate text-[var(--danger-text)]/90">
@@ -560,7 +565,7 @@ export function BatchesView({
                               </div>
 
                               <div className="flex shrink-0 items-center gap-1">
-                                {!isTerminalStatus(job.status) && job.progress?.percent !== undefined && (
+                                {job.status === 'running' && job.progress?.percent !== undefined && (
                                   <span className="min-w-[4ch] text-right text-xs font-medium tabular-nums text-[var(--text-secondary)]">
                                     {Math.round(job.progress.percent)}%
                                   </span>
@@ -591,7 +596,7 @@ export function BatchesView({
                                       <TooltipContent>{t.batches.priorityTooltip}</TooltipContent>
                                     </Tooltip>
                                   )}
-                                  {!isTerminalStatus(job.status) && (
+                                  {canCancelJob(job.status) && (
                                     <Tooltip>
                                       <TooltipTrigger asChild>
                                         <Button

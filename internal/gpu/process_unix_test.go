@@ -16,10 +16,10 @@ func TestCancelProbeWithDescendants(t *testing.T) {
 	if err := os.WriteFile(script, []byte("#!/bin/sh\nsleep 5 &\nwait\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	d := NewDetector(script, 0)
+	d := NewDetector(script)
 	d.Timeout = 80 * time.Millisecond
 	start := time.Now()
-	_, err := d.Detect(context.Background(), nil)
+	_, err := d.Detect(context.Background())
 	if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 2*time.Second {
 		t.Fatalf("timeout took %v: %v", time.Since(start), err)
 	}

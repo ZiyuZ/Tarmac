@@ -3,7 +3,7 @@ import { CheckSquare, X } from 'lucide-react';
 import { api } from '../api';
 import { interpolate, useI18n } from '../i18n';
 import type { Job } from '../types';
-import { isTerminalStatus } from '../utils';
+import { canCancelJob, isTerminalStatus } from '../utils';
 import { Button } from './ui/button';
 import {
   Dialog,
@@ -133,7 +133,7 @@ export function SelectionBar({ selection, matches }: { selection: Selection; mat
   const { ids, selected, working, toggle, pending, setPending, run, errors } = selection;
   if (!ids) return null;
   const retry = selected.filter((j) => isTerminalStatus(j.status));
-  const cancel = selected.filter((j) => !isTerminalStatus(j.status));
+  const cancel = selected.filter((j) => canCancelJob(j.status));
   const title = pending?.action === 'retry' ? a.retry : a.cancel;
   const matchingSelected = matches.filter((j) => ids.has(j.id)).length;
   const hidden = selected.length - matchingSelected;

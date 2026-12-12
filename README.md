@@ -66,6 +66,8 @@ tarmac update          # Download and replace with the latest release
 tarmac update --check  # Check for updates without installing
 ```
 
+Upgrade idle controllers and workers together. Back up the database before the [v0.3.0 schema upgrade](docs/releases/v0.3.0.md#upgrade-notes). Reconnect managed SSH nodes after restarting the controller.
+
 ### Build from Source
 
 Requires Go 1.24+, Node.js, `pnpm`, and [`just`](https://github.com/casey/just):
@@ -96,9 +98,7 @@ Open `http://127.0.0.1:7700` to manage nodes, monitor queues, and view metrics. 
 
 ### GPU scheduling
 
-Under **Settings → Scheduling & Execution → External GPU Busy Threshold**, choose a percentage or a fixed MiB limit. By default, a 24 GiB GPU remains eligible at 12 GiB used and is skipped above that point. Raise the percentage to 70% to allow more shared usage, or set the fixed MiB limit to 0 to disable this check.
-
-The controller uses total reported usage on each unassigned GPU as a proxy for external usage. If capacity is unknown, it uses the fixed limit (initially 1024 MiB). Updates apply to subsequent dispatches, including queued jobs. Assigned or reserved GPUs remain unavailable and jobs still require `min_vram_mb` free. The legacy default of 1024 MiB migrates to 50% unless fixed mode was explicitly saved. The **Nodes** page shows the global threshold and links to the setting.
+Set the external GPU memory threshold under **Settings → Scheduling & Execution**. It defaults to 50%. A 24 GiB card is eligible at 12 GiB used and skipped above that. When enabled, the check waits for a valid capacity sample for each card. Set 0 to disable it. Use `--min-vram 16384` to require at least 16 GiB free per card for a job.
 
 The worker samples GPUs in the background. If a probe fails or exceeds five seconds, the worker keeps serving the last snapshot with `gpu_sampled_at` and `gpu_probe_error`. The controller pauses new GPU assignments to that node until a successful sample. CPU tasks and running jobs can continue. Use `tarmac show -t <job-id>` to check why a job is queued.
 
@@ -169,7 +169,7 @@ jobs:
 
 ### Run a job with uv on a worker
 
-Updated workers append the directory containing the bundled `tarmac_job` module to `PYTHONPATH`. Python 3.9+ scripts can use `import tarmac_job as job` without adding an SDK dependency. If the worker has [uv](https://docs.astral.sh/uv/), submit from the training project root.
+Workers append the directory containing the bundled `tarmac_job` module to `PYTHONPATH`. Python 3.9+ scripts can use `import tarmac_job as job` without adding an SDK dependency. If the worker has [uv](https://docs.astral.sh/uv/), submit from the training project root.
 
 ```bash
 tarmac run -n train -- uv run python train.py
@@ -194,7 +194,7 @@ For SDK development, use `uv add --editable ../Tarmac/python` when adding the de
 
 **Check paths before remote runs.** `uv add` records a local path in the project configuration. Tarmac normally syncs only the job's working directory. If the worker lacks `../Tarmac/python`, uv can fail before the script starts. Prefer the bundled module on workers and `uv run --with` for local testing.
 
-If the project needs an explicit dependency across machines and every node can access the repository, use `uv add "git+https://github.com/ZiyuZ/Tarmac.git#subdirectory=python"` and sync `uv.lock`. For older workers without repository access, export the module next to the script using an updated CLI and include it in the sync.
+If the project needs an explicit dependency across machines and every node can access the repository, use `uv add "git+https://github.com/ZiyuZ/Tarmac.git#subdirectory=python"` and sync `uv.lock`. For offline development you can also export a standalone copy.
 
 ```bash
 test -e tarmac_job.py || tarmac python > tarmac_job.py
@@ -202,17 +202,18 @@ test -e tarmac_job.py || tarmac python > tarmac_job.py
 
 ### Reporting example
 
-Use `message` for stage changes and `metrics` for training measurements. A percentage sent with `job.progress(45)` only updates job progress. Final values from `summary` or `phase="test"` appear in Test Summary and Batch Comparison.
+Use `message` for stage changes. When reporting once per epoch, just pass `epoch`. Training and validation can use the same metric names and are compared separately.
 
 ```python
 import tarmac_job as job
 
-epoch = 7
-job.progress(step=epoch, total=100)                    # 7% progress bar
-job.metrics(step=epoch, loss=0.62, lr=1e-7)            # phase="train" by default
-job.message("evaluating")                              # stage transition
-job.metrics({"test/AP": 0.87}, phase="test")           # Test Summary & Batch Compare
-job.summary({"test/AP": 0.87, "test/loss": 0.19})      # final summary values
+epoch, total_epochs = 7, 10
+job.progress(100 * epoch / total_epochs)
+job.metrics(epoch=epoch, loss=0.62, lr=1e-7)
+job.metrics(epoch=epoch, phase="val", loss=0.7, AP=0.83)
+job.message("evaluating")
+job.metrics(phase="test", AP=0.87)
+job.summary(best_epoch=epoch)
 
 path = job.artifact("predictions.json")                # inside $TARMAC_ARTIFACTS_DIR
 path.write_text('{"ok": true}')
@@ -222,13 +223,11 @@ job.log("training", level="INFO", epoch=epoch, loss=0.62)
 job.get_logger("train").warning("high learning rate")
 ```
 
-The training table and curves use the same `step`, labeled **Epoch** by default. If you report per training step, select **Step** in **Settings → Appearance & Language**. You can also choose 1–6 decimal places (default 4). Integers display without decimals. These settings leave the raw values unchanged.
+For updates within an epoch use `job.metrics(step=global_step, loss=loss)`. The UI chooses the axis automatically. Star metrics per project, choose a primary metric, and pin an observation across linked charts. The table highlights column extrema and the primary metric’s best row. Integers stay whole. Decimal precision is adjustable from 1–6 places and defaults to 4.
 
-Use names such as `train/loss` and `val/AP` to group metrics by prefix. Reports for the same phase and step share a row, with the latest value for each key. Auto layout splits more than five curves or widely different scales into panels. Hover to inspect the same step across panels. In overlay mode, hover over a legend item to preview one series or click to select several. Table header arrows indicate whether lower or higher values win.
+The queue shows heartbeats, log activity and elapsed time since actual progress separately. Repeated reports at the same progress do not reset the timer. A warning never cancels a job.
 
-Select the activity indicator in the queue to inspect the worker heartbeat, log writes, reports and CPU activity. Updated Linux and WSL workers sample process groups every two seconds. After two quiet minutes the UI shows a reminder. The job may still be waiting for data. GPU load includes other processes on the same device.
-
-After a retry, the dashboard shows only the current attempt's metrics. `GET /api/jobs/{id}/metrics` includes earlier attempts. Append `?attempt=current` for the current attempt only.
+After a retry, the Metrics tab shows the current attempt and offers a JSON download of all attempts. `GET /api/jobs/{id}/metrics` defaults to the current attempt. Append `?attempt=all` for the full history.
 
 Reporting calls are no-ops when `TARMAC_REPORT_URL` is unset, so the same script runs locally unchanged (`job.artifact()` still works and writes into the local artifacts directory). Use `job.Reporter.from_env(strict=True)` when you instead want missing configuration or delivery failures to raise:
 
@@ -243,12 +242,12 @@ reporter.progress(50)
 # Report a training step
 curl -sf -X POST "$TARMAC_REPORT_URL" \
   -H "Content-Type: application/json" \
-  -d '{"step": 10, "percent": 50, "phase": "train", "metrics": {"train_loss": 0.12, "val_mAP": 0.78}}'
+  -d '{"step": 10, "percent": 50, "phase": "train", "metrics": {"loss": 0.12}}'
 
 # Report final test metrics (shown in Test Summary & Batch Comparison)
 curl -sf -X POST "$TARMAC_REPORT_URL" \
   -H "Content-Type: application/json" \
-  -d '{"phase": "test", "metrics": {"test_mAP": 0.874, "test_loss": 0.19}}'
+  -d '{"phase": "test", "metrics": {"mAP": 0.874, "loss": 0.19}}'
 ```
 
 Agent completion notifications (Paseo) use the notifier flow in [skills/tarmac/SKILL.md](skills/tarmac/SKILL.md).

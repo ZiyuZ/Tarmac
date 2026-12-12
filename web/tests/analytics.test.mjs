@@ -66,13 +66,13 @@ test('cluster trends deduplicate node samples by time and exclude CPU-only nodes
 });
 
 test('identify unusual values per phase without including test results or messages', () => {
-  const entries = [1, 2, 1, 2, 9].map((loss, step) => ({ step, metrics: { loss } }));
+  const entries = [1, 2, 1, 2, 9].map((loss, step) => ({ phase:'train', step, metrics: { loss } }));
   const points = curvePoints(
     'a',
     'run',
     [
       ...entries,
-      ...[9, 9, 9, 9, 1].map((loss) => ({ phase: 'VAL', metrics: { loss } })),
+      ...[9, 9, 9, 9, 1].map((loss) => ({ phase: 'val', metrics: { loss } })),
       { phase: 'summary', metrics: { loss: 900 } },
       { phase: 'test', metrics: { loss: 100 } },
       { message: 'done' },
@@ -98,4 +98,20 @@ test('CSV keeps raw numeric precision and safely quotes untrusted fields', () =>
     csvRow(['a,b', 'a"b', 'a\nb', '=1+1', ' @name', -0.002, undefined]),
     '"a,b","a""b","a\nb","\'=1+1","\' @name",-0.002,',
   );
+});
+
+test('a pending capacity reading excludes only the affected GPU from scheduling', () => {
+  const gpu = { utilization: 0, memory_used_mb: 2048, memory_total_mb: 0 };
+  const node = {
+    status: 'online',
+    enabled: true,
+    gpu_snapshot: [{ ...gpu, vram_capacity_pending: true }, { ...gpu, memory_total_mb: 8192 }],
+  };
+  const stats = summarizeCluster([node]);
+  assert.equal(stats.available, 1);
+  assert.equal(stats.external, 0);
+  assert.equal(stats.total, 2);
+  // Disabling the filter clears the pending flag on the controller.
+  node.gpu_snapshot[0].vram_capacity_pending = false;
+  assert.equal(summarizeCluster([node]).available, 2);
 });

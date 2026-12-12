@@ -25,6 +25,7 @@ export interface GPUInfo {
   memory_used_mb: number;
   utilization: number;
   external_busy: boolean;
+  vram_capacity_pending?: boolean;
   assigned_job_id?: string;
 }
 
@@ -39,7 +40,6 @@ export interface ExecutionActivity {
 }
 
 export interface Node {
-  worker_time?: number;
   execution_activity?: Record<string, ExecutionActivity>;
   id: string;
   kind: NodeKind;
@@ -123,11 +123,14 @@ export interface Batch {
 }
 
 export interface JobProgress {
+  epoch?: number;
   step?: number;
   percent?: number;
   message?: string;
   metrics?: Record<string, number>;
   updated_at?: number;
+  advanced_at?: number;
+  interval_sec?: number;
 }
 
 export interface ArtifactInfo {
@@ -216,7 +219,7 @@ export interface JobMetric {
   execution_id?: string;
   id: number;
   job_id: string;
-  phase?: string;
+  phase: string;
   step?: number;
   percent?: number;
   message?: string;
@@ -224,19 +227,22 @@ export interface JobMetric {
   created_at: number;
 }
 
+export interface MetricSample {
+  value: number;
+  epoch?: number;
+  step?: number;
+}
+
 export interface BatchMetricsSummaryRow {
   job_id: string;
   job_name: string;
   status: JobStatus;
   node?: string;
-  test_metrics: Record<string, number>;
-  latest_metrics: Record<string, number>;
+  phase_metrics: Record<string, Record<string, MetricSample>>;
 }
 
 export interface BatchMetricsSummary {
   batch_id: string;
-  test_columns: string[];
-  latest_columns: string[];
   rows: BatchMetricsSummaryRow[];
 }
 
@@ -300,6 +306,7 @@ export interface NotificationLog {
 export interface JobProgressEvent {
   job_id: string;
   batch_id: string;
+  execution_id: string;
   progress: JobProgress;
 }
 
@@ -310,7 +317,6 @@ export interface SystemSettings {
   default_on_failure: BatchFailurePolicy;
   cancel_grace_seconds: number;
   external_gpu_busy_percent: number;
-  external_gpu_busy_mb: number;
   default_notify_on: NotifyPolicy;
   default_notify_debounce_sec: number;
   artifact_max_mb: number;

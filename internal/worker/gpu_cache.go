@@ -6,7 +6,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ZiyuZ/Tarmac/internal/gpu"
 	"github.com/ZiyuZ/Tarmac/internal/model"
 )
 
@@ -51,7 +50,7 @@ func (c *gpuCache) run(ctx context.Context, interval, timeout time.Duration, pro
 	}
 }
 
-func (c *gpuCache) snapshot(owners map[string]string, threshold int) ([]model.GPUInfo, int64, string) {
+func (c *gpuCache) snapshot(owners map[string]string) ([]model.GPUInfo, int64, string) {
 	c.mu.RLock()
 	devices := append([]model.GPUInfo{}, c.devices...)
 	sampledAt, problem, deadline := c.sampledAt, c.lastError, c.deadline
@@ -62,18 +61,12 @@ func (c *gpuCache) snapshot(owners map[string]string, threshold int) ([]model.GP
 		problem = "pending"
 	}
 	// Ownership must reflect the current job list even if telemetry is stale.
-	percent := 0
-	if threshold <= 0 {
-		percent = gpu.DefaultExternalBusyPercent
-		threshold = gpu.DefaultExternalBusyThresholdMB
-	}
 	for i, g := range devices {
 		owner := owners[g.UUID]
 		if owner == "" {
 			owner = owners[strconv.Itoa(g.Index)]
 		}
 		devices[i].AssignedJobID = owner
-		devices[i].ExternalBusy = gpu.ExternallyBusy(devices[i], percent, threshold)
 	}
 	return devices, sampledAt, problem
 }

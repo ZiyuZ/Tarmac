@@ -549,7 +549,7 @@ func TestSettingsAPI(t *testing.T) {
 		s.DefaultNotifyOn != "smart" ||
 		s.DefaultNotifyDebounceSec != 30 ||
 		s.CancelGraceSeconds != 5 ||
-		s.ExternalGPUBusyPercent != 50 || s.ExternalGPUBusyMB != 1024 ||
+		s.ExternalGPUBusyPercent != 50 ||
 		s.ArtifactMaxMB != 100 {
 		t.Fatalf("unexpected default settings: %s (err=%v)", string(data), err)
 	}
@@ -564,7 +564,7 @@ func TestSettingsAPI(t *testing.T) {
 		{"cancel_grace_seconds": 0},
 		{"external_gpu_busy_percent": -1},
 		{"external_gpu_busy_percent": 101},
-		{"external_gpu_busy_mb": -1},
+		{"unknown_setting": 1},
 		{"artifact_max_mb": 5000},
 	} {
 		badCode, _ := doJSONReq(t, "PUT", env.baseURL+"/api/settings", badBody)
@@ -582,7 +582,7 @@ func TestSettingsAPI(t *testing.T) {
 		"default_notify_on":           "batch_only",
 		"default_notify_debounce_sec": 60,
 		"cancel_grace_seconds":        15,
-		"external_gpu_busy_mb":        2048,
+		"external_gpu_busy_percent":   0,
 		"artifact_max_mb":             250,
 	})
 	if code != http.StatusOK {
@@ -601,7 +601,7 @@ func TestSettingsAPI(t *testing.T) {
 		s.DefaultNotifyOn != "batch_only" ||
 		s.DefaultNotifyDebounceSec != 60 ||
 		s.CancelGraceSeconds != 15 ||
-		s.ExternalGPUBusyPercent != 0 || s.ExternalGPUBusyMB != 2048 ||
+		s.ExternalGPUBusyPercent != 0 ||
 		s.ArtifactMaxMB != 250 {
 		t.Fatalf("unexpected updated settings: %s (err=%v)", string(data), err)
 	}
@@ -637,10 +637,10 @@ func TestBatchMetricsSummaryAndTestEndpoints(t *testing.T) {
 
 	// 1. Batch metrics-summary with train + test phases.
 	_ = env.store.CreateBatch(ctx, &model.Batch{ID: "sum-b1"})
-	_ = env.store.CreateJob(ctx, &model.Job{ID: "sum-j1", BatchID: "sum-b1", Name: "exp1", Command: []string{"true"}, Status: model.JobStatusSucceeded})
-	_ = env.store.InsertJobMetric(ctx, &model.JobMetric{JobID: "sum-j1", Phase: "train", Metrics: map[string]float64{"loss": 0.5}})
-	_ = env.store.InsertJobMetric(ctx, &model.JobMetric{JobID: "sum-j1", Phase: "train", Metrics: map[string]float64{"loss": 0.2}})
-	_ = env.store.InsertJobMetric(ctx, &model.JobMetric{JobID: "sum-j1", Phase: "test", Metrics: map[string]float64{"acc": 0.94}})
+	_ = env.store.CreateJob(ctx, &model.Job{ID: "sum-j1", BatchID: "sum-b1", Name: "exp1", Command: []string{"true"}, Status: model.JobStatusSucceeded, Attempt: 1, ExecutionID: "sum-run"})
+	_ = env.store.InsertJobMetric(ctx, &model.JobMetric{JobID: "sum-j1", ExecutionID: "sum-run", ReportIndex: 1, Phase: "train", Metrics: map[string]float64{"loss": 0.5}})
+	_ = env.store.InsertJobMetric(ctx, &model.JobMetric{JobID: "sum-j1", ExecutionID: "sum-run", ReportIndex: 2, Phase: "train", Metrics: map[string]float64{"loss": 0.2}})
+	_ = env.store.InsertJobMetric(ctx, &model.JobMetric{JobID: "sum-j1", ExecutionID: "sum-run", ReportIndex: 3, Phase: "test", Metrics: map[string]float64{"acc": 0.94}})
 
 	code, data := doJSONReq(t, "GET", env.baseURL+"/api/batches/sum-b1/metrics-summary", nil)
 	if code != http.StatusOK {
@@ -650,7 +650,7 @@ func TestBatchMetricsSummaryAndTestEndpoints(t *testing.T) {
 	if err := json.Unmarshal(data, &sum); err != nil {
 		t.Fatalf("unmarshal metrics-summary: %v", err)
 	}
-	if len(sum.Rows) != 1 || sum.Rows[0].TestMetrics["acc"] != 0.94 || sum.Rows[0].LatestMetrics["loss"] != 0.2 {
+	if len(sum.Rows) != 1 || sum.Rows[0].PhaseMetrics["test"]["acc"].Value != 0.94 || sum.Rows[0].PhaseMetrics["train"]["loss"].Value != 0.2 {
 		t.Fatalf("unexpected metrics-summary: %+v", sum)
 	}
 
@@ -850,7 +850,7 @@ func TestReconcileRunningExecSeparatesProgressAndMetrics(t *testing.T) {
 	// Report 3: metrics only (step + metrics)
 	step7 := 7.0
 	pct45 := 45.0
-	entries := []transport.WorkerMetricEntry{
+	entries := []model.WorkerMetricEntry{
 		{Timestamp: 100, Phase: "train", Message: "evaluating"},
 		{Timestamp: 101, Phase: "train", Step: &step7, Percent: &pct45},
 		{Timestamp: 102, Phase: "train", Step: &step7, Metrics: map[string]float64{"loss": 0.62}},
@@ -864,7 +864,7 @@ func TestReconcileRunningExecSeparatesProgressAndMetrics(t *testing.T) {
 	env.ctrl.reconcileRunningExec(ctx, wc, model.WorkerExecSummary{
 		ExecutionID: "exec-prog-1",
 		JobID:       "id-prog",
-	})
+	}, 0)
 
 	storedMetrics, err := env.store.ListJobMetrics(ctx, "id-prog", 0)
 	if err != nil {

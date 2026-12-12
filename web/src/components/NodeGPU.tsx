@@ -48,9 +48,9 @@ export function NodeGPU({ gpu, onOpenLimit }: NodeGPUProps) {
           />
         </div>
       )}
-      {gpu.external_busy && (
+      {(gpu.vram_capacity_pending || gpu.external_busy) && (
         <div className="flex flex-wrap items-center justify-between gap-1 text-[var(--warning-text)]">
-          <span>{t.nodes.externalVramTip}</span>
+          <span>{gpu.vram_capacity_pending ? t.waiting.vram_capacity : t.nodes.externalVramTip}</span>
           <button
             type="button"
             onClick={onOpenLimit}

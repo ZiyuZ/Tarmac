@@ -93,6 +93,7 @@ type Server struct {
 	execs      map[string]*execution
 	queue      []*execution
 	ackedDirs  map[string]ackedRecord
+	syncDirs   map[string]bool // workspace reservations guarded by mu
 }
 
 // NewServer creates a new Worker Server with the given configuration.
@@ -120,7 +121,7 @@ func NewServer(cfg Config) (*Server, error) {
 	}
 	det := cfg.GPUDetector
 	if det == nil {
-		det = gpu.NewDetector(cfg.NvidiaSMI, 0)
+		det = gpu.NewDetector(cfg.NvidiaSMI)
 	}
 
 	s := &Server{
@@ -130,6 +131,7 @@ func NewServer(cfg Config) (*Server, error) {
 		clients:   newClientStore(cfg.DataDir),
 		execs:     make(map[string]*execution),
 		ackedDirs: make(map[string]ackedRecord),
+		syncDirs:  make(map[string]bool),
 	}
 	s.mux = s.routes()
 	s.httpServer = &http.Server{
@@ -178,9 +180,7 @@ func (s *Server) Start(ctx context.Context) error {
 		timeout = 5 * time.Second
 	}
 	go s.monitorActivity(probeCtx)
-	go s.gpuCache.run(probeCtx, 2*time.Second, timeout, func(ctx context.Context) ([]model.GPUInfo, error) {
-		return s.detector.Detect(ctx, nil)
-	})
+	go s.gpuCache.run(probeCtx, 2*time.Second, timeout, s.detector.Detect)
 	errCh := make(chan error, 1)
 	go func() {
 		if err := s.httpServer.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -314,7 +314,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	sort.Slice(queued, func(i, j int) bool { return queued[i].QueuePosition < queued[j].QueuePosition })
 	sort.Slice(completed, func(i, j int) bool { return completed[i].StartedAt < completed[j].StartedAt })
 
-	gpus, sampledAt, probeErr := s.gpuCache.snapshot(activeOwners, s.detector.ExternalBusyThresholdMB)
+	gpus, sampledAt, probeErr := s.gpuCache.snapshot(activeOwners)
 
 	memUsedMB, memTotalMB := readMemInfoMB()
 	diskFree, diskTotal := readDiskGB(s.cfg.DiskPath)
@@ -364,7 +364,7 @@ func (s *Server) handleExec(w http.ResponseWriter, r *http.Request) {
 		req.ArtifactsDir = artDir
 	}
 	if req.WorkDir != "" {
-		workDir, err := s.resolveWorkerPath(caller, req.WorkDir)
+		workDir, err := s.workspacePath(caller, req.WorkDir)
 		if err != nil {
 			writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid work_dir: %v", err))
 			return
@@ -376,6 +376,11 @@ func (s *Server) handleExec(w http.ResponseWriter, r *http.Request) {
 	if _, exists := s.execs[req.ExecutionID]; exists {
 		s.mu.Unlock()
 		writeJSONError(w, http.StatusConflict, "execution_id already exists")
+		return
+	}
+	if s.syncingLocked(req.WorkDir) {
+		s.mu.Unlock()
+		writeJSONError(w, http.StatusConflict, "work_dir is being synchronized")
 		return
 	}
 	// Reject concurrent execution targeting the exact same OutputDir as an active execution.
@@ -1003,20 +1008,9 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	phase := strings.TrimSpace(report.Phase)
-	if phase == "" {
-		phase = "train"
-	}
-	record := struct {
-		Timestamp int64              `json:"timestamp"`
-		Phase     string             `json:"phase,omitempty"`
-		Step      *float64           `json:"step,omitempty"`
-		Percent   *float64           `json:"percent,omitempty"`
-		Message   string             `json:"message,omitempty"`
-		Metrics   map[string]float64 `json:"metrics,omitempty"`
-	}{
+	record := model.WorkerMetricEntry{
 		Timestamp: model.NowUnix(),
-		Phase:     phase,
+		Phase:     model.MetricPhase(report.Phase),
 		Step:      report.Step,
 		Percent:   report.Percent,
 		Message:   report.Message,

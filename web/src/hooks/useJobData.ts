@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { finalPhase } from '../components/analytics/metrics';
 import { mergeMetricSteps } from '../components/analytics/curves';
 import { LogBuffer, type LogLine } from '../logViewer';
 import { api } from '../api';
@@ -106,13 +107,7 @@ export function useJobMetrics(job: Job) {
           const cursor = after;
           const incoming = cursor ? data.filter((row) => row.id > cursor) : data;
           if (!cursor) setMetrics(incoming);
-          else if (incoming.length) {
-            setMetrics((prev) => {
-              // A worker replay can replace pre-upgrade, untagged history.
-              if (incoming[0].execution_id !== prev[0]?.execution_id) return incoming;
-              return prev.concat(incoming);
-            });
-          }
+          else if (incoming.length) setMetrics((prev) => prev.concat(incoming));
           after = incoming.at(-1)?.id ?? cursor;
         }
       } catch {
@@ -139,27 +134,27 @@ export function useJobMetrics(job: Job) {
     [metrics],
   );
 
-  const { curveMetrics, testSummaryEntries } = useMemo(() => {
+  const { curveMetrics, summaries } = useMemo(() => {
     const curve: JobMetric[] = [];
-    const summaryMap = new Map<string, number>();
-    for (const m of metrics) {
-      if (m.phase === 'test' || m.phase === 'summary') {
-        if (m.metrics) {
-          for (const [k, v] of Object.entries(m.metrics)) {
-            if (typeof v === 'number' && Number.isFinite(v)) {
-              summaryMap.set(k, v);
-            }
-          }
+    const finals = { test: new Map<string, number>(), summary: new Map<string, number>() };
+    for (const row of metrics) {
+      if (!row.metrics || !Object.keys(row.metrics).length) continue;
+      const phase = row.phase;
+      if (finalPhase(phase)) {
+        for (const [key, value] of Object.entries(row.metrics)) {
+          if (Number.isFinite(value)) finals[phase].set(key, value);
         }
       } else {
-        if (m.metrics && Object.keys(m.metrics).length > 0) curve.push(m);
+        curve.push(row);
       }
     }
     return {
       curveMetrics: mergeMetricSteps(curve),
-      testSummaryEntries: Array.from(summaryMap.entries()),
+      summaries: (['test', 'summary'] as const)
+        .filter((phase) => finals[phase].size)
+        .map((phase) => ({ phase, entries: [...finals[phase]] })),
     };
   }, [metrics]);
 
-  return { metrics, curveMetrics, testSummaryEntries, messageEntries };
+  return { curveMetrics, summaries, messageEntries };
 }

@@ -90,8 +90,8 @@ Tarmac 在逻辑上划分三个角色，支持灵活合并或分离：
 
 ## 5. 资源感知、调度与进程执行
 
-* **GPU 采集与外部占用检测（零 CGO）**：Worker 通过纯 Go 调用并解析 `nvidia-smi --query-gpu=index,uuid,name,memory.total,memory.free,memory.used,utilization.gpu --format=csv,noheader,nounits`（优先复用成熟纯 Go 轻量封装或精简解析模块），兼容原生 Linux 与 WSL2（支持节点级配置 `/usr/lib/wsl/lib/nvidia-smi`）。
-  * **防外部进程撞显存**：派发前检查目标 GPU 的实际已用/空闲显存；若存在非 Tarmac 进程占用（如已用显存超阈值），标记为 `external_busy` 暂不派发并在 CLI/UI 明确提示，避免静默 CUDA OOM。
+* **GPU 采集与调度**。Worker 后台串行执行 `nvidia-smi` 并缓存最近一次成功的采样。`/status` 直接读取缓存。探测超时或失败时，节点仍可执行 CPU 任务。控制器暂停向受影响的节点派发 GPU 任务，直到采样恢复。
+  * Controller 在选卡和同步后启动前检查采样有效性。未分配显卡的已用显存超过 `external_gpu_busy_percent` 时标记为 `external_busy`。默认 50%，设为 0 关闭。启用时，容量未知的卡显示等待采样。每个任务还可通过 `min_vram_mb` 指定最低可用显存。
 * **调度与并发模型**：
   * **单卡串行 + UUID 精准绑定**：每张 GPU 默认作为 1 个独占槽位，派发时注入 `CUDA_DEVICE_ORDER=PCI_BUS_ID` 并使用 `GPU-UUID`（或明确索引）设置 `CUDA_VISIBLE_DEVICES`，避免多卡序号漂移；多机之间天然并行。
   * **CPU 槽位**：`--gpus 0` 的轻量分析/画图任务走独立 CPU 槽位，不阻塞 GPU 训练。
@@ -140,9 +140,11 @@ Worker 启动任务子进程时自动注入：
 
 ---
 
-## 8. 内嵌 Web UI 技术选型
+## 8. 内嵌 Web UI 与指标模型
 
-* **单二进制轻量保证**：前端仅在**编译期**构建为静态产物（`web/dist`），通过 Go `embed.FS` 打包进单个二进制；**运行期零 Node.js 依赖**，体积增量仅约 200–300KB（gzip）。
-* **选定栈**：
-  * **框架**：**React（或 Svelte 5）+ Vite + Tailwind CSS**。内置**浅色（默认）/ 深色双主题**切换；处理 SSE 实时日志流、多任务指标对比表、节点配置弹窗时组件边界清晰、交互顺滑。
-  * **主绘图库**：**[Observable Plot](https://observablehq.com/plot/)**（D3 团队出品）。天生具备现代学术出版物（*Distill.pub / Nature*）审美，SVG 矢量清晰，且原生内置 `Plot.crosshairX`（交互式十字准星与多曲线悬浮数值）和 `Plot.ruleX`（`best_epoch` 虚线标注），体积轻盈，非常适合训练曲线与多实验对比。
+React、Tailwind CSS 和 Vite 在编译时生成静态资源，Go 通过 `embed.FS` 将 `web/dist` 打包进同一个二进制文件。运行时无需安装 Node.js。
+
+- 控制器和 Worker 在连接时核对版本。Worker 提供原始 GPU 采样和任务归属，控制器应用当前调度策略。页面读取控制器的判定和排队原因。
+- 每次执行有独立的 `execution_id`。控制器按执行 ID 和上报序号去重，详情、表格、批次对比只读取本次执行。完整历史保留所有已存储的指标与消息。
+- 同一阶段、同一坐标的分次上报按指标名合并。阶段默认为 `train`。`test` 和 `summary` 分开展示，其他阶段用于绘制曲线。坐标来自 `metrics.epoch` 和顶层 `step`。坐标回绕且无法对齐时按观测顺序绘制，悬停可查看原始坐标。
+- 详情和批次对比共用 Observable Plot 图表组件、坐标选择和指标判优规则。表格与主指标按原始数值比较。平滑与小数位数只影响展示。

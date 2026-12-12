@@ -13,7 +13,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -425,8 +424,8 @@ func (c *Controller) handleTestNode(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.Kind == "" || req.Kind == model.NodeKindLocal {
-		det := gpu.NewDetector(req.NvidiaSMI, 0)
-		gpus, _ := det.Detect(r.Context(), nil)
+		det := gpu.NewDetector(req.NvidiaSMI)
+		gpus, _ := det.Detect(r.Context())
 		dir := req.WorkRoot
 		if dir == "" {
 			dir = req.DataDir
@@ -501,7 +500,7 @@ func (c *Controller) handleTestNode(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		client := transport.NewHTTPWorkerClient(workerURL, tok, nil)
-		health, err := client.Health(r.Context())
+		health, err := c.transport.CheckHealth(r.Context(), client)
 		if err != nil {
 			writeJSON(w, http.StatusOK, testResult{
 				OK:        false,
@@ -755,87 +754,68 @@ func (c *Controller) handleBatchMetricsSummary(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	testColSet := make(map[string]bool)
-	latestColSet := make(map[string]bool)
 	rows := make([]model.JobMetricsSummaryRow, 0, len(jobs))
-
 	for _, j := range jobs {
-		metrics, err := c.store.ListCurrentJobReports(r.Context(), j.ID, 0, false)
+		reports, err := c.store.ListCurrentJobReports(r.Context(), j.ID, 0, false)
 		if err != nil {
 			writeErr(w, err)
 			return
 		}
-		testMetrics := make(map[string]float64)
-		latestMetrics := make(map[string]float64)
-
-		for _, m := range metrics {
-			phase := strings.ToLower(strings.TrimSpace(m.Phase))
-			if phase == "test" || phase == "summary" {
-				for k, v := range m.Metrics {
-					testMetrics[k] = v
-					testColSet[k] = true
+		row := model.JobMetricsSummaryRow{
+			JobID: j.ID, JobName: j.Name, Status: j.Status, Node: j.AssignedNode,
+			PhaseMetrics: make(map[string]map[string]model.MetricSample),
+		}
+		for _, m := range reports {
+			phase := m.Phase
+			if row.PhaseMetrics[phase] == nil {
+				row.PhaseMetrics[phase] = make(map[string]model.MetricSample)
+			}
+			epoch := metricEpoch(m.Metrics)
+			for k, v := range m.Metrics {
+				if k == "epoch" {
+					continue
 				}
-			} else if phase == "" || phase == "train" || phase == "val" {
-				for k, v := range m.Metrics {
-					latestMetrics[k] = v
-					latestColSet[k] = true
-				}
+				row.PhaseMetrics[phase][k] = model.MetricSample{Value: v, Step: m.Step, Epoch: epoch}
 			}
 		}
-
-		rows = append(rows, model.JobMetricsSummaryRow{
-			JobID:         j.ID,
-			JobName:       j.Name,
-			Status:        j.Status,
-			Node:          j.AssignedNode,
-			TestMetrics:   testMetrics,
-			LatestMetrics: latestMetrics,
-		})
+		rows = append(rows, row)
 	}
 
-	testCols := make([]string, 0, len(testColSet))
-	for k := range testColSet {
-		testCols = append(testCols, k)
-	}
-	sort.Strings(testCols)
-
-	latestCols := make([]string, 0, len(latestColSet))
-	for k := range latestColSet {
-		latestCols = append(latestCols, k)
-	}
-	sort.Strings(latestCols)
-
-	writeJSON(w, http.StatusOK, model.BatchMetricsSummary{
-		BatchID:       id,
-		TestColumns:   testCols,
-		LatestColumns: latestCols,
-		Rows:          rows,
-	})
+	writeJSON(w, http.StatusOK, model.BatchMetricsSummary{BatchID: id, Rows: rows})
 }
 
 // --- Jobs & Batch Submit handlers ---
 
-type createJobRequest struct {
+type batchOptions struct {
 	BatchID           string                   `json:"batch_id"`
 	ProjectDir        string                   `json:"project_dir"`
 	OnFailure         model.BatchFailurePolicy `json:"on_failure"`
 	NotifyOn          model.NotifyPolicy       `json:"notify_on"`
 	NotifierRef       string                   `json:"notifier_ref"`
 	NotifyDebounceSec int                      `json:"notify_debounce_sec"`
-	Name              string                   `json:"name"`
-	Command           []string                 `json:"command"`
-	WorkDir           string                   `json:"work_dir"`
-	CleanWorkspace    bool                     `json:"clean_workspace"`
-	Node              string                   `json:"node"`
-	RequireTags       []string                 `json:"require_tags"`
-	GPUs              *int                     `json:"gpus"`
-	MinVRAMMB         int                      `json:"min_vram_mb"`
-	MinDiskGB         int                      `json:"min_disk_gb"`
-	CollectGlob       string                   `json:"collect_glob"`
-	Env               map[string]string        `json:"env"`
-	Priority          int                      `json:"priority"`
-	MaxRetries        *int                     `json:"max_retries"`
-	DependsOn         []string                 `json:"depends_on"`
+}
+
+type createJobRequest struct {
+	batchOptions
+	Name           string            `json:"name"`
+	Command        []string          `json:"command"`
+	WorkDir        string            `json:"work_dir"`
+	CleanWorkspace bool              `json:"clean_workspace"`
+	Node           string            `json:"node"`
+	RequireTags    []string          `json:"require_tags"`
+	GPUs           int               `json:"gpus"`
+	MinVRAMMB      int               `json:"min_vram_mb"`
+	MinDiskGB      int               `json:"min_disk_gb"`
+	CollectGlob    string            `json:"collect_glob"`
+	Env            map[string]string `json:"env"`
+	Priority       int               `json:"priority"`
+	MaxRetries     *int              `json:"max_retries"`
+	DependsOn      []string          `json:"depends_on"`
+}
+
+type submitBatchRequest struct {
+	batchOptions
+	Jobs []createJobRequest `json:"jobs"`
 }
 
 func (c *Controller) handleCreateJob(w http.ResponseWriter, r *http.Request) {
@@ -846,102 +826,12 @@ func (c *Controller) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if len(req.Command) == 0 {
-		writeJSONError(w, http.StatusBadRequest, "command is required")
-		return
-	}
-	if req.BatchID == "" {
-		req.BatchID = "b-" + randomHex(4)
-	}
-	if req.Name == "" {
-		req.Name = "job-" + randomHex(3)
-	}
-
-	settings := c.getSettings()
-	// Ensure batch exists (create if not).
-	if _, err := c.store.GetBatch(r.Context(), req.BatchID); errors.Is(err, model.ErrNotFound) {
-		onFailure := req.OnFailure
-		if onFailure == "" {
-			onFailure = model.BatchFailurePolicy(settings.DefaultOnFailure)
-		}
-		notifyOn := req.NotifyOn
-		if notifyOn == "" {
-			notifyOn = model.NotifyPolicy(settings.DefaultNotifyOn)
-		}
-		debounce := req.NotifyDebounceSec
-		if debounce == 0 {
-			debounce = settings.DefaultNotifyDebounceSec
-		}
-		b := &model.Batch{
-			ID:                req.BatchID,
-			ProjectDir:        req.ProjectDir,
-			OnFailure:         onFailure,
-			NotifyOn:          notifyOn,
-			NotifierRef:       req.NotifierRef,
-			NotifyDebounceSec: debounce,
-		}
-		if err := c.store.CreateBatch(r.Context(), b); err != nil {
-			writeErr(w, err)
-			return
-		}
-	}
-
-	gpus := 0
-	if req.GPUs != nil {
-		gpus = *req.GPUs
-	}
-	maxRetries := settings.DefaultMaxRetries
-	if req.MaxRetries != nil {
-		maxRetries = *req.MaxRetries
-	}
-	if gpus < 0 || maxRetries < 0 {
-		writeJSONError(w, http.StatusBadRequest, "gpus and max_retries must be >= 0")
-		return
-	}
-
-	job := &model.Job{
-		ID:             "j-" + randomHex(6),
-		BatchID:        req.BatchID,
-		Name:           req.Name,
-		Command:        req.Command,
-		WorkDir:        req.WorkDir,
-		CleanWorkspace: req.CleanWorkspace,
-		NodeReq:        req.Node,
-		RequireTags:    req.RequireTags,
-		GPUs:           gpus,
-		MinVRAMMB:      req.MinVRAMMB,
-		MinDiskGB:      req.MinDiskGB,
-		CollectGlob:    req.CollectGlob,
-		Env:            req.Env,
-		Priority:       req.Priority,
-		MaxRetries:     maxRetries,
-	}
-	if err := c.store.CreateJob(r.Context(), job); err != nil {
+	jobs, err := c.submitJobs(r.Context(), req.batchOptions, []createJobRequest{req})
+	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	for _, depRef := range req.DependsOn {
-		depID := c.resolveDepID(r, req.BatchID, depRef)
-		if err := c.store.AddJobDep(r.Context(), job.ID, depID); err != nil {
-			_ = c.store.DeleteJob(r.Context(), job.ID)
-			writeErr(w, err)
-			return
-		}
-		job.DependsOn = append(job.DependsOn, depID)
-	}
-
-	c.events.Publish("job_updated", job)
-	writeJSON(w, http.StatusCreated, job)
-}
-
-type submitBatchRequest struct {
-	BatchID           string                   `json:"batch_id"`
-	ProjectDir        string                   `json:"project_dir"`
-	OnFailure         model.BatchFailurePolicy `json:"on_failure"`
-	NotifyOn          model.NotifyPolicy       `json:"notify_on"`
-	NotifierRef       string                   `json:"notifier_ref"`
-	NotifyDebounceSec int                      `json:"notify_debounce_sec"`
-	Jobs              []createJobRequest       `json:"jobs"`
+	writeJSON(w, http.StatusCreated, jobs[0])
 }
 
 func (c *Controller) handleSubmitBatch(w http.ResponseWriter, r *http.Request) {
@@ -952,114 +842,84 @@ func (c *Controller) handleSubmitBatch(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if len(req.Jobs) == 0 {
-		writeJSONError(w, http.StatusBadRequest, "jobs list is required")
+	jobs, err := c.submitJobs(r.Context(), req.batchOptions, req.Jobs)
+	if err != nil {
+		writeErr(w, err)
 		return
 	}
-	if req.BatchID == "" {
-		req.BatchID = "b-" + randomHex(4)
-	}
-
-	settings := c.getSettings()
-	if _, err := c.store.GetBatch(r.Context(), req.BatchID); errors.Is(err, model.ErrNotFound) {
-		onFailure := req.OnFailure
-		if onFailure == "" {
-			onFailure = model.BatchFailurePolicy(settings.DefaultOnFailure)
-		}
-		notifyOn := req.NotifyOn
-		if notifyOn == "" {
-			notifyOn = model.NotifyPolicy(settings.DefaultNotifyOn)
-		}
-		debounce := req.NotifyDebounceSec
-		if debounce == 0 {
-			debounce = settings.DefaultNotifyDebounceSec
-		}
-		b := &model.Batch{
-			ID:                req.BatchID,
-			ProjectDir:        req.ProjectDir,
-			OnFailure:         onFailure,
-			NotifyOn:          notifyOn,
-			NotifierRef:       req.NotifierRef,
-			NotifyDebounceSec: debounce,
-		}
-		if err := c.store.CreateBatch(r.Context(), b); err != nil {
-			writeErr(w, err)
-			return
-		}
-	}
-
-	created := make([]*model.Job, 0, len(req.Jobs))
-	nameToID := make(map[string]string, len(req.Jobs))
-	for _, jr := range req.Jobs {
-		if jr.Name == "" {
-			jr.Name = "job-" + randomHex(3)
-		}
-		gpus := 0
-		if jr.GPUs != nil {
-			gpus = *jr.GPUs
-		}
-		maxRetries := settings.DefaultMaxRetries
-		if jr.MaxRetries != nil {
-			maxRetries = *jr.MaxRetries
-		}
-		if gpus < 0 || maxRetries < 0 {
-			writeJSONError(w, http.StatusBadRequest, "gpus and max_retries must be >= 0")
-			return
-		}
-		workDir := jr.WorkDir
-		if workDir == "" {
-			workDir = req.ProjectDir
-		}
-		job := &model.Job{
-			ID:             "j-" + randomHex(6),
-			BatchID:        req.BatchID,
-			Name:           jr.Name,
-			Command:        jr.Command,
-			WorkDir:        workDir,
-			CleanWorkspace: jr.CleanWorkspace,
-			NodeReq:        jr.Node,
-			GPUs:           gpus,
-			MinVRAMMB:      jr.MinVRAMMB,
-			MinDiskGB:      jr.MinDiskGB,
-			CollectGlob:    jr.CollectGlob,
-			Env:            jr.Env,
-			Priority:       jr.Priority,
-			MaxRetries:     maxRetries,
-		}
-		if err := c.store.CreateJob(r.Context(), job); err != nil {
-			writeErr(w, err)
-			return
-		}
-		created = append(created, job)
-		nameToID[job.Name] = job.ID
-	}
-
-	for i, jr := range req.Jobs {
-		for _, depRef := range jr.DependsOn {
-			depID, ok := nameToID[depRef]
-			if !ok {
-				depID = c.resolveDepID(r, req.BatchID, depRef)
-			}
-			if err := c.store.AddJobDep(r.Context(), created[i].ID, depID); err != nil {
-				writeErr(w, err)
-				return
-			}
-			created[i].DependsOn = append(created[i].DependsOn, depID)
-		}
-		c.events.Publish("job_updated", created[i])
-	}
-
-	writeJSON(w, http.StatusCreated, map[string]any{
-		"batch_id": req.BatchID,
-		"jobs":     created,
-	})
+	writeJSON(w, http.StatusCreated, map[string]any{"batch_id": jobs[0].BatchID, "jobs": jobs})
 }
 
-func (c *Controller) resolveDepID(r *http.Request, batchID, ref string) string {
-	if j, err := c.store.GetJobByBatchAndName(r.Context(), batchID, ref); err == nil {
-		return j.ID
+func (c *Controller) submitJobs(ctx context.Context, opts batchOptions, requests []createJobRequest) ([]*model.Job, error) {
+	settings := c.getSettings()
+	if opts.BatchID == "" {
+		opts.BatchID = "b-" + randomHex(4)
 	}
-	return ref
+	if opts.OnFailure == "" {
+		opts.OnFailure = model.BatchFailurePolicy(settings.DefaultOnFailure)
+	}
+	if opts.NotifyOn == "" {
+		opts.NotifyOn = model.NotifyPolicy(settings.DefaultNotifyOn)
+	}
+	if opts.NotifyDebounceSec == 0 {
+		opts.NotifyDebounceSec = settings.DefaultNotifyDebounceSec
+	}
+	batch := &model.Batch{
+		ID: opts.BatchID, ProjectDir: opts.ProjectDir,
+		OnFailure: opts.OnFailure, NotifyOn: opts.NotifyOn,
+		NotifierRef: opts.NotifierRef, NotifyDebounceSec: opts.NotifyDebounceSec,
+	}
+	jobs := make([]*model.Job, 0, len(requests))
+	for _, req := range requests {
+		if req.Name == "" {
+			req.Name = "job-" + randomHex(3)
+		}
+		if len(req.Command) == 0 || strings.TrimSpace(req.Command[0]) == "" {
+			return nil, fmt.Errorf("%w: job %q command is required", model.ErrInvalidInput, req.Name)
+		}
+		if req.WorkDir == "" {
+			req.WorkDir = opts.ProjectDir
+		}
+		if req.WorkDir != "" {
+			dir, err := filepath.Abs(req.WorkDir)
+			if err != nil {
+				return nil, fmt.Errorf("%w: job %q working directory: %v", model.ErrInvalidInput, req.Name, err)
+			}
+			req.WorkDir = dir
+		}
+		maxRetries := settings.DefaultMaxRetries
+		if req.MaxRetries != nil {
+			maxRetries = *req.MaxRetries
+		}
+		if req.GPUs < 0 || req.MinVRAMMB < 0 || req.MinDiskGB < 0 || maxRetries < 0 {
+			return nil, fmt.Errorf("%w: job %q gpus, min_vram_mb, min_disk_gb and max_retries must be >= 0", model.ErrInvalidInput, req.Name)
+		}
+		jobs = append(jobs, &model.Job{
+			ID:             "j-" + randomHex(6),
+			BatchID:        batch.ID,
+			Name:           req.Name,
+			Command:        req.Command,
+			WorkDir:        req.WorkDir,
+			CleanWorkspace: req.CleanWorkspace,
+			NodeReq:        req.Node,
+			RequireTags:    req.RequireTags,
+			GPUs:           req.GPUs,
+			MinVRAMMB:      req.MinVRAMMB,
+			MinDiskGB:      req.MinDiskGB,
+			CollectGlob:    req.CollectGlob,
+			Env:            req.Env,
+			Priority:       req.Priority,
+			MaxRetries:     maxRetries,
+			DependsOn:      req.DependsOn,
+		})
+	}
+	if err := c.store.SubmitJobs(ctx, batch, jobs); err != nil {
+		return nil, err
+	}
+	for _, job := range jobs {
+		c.events.Publish("job_updated", job)
+	}
+	return jobs, nil
 }
 
 func (c *Controller) handleListJobs(w http.ResponseWriter, r *http.Request) {
@@ -1407,9 +1267,14 @@ func (c *Controller) readLocalJobLogs(job *model.Job, offset, limit int64) (*mod
 func (c *Controller) handleJobMetrics(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	afterID, _ := strconv.ParseInt(r.URL.Query().Get("after_id"), 10, 64)
-	list := c.store.ListJobReports
-	if r.URL.Query().Get("attempt") == "current" {
-		list = c.store.ListCurrentJobReports
+	list := c.store.ListCurrentJobReports
+	switch r.URL.Query().Get("attempt") {
+	case "", "current":
+	case "all":
+		list = c.store.ListJobReports
+	default:
+		writeJSONError(w, http.StatusBadRequest, "attempt must be current or all")
+		return
 	}
 	metrics, err := list(r.Context(), id, afterID, r.URL.Query().Get("include_messages") == "1")
 	if err != nil {

@@ -135,6 +135,8 @@ export const api = {
     request<WorkerLogsResponse>(
       `/api/jobs/${encodeURIComponent(id)}/logs?offset=${offset}`,
     ),
+  jobMetricHistoryUrl: (id: string) =>
+    `/api/jobs/${encodeURIComponent(id)}/metrics?attempt=all&include_messages=1`,
   getJobMetrics: (id: string, afterId = 0, includeMessages = false) =>
     request<JobMetric[]>(
       `/api/jobs/${encodeURIComponent(id)}/metrics?attempt=current&after_id=${afterId}${includeMessages ? '&include_messages=1' : ''}`,

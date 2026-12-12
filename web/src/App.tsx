@@ -143,7 +143,11 @@ export function App() {
 
   const handleJobProgress = useCallback((ev: JobProgressEvent) => {
     setJobs((prev) =>
-      prev.map((j) => (j.id === ev.job_id ? { ...j, progress: ev.progress } : j)),
+      prev.map((j) =>
+        j.id === ev.job_id && ev.execution_id === j.execution_id
+          ? { ...j, progress: ev.progress }
+          : j,
+      ),
     );
   }, []);
 

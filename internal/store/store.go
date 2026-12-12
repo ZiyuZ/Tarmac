@@ -66,14 +66,14 @@ func Open(dbPath string) (*Store, error) {
 	return &Store{db: db}, nil
 }
 
-const currentSchemaVersion = 1
+const currentSchemaVersion = 2
 
 var requiredSchemaColumns = map[string][]string{
-	"nodes":             {"id", "kind", "cpu_percent", "mem_used_mb", "disk_free_gb", "os_info", "hostname"},
+	"nodes":             {"id", "kind", "worker_url", "cpu_percent", "mem_used_mb", "disk_free_gb", "os_info", "hostname"},
 	"batches":           {"id", "on_failure", "notify_on", "summary_cursor_at"},
-	"jobs":              {"id", "batch_id", "name", "sync_summary_json", "status"},
+	"jobs":              {"id", "batch_id", "name", "sync_summary_json", "status", "clean_workspace", "attempt", "execution_id"},
 	"job_deps":          {"job_id", "depends_on_job_id"},
-	"job_metrics":       {"id", "job_id", "phase", "message", "metrics_json"},
+	"job_metrics":       {"id", "job_id", "execution_id", "report_index", "phase", "message", "metrics_json"},
 	"notifiers":         {"name", "kind", "config_json"},
 	"notification_logs": {"id", "batch_id", "notifier_name", "status"},
 	"node_usage":        {"id", "node_id", "cpu_percent", "vram_used_mb"},
@@ -81,81 +81,119 @@ var requiredSchemaColumns = map[string][]string{
 }
 
 func initOrValidateSchema(db *sql.DB, dsn string) error {
-	var tableCount int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`).Scan(&tableCount); err != nil {
-		return fmt.Errorf("inspect database %s: %w", displayDBPath(dsn), err)
-	}
-
-	if tableCount == 0 {
-		if _, err := db.Exec(schemaSQL); err != nil {
-			return fmt.Errorf("init schema: %w", err)
-		}
-		if _, err := db.Exec(fmt.Sprintf("PRAGMA user_version = %d;", currentSchemaVersion)); err != nil {
-			return fmt.Errorf("set schema version: %w", err)
-		}
-		return nil
-	}
-
 	dbLoc := displayDBPath(dsn)
-	var userVer int
-	if err := db.QueryRow(`PRAGMA user_version;`).Scan(&userVer); err != nil {
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin schema check for %s: %w", dbLoc, err)
+	}
+	defer tx.Rollback()
+
+	var version int
+	if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return fmt.Errorf("read schema version for %s: %w", dbLoc, err)
 	}
-	if userVer != currentSchemaVersion {
-		return fmt.Errorf(
-			"incompatible database schema at %s (found version %d, expected %d): please remove or rename this file and restart tarmac server",
-			dbLoc, userVer, currentSchemaVersion,
-		)
+	switch version {
+	case 0:
+		var tables int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`).Scan(&tables); err != nil {
+			return fmt.Errorf("inspect database %s: %w", dbLoc, err)
+		}
+		if tables != 0 {
+			return fmt.Errorf("incompatible database schema at %s (unversioned): please remove or rename this file and restart tarmac server", dbLoc)
+		}
+		if _, err := tx.Exec(schemaSQL); err != nil {
+			return fmt.Errorf("init schema: %w", err)
+		}
+	case 1:
+		if err := migrateV1(tx); err != nil {
+			return fmt.Errorf("upgrade schema in %s: %w", dbLoc, err)
+		}
+	case currentSchemaVersion:
+	default:
+		return fmt.Errorf("incompatible database schema at %s (found version %d, expected %d)", dbLoc, version, currentSchemaVersion)
 	}
-	// Additive column migrations for schema v1.
-	if _, err := db.Exec(`ALTER TABLE nodes ADD COLUMN worker_url TEXT DEFAULT '';`); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
-		return fmt.Errorf("migrate nodes.worker_url in %s: %w", dbLoc, err)
+
+	if err := validateSchema(tx); err != nil {
+		return fmt.Errorf("incompatible database schema at %s: %w", dbLoc, err)
 	}
-	if _, err := db.Exec(`ALTER TABLE jobs ADD COLUMN clean_workspace INTEGER DEFAULT 0;`); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
-		return fmt.Errorf("migrate jobs.clean_workspace in %s: %w", dbLoc, err)
+	if version != currentSchemaVersion {
+		if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", currentSchemaVersion)); err != nil {
+			return fmt.Errorf("set schema version: %w", err)
+		}
 	}
+	return tx.Commit()
+}
+
+func validateSchema(tx *sql.Tx) error {
 	for table, wantCols := range requiredSchemaColumns {
-		rows, err := db.Query(fmt.Sprintf(`PRAGMA table_info(%s);`, table))
+		rows, err := tx.Query("SELECT name FROM pragma_table_info(?)", table)
 		if err != nil {
-			return fmt.Errorf("inspect table %s in %s: %w", table, dbLoc, err)
+			return err
 		}
 		haveCols := make(map[string]bool)
 		for rows.Next() {
-			var cid int
-			var name, colType string
-			var notNull, pk int
-			var dflt sql.NullString
-			if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err == nil {
-				haveCols[name] = true
+			var name string
+			if err := rows.Scan(&name); err != nil {
+				rows.Close()
+				return err
 			}
+			haveCols[name] = true
 		}
-		_ = rows.Close()
-		if len(haveCols) == 0 {
-			return fmt.Errorf(
-				"incompatible database schema at %s (missing table %q): please remove or rename this file and restart tarmac server",
-				dbLoc, table,
-			)
+		if err := rows.Err(); err != nil {
+			return err
 		}
 		for _, col := range wantCols {
 			if !haveCols[col] {
-				return fmt.Errorf(
-					"incompatible database schema at %s (table %q missing column %q): please remove or rename this file and restart tarmac server",
-					dbLoc, table, col,
-				)
+				return fmt.Errorf("missing %s.%s", table, col)
 			}
 		}
 	}
-	// Legacy rows lack a source position. Keep them intact, including
-	// message-only reports, and only enforce uniqueness on indexed reports.
-	for _, column := range []string{"execution_id TEXT", "report_index INTEGER"} {
-		if _, err := db.Exec("ALTER TABLE job_metrics ADD COLUMN " + column); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
-			return fmt.Errorf("migrate job_metrics in %s: %w", dbLoc, err)
+	return nil
+}
+
+func migrateV1(tx *sql.Tx) error {
+	// Some builds added columns without changing user_version.
+	for _, col := range []struct{ table, name, definition string }{
+		{"nodes", "worker_url", "TEXT DEFAULT ''"},
+		{"jobs", "clean_workspace", "INTEGER DEFAULT 0"},
+		{"job_metrics", "execution_id", "TEXT"},
+		{"job_metrics", "report_index", "INTEGER"},
+	} {
+		var exists bool
+		if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name = ?)", col.table, col.name).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			if _, err := tx.Exec("ALTER TABLE " + col.table + " ADD COLUMN " + col.name + " " + col.definition); err != nil {
+				return err
+			}
 		}
 	}
-	if _, err := db.Exec(metricSourceIndex); err != nil {
-		return fmt.Errorf("index job_metrics in %s: %w", dbLoc, err)
+	if _, err := tx.Exec(metricSourceIndex); err != nil {
+		return err
 	}
-	return nil
+
+	// Remove the retired fixed-memory policy without interpreting its value.
+	if _, err := tx.Exec("DELETE FROM settings WHERE key = 'external_gpu_busy_mb'"); err != nil {
+		return err
+	}
+
+	// Only a finished single attempt has unambiguous ownership. A worker
+	// replay may already have supplied tagged copies, so leave any mixed
+	// history intact. Take the candidate set before tagging the first row.
+	_, err := tx.Exec(`WITH attributable AS MATERIALIZED (
+		SELECT j.id, j.execution_id FROM jobs j
+		WHERE j.attempt = 1 AND TRIM(j.execution_id) <> ''
+		AND j.status IN ('succeeded', 'failed', 'cancelled', 'blocked')
+		AND NOT EXISTS (
+			SELECT 1 FROM job_metrics tagged
+			WHERE tagged.job_id = j.id AND tagged.execution_id <> ''
+		)
+	)
+	UPDATE job_metrics AS m SET execution_id = a.execution_id
+	FROM attributable AS a
+	WHERE m.job_id = a.id AND (m.execution_id IS NULL OR m.execution_id = '')`)
+	return err
 }
 
 func displayDBPath(dsn string) string {
@@ -472,6 +510,10 @@ func scanNode(row scanner) (*model.Node, error) {
 
 // CreateBatch inserts a new batch.
 func (s *Store) CreateBatch(ctx context.Context, b *model.Batch) error {
+	return insertBatch(ctx, s.db, b, false)
+}
+
+func insertBatch(ctx context.Context, db executor, b *model.Batch, ifMissing bool) error {
 	if b == nil || b.ID == "" {
 		return fmt.Errorf("%w: batch id is required", model.ErrInvalidInput)
 	}
@@ -492,11 +534,15 @@ func (s *Store) CreateBatch(ctx context.Context, b *model.Batch) error {
 		b.NotifyDebounceSec = 30
 	}
 
-	_, err := s.db.ExecContext(ctx, `
+	query := `
 		INSERT INTO batches (
 			id, project_dir, on_failure, notify_on, notifier_ref,
 			notify_debounce_sec, summary_cursor_at, archived, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+	if ifMissing {
+		query += " ON CONFLICT(id) DO NOTHING"
+	}
+	_, err := db.ExecContext(ctx, query,
 		b.ID, b.ProjectDir, string(b.OnFailure), string(b.NotifyOn), b.NotifierRef,
 		b.NotifyDebounceSec, b.SummaryCursorAt, boolToInt(b.Archived), b.CreatedAt, b.UpdatedAt,
 	)
@@ -654,6 +700,10 @@ type JobFilter struct {
 
 // CreateJob inserts a new job.
 func (s *Store) CreateJob(ctx context.Context, j *model.Job) error {
+	return insertJob(ctx, s.db, j)
+}
+
+func insertJob(ctx context.Context, db executor, j *model.Job) error {
 	if j == nil || j.ID == "" || j.BatchID == "" || j.Name == "" || len(j.Command) == 0 {
 		return fmt.Errorf("%w: job id, batch_id, name, and command are required", model.ErrInvalidInput)
 	}
@@ -705,7 +755,7 @@ func (s *Store) CreateJob(ctx context.Context, j *model.Job) error {
 		exitCode = sql.NullInt64{Int64: int64(*j.ExitCode), Valid: true}
 	}
 
-	_, err = s.db.ExecContext(ctx, `
+	_, err = db.ExecContext(ctx, `
 		INSERT INTO jobs (
 			id, batch_id, name, command_json, work_dir, clean_workspace, node_req, require_tags_json,
 			gpus, min_vram_mb, min_disk_gb, collect_glob, env_json, priority, status,
@@ -966,15 +1016,30 @@ func scanJob(row scanner) (*model.Job, error) {
 // It performs DAG cycle detection and returns model.ErrCycleDetected if the edge
 // would introduce a cycle.
 func (s *Store) AddJobDep(ctx context.Context, jobID, dependsOnJobID string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := addJobDep(ctx, tx, jobID, dependsOnJobID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func addJobDep(ctx context.Context, tx *sql.Tx, jobID, dependsOnJobID string) error {
 	if jobID == "" || dependsOnJobID == "" {
 		return fmt.Errorf("%w: job_id and depends_on_job_id are required", model.ErrInvalidInput)
 	}
-	if jobID == dependsOnJobID {
-		return fmt.Errorf("%w: job %s cannot depend on itself", model.ErrCycleDetected, jobID)
-	}
-
-	// If dependsOnJobID transitively depends on jobID, adding jobID -> dependsOnJobID creates a cycle.
-	hasCycle, err := s.dependsOnTransitively(ctx, dependsOnJobID, jobID)
+	// Walk the upstream chain in one query, including earlier edges in this transaction.
+	var hasCycle bool
+	err := tx.QueryRowContext(ctx, `
+		WITH RECURSIVE upstream(id) AS (
+			VALUES (?)
+			UNION
+			SELECT d.depends_on_job_id FROM job_deps d JOIN upstream u ON d.job_id = u.id
+		)
+		SELECT EXISTS (SELECT 1 FROM upstream WHERE id = ?)`, dependsOnJobID, jobID).Scan(&hasCycle)
 	if err != nil {
 		return err
 	}
@@ -982,41 +1047,12 @@ func (s *Store) AddJobDep(ctx context.Context, jobID, dependsOnJobID string) err
 		return fmt.Errorf("%w: %s -> %s", model.ErrCycleDetected, jobID, dependsOnJobID)
 	}
 
-	_, err = s.db.ExecContext(ctx, `
+	_, err = tx.ExecContext(ctx, `
 		INSERT INTO job_deps (job_id, depends_on_job_id) VALUES (?, ?)
 		ON CONFLICT(job_id, depends_on_job_id) DO NOTHING`,
 		jobID, dependsOnJobID,
 	)
 	return err
-}
-
-// dependsOnTransitively reports whether startJobID transitively depends on targetJobID.
-func (s *Store) dependsOnTransitively(ctx context.Context, startJobID, targetJobID string) (bool, error) {
-	visited := make(map[string]bool)
-	queue := []string{startJobID}
-
-	for len(queue) > 0 {
-		curr := queue[0]
-		queue = queue[1:]
-		if curr == targetJobID {
-			return true, nil
-		}
-		if visited[curr] {
-			continue
-		}
-		visited[curr] = true
-
-		deps, err := s.ListJobDeps(ctx, curr)
-		if err != nil {
-			return false, err
-		}
-		for _, d := range deps {
-			if !visited[d] {
-				queue = append(queue, d)
-			}
-		}
-	}
-	return false, nil
 }
 
 // ListJobDeps returns the IDs of jobs that jobID directly depends on.
@@ -1078,9 +1114,7 @@ func (s *Store) InsertJobMetric(ctx context.Context, m *model.JobMetric) error {
 	if m.CreatedAt == 0 {
 		m.CreatedAt = model.NowUnix()
 	}
-	if m.Phase == "" {
-		m.Phase = "train"
-	}
+	m.Phase = model.MetricPhase(m.Phase)
 	if m.Metrics == nil {
 		m.Metrics = map[string]float64{}
 	}
@@ -1134,18 +1168,12 @@ func (s *Store) ListCurrentJobReports(ctx context.Context, jobID string, afterID
 
 func (s *Store) listJobReports(ctx context.Context, jobID string, afterID int64, includeMessages, current bool) ([]*model.JobMetric, error) {
 	query := `SELECT m.id, m.job_id, COALESCE(m.execution_id, ''), COALESCE(m.report_index, 0),
-		COALESCE(m.phase, 'train'), m.step, m.percent, COALESCE(m.message, ''), m.metrics_json, m.created_at
+		COALESCE(m.phase, ''), m.step, m.percent, COALESCE(m.message, ''), m.metrics_json, m.created_at
 		FROM job_metrics m JOIN jobs j ON j.id = m.job_id
 		WHERE m.job_id = ? AND m.id > ?
 		AND (m.metrics_json NOT IN ('', 'null', '{}') OR (? AND m.message <> ''))`
 	if current {
-		// A live worker replays the entire execution after an upgrade. Only
-		// fall back to legacy timestamps when no tagged reports exist yet.
-		query += ` AND (m.execution_id = j.execution_id OR
-			(m.execution_id IS NULL AND j.status NOT IN ('queued','syncing')
-			AND (j.attempt = 0 OR (j.started_at > 0 AND (j.attempt = 1 OR m.created_at >= j.started_at)))
-			AND NOT EXISTS (SELECT 1 FROM job_metrics tagged
-				WHERE tagged.job_id = j.id AND tagged.execution_id = j.execution_id)))`
+		query += ` AND j.execution_id <> '' AND m.execution_id = j.execution_id`
 	}
 	rows, err := s.db.QueryContext(ctx, query+" ORDER BY m.id ASC", jobID, afterID, includeMessages)
 	if err != nil {
@@ -1161,6 +1189,7 @@ func (s *Store) listJobReports(ctx context.Context, jobID string, afterID int64,
 		if err := rows.Scan(&m.ID, &m.JobID, &m.ExecutionID, &m.ReportIndex, &m.Phase, &step, &percent, &m.Message, &metricsJSON, &m.CreatedAt); err != nil {
 			return nil, err
 		}
+		m.Phase = model.MetricPhase(m.Phase)
 		if step.Valid {
 			v := step.Float64
 			m.Step = &v

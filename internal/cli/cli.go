@@ -225,7 +225,7 @@ func cmdServer(args []string, stdout, stderr io.Writer) error {
 	}
 	defer st.Close()
 
-	tm := transport.NewManager(transport.ManagerConfig{})
+	tm := transport.NewManager(transport.ManagerConfig{Version: Version})
 	sy := syncer.New("")
 	ne := notify.NewEngine(st, nil)
 	ctrl := controller.New(controller.Config{
@@ -359,12 +359,12 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 	fs.IntVar(gpus, "g", 0, "Shorthand for --gpus")
 	minVRAM := fs.Int("min-vram", 0, "Minimum free VRAM in MB")
 	minDisk := fs.Int("min-disk", 0, "Minimum free disk in GB")
-	retries := fs.Int("retries", 1, "Max retries on failure")
-	fs.IntVar(retries, "r", 1, "Shorthand for --retries")
+	retries := fs.Int("retries", 0, "Max retries on failure (default from controller)")
+	fs.IntVar(retries, "r", 0, "Shorthand for --retries")
 	collect := fs.String("collect", "", "Fallback artifact glob (e.g. '*.json,*.png')")
 	notifyRef := fs.String("notify", "", "Notifier reference (e.g. 'webhook:target')")
-	onFailure := fs.String("on-failure", "continue", "Batch failure policy (continue|stop_batch)")
-	notifyOn := fs.String("notify-on", "smart", "Notify policy (smart|batch_only|every_job|failure_only|none)")
+	onFailure := fs.String("on-failure", "", "Batch failure policy (continue|stop_batch, default from controller)")
+	notifyOn := fs.String("notify-on", "", "Notify policy (smart|batch_only|every_job|failure_only|none, default from controller)")
 	cwd, _ := os.Getwd()
 	workDir := fs.String("work-dir", cwd, "Working directory")
 	fs.StringVar(workDir, "w", cwd, "Shorthand for --work-dir")
@@ -391,8 +391,6 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 	payload := map[string]any{
 		"batch_id":        *batchID,
 		"project_dir":     *workDir,
-		"on_failure":      *onFailure,
-		"notify_on":       *notifyOn,
 		"notifier_ref":    *notifyRef,
 		"name":            *name,
 		"command":         cmdArgs,
@@ -404,10 +402,21 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 		"min_vram_mb":     *minVRAM,
 		"min_disk_gb":     *minDisk,
 		"collect_glob":    *collect,
-		"max_retries":     *retries,
 		"depends_on":      []string(after),
 	}
 
+	// Only explicit flags override the controller settings. Zero retries is
+	// a valid override, including when given via the -r alias.
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "retries", "r":
+			payload["max_retries"] = *retries
+		case "on-failure":
+			payload["on_failure"] = *onFailure
+		case "notify-on":
+			payload["notify_on"] = *notifyOn
+		}
+	})
 	client := newAPIClient(*address)
 	var job model.Job
 	_, raw, err := client.doJSON(context.Background(), http.MethodPost, "/api/jobs", payload, &job)
@@ -674,7 +683,9 @@ func cmdShow(args []string, stdout, stderr io.Writer) error {
 	code, raw, err := client.doJSON(ctx, http.MethodGet, "/api/jobs/"+url.PathEscape(id), nil, &job)
 	if err == nil {
 		var metrics []*model.JobMetric
-		_, _, _ = client.doJSON(ctx, http.MethodGet, "/api/jobs/"+url.PathEscape(id)+"/metrics", nil, &metrics)
+		if _, _, err := client.doJSON(ctx, http.MethodGet, "/api/jobs/"+url.PathEscape(id)+"/metrics", nil, &metrics); err != nil {
+			return fmt.Errorf("load job metrics: %w", err)
+		}
 		if !*textOut {
 			b, _ := json.MarshalIndent(map[string]any{
 				"job":           job,

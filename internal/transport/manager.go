@@ -26,6 +26,7 @@ type LocalLauncher func(ctx context.Context, node *model.Node) (baseURL string, 
 
 // ManagerConfig configures the Worker transport Manager.
 type ManagerConfig struct {
+	Version       string
 	SelfBinary    string
 	BinaryCache   string // Optional directory containing tarmac-linux-<arch> binaries for cross-arch SSH deploy.
 	LocalLauncher LocalLauncher
@@ -48,6 +49,9 @@ type Manager struct {
 
 // NewManager creates a new transport Manager.
 func NewManager(cfg ManagerConfig) *Manager {
+	if cfg.Version == "" {
+		cfg.Version = "dev"
+	}
 	if cfg.SelfBinary == "" {
 		if exe, err := os.Executable(); err == nil {
 			cfg.SelfBinary = exe
@@ -90,9 +94,10 @@ func (m *Manager) StartNode(ctx context.Context, node *model.Node) (WorkerClient
 	}
 
 	if existing, ok := m.Client(node.ID); ok {
-		if _, err := existing.Health(ctx); err == nil {
+		if _, err := m.CheckHealth(ctx, existing); err == nil {
 			return existing, nil
 		}
+		m.StopNode(node.ID, true)
 	}
 
 	switch node.Kind {
@@ -116,7 +121,7 @@ func (m *Manager) startDirectNode(ctx context.Context, node *model.Node) (Worker
 		return nil, fmt.Errorf("%w: token is required for direct node", model.ErrInvalidInput)
 	}
 	client := NewHTTPWorkerClient(baseURL, node.Token, nil)
-	if _, err := client.Health(ctx); err != nil {
+	if _, err := m.CheckHealth(ctx, client); err != nil {
 		return nil, fmt.Errorf("direct worker health check failed: %w", err)
 	}
 	m.RegisterDirect(node, client)
@@ -124,7 +129,7 @@ func (m *Manager) startDirectNode(ctx context.Context, node *model.Node) (Worker
 }
 
 // StopNode stops the tunnel/local worker for nodeID.
-// If keepRemoteWorker is true, SSH tunnels are closed without killing the remote worker process.
+// SSH workers run independently of their tunnel. stopLocal controls local workers.
 func (m *Manager) StopNode(nodeID string, stopLocal bool) {
 	m.mu.Lock()
 	mn, ok := m.nodes[nodeID]
@@ -206,7 +211,7 @@ func (m *Manager) startLocalNode(ctx context.Context, node *model.Node) (WorkerC
 	}
 
 	client := NewHTTPWorkerClient(baseURL, node.Token, nil)
-	if err := waitHealth(ctx, client, 5*time.Second); err != nil {
+	if err := m.waitHealth(ctx, client, 5*time.Second); err != nil {
 		if stopFn != nil {
 			_ = stopFn()
 		}
@@ -291,13 +296,13 @@ func (m *Manager) startSSHNode(ctx context.Context, node *model.Node) (WorkerCli
 	go m.maintainTunnel(tunnelCtx, node, localPort, remotePort)
 
 	client := NewHTTPWorkerClient(fmt.Sprintf("http://127.0.0.1:%d", localPort), node.Token, nil)
-	if err := waitHealth(ctx, client, 10*time.Second); err != nil {
+	if err := m.waitHealth(ctx, client, 10*time.Second); err != nil {
 		// If a stale worker with an old token is holding remotePort, stop it and relaunch cleanly.
 		if strings.Contains(err.Error(), "401") {
 			killCmd := fmt.Sprintf(`pkill -f "tarmac worker --listen 127.0.0.1:%d" 2>/dev/null || true; sleep 0.3`, remotePort)
 			_, _ = m.runSSHCommand(ctx, node, killCmd)
 			if _, lerr := m.runSSHCommand(ctx, node, launchCmd); lerr == nil {
-				err = waitHealth(ctx, client, 10*time.Second)
+				err = m.waitHealth(ctx, client, 10*time.Second)
 			}
 		}
 		if err != nil {
@@ -512,17 +517,30 @@ func pickFreePort() (int, error) {
 	return ln.Addr().(*net.TCPAddr).Port, nil
 }
 
-func waitHealth(ctx context.Context, client WorkerClient, timeout time.Duration) error {
+var errVersionMismatch = errors.New("controller and worker versions differ")
+
+// CheckHealth is the handshake for every node type, including connection tests.
+func (m *Manager) CheckHealth(ctx context.Context, client WorkerClient) (*model.WorkerHealthResponse, error) {
+	health, err := client.Health(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if health.Version != m.cfg.Version {
+		return nil, fmt.Errorf("%w (controller %q, worker %q): install %s on the worker and restart it", errVersionMismatch, m.cfg.Version, health.Version, m.cfg.Version)
+	}
+	return health, nil
+}
+
+func (m *Manager) waitHealth(ctx context.Context, client WorkerClient, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	var lastErr error
 	for time.Now().Before(deadline) {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if _, err := client.Health(ctx); err == nil {
-			return nil
-		} else {
-			lastErr = err
+		_, lastErr = m.CheckHealth(ctx, client)
+		if lastErr == nil || errors.Is(lastErr, errVersionMismatch) {
+			return lastErr
 		}
 		select {
 		case <-ctx.Done():

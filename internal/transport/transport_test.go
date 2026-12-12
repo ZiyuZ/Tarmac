@@ -3,6 +3,8 @@ package transport
 import (
 	"bytes"
 	"context"
+	"errors"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -63,6 +65,7 @@ func TestManagerLocalNodeWithLauncher(t *testing.T) {
 	go func() { _ = srv.Start(srvCtx) }()
 
 	mgr := NewManager(ManagerConfig{
+		Version: "v-test",
 		LocalLauncher: func(ctx context.Context, node *model.Node) (string, func() error, error) {
 			for i := 0; i < 100; i++ {
 				addr := srv.ListenAddr()
@@ -99,5 +102,26 @@ func TestManagerLocalNodeWithLauncher(t *testing.T) {
 	mgr.StopNode("local", true)
 	if _, ok := mgr.Client("local"); ok {
 		t.Fatalf("expected node to be removed after StopNode")
+	}
+}
+
+func TestDirectWorkerRequiresSameVersion(t *testing.T) {
+	srv, err := worker.NewServer(worker.Config{Token: "token", DataDir: t.TempDir(), Version: "v1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(srv.Handler())
+	defer server.Close()
+	node := &model.Node{ID: "direct", Kind: model.NodeKindDirect, Token: "token", WorkerURL: server.URL}
+	manager := NewManager(ManagerConfig{Version: "v2"})
+	if _, err := manager.StartNode(t.Context(), node); !errors.Is(err, errVersionMismatch) {
+		t.Fatalf("expected version mismatch, got %v", err)
+	}
+	if _, ok := manager.Client(node.ID); ok {
+		t.Fatal("registered mismatched worker")
+	}
+	compatible := NewManager(ManagerConfig{Version: "v1"})
+	if _, err := compatible.StartNode(t.Context(), node); err != nil {
+		t.Fatal(err)
 	}
 }

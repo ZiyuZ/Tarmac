@@ -15,14 +15,106 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 
 	"github.com/ZiyuZ/Tarmac/internal/model"
 )
 
 const syncedFilesManifest = ".tarmac/synced-files.json"
 
-var syncManifestMu sync.Mutex
+// Resolve symlinks before reserving a workspace. A first sync may need
+// to create the destination beneath an existing symlinked work root.
+func (s *Server) workspacePath(owner, raw string) (string, error) {
+	dir, err := s.resolveWorkerPath(owner, raw)
+	if err != nil {
+		return "", err
+	}
+	if dir == "" {
+		return "", errors.New("workspace directory is required")
+	}
+	dir, err = filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	var suffix string
+	for {
+		resolved, err := filepath.EvalSymlinks(dir)
+		if err == nil {
+			return filepath.Join(resolved, suffix), nil
+		}
+		if !errors.Is(err, os.ErrNotExist) || filepath.Dir(dir) == dir {
+			return "", err
+		}
+		suffix = filepath.Join(filepath.Base(dir), suffix)
+		dir = filepath.Dir(dir)
+	}
+}
+
+// A parent reset also affects its children. Use path components so that
+// "train" and "train-2" remain independent.
+func workspacesOverlap(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	ab, err := filepath.Rel(a, b)
+	if err == nil && filepath.IsLocal(ab) {
+		return true
+	}
+	ba, err := filepath.Rel(b, a)
+	return err == nil && filepath.IsLocal(ba)
+}
+
+// Caller holds s.mu.
+func (s *Server) syncingLocked(dir string) bool {
+	for dest := range s.syncDirs {
+		if workspacesOverlap(dir, dest) {
+			return true
+		}
+	}
+	return false
+}
+
+// Serialize workspace admission with /exec but never hold the server lock
+// while scanning the filesystem or receiving an upload.
+func (s *Server) reserveSync(dir string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.syncingLocked(dir) {
+		return false
+	}
+	for _, ex := range s.execs {
+		ex.mu.Lock()
+		busy := !ex.done && workspacesOverlap(dir, ex.req.WorkDir)
+		ex.mu.Unlock()
+		if busy {
+			return false
+		}
+	}
+	s.syncDirs[dir] = true
+	return true
+}
+
+func (s *Server) beginSync(w http.ResponseWriter, r *http.Request, raw string) (string, func()) {
+	dir, err := s.workspacePath(callerOwner(r.Context()), raw)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid dest_dir: %v", err))
+		return "", nil
+	}
+	if !s.reserveSync(dir) {
+		writeJSONError(w, http.StatusConflict, "workspace is in use")
+		return "", nil
+	}
+	release := func() {
+		s.mu.Lock()
+		delete(s.syncDirs, dir)
+		s.mu.Unlock()
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		release()
+		writeJSONError(w, http.StatusInternalServerError, fmt.Sprintf("mkdir dest_dir: %v", err))
+		return "", nil
+	}
+	return dir, release
+}
 
 func loadSyncedFilesManifest(destDir string) (map[string]bool, bool) {
 	p := filepath.Join(destDir, filepath.FromSlash(syncedFilesManifest))
@@ -69,22 +161,13 @@ func (s *Server) handleSyncPlan(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid json: %v", err))
 		return
 	}
-	destDir, err := s.resolveWorkerPath(callerOwner(r.Context()), req.DestDir)
-	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid dest_dir: %v", err))
+	destDir, release := s.beginSync(w, r, req.DestDir)
+	if release == nil {
 		return
 	}
-	if destDir == "" || !filepath.IsAbs(destDir) {
-		writeJSONError(w, http.StatusBadRequest, "dest_dir must be an absolute path")
-		return
-	}
-	if err := os.MkdirAll(destDir, 0o755); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, fmt.Sprintf("mkdir dest_dir: %v", err))
-		return
-	}
+	defer release()
 
 	if req.Reset {
-		syncManifestMu.Lock()
 		entries, readErr := os.ReadDir(destDir)
 		if readErr == nil {
 			for _, ent := range entries {
@@ -94,7 +177,6 @@ func (s *Server) handleSyncPlan(w http.ResponseWriter, r *http.Request) {
 				_ = os.RemoveAll(filepath.Join(destDir, ent.Name()))
 			}
 		}
-		syncManifestMu.Unlock()
 	}
 
 	existing := make(map[string]fs.FileInfo)
@@ -154,7 +236,6 @@ func (s *Server) handleSyncPlan(w http.ResponseWriter, r *http.Request) {
 
 	toDelete := make([]string, 0)
 	if req.DeleteExtra {
-		syncManifestMu.Lock()
 		tracked, ok := loadSyncedFilesManifest(destDir)
 		if ok {
 			for rel := range tracked {
@@ -168,7 +249,6 @@ func (s *Server) handleSyncPlan(w http.ResponseWriter, r *http.Request) {
 		} else if len(needUpload) == 0 && len(wanted) > 0 {
 			_ = saveSyncedFilesManifest(destDir, wanted)
 		}
-		syncManifestMu.Unlock()
 	}
 
 	writeJSON(w, http.StatusOK, model.SyncPlanResponse{
@@ -178,19 +258,11 @@ func (s *Server) handleSyncPlan(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSyncApply(w http.ResponseWriter, r *http.Request) {
-	destDir, err := s.resolveWorkerPath(callerOwner(r.Context()), r.URL.Query().Get("dest_dir"))
-	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid dest_dir: %v", err))
+	destDir, release := s.beginSync(w, r, r.URL.Query().Get("dest_dir"))
+	if release == nil {
 		return
 	}
-	if destDir == "" || !filepath.IsAbs(destDir) {
-		writeJSONError(w, http.StatusBadRequest, "dest_dir must be an absolute path")
-		return
-	}
-	if err := os.MkdirAll(destDir, 0o755); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, fmt.Sprintf("mkdir dest_dir: %v", err))
-		return
-	}
+	defer release()
 
 	gz, err := gzip.NewReader(r.Body)
 	if err != nil {
@@ -199,8 +271,6 @@ func (s *Server) handleSyncApply(w http.ResponseWriter, r *http.Request) {
 	}
 	defer gz.Close()
 
-	syncManifestMu.Lock()
-	defer syncManifestMu.Unlock()
 	tracked, ok := loadSyncedFilesManifest(destDir)
 	if !ok {
 		tracked = make(map[string]bool)

@@ -25,7 +25,6 @@ export function SchedulingSection({ settings, disabled, saved, update, showLimit
       limit.current?.scrollIntoView({ block: 'center' });
     }
   }, [showLimit]);
-  const percent = settings.external_gpu_busy_percent > 0;
   const onFailureDescription =
     settings.default_on_failure === 'stop_batch'
       ? t.settings.onFailureDesc_stop_batch
@@ -96,39 +95,15 @@ export function SchedulingSection({ settings, disabled, saved, update, showLimit
           tip={t.settings.externalBusyTip}
           desc={t.settings.externalBusyDesc}
         >
-          <div className="flex flex-wrap items-center gap-2">
-            <Tabs
-              value={percent ? 'percent' : 'fixed'}
-              onValueChange={(mode) =>
-                update('scheduling', 'external_gpu_busy_percent', mode === 'percent' ? 50 : 0)
-              }
-            >
-              <TabsList aria-label={t.settings.externalBusyLabel}>
-                <TabsTrigger value="percent" disabled={disabled}>
-                  %
-                </TabsTrigger>
-                <TabsTrigger value="fixed" disabled={disabled}>
-                  MiB
-                </TabsTrigger>
-              </TabsList>
-            </Tabs>
-            <UnitNumberInput
-              key={percent ? 'percent' : 'fixed'}
-              label={t.settings.externalBusyLabel}
-              value={percent ? settings.external_gpu_busy_percent : settings.external_gpu_busy_mb}
-              min={percent ? 1 : 0}
-              max={percent ? 100 : 65536}
-              unit={percent ? '%' : 'MiB'}
-              disabled={disabled}
-              onCommit={(v) =>
-                update(
-                  'scheduling',
-                  percent ? 'external_gpu_busy_percent' : 'external_gpu_busy_mb',
-                  v,
-                )
-              }
-            />
-          </div>
+          <UnitNumberInput
+            label={t.settings.externalBusyLabel}
+            value={settings.external_gpu_busy_percent}
+            min={0}
+            max={100}
+            unit="%"
+            disabled={disabled}
+            onCommit={(v) => update('scheduling', 'external_gpu_busy_percent', v)}
+          />
         </SettingRow>
       </div>
     </Card>

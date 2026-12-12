@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import * as Plot from '@observablehq/plot';
+import { MetricChart, palette, type MetricSeries } from '../MetricChart';
 import { ChevronLeft, ChevronRight, Download, RefreshCw } from 'lucide-react';
 import { api } from '../../api';
 import { useI18n } from '../../i18n';
@@ -9,21 +9,25 @@ import { formatMetric } from '../../utils';
 import { Button } from '../ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { exportCsv } from './csv';
-import { curvePoints, type Point } from './curves';
+import { curvePoints } from './curves';
+import { coordinateDetail, curveAxis } from './metrics';
+import type { ComparisonColumn } from './comparison';
 
-const colors = ['#3b82f6', '#ea580c', '#059669', '#a855f7', '#db2777', '#0891b2'];
+const colors = palette.slice(0, 6);
 
 interface Props {
   prefs: ChartPrefs;
   summary: BatchMetricsSummary;
+  columns: ComparisonColumn[];
   onSelectJob: (id: string) => void;
 }
 
-export function ComparisonCurves({ summary, prefs, onSelectJob }: Props) {
+export function ComparisonCurves({ summary, columns, prefs, onSelectJob }: Props) {
   const { t } = useI18n();
-  const [metric, setMetric] = useState(summary.latest_columns[0]);
+  const [metricIndex, setMetricIndex] = useState(0);
+  const metric = columns[metricIndex] ?? columns[0];
   const candidates = useMemo(
-    () => summary.rows.filter((row) => Number.isFinite(row.latest_metrics?.[metric])),
+    () => summary.rows.filter((row) => Number.isFinite(metric.sample(row)?.value)),
     [summary, metric],
   );
   const [selection, setSelection] = useState<string[] | null>(null);
@@ -45,6 +49,7 @@ export function ComparisonCurves({ summary, prefs, onSelectJob }: Props) {
   useEffect(() => {
     let active = true;
     setIndex(0);
+    setPin(null);
     setFailed([]);
     setLoading(true);
     const requests = jobs.map(({ job_id }) => {
@@ -75,23 +80,58 @@ export function ComparisonCurves({ summary, prefs, onSelectJob }: Props) {
 
   const points = useMemo(
     () =>
-      jobs.flatMap((j) => curvePoints(j.job_id, j.job_name, entries.get(j.job_id) ?? [], metric)),
+      jobs.flatMap((j) =>
+        curvePoints(j.job_id, j.job_name, entries.get(j.job_id) ?? [], metric.key, metric.phase),
+      ),
     [jobs, entries, metric],
   );
   const outliers = useMemo(() => points.filter((p) => p.outlier), [points]);
   const chosen = outliers[index];
-  const byStep = points.every((p) => Number.isFinite(p.step));
-  const axis = byStep ? prefs.stepLabel : t.analytics.sample;
+  const x = useMemo(() => curveAxis(points), [points]);
+  const axis = x === 'epoch' ? 'Epoch' : x === 'step' ? 'Step' : t.analytics.sample;
   const selectedIds = jobs.map((j) => j.job_id);
+  const [pin, setPin] = useState<number | null>(null);
+  const series = useMemo<MetricSeries[]>(
+    () =>
+      jobs
+        .map((job, i) => ({
+          name: job.job_name,
+          color: colors[i],
+          points: points
+            .filter((p) => p.jobId === job.job_id)
+            .map((p) => ({
+              x: p[x]!,
+              raw: p.value,
+              value: p.value,
+              detail: coordinateDetail(x, p.epoch, p.step),
+              outlier: p.outlier,
+              focused: p === chosen,
+            })),
+        }))
+        .filter((s) => s.points.length),
+    [jobs, points, x, chosen],
+  );
 
   function save() {
     exportCsv(summary.batch_id + '-curves', [
-      ['job_id', 'job_name', 'metric', 'phase', 'step', 'sample', 'value', 'timestamp', 'outlier'],
+      [
+        'job_id',
+        'job_name',
+        'metric',
+        'phase',
+        'epoch',
+        'step',
+        'sample',
+        'value',
+        'timestamp',
+        'outlier',
+      ],
       ...points.map((p) => [
         p.jobId,
         p.name,
-        metric,
+        metric.key,
         p.phase,
+        p.epoch,
         p.step,
         p.sample,
         p.value,
@@ -105,9 +145,9 @@ export function ComparisonCurves({ summary, prefs, onSelectJob }: Props) {
     <div className="space-y-3 text-xs">
       <div className="flex flex-wrap items-center gap-2">
         <Select
-          value={String(summary.latest_columns.indexOf(metric))}
+          value={String(metricIndex)}
           onValueChange={(index) => {
-            setMetric(summary.latest_columns[Number(index)]);
+            setMetricIndex(Number(index));
             setSelection(null);
           }}
         >
@@ -115,9 +155,9 @@ export function ComparisonCurves({ summary, prefs, onSelectJob }: Props) {
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {summary.latest_columns.map((key, i) => (
-              <SelectItem key={key} value={String(i)}>
-                {key}
+            {columns.map((column, i) => (
+              <SelectItem key={column.id} value={String(i)}>
+                {column.name}
               </SelectItem>
             ))}
           </SelectContent>
@@ -179,22 +219,28 @@ export function ComparisonCurves({ summary, prefs, onSelectJob }: Props) {
         <p>{t.batches.compareEmpty}</p>
       ) : (
         <>
-          <CurvePlot points={points} jobs={jobs} chosen={chosen} byStep={byStep} axis={axis} decimals={prefs.metricDecimals} />
-          {points.some((p) => p.phase === 'val') && (
-            <p className="text-[11px] text-[var(--text-muted)]">{t.analytics.dashed}</p>
-          )}
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="font-medium">
-              {t.analytics.outliers} {outliers.length ? `${index + 1} / ${outliers.length}` : '0'}
-            </span>
-            {chosen && (
-              <>
+          <MetricChart
+            series={series}
+            axis={axis}
+            smooth={false}
+            pinned={pin ?? chosen?.[x] ?? null}
+            onPin={(position) => setPin((current) => (current === position ? null : position))}
+          />
+          {chosen && (
+            <>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="font-medium">
+                  {t.analytics.outliers} {index + 1} / {outliers.length}
+                </span>
                 <Button
                   size="icon-sm"
                   variant="outline"
                   disabled={!index}
                   aria-label={t.analytics.prev}
-                  onClick={() => setIndex(index - 1)}
+                  onClick={() => {
+                    setPin(null);
+                    setIndex(index - 1);
+                  }}
                 >
                   <ChevronLeft className="h-4 w-4" />
                 </Button>
@@ -203,7 +249,10 @@ export function ComparisonCurves({ summary, prefs, onSelectJob }: Props) {
                   variant="outline"
                   disabled={index + 1 >= outliers.length}
                   aria-label={t.analytics.next}
-                  onClick={() => setIndex(index + 1)}
+                  onClick={() => {
+                    setPin(null);
+                    setIndex(index + 1);
+                  }}
                 >
                   <ChevronRight className="h-4 w-4" />
                 </Button>
@@ -215,107 +264,15 @@ export function ComparisonCurves({ summary, prefs, onSelectJob }: Props) {
                   {chosen.name}
                 </button>
                 <span className="font-mono">
-                  {chosen.phase} · {axis} {byStep ? chosen.step : chosen.sample} ·{' '}
+                  {chosen.phase} · {axis} {chosen[x]} ·{' '}
                   {formatMetric(chosen.value, prefs.metricDecimals)}
                 </span>
-              </>
-            )}
-          </div>
-          <p className="text-[11px] text-[var(--text-muted)]">{t.analytics.fences}</p>
+              </div>
+              <p className="text-[11px] text-[var(--text-muted)]">{t.analytics.fences}</p>
+            </>
+          )}
         </>
       )}
     </div>
   );
-}
-
-function CurvePlot({
-  points,
-  jobs,
-  chosen,
-  byStep,
-  axis,
-  decimals,
-}: {
-  decimals: number;
-  points: Point[];
-  jobs: BatchMetricsSummary['rows'];
-  chosen?: Point;
-  byStep: boolean;
-  axis: string;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const element = ref.current;
-    if (!element) return;
-    const observer = new ResizeObserver(([entry]) => {
-      const width = Math.floor(entry.contentRect.width);
-      if (!width) return;
-      const x = byStep ? 'step' : 'sample';
-      // Keep singleton series visible without creating a DOM circle for every
-      // measurement in a long training run. Lines and tooltips retain all points.
-      const markers = points.length < 150 ? points : points.filter((p) => p.sample === 1);
-      const chart = Plot.plot({
-        width,
-        height: 250,
-        marginLeft: 62,
-        marginRight: 16,
-        marginBottom: 42,
-        style: {
-          background: 'transparent',
-          color: 'var(--text-secondary)',
-          fontFamily: 'var(--font-sans)',
-        },
-        x: { label: axis, ticks: Math.max(2, Math.floor(width / 90)) },
-        y: { grid: true, label: null, ticks: 5, tickFormat: (n) => formatMetric(n, decimals) },
-        color: { domain: jobs.map((j) => j.job_id), range: colors },
-        marks: [
-          ...['train', 'val'].map((phase) =>
-            Plot.lineY(
-              points.filter((p) => p.phase === phase),
-              {
-                x,
-                y: 'value',
-                stroke: 'jobId',
-                z: 'jobId',
-                strokeWidth: 1.8,
-                strokeDasharray: phase === 'val' ? '5,3' : undefined,
-              },
-            ),
-          ),
-          Plot.dot(markers, { x, y: 'value', fill: 'jobId', r: 2.6 }),
-          Plot.dot(
-            points.filter((p) => p.outlier),
-            { x, y: 'value', r: 4.5, stroke: 'var(--danger-text)' },
-          ),
-          ...(chosen
-            ? [
-                Plot.ruleX([chosen], { x, stroke: 'var(--danger-text)', strokeDasharray: '3,3' }),
-                Plot.dot([chosen], {
-                  x,
-                  y: 'value',
-                  r: 7,
-                  stroke: 'var(--danger-text)',
-                  strokeWidth: 2,
-                }),
-              ]
-            : []),
-          Plot.tip(
-            points,
-            Plot.pointer({
-              x,
-              y: 'value',
-              fill: 'var(--bg-surface)',
-              stroke: 'var(--border-strong)',
-              title: (p: Point) =>
-                `${p.name}\n${p.phase} · ${axis} ${p[x]}\n${formatMetric(p.value, decimals)}`,
-            }),
-          ),
-        ],
-      });
-      element.replaceChildren(chart);
-    });
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [points, jobs, chosen, byStep, axis, decimals]);
-  return <div className="tarmac-plot w-full" ref={ref} />;
 }

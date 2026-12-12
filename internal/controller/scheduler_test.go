@@ -11,9 +11,10 @@ func TestQueueReasons(t *testing.T) {
 	env := setupTestController(t)
 	registerAndStartLocalNode(t, env)
 	n := &model.Node{ID: "local", Enabled: true, Status: model.NodeStatusOnline, GPUSnapshot: []model.GPUInfo{{UUID: "gpu", MemoryTotalMB: 1000, MemoryUsedMB: 600, MemoryFreeMB: 400}}}
+	scheduler := &Controller{transport: env.ctrl.transport, settings: defaultSettings(), nodeStatuses: map[string]*model.WorkerStatusResponse{"local": {GPUSampledAt: 100, WorkerTime: 101}}}
 	check := func(j model.Job, code string) {
 		t.Helper()
-		_, _, r := env.ctrl.matchNode(&j, []*model.Node{n}, map[string]bool{"local|dir": true}, nil)
+		_, r := scheduler.matchNode(&j, []*model.Node{n}, map[workspace]bool{{"local", "dir"}: true}, nil)
 		if len(r) != 1 || r[0].Code != code {
 			t.Fatalf("wanted %s, got %+v", code, r)
 		}
@@ -46,14 +47,18 @@ func TestUnhealthyGPUSampleDoesNotBlockCPUJobs(t *testing.T) {
 	// Isolate scheduler state from the test controller's live reconciliation loop.
 	scheduler := &Controller{transport: c.transport, settings: defaultSettings(), nodeStatuses: map[string]*model.WorkerStatusResponse{"local": {GPUProbeError: "deadline exceeded"}}}
 	nodes := []*model.Node{node}
-	if chosen, _, why := scheduler.matchNode(&model.Job{GPUs: 1}, nodes, nil, nil); chosen != nil || len(why) != 1 || why[0].Code != "gpu_probe" {
+	if chosen, why := scheduler.matchNode(&model.Job{GPUs: 1}, nodes, nil, nil); chosen != nil || len(why) != 1 || why[0].Code != "gpu_probe" {
 		t.Fatalf("dispatched on stale data: %+v", why)
 	}
-	if chosen, _, _ := scheduler.matchNode(&model.Job{}, nodes, nil, nil); chosen == nil {
+	if chosen, _ := scheduler.matchNode(&model.Job{}, nodes, nil, nil); chosen == nil {
 		t.Fatal("blocked CPU job")
 	}
-	scheduler.nodeStatuses["local"].GPUProbeError = ""
-	if chosen, _, _ := scheduler.matchNode(&model.Job{GPUs: 1}, nodes, nil, nil); chosen == nil {
+	scheduler.nodeStatuses["local"] = &model.WorkerStatusResponse{GPUSampledAt: 100, WorkerTime: 115}
+	if chosen, why := scheduler.matchNode(&model.Job{GPUs: 1}, nodes, nil, nil); chosen != nil || len(why) != 1 || why[0].Code != "gpu_probe" {
+		t.Fatal("dispatched on expired sample")
+	}
+	scheduler.nodeStatuses["local"].GPUSampledAt = 115
+	if chosen, _ := scheduler.matchNode(&model.Job{GPUs: 1}, nodes, nil, nil); chosen == nil {
 		t.Fatal("GPU did not recover")
 	}
 }
@@ -78,7 +83,7 @@ func TestCancelledQueueSnapshotCannotDispatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := env.ctrl.claimJob(t.Context(), &candidate, node, nil); err == nil {
+	if _, err := env.ctrl.claimJob(t.Context(), &candidate, &placement{node: node}); err == nil {
 		t.Fatal("claimed a cancelled job using a stale queue snapshot")
 	}
 	stored, err := env.store.GetJob(t.Context(), candidate.ID)

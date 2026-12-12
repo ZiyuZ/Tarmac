@@ -66,6 +66,8 @@ tarmac update          # 下载并替换为最新版本
 tarmac update --check  # 仅检查是否有新版本
 ```
 
+等任务结束后，将控制器和 Worker 一起更新到相同版本。请在 [v0.3.0 数据库升级](docs/releases/v0.3.0.md#upgrade-notes) 前备份数据库，重启控制器后重新连接托管的 SSH 节点。
+
 ### 从源码构建
 
 需要 Go 1.24+、Node.js、`pnpm` 与 [`just`](https://github.com/casey/just)：
@@ -96,9 +98,7 @@ tarmac service install worker --listen 0.0.0.0:7701 --password <secret>
 
 ### GPU 调度
 
-在 **设置 → 调度与执行 → 外部显存占用阈值** 中调整。默认按每张卡总显存的 50% 判断。例如，24 GiB 显卡已用 12 GiB 时仍可调度，超过 12 GiB 才跳过这张卡。可提高到 70%，也可切换到 MiB 设置固定上限。固定上限设为 0 可关闭这项检查。
-
-控制端根据未分配显卡的已用显存估算外部占用，不区分进程。无法获取总容量时使用固定上限（初始值 1024 MiB）。修改会影响后续派发，包括已排队任务。已分配或预留的卡仍会跳过，任务的 `min_vram_mb` 仍须满足。旧版默认的 1024 MiB 会迁移为 50%，已明确选择固定模式的配置仍按固定值生效。节点页顶部的「全局显存阈值」会显示当前值，点击可跳到设置。
+在 **设置 → 调度与执行** 中调整外部显存占用百分比，默认 50%，设为 0 关闭。24 GiB 卡已用 12 GiB 时仍可调度，超过才会跳过。启用检查时，容量未知的卡会等待有效采样。任务还可通过 `--min-vram 16384` 要求每张卡至少有 16 GiB 空闲显存。
 
 Worker 在后台采集 GPU 数据。探测失败或超过 5 秒时，Worker 继续返回最近一次成功的快照，同时提供采样时间 `gpu_sampled_at` 和异常原因 `gpu_probe_error`。控制端暂停向该节点派发新的 GPU 任务，采样恢复后自动继续。CPU 任务和运行中的任务不受此限制。可用 `tarmac show -t <job-id>` 查看排队原因。
 
@@ -169,7 +169,7 @@ jobs:
 
 ### 在 Worker 上用 uv 运行
 
-新版 Worker 会把内置的 `tarmac_job` 模块目录追加到 `PYTHONPATH`。使用 Python 3.9+ 的任务可以直接 `import tarmac_job as job`。如果节点已安装 [uv](https://docs.astral.sh/uv/)，在训练项目根目录提交即可，无需给项目添加 SDK 依赖。
+Worker 会把内置的 `tarmac_job` 模块目录追加到 `PYTHONPATH`。使用 Python 3.9+ 的任务可以直接 `import tarmac_job as job`。如果节点已安装 [uv](https://docs.astral.sh/uv/)，在训练项目根目录提交即可，无需给项目添加 SDK 依赖。
 
 ```bash
 tarmac run -n train -- uv run python train.py
@@ -194,7 +194,7 @@ uv run python train.py
 
 **跨机运行时注意路径。** `uv add` 会把本地路径写进项目配置。远端同步通常只包含任务工作目录。若节点上没有 `../Tarmac/python`，uv 可能在启动脚本前就报错。远端任务优先使用 Worker 内置模块，本地调试用 `uv run --with`。
 
-如果项目需要显式声明依赖，且各节点都能访问仓库，可用 `uv add "git+https://github.com/ZiyuZ/Tarmac.git#subdirectory=python"` 并同步 `uv.lock`。若旧 Worker 无法访问仓库，可在脚本所在目录用新版 CLI 导出模块，并确保同步包含该文件。
+如果项目需要显式声明依赖，且各节点都能访问仓库，可用 `uv add "git+https://github.com/ZiyuZ/Tarmac.git#subdirectory=python"` 并同步 `uv.lock`。离线开发也可以把模块导出到脚本旁边。
 
 ```bash
 test -e tarmac_job.py || tarmac python > tarmac_job.py
@@ -202,17 +202,18 @@ test -e tarmac_job.py || tarmac python > tarmac_job.py
 
 ### 上报示例
 
-用 `message` 记录阶段切换，用 `metrics` 上报训练指标。`job.progress(45)` 上报的百分比只用于更新任务进度。用 `summary` 或 `phase="test"` 上报的最终指标会出现在测试摘要和批次对比中。
+用 `message` 记录阶段切换，按轮训练时直接传 `epoch`。训练和验证可以上报同名指标，页面按阶段分开比较。
 
 ```python
 import tarmac_job as job
 
-epoch = 7
-job.progress(step=epoch, total=100)                    # 按 7% 更新进度条
-job.metrics(step=epoch, loss=0.62, lr=1e-7)            # 默认 phase="train"
-job.message("evaluating")                              # 阶段切换提示
-job.metrics({"test/AP": 0.87}, phase="test")           # 测试摘要与批次对比
-job.summary({"test/AP": 0.87, "test/loss": 0.19})      # 最终汇总指标
+epoch, total_epochs = 7, 10
+job.progress(100 * epoch / total_epochs)
+job.metrics(epoch=epoch, loss=0.62, lr=1e-7)
+job.metrics(epoch=epoch, phase="val", loss=0.7, AP=0.83)
+job.message("evaluating")
+job.metrics(phase="test", AP=0.87)
+job.summary(best_epoch=epoch)
 
 path = job.artifact("predictions.json")                # 位于 $TARMAC_ARTIFACTS_DIR 内
 path.write_text('{"ok": true}')
@@ -222,13 +223,11 @@ job.log("training", level="INFO", epoch=epoch, loss=0.62)
 job.get_logger("train").warning("学习率偏高")
 ```
 
-训练表格和曲线共用上报的 `step`，默认标为 **Epoch**。按训练步上报时，可在「设置 → 外观与语言」中切换为 **Step**。指标可显示 1–6 位小数，默认 4 位，整数直接显示。这些设置不改变原始数据。
+按参数更新上报时使用 `job.metrics(step=global_step, loss=loss)`。界面自动选择横轴。可按项目收藏指标、选择主指标、联动查看分图并固定观察点。表格标出各列最优值和主指标对应的整行。小数默认显示 4 位，可在设置中调整到 1–6 位，整数直接显示。
 
-指标名可用 `train/loss` 和 `val/AP` 这类前缀分组。同一阶段和同一 `step` 的分次上报合并展示，重复字段取最新值。自动布局在曲线超过 5 条或数值跨度相差过大时切换为分图。分图共用横轴，悬停可同步查看同一轮的数值。叠加模式下悬停图例可预览单条曲线，点击可多选。表头箭头标出每列取最小值还是最大值。
+点开队列的活动提示可分别查看心跳、日志和距离上次有效推进的时间。重复上报相同进度不会重置计时。长时间未推进时页面会提醒，不会自动取消任务。
 
-在任务队列点击活动提示可查看节点心跳、最近日志、任务上报和 CPU 活动。新版 Linux 和 WSL Worker 每 2 秒采样进程组。连续静默 2 分钟只会提示，任务仍可能在等待数据。GPU 利用率包含同卡的其他进程。
-
-任务重试后，页面只显示本次运行的指标。`GET /api/jobs/{id}/metrics` 可查询历次运行的指标，追加 `?attempt=current` 可只查本次。
+任务重试后，指标页展示本次执行，并提供历次指标和消息的 JSON 下载。`GET /api/jobs/{id}/metrics` 默认只查本次执行，追加 `?attempt=all` 可查询历次运行。
 
 当 `TARMAC_REPORT_URL` 未设置时，上报调用均为静默 no-op，因此同一脚本可在本地直接运行（`job.artifact()` 仍会正常写入本地产物目录）。若希望缺少配置或上报失败时直接抛错，可使用 `job.Reporter.from_env(strict=True)`：
 
@@ -243,12 +242,12 @@ reporter.progress(50)
 # 上报训练过程指标
 curl -sf -X POST "$TARMAC_REPORT_URL" \
   -H "Content-Type: application/json" \
-  -d '{"step": 10, "percent": 50, "phase": "train", "metrics": {"train_loss": 0.12, "val_mAP": 0.78}}'
+  -d '{"step": 10, "percent": 50, "phase": "train", "metrics": {"loss": 0.12}}'
 
 # 上报最终测试指标（展示在 Test Summary 与批次对比表）
 curl -sf -X POST "$TARMAC_REPORT_URL" \
   -H "Content-Type: application/json" \
-  -d '{"phase": "test", "metrics": {"test_mAP": 0.874, "test_loss": 0.19}}'
+  -d '{"phase": "test", "metrics": {"mAP": 0.874, "loss": 0.19}}'
 ```
 
 任务或批次完成后的 Agent 通知（Paseo 流程）请参见 [skills/tarmac/SKILL.md](skills/tarmac/SKILL.md) 中的 notifier 流程。

@@ -20,7 +20,7 @@ export function summarizeCluster(nodes: Node[]) {
       }
       if (gpu.assigned_job_id) assigned++;
       else if (gpu.external_busy) external++;
-      else if (node.enabled && !node.paused && !node.gpu_probe_error) available++;
+      else if (!gpu.vram_capacity_pending && node.enabled && !node.paused && !node.gpu_probe_error) available++;
     }
   }
   return {

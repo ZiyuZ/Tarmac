@@ -21,7 +21,6 @@ func defaultSettings() model.Settings {
 		DefaultNotifyDebounceSec: 30,
 		CancelGraceSeconds:       5,
 		ExternalGPUBusyPercent:   gpu.DefaultExternalBusyPercent,
-		ExternalGPUBusyMB:        gpu.DefaultExternalBusyThresholdMB,
 		ArtifactMaxMB:            100,
 	}
 }
@@ -66,20 +65,8 @@ func loadSettings(st *store.Store) model.Settings {
 			cfg.CancelGraceSeconds = v
 		}
 	}
-	if raw, ok := kv["external_gpu_busy_mb"]; ok {
-		if v, err := strconv.Atoi(raw); err == nil && v >= 0 && v <= 65536 {
-			cfg.ExternalGPUBusyMB = v
-			// Older controllers persisted 1024 MiB even when the user only
-			// changed unrelated settings. Let that legacy default migrate to 50%.
-			if v != gpu.DefaultExternalBusyThresholdMB {
-				cfg.ExternalGPUBusyPercent = 0
-			}
-		}
-	}
-	if raw, ok := kv["external_gpu_busy_percent"]; ok {
-		if v, err := strconv.Atoi(raw); err == nil && v >= 0 && v <= 100 {
-			cfg.ExternalGPUBusyPercent = v
-		}
+	if percent, err := strconv.Atoi(kv["external_gpu_busy_percent"]); err == nil && percent >= 0 && percent <= 100 {
+		cfg.ExternalGPUBusyPercent = percent
 	}
 	if raw, ok := kv["artifact_max_mb"]; ok {
 		if v, err := strconv.Atoi(raw); err == nil && v >= 1 && v <= 2048 {
@@ -122,10 +109,11 @@ func (c *Controller) handleUpdateSettings(w http.ResponseWriter, r *http.Request
 		DefaultNotifyDebounceSec *int    `json:"default_notify_debounce_sec"`
 		CancelGraceSeconds       *int    `json:"cancel_grace_seconds"`
 		ExternalGPUBusyPercent   *int    `json:"external_gpu_busy_percent"`
-		ExternalGPUBusyMB        *int    `json:"external_gpu_busy_mb"`
 		ArtifactMaxMB            *int    `json:"artifact_max_mb"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -182,14 +170,6 @@ func (c *Controller) handleUpdateSettings(w http.ResponseWriter, r *http.Request
 		}
 		cur.CancelGraceSeconds = *req.CancelGraceSeconds
 	}
-	if req.ExternalGPUBusyMB != nil {
-		if *req.ExternalGPUBusyMB < 0 || *req.ExternalGPUBusyMB > 65536 {
-			writeJSONError(w, http.StatusBadRequest, "external_gpu_busy_mb must be between 0 and 65536")
-			return
-		}
-		cur.ExternalGPUBusyMB = *req.ExternalGPUBusyMB
-		cur.ExternalGPUBusyPercent = 0
-	}
 	if req.ExternalGPUBusyPercent != nil {
 		if *req.ExternalGPUBusyPercent < 0 || *req.ExternalGPUBusyPercent > 100 {
 			writeJSONError(w, http.StatusBadRequest, "external_gpu_busy_percent must be between 0 and 100")
@@ -214,7 +194,6 @@ func (c *Controller) handleUpdateSettings(w http.ResponseWriter, r *http.Request
 		"default_notify_debounce_sec": strconv.Itoa(cur.DefaultNotifyDebounceSec),
 		"cancel_grace_seconds":        strconv.Itoa(cur.CancelGraceSeconds),
 		"external_gpu_busy_percent":   strconv.Itoa(cur.ExternalGPUBusyPercent),
-		"external_gpu_busy_mb":        strconv.Itoa(cur.ExternalGPUBusyMB),
 		"artifact_max_mb":             strconv.Itoa(cur.ArtifactMaxMB),
 	}); err != nil {
 		writeErr(w, err)
@@ -226,7 +205,7 @@ func (c *Controller) handleUpdateSettings(w http.ResponseWriter, r *http.Request
 	c.settings = cur
 	c.mu.Unlock()
 
-	if previous.ExternalGPUBusyPercent != cur.ExternalGPUBusyPercent || previous.ExternalGPUBusyMB != cur.ExternalGPUBusyMB {
+	if previous.ExternalGPUBusyPercent != cur.ExternalGPUBusyPercent {
 		// Refresh subscribers immediately, including paused and offline nodes.
 		if nodes, err := c.store.ListNodes(r.Context()); err == nil {
 			for _, node := range nodes {

@@ -63,18 +63,6 @@ export function AppearanceSection({
         </Tabs>
       </SettingRow>
 
-      <SettingRow label={t.settings.stepLabel} desc={t.settings.stepLabelDesc}>
-        <Tabs
-          value={chartPrefs.stepLabel}
-          onValueChange={(v) => updatePrefs({ stepLabel: v === 'Step' ? 'Step' : 'Epoch' })}
-        >
-          <TabsList aria-label={t.settings.stepLabel}>
-            <TabsTrigger value="Epoch">Epoch</TabsTrigger>
-            <TabsTrigger value="Step">Step</TabsTrigger>
-          </TabsList>
-        </Tabs>
-      </SettingRow>
-
       <SettingRow
         grow
         label={t.settings.emaSmoothingLabel}

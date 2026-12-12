@@ -81,6 +81,13 @@ class TarmacJobTest(unittest.TestCase):
             self.assertEqual(defaults.artifacts_dir, Path("artifacts"))
             self.assertFalse(defaults.enabled)
 
+    def test_epoch_is_a_coordinate_without_an_invented_step(self):
+        reporter = tarmac_job.Reporter(report_url=self.url, strict=True)
+        self.assertTrue(reporter.metrics(phase="val", epoch=3, loss=0.42))
+        payload = _Handler.received.pop()[2]
+        self.assertEqual(payload, {"phase": "val", "metrics": {"epoch": 3, "loss": 0.42}})
+        self.assertIsInstance(payload["metrics"]["epoch"], int)
+
     def test_reports_to_local_worker(self):
         reporter = tarmac_job.Reporter(report_url=self.url, timeout=5)
         self.assertTrue(

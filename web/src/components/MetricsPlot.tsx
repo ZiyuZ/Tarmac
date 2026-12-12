@@ -1,96 +1,90 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { ArrowLeft, ChartSpline, Grid2X2 } from 'lucide-react';
 import { useI18n } from '../i18n';
 import type { JobMetric } from '../types';
-import { computeEMA } from '../utils';
+import { computeEMA, formatMetric } from '../utils';
 import type { ChartPrefs } from '../hooks/useChartPrefs';
+import { MetricFocus, useMetricFocus } from './MetricFocus';
 import { MetricGrid } from './MetricGrid';
-import { metricLayout, preferSplit } from './analytics/metrics';
-import { MetricChart, type MetricSeries } from './MetricChart';
+import { bestObservation, metricGroups, preferSplit, trainingView } from './analytics/metrics';
+import { MetricChart, palette, type MetricSeries } from './MetricChart';
 import { MetricTable } from './MetricTable';
 import { Card } from './ui/card';
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
 
 interface MetricsPlotProps {
   metrics: JobMetric[];
+  project: string;
   updatePrefs: (patch: Partial<ChartPrefs>) => void;
   prefs: ChartPrefs;
 }
 
 // Stable colors across group changes and hover previews.
-const palette = [
-  '#3784df',
-  '#dd7534',
-  '#14a083',
-  '#9b72e5',
-  '#df568d',
-  '#0798af',
-  '#ba9515',
-  '#d05b54',
-  '#779e36',
-  '#6682b7',
-  '#b66db9',
-  '#bd7953',
-  '#579b9a',
-];
-
-export function MetricsPlot({ metrics, prefs, updatePrefs }: MetricsPlotProps) {
+const favorites = Symbol('favorites');
+export function MetricsPlot({ project, metrics, prefs, updatePrefs }: MetricsPlotProps) {
   const { t } = useI18n();
-  const { metricsView, stepLabel, metricDecimals, emaEnabled, emaAlpha } = prefs;
-  const [group, setGroup] = useState<string | null>(null);
+  const { metricsView, metricDecimals, emaEnabled, emaAlpha } = prefs;
+  const [group, setGroup] = useState<string | null | symbol>(null);
+  const { focus, save } = useMetricFocus(project);
+  const [pin, setPin] = useState<{ axis: string; x: number } | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [preview, setPreview] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
 
-  const { columns, groups, axis, samples } = useMemo(
-    () => metricLayout(metrics, stepLabel, t.analytics.sample),
-    [metrics, stepLabel, t.analytics.sample],
+  const { columns, observations, axis } = useMemo(
+    () => trainingView(metrics, t.analytics.sample),
+    [metrics, t.analytics.sample],
   );
+  const primary = columns.find((c) => c.id === focus.primary?.id);
+  const best = useMemo(
+    () => primary && focus.primary && bestObservation(observations, primary.id, focus.primary.goal),
+    [observations, primary, focus.primary],
+  );
+  const groups = useMemo(() => {
+    const groups = new Map<string | symbol, typeof columns>(metricGroups(columns));
+    const starred = columns.filter((c) => focus.favorites.includes(c.id));
+    if (starred.length) groups.set(favorites, starred);
+    return groups;
+  }, [columns, focus.favorites]);
   const activeGroup = group !== null && groups.has(group) ? group : null;
   const keys = activeGroup === null ? columns : groups.get(activeGroup)!;
+  const visibleColumns = useMemo(
+    () => keys.map((c) => (focus.primary?.id === c.id ? { ...c, goal: focus.primary.goal } : c)),
+    [keys, focus.primary],
+  );
   const rows = useMemo(
     () =>
       activeGroup === null
-        ? samples
-        : samples.filter((row) => keys.some((key) => row.metrics[key] !== undefined)),
-    [activeGroup, samples, keys],
+        ? observations
+        : observations.filter((row) => keys.some((c) => row.values.has(c.id))),
+    [activeGroup, keys, observations],
+  );
+  const pinned = pin?.axis === axis && rows.some((row) => row.x === pin.x) ? pin.x : null;
+  const onPin = useCallback(
+    (x: number) => setPin((prev) => (prev?.axis === axis && prev.x === x ? null : { axis, x })),
+    [axis],
   );
 
-  const series = useMemo(() => {
-    const curves: MetricSeries[] = [];
-    if (metricsView === 'table') return curves;
-    for (const key of columns) {
-      const pointsByPhase = new Map<string, { x: number; raw: number }[]>();
-      samples.forEach((row) => {
-        const raw = row.metrics[key];
-        if (!Number.isFinite(raw)) return;
-        const phase = row.phase || 'train';
-        const points = pointsByPhase.get(phase) ?? [];
-        points.push({ x: row.step, raw });
-        pointsByPhase.set(phase, points);
+  const visible = useMemo(() => {
+    if (metricsView === 'table') return [];
+    return keys.map((column): MetricSeries => {
+      const points = observations.flatMap(({ x, detail, values }) => {
+        const raw = values.get(column.id);
+        return raw === undefined ? [] : [{ x, raw, detail }];
       });
-      for (const [phase, points] of pointsByPhase) {
-        points.sort((a, b) => a.x - b.x);
-        const name = pointsByPhase.size > 1 ? phase + ' · ' + key : key;
-        const ema = emaEnabled
-          ? computeEMA(
-              points.map((p) => p.raw),
-              emaAlpha,
-            )
-          : null;
-        const color = palette[curves.length % palette.length];
-        curves.push({
-          key,
-          name,
-          color,
-          points: points.map((p, i) => ({ ...p, value: ema?.[i] ?? p.raw })),
-        });
-      }
-    }
-    return curves;
-  }, [metricsView, samples, columns, emaEnabled, emaAlpha]);
-
-  const visible = useMemo(() => series.filter((s) => keys.includes(s.key)), [series, keys]);
+      const ema = emaEnabled
+        ? computeEMA(
+            points.map((p) => p.raw),
+            emaAlpha,
+          )
+        : null;
+      return {
+        name: column.name,
+        color: palette[columns.indexOf(column) % palette.length],
+        points: points.map((p, i) => ({ ...p, value: ema?.[i] ?? p.raw })),
+      };
+    });
+  }, [keys, columns, observations, metricsView, emaAlpha, emaEnabled]);
   const filtered = useMemo(() => {
     const subset = visible.filter((s) =>
       preview ? s.name === preview : selected.includes(s.name),
@@ -124,17 +118,52 @@ export function MetricsPlot({ metrics, prefs, updatePrefs }: MetricsPlotProps) {
   }
 
   const chart = metricsView === 'chart';
-  const chartProps = { axis, decimals: metricDecimals, smooth: emaEnabled };
+  const chartProps = {
+    axis,
+    decimals: metricDecimals,
+    smooth: emaEnabled,
+    pinned,
+    onPin,
+    bestX: best?.x,
+  };
   return (
     <div className="min-w-0 space-y-2.5">
-      {(groups.size > 1 || (chart && columns.length > 1)) && (
+      <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
+        <MetricFocus columns={columns} focus={focus} save={save} />
+        {primary && best && (
+          <button
+            type="button"
+            onClick={() => {
+              setGroup(null);
+              reset();
+              onPin(best.x);
+            }}
+            className="cursor-pointer rounded-md bg-[var(--accent-soft)] px-2 py-1 font-medium tabular-nums text-[var(--accent)]"
+            title={String(best.values.get(primary.id))}
+          >
+            {t.metrics.best} · {axis} {best.x} ·{' '}
+            {formatMetric(best.values.get(primary.id)!, metricDecimals)}
+          </button>
+        )}
+        {pinned !== null && (
+          <button
+            type="button"
+            className="cursor-pointer rounded-md bg-[var(--bg-subtle)] px-2 py-1 tabular-nums"
+            onClick={() => setPin(null)}
+            aria-label={t.metrics.unpin}
+          >
+            {axis} {pinned} ×
+          </button>
+        )}
+      </div>
+      {(groups.size > 0 || (chart && columns.length > 1)) && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 flex-wrap gap-1" role="group" aria-label={t.metrics.groups}>
-            {groups.size > 1 &&
+            {groups.size > 0 &&
               [null, ...groups.keys()].map((name) => (
                 <button
                   type="button"
-                  key={JSON.stringify(name)}
+                  key={typeof name === 'symbol' ? 'favorites' : JSON.stringify(name)}
                   aria-pressed={activeGroup === name}
                   onClick={() => {
                     setGroup(name);
@@ -143,7 +172,11 @@ export function MetricsPlot({ metrics, prefs, updatePrefs }: MetricsPlotProps) {
                   className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] aria-pressed:bg-[var(--accent-soft)] aria-pressed:text-blue-700 dark:aria-pressed:text-blue-300"
                 >
                   <span className="truncate">
-                    {name === null ? t.metrics.allSeries : name || t.metrics.other}
+                    {name === null
+                      ? t.metrics.allSeries
+                      : typeof name === 'symbol'
+                        ? '★ ' + t.metrics.favorites
+                        : name || t.metrics.other}
                   </span>
                   <span className="text-[10px] tabular-nums opacity-75">
                     {name === null ? columns.length : groups.get(name)!.length}
@@ -177,7 +210,7 @@ export function MetricsPlot({ metrics, prefs, updatePrefs }: MetricsPlotProps) {
         </div>
       )}
       {!chart ? (
-        <MetricTable rows={rows} keys={keys} axis={axis} decimals={metricDecimals} />
+        <MetricTable rows={rows} columns={visibleColumns} {...chartProps} />
       ) : enlarged.length ? (
         <Card className="min-w-0 overflow-hidden p-2.5">
           <button
@@ -190,7 +223,6 @@ export function MetricsPlot({ metrics, prefs, updatePrefs }: MetricsPlotProps) {
             <span className="truncate font-semibold text-[var(--text-primary)]">{expanded}</span>
           </button>
           <MetricChart {...chartProps} series={enlarged} />
-          <div className="text-center text-[11px] text-[var(--text-muted)]">{axis}</div>
         </Card>
       ) : split && visible.length > 1 ? (
         <MetricGrid {...chartProps} series={visible} onExpand={setExpanded} />
@@ -236,7 +268,6 @@ export function MetricsPlot({ metrics, prefs, updatePrefs }: MetricsPlotProps) {
             )}
           </div>
           <MetricChart {...chartProps} series={filtered} />
-          <div className="text-center text-[11px] font-medium text-[var(--text-muted)]">{axis}</div>
         </Card>
       )}
     </div>

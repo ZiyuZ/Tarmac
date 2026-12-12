@@ -110,9 +110,11 @@ export function NodesView({ nodes, theme, onRefresh, onOpenLimit }: NodesViewPro
       window.removeEventListener('focus', load);
     };
   }, []);
-  const limit = !settings ? '—' : settings.external_gpu_busy_percent > 0
-    ? `${settings.external_gpu_busy_percent}%`
-    : `${settings.external_gpu_busy_mb} MiB`;
+  const limit = !settings
+    ? '—'
+    : settings.external_gpu_busy_percent > 0
+      ? `${settings.external_gpu_busy_percent}%`
+      : t.policies.none;
 
   const runAction = async (id: string, fn: () => Promise<unknown>) => {
     setBusyId(id);

@@ -60,11 +60,15 @@ assert job.metrics(step=1, loss=0.2)
 		}
 		return rows
 	}
-	history := reports("", 3)
+	reports("", 1)
+	if status, _ := doJSONReq(t, "GET", url+"/metrics?attempt=invalid", nil); status != http.StatusBadRequest {
+		t.Fatal("invalid scope accepted")
+	}
+	history := reports("?attempt=all", 3)
 	if history[0].ExecutionID == "" || history[0].ExecutionID == job.ExecutionID || history[0].Metrics["loss"] != 0.8 || history[2].ExecutionID != job.ExecutionID {
 		t.Fatalf("expected both attempts: %+v", history)
 	}
-	reports("?include_messages=1", 5)
+	reports("?attempt=all&include_messages=1", 5)
 	reports("?attempt=current", 1)
 	current := reports("?attempt=current&include_messages=1", 2)
 	if current[0].Message != "second" || current[1].ID != history[2].ID || current[1].Metrics["loss"] != 0.2 {
@@ -75,7 +79,7 @@ assert job.metrics(step=1, loss=0.2)
 	code, data = doJSONReq(t, "GET", env.baseURL+"/api/batches/retry/metrics-summary", nil)
 	var summary model.BatchMetricsSummary
 	if code != http.StatusOK || json.Unmarshal(data, &summary) != nil || len(summary.Rows) != 1 ||
-		len(summary.TestColumns) != 0 || summary.Rows[0].LatestMetrics["loss"] != 0.2 {
+		len(summary.Rows[0].PhaseMetrics) != 1 || summary.Rows[0].PhaseMetrics["train"]["loss"].Value != 0.2 {
 		t.Fatalf("batch summary: %d %s", code, data)
 	}
 }
@@ -109,7 +113,7 @@ func TestCompletedReportsReplayAfterWriteFailure(t *testing.T) {
 	defer server.Close()
 	wc := transport.NewHTTPWorkerClient(server.URL, "tok", nil)
 	ex := model.WorkerExecSummary{ExecutionID: "run", JobID: "j"}
-	env.ctrl.reconcileRunningExec(ctx, wc, ex)
+	env.ctrl.reconcileRunningExec(ctx, wc, ex, 0)
 	// Restart between polls, losing the in-memory cursor.
 	restarted := New(env.ctrl.cfg, env.store, nil, nil, nil)
 	defer restarted.notify.Close()
@@ -120,7 +124,7 @@ func TestCompletedReportsReplayAfterWriteFailure(t *testing.T) {
 		WHEN NEW.report_index = 3 BEGIN SELECT RAISE(FAIL, 'simulated write error'); END`); err != nil {
 		t.Fatal(err)
 	}
-	restarted.reconcileCompletedExec(ctx, wc, ex)
+	restarted.reconcileCompletedExec(ctx, wc, ex, 0)
 	rows, err := env.store.ListJobReports(ctx, "j", 0, true)
 	if err != nil || len(rows) != 1 || acked.Load() {
 		t.Fatalf("expected partial write without ack: %+v, %v, acked=%v", rows, err, acked.Load())
@@ -128,7 +132,7 @@ func TestCompletedReportsReplayAfterWriteFailure(t *testing.T) {
 	if _, err := env.store.DB().Exec("DROP TRIGGER fail_metric"); err != nil {
 		t.Fatal(err)
 	}
-	restarted.reconcileCompletedExec(ctx, wc, ex)
+	restarted.reconcileCompletedExec(ctx, wc, ex, 0)
 	rows, err = env.store.ListJobReports(ctx, "j", 0, true)
 	if err != nil || len(rows) != 2 || rows[0].ReportIndex != 1 || rows[1].ReportIndex != 3 || !acked.Load() {
 		t.Fatalf("expected exactly one copy of each report: %+v, %v, acked=%v", rows, err, acked.Load())

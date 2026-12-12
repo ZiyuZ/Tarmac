@@ -16,48 +16,33 @@ import (
 	"github.com/ZiyuZ/Tarmac/internal/model"
 )
 
-// DefaultExternalBusyThresholdMB is the initial fixed limit and fallback for unknown capacity.
-const DefaultExternalBusyThresholdMB = 1024
-
 // DefaultExternalBusyPercent applies independently to each device.
 const DefaultExternalBusyPercent = 50
 
-// ExternallyBusy uses total reported usage as a proxy on unassigned devices.
-// A positive percentage takes priority over the fixed limit. If the driver
-// cannot report capacity, use the fixed limit. Two zeros disable the filter.
-func ExternallyBusy(g model.GPUInfo, percent, thresholdMB int) bool {
-	if g.AssignedJobID != "" {
-		return false
-	}
-	if percent > 0 && g.MemoryTotalMB > 0 {
-		return int64(g.MemoryUsedMB)*100 > int64(g.MemoryTotalMB)*int64(percent)
-	}
-	return thresholdMB > 0 && g.MemoryUsedMB > thresholdMB
+// ApplyVRAMLimit evaluates a device under the current controller policy.
+// Missing capacity blocks percentage-based scheduling on this GPU only.
+func ApplyVRAMLimit(g *model.GPUInfo, percent int) {
+	check := g.AssignedJobID == "" && percent > 0
+	g.VRAMCapacityPending = check && g.MemoryTotalMB <= 0
+	g.ExternalBusy = check && g.MemoryTotalMB > 0 && int64(g.MemoryUsedMB)*100 > int64(g.MemoryTotalMB)*int64(percent)
 }
 
 // Detector queries GPU state via nvidia-smi without CGO.
 type Detector struct {
-	NvidiaSMI               string
-	ExternalBusyThresholdMB int
-	Timeout                 time.Duration
+	NvidiaSMI string
+	Timeout   time.Duration
 }
 
-// NewDetector creates a Detector with sensible defaults.
-func NewDetector(nvidiaSMI string, thresholdMB int) *Detector {
+func NewDetector(nvidiaSMI string) *Detector {
 	if nvidiaSMI == "" {
 		nvidiaSMI = "nvidia-smi"
 	}
-	return &Detector{
-		NvidiaSMI:               nvidiaSMI,
-		ExternalBusyThresholdMB: thresholdMB,
-		Timeout:                 5 * time.Second,
-	}
+	return &Detector{NvidiaSMI: nvidiaSMI, Timeout: 5 * time.Second}
 }
 
-// Detect runs nvidia-smi and returns parsed GPUInfo entries.
-// activeOwners maps GPU identifier (UUID or stringified index) -> active JobID.
+// Detect returns raw telemetry. Ownership and scheduling can change between probes.
 // If nvidia-smi is not found on the system, Detect returns an empty slice and nil error.
-func (d *Detector) Detect(ctx context.Context, activeOwners map[string]string) ([]model.GPUInfo, error) {
+func (d *Detector) Detect(ctx context.Context) ([]model.GPUInfo, error) {
 	bin := d.NvidiaSMI
 	if bin == "" {
 		bin = "nvidia-smi"
@@ -95,12 +80,11 @@ func (d *Detector) Detect(ctx context.Context, activeOwners map[string]string) (
 		return nil, fmt.Errorf("nvidia-smi failed: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
 
-	return ParseCSV(stdout.String(), activeOwners, d.ExternalBusyThresholdMB)
+	return ParseCSV(stdout.String())
 }
 
-// ParseCSV parses nvidia-smi CSV output (without header, nounits) and applies
-// ownership and external-busy detection. A nonpositive limit selects the default percentage.
-func ParseCSV(output string, activeOwners map[string]string, externalBusyThresholdMB int) ([]model.GPUInfo, error) {
+// ParseCSV parses nvidia-smi CSV output (without header, nounits).
+func ParseCSV(output string) ([]model.GPUInfo, error) {
 	trimmed := strings.TrimSpace(output)
 	if trimmed == "" {
 		return []model.GPUInfo{}, nil
@@ -109,11 +93,6 @@ func ParseCSV(output string, activeOwners map[string]string, externalBusyThresho
 	r := csv.NewReader(strings.NewReader(trimmed))
 	r.TrimLeadingSpace = true
 
-	percent := 0
-	if externalBusyThresholdMB <= 0 {
-		percent = DefaultExternalBusyPercent
-		externalBusyThresholdMB = DefaultExternalBusyThresholdMB
-	}
 	gpus := make([]model.GPUInfo, 0)
 	for {
 		rec, err := r.Read()
@@ -148,30 +127,15 @@ func ParseCSV(output string, activeOwners map[string]string, externalBusyThresho
 			return nil, fmt.Errorf("parse utilization.gpu %q: %w", rec[6], err)
 		}
 
-		uuid := strings.TrimSpace(rec[1])
-		name := strings.TrimSpace(rec[2])
-
-		owner := ""
-		if activeOwners != nil {
-			if jobID, ok := activeOwners[uuid]; ok {
-				owner = jobID
-			} else if jobID, ok := activeOwners[strconv.Itoa(idx)]; ok {
-				owner = jobID
-			}
-		}
-
-		g := model.GPUInfo{
+		gpus = append(gpus, model.GPUInfo{
 			Index:         idx,
-			UUID:          uuid,
-			Name:          name,
+			UUID:          strings.TrimSpace(rec[1]),
+			Name:          strings.TrimSpace(rec[2]),
 			MemoryTotalMB: memTotal,
 			MemoryFreeMB:  memFree,
 			MemoryUsedMB:  memUsed,
 			Utilization:   util,
-			AssignedJobID: owner,
-		}
-		g.ExternalBusy = ExternallyBusy(g, percent, externalBusyThresholdMB)
-		gpus = append(gpus, g)
+		})
 	}
 	return gpus, nil
 }

@@ -88,8 +88,15 @@ export function AdvancedOptions({ form, notifiers }: { form: NewJobForm; notifie
             type="number"
             min={0}
             max={10}
-            value={maxRetries}
-            onChange={(e) => setMaxRetries(Number(e.target.value))}
+            value={maxRetries ?? ''}
+            placeholder={
+              form.defaults
+                ? t.newJob.inherit + ' · ' + form.defaults.default_max_retries
+                : t.newJob.inherit
+            }
+            onChange={(e) =>
+              setMaxRetries(e.target.value === '' ? undefined : Number(e.target.value))
+            }
             className="tabular-nums"
           />
         </div>

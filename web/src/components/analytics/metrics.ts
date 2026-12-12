@@ -1,48 +1,189 @@
 import type { JobMetric } from '../../types';
 
-// Use the same convention in per-job tables and batch comparisons.
-export function isMinimizeMetric(key: string): boolean {
-  return /loss|error|(?:^|[^a-z])(?:err|[nr]?mse|mae|mape|perplexity|ppl|wer|cer|fpr|fnr|latency|duration|elapsed|time)(?:$|[^a-z])/i.test(
-    key,
+export function finalPhase(phase: string): phase is 'test' | 'summary' {
+  return phase === 'test' || phase === 'summary';
+}
+
+export type Goal = 'min' | 'max';
+
+export function isCoordinate(key: string) {
+  return key === 'epoch';
+}
+
+// Never award a best score to counters, hyperparameters, or an unfamiliar unit.
+export function metricGoal(key: string): Goal | null {
+  if (
+    /(?:loss|error)|(?:^|[^a-z])(?:err|[nr]?mse|mae|mape|perplexity|ppl|wer|cer|fpr|fnr|latency|duration|elapsed|time)(?:$|[^a-z])/i.test(
+      key,
+    )
+  )
+    return 'min';
+  if (
+    /(?:^|[^a-z])(?:acc(?:uracy)?|m?ap|p?auc|auroc|auprc|precision|recall|f1|dice|[m]?iou|bleu|rouge|psnr|ssim|throughput)(?:$|[^a-z])/i.test(
+      key,
+    )
+  )
+    return 'max';
+  return null;
+}
+
+// A coordinate can be shared across series only when it increases within each
+// run and phase. A local step that resets cannot be used as a sort key.
+interface Coordinates {
+  epoch?: number;
+  step?: number;
+  phase?: string;
+  jobId?: string;
+}
+
+export function curveAxis(points: Coordinates[]) {
+  function increasing(axis: 'epoch' | 'step') {
+    const previous = new Map<string, number>();
+    return points.every((p) => {
+      const key = JSON.stringify([p.jobId, p.phase]);
+      const x = p[axis];
+      if (x === undefined || !Number.isFinite(x) || x <= (previous.get(key) ?? -Infinity))
+        return false;
+      previous.set(key, x);
+      return true;
+    });
+  }
+  return increasing('epoch') ? 'epoch' : increasing('step') ? 'step' : 'sample';
+}
+
+export function coordinateDetail(
+  field: ReturnType<typeof curveAxis>,
+  epoch?: number,
+  step?: number,
+) {
+  return [
+    field !== 'epoch' && epoch != null ? 'Epoch ' + epoch : '',
+    field !== 'step' && step != null && (field !== 'epoch' || step !== epoch) ? 'Step ' + step : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+export function metricLayout(rows: JobMetric[], sampleLabel: string) {
+  const field = curveAxis(
+    rows.map((row) => ({ phase: row.phase, epoch: row.metrics.epoch, step: row.step })),
   );
-}
-
-// Some reporters send the epoch twice (step and metrics.epoch). When they
-// differ, retain both values and label the independent counter as Step.
-export function metricLayout(rows: JobMetric[], stepLabel: string, sampleLabel: string) {
-  const keys = new Set<string>();
-  for (const row of rows) {
-    for (const key of Object.keys(row.metrics)) keys.add(key);
-  }
-  const epoch = [...keys].find((k) => k.toLowerCase() === 'epoch');
-  const useEpoch =
-    epoch &&
-    rows.every(
-      (r) =>
-        Number.isFinite(r.metrics[epoch]) && (r.step === undefined || r.step === r.metrics[epoch]),
-    );
-  if (useEpoch) keys.delete(epoch);
-  const useStep = rows.every((row) => row.step !== undefined);
-  const axis = useEpoch ? 'Epoch' : !useStep ? sampleLabel : epoch ? 'Step' : stepLabel;
-  // Pick one coordinate system, including for mixed numbered/unnumbered logs.
-  const samples = rows.map((r, i) => ({
-    ...r,
-    step: useEpoch ? r.metrics[epoch] : useStep ? r.step! : i + 1,
+  const axis = field === 'epoch' ? 'Epoch' : field === 'step' ? 'Step' : sampleLabel;
+  const samples = rows.map((row, i) => ({
+    ...row,
+    x: field === 'epoch' ? row.metrics.epoch : field === 'step' ? row.step! : i + 1,
   }));
-  const columns = [...keys].sort();
-  const groups = new Map<string, string[]>();
-  for (const key of columns) {
-    const prefix = key.indexOf('/');
-    const name = prefix > 0 ? key.slice(0, prefix) : '';
-    const members = groups.get(name) ?? [];
-    members.push(key);
-    groups.set(name, members);
-  }
-  return { columns, groups, axis, samples };
+  return { axis, field, samples } as const;
 }
 
-// Split a crowded chart, or one where a series would occupy less than a
-// tenth of the shared vertical range. Keep similar curves on a common scale.
+export interface MetricColumn {
+  phase: string;
+  id: string;
+  name: string;
+  group: string;
+  key: string;
+  goal: Goal | null;
+}
+
+export interface Observation {
+  x: number;
+  detail: string;
+  values: Map<string, number>;
+}
+
+export function metricColumns(entries: { phase: string; key: string }[]): MetricColumn[] {
+  const columns = new Map<string, MetricColumn>();
+  const phases = new Set(entries.map(({ phase }) => phase));
+  for (const { phase, key } of entries) {
+    if (isCoordinate(key)) continue;
+    const id = JSON.stringify([phase, key]);
+    const prefix = key.includes('/') ? key.split('/')[0] : '';
+    const showPhase = (phases.size > 1 || phase !== 'train') && !prefix;
+    const name = showPhase ? phase + '/' + key : key;
+    columns.set(id, {
+      id,
+      phase,
+      key,
+      name,
+      group: prefix || (showPhase ? phase : ''),
+      goal: metricGoal(key),
+    });
+  }
+  const seen = new Set<string>();
+  const duplicate = new Set<string>();
+  for (const { name } of columns.values()) {
+    if (seen.has(name)) duplicate.add(name);
+    seen.add(name);
+  }
+  for (const column of columns.values()) {
+    if (duplicate.has(column.name)) column.name = column.phase + ' · ' + column.key;
+  }
+  return [...columns.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+// Only align values with an actual common coordinate. Different phases with
+// the same key always get separate columns, regardless of reporting order.
+export function trainingView(rows: JobMetric[], sampleLabel: string) {
+  const { axis, field, samples } = metricLayout(rows, sampleLabel);
+  const entries = new Map<string, { phase: string; key: string }>();
+  const aligned = new Map<number, Observation>();
+  for (const row of samples) {
+    const phase = row.phase;
+    const detail = coordinateDetail(field, row.metrics.epoch, row.step);
+    const observation = aligned.get(row.x) ?? {
+      x: row.x,
+      detail,
+      values: new Map<string, number>(),
+    };
+    if (detail !== observation.detail) observation.detail = '';
+    for (const [key, value] of Object.entries(row.metrics)) {
+      if (isCoordinate(key) || !Number.isFinite(value)) continue;
+      const id = JSON.stringify([phase, key]);
+      if (!entries.has(id)) entries.set(id, { phase, key });
+      observation.values.set(id, value);
+    }
+    if (observation.values.size) aligned.set(row.x, observation);
+  }
+  return {
+    axis,
+    columns: metricColumns([...entries.values()]),
+    observations: [...aligned.values()].sort((a, b) => a.x - b.x),
+  };
+}
+
+export function bestObservation(rows: Observation[], id: string, goal: Goal | null) {
+  if (!goal) return;
+  let best: Observation | undefined;
+  for (const row of rows) {
+    const value = row.values.get(id);
+    if (value === undefined) continue;
+    if (!best || (goal === 'min' ? value < best.values.get(id)! : value > best.values.get(id)!))
+      best = row;
+  }
+  return best;
+}
+
+export function metricGroups(columns: MetricColumn[]) {
+  const groups = new Map<string, MetricColumn[]>();
+  function add(key: string, column: MetricColumn) {
+    const members = groups.get(key) ?? [];
+    members.push(column);
+    groups.set(key, members);
+  }
+  const families = new Map<string, MetricColumn[]>();
+  for (const column of columns) {
+    add(column.group, column);
+    const family = column.key.split('/').at(-1)!.split('@')[0];
+    if (family) families.set(family, [...(families.get(family) ?? []), column]);
+  }
+  if (groups.size <= 1) groups.clear();
+  for (const [family, members] of families) {
+    if (members.length > 1 && members.length < columns.length && !groups.has(family))
+      groups.set(family, members);
+  }
+  return groups;
+}
+
 export function preferSplit(series: { points: { value: number }[] }[]) {
   if (series.length < 2) return false;
   if (series.length > 5) return true;

@@ -7,6 +7,7 @@ import type {
   Job,
   NotifyPolicy,
   SubmitBatchRequest,
+  SystemSettings,
 } from '../types';
 
 export interface BatchJobRow {
@@ -46,12 +47,13 @@ export function useNewJobForm({ source, open, onClose, defaultBatchId, onCreated
   const [minVramMb, setMinVramMb] = useState(source?.min_vram_mb ?? 0);
   const [minDiskGb, setMinDiskGb] = useState(source?.min_disk_gb ?? 0);
   const [priority, setPriority] = useState(source?.priority ?? 0);
-  const [maxRetries, setMaxRetries] = useState(source?.max_retries ?? 1);
+  const [maxRetries, setMaxRetries] = useState(source?.max_retries);
   const [requireTagsText, setRequireTagsText] = useState(source?.require_tags?.join(', ') ?? '');
   const [collectGlob, setCollectGlob] = useState(source?.collect_glob ?? '');
   const [dependsOnText, setDependsOnText] = useState('');
-  const [onFailure, setOnFailure] = useState<BatchFailurePolicy>('continue');
-  const [notifyOn, setNotifyOn] = useState<NotifyPolicy>('smart');
+  const [onFailure, setOnFailure] = useState<BatchFailurePolicy>();
+  const [notifyOn, setNotifyOn] = useState<NotifyPolicy>();
+  const [defaults, setDefaults] = useState<SystemSettings>();
   const [notifierRef, setNotifierRef] = useState('');
 
   // Batch fields
@@ -66,11 +68,21 @@ export function useNewJobForm({ source, open, onClose, defaultBatchId, onCreated
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (open) {
-      setBatchId(defaultBatchId);
-      setError('');
-    }
-  }, [open, defaultBatchId]);
+    if (!open) return;
+    setBatchId(defaultBatchId);
+    setError('');
+    setMaxRetries(source?.max_retries);
+    setOnFailure(undefined);
+    setNotifyOn(undefined);
+    setNotifierRef('');
+    // These are hints only. The server resolves unmodified fields at submit time.
+    let cancelled = false;
+    setDefaults(undefined);
+    api.getSettings().then((data) => {
+      if (!cancelled) setDefaults(data);
+    }).catch(() => { /* Inheritance also works without a preview. */ });
+    return () => { cancelled = true; };
+  }, [open, defaultBatchId, source?.max_retries]);
 
   const handleSingleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -145,6 +157,7 @@ export function useNewJobForm({ source, open, onClose, defaultBatchId, onCreated
           on_failure: parsed.on_failure ?? onFailure,
           notify_on: parsed.notify_on ?? notifyOn,
           notifier_ref: parsed.notifier_ref ?? (notifierRef.trim() || undefined),
+          notify_debounce_sec: parsed.notify_debounce_sec,
           jobs: parsed.jobs,
         };
       } catch {
@@ -204,6 +217,7 @@ export function useNewJobForm({ source, open, onClose, defaultBatchId, onCreated
     minVramMb, setMinVramMb,
     minDiskGb, setMinDiskGb,
     priority, setPriority,
+    defaults,
     maxRetries, setMaxRetries,
     requireTagsText, setRequireTagsText,
     collectGlob, setCollectGlob,

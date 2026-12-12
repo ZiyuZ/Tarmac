@@ -1,19 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { formatDuration } from '../src/utils.ts';
 import { jobActivity } from '../src/components/analytics/activity.ts';
 
 const job = { id: 'j1', execution_id: 'e1', started_at: 100 };
 const online = {
   status: 'online',
-  last_seen_at: 1000,
-  worker_time: 500,
+  last_seen_at: 500,
   gpu_sampled_at: 499,
   gpu_snapshot: [
     { assigned_job_id: 'j1', utilization: 90 },
     { assigned_job_id: 'j2', utilization: 5 },
   ],
 };
-const check = (sample, node = {}, now = 1002) =>
+const check = (sample, node = {}, now = 502) =>
   jobActivity(
     job,
     {
@@ -25,7 +25,7 @@ const check = (sample, node = {}, now = 1002) =>
     now,
   );
 
-test('clock skew, CPU, logs and reports produce distinct activity signals', () => {
+test('CPU, logs and reports produce distinct activity signals', () => {
   const a = check({ cpu_at: 497 });
   assert.equal(a.state, 'cpu');
   assert.equal(a.cpu, 5);
@@ -39,11 +39,11 @@ test('clock skew, CPU, logs and reports produce distinct activity signals', () =
 });
 
 test('missing, stale or unrelated telemetry cannot prove a job is active or suspended', () => {
-  assert.equal(check({ stopped: true }, {}, 1016).state, 'stale');
+  assert.equal(check({ stopped: true }, {}, 516).state, 'stale');
   assert.equal(check({ cpu_at: 499 }, { status: 'offline' }).state, 'offline');
   assert.equal(check({ sampled_at: 470, stopped: true }).state, 'staleSample');
-  assert.equal(jobActivity(job, online, false, 1002).state, 'disconnected');
-  assert.equal(jobActivity(job, online, true, 1002).state, 'unknown');
+  assert.equal(jobActivity(job, online, false, 502).state, 'disconnected');
+  assert.equal(jobActivity(job, online, true, 502).state, 'unknown');
   const retry = { execution_activity: { e0: { stopped: true, sampled_at: 499 } } };
   assert.equal(check({}, retry).state, 'unknown');
   assert.equal(check({}, { gpu_probe_error: 'timeout' }).gpu, undefined);
@@ -55,7 +55,60 @@ test('silence and whole-device utilization are not evidence of a stopped or comp
   assert.equal(check({ log_at: 380 }).state, 'quiet');
   assert.equal(check({}).state, 'quiet');
   assert.equal(
-    jobActivity({ ...job, progress: { updated_at: 500 } }, online, true, 1002).state,
+    jobActivity({ ...job, progress: { updated_at: 500 } }, online, true, 502).state,
     'report',
   );
+});
+
+test('fresh reports, logs and CPU cannot hide a lack of forward movement', () => {
+  const running = {
+    ...job,
+    progress: { updated_at: 501, advanced_at: 202, epoch: 4, percent: 30 },
+  };
+  const node = {
+    ...online,
+    execution_activity: { e1: { sampled_at: 500, log_at: 500, cpu_at: 501 } },
+  };
+  const a = jobActivity(running, node, true, 502);
+  assert.equal(a.progress, 300);
+  assert.equal(a.report, 1);
+  assert.equal(a.state, 'unchanged');
+  assert.equal(jobActivity(running, node, true, 501).state, 'report');
+  assert.equal(jobActivity(running, node, false, 502).state, 'disconnected');
+  assert.equal(jobActivity(running, node, true, 515).state, 'stale');
+  assert.equal(jobActivity(running, { ...node, status: 'offline' }, true, 502).state, 'offline');
+  node.execution_activity.e1.stopped = true;
+  assert.equal(jobActivity(running, node, true, 502).state, 'stopped');
+  node.execution_activity.e1 = { sampled_at: 500, blocked_since: 450 };
+  assert.equal(jobActivity(running, node, true, 502).state, 'blocked');
+});
+
+test('progress warnings adapt to reporting cadence without guessing progress for plain scripts', () => {
+  const node = { ...online, last_seen_at: 5000 };
+  const activity = progress =>
+    jobActivity({ ...job, progress: { updated_at: 5000, ...progress } }, node, true, 5000);
+  assert.equal(activity({ message: 'log only' }).state, 'report');
+  assert.equal(activity({ message: 'log only' }).progress, undefined);
+  assert.equal(activity({ advanced_at: 4500, interval_sec: 180 }).state, 'report');
+  assert.equal(activity({ advanced_at: 4460, interval_sec: 180 }).state, 'unchanged');
+  assert.equal(activity({ advanced_at: 4900, interval_sec: 2 }).warnAfter, 300);
+  assert.equal(activity({ advanced_at: 4900, interval_sec: 1800 }).warnAfter, 3600);
+});
+
+test('a measured slow cadence replaces the generic quiet warning until progress is overdue', () => {
+  const node = {
+    ...online,
+    execution_activity: { e1: { sampled_at: 500, report_at: 260 } },
+  };
+  const progress = { advanced_at: 260, interval_sec: 180, updated_at: 260 };
+  const a = jobActivity({ ...job, progress }, node, true, 502);
+  assert.equal(a.state, 'idle');
+  assert.equal(a.progress, 242);
+  assert.equal(a.warnAfter, 540);
+});
+
+test('invalid clock order cannot be displayed as a zero-second job', () => {
+  assert.equal(formatDuration(30000, 2000), '—');
+  assert.equal(formatDuration(30000, 30000), '0s');
+  assert.equal(formatDuration(30000, 30080), '1m 20s');
 });

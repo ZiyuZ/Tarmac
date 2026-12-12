@@ -249,21 +249,25 @@ func TestMetricsAndNotifiers(t *testing.T) {
 	ctx := context.Background()
 
 	_ = s.CreateBatch(ctx, &model.Batch{ID: "b1"})
-	_ = s.CreateJob(ctx, &model.Job{ID: "j1", BatchID: "b1", Name: "j1", Command: []string{"true"}})
+	_ = s.CreateJob(ctx, &model.Job{ID: "j1", BatchID: "b1", Name: "j1", Command: []string{"true"}, Attempt: 1, ExecutionID: "run"})
 
 	s1, s2 := 1.0, 2.0
 	if err := s.InsertJobMetric(ctx, &model.JobMetric{
-		JobID:   "j1",
-		Step:    &s1,
-		Metrics: map[string]float64{"loss": 0.5},
+		JobID:       "j1",
+		ExecutionID: "run",
+		ReportIndex: 1,
+		Step:        &s1,
+		Metrics:     map[string]float64{"loss": 0.5},
 	}); err != nil {
 		t.Fatalf("InsertJobMetric 1: %v", err)
 	}
 	m2 := &model.JobMetric{
-		JobID:   "j1",
-		Step:    &s2,
-		Message: "epoch 2 done",
-		Metrics: map[string]float64{"loss": 0.25},
+		JobID:       "j1",
+		ExecutionID: "run",
+		ReportIndex: 2,
+		Step:        &s2,
+		Message:     "epoch 2 done",
+		Metrics:     map[string]float64{"loss": 0.25},
 	}
 	if err := s.InsertJobMetric(ctx, m2); err != nil {
 		t.Fatalf("InsertJobMetric 2: %v", err)

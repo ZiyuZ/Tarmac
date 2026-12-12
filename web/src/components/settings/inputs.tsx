@@ -41,15 +41,14 @@ export function UnitNumberInput({
       window.clearTimeout(debounceRef.current);
       debounceRef.current = null;
     }
-    const parsed = Number.parseInt(raw, 10);
-    if (Number.isNaN(parsed)) {
+    const parsed = Number(raw);
+    if (!raw || !Number.isInteger(parsed) || parsed < min || parsed > max) {
       setDraft(String(value));
       return;
     }
-    const clamped = Math.min(max, Math.max(min, parsed));
-    setDraft(String(clamped));
-    if (clamped !== value) {
-      onCommit(clamped);
+    setDraft(String(parsed));
+    if (parsed !== value) {
+      onCommit(parsed);
     }
   };
 
@@ -67,9 +66,10 @@ export function UnitNumberInput({
           const val = e.target.value;
           setDraft(val);
           if (debounceRef.current !== null) window.clearTimeout(debounceRef.current);
+          if (!val) return;
           debounceRef.current = window.setTimeout(() => {
-            const parsed = Number.parseInt(val, 10);
-            if (!Number.isNaN(parsed) && parsed >= min && parsed <= max && parsed !== value) {
+            const parsed = Number(val);
+            if (Number.isInteger(parsed) && parsed >= min && parsed <= max && parsed !== value) {
               onCommit(parsed);
             }
           }, 500);

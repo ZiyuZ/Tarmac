@@ -1,5 +1,9 @@
 import type { Job, JobStatus } from './types';
 
+export function canCancelJob(status: JobStatus): boolean {
+  return status === 'queued' || status === 'syncing' || status === 'running';
+}
+
 export function isTerminalStatus(status: JobStatus): boolean {
   return (
     status === 'succeeded' ||
@@ -12,7 +16,8 @@ export function isTerminalStatus(status: JobStatus): boolean {
 export function formatDuration(startedAt?: number, finishedAt?: number, nowSec?: number): string {
   if (!startedAt) return '—';
   const end = finishedAt && finishedAt > 0 ? finishedAt : (nowSec ?? Math.floor(Date.now() / 1000));
-  const diff = Math.max(0, end - startedAt);
+  if (end < startedAt) return '—';
+  const diff = end - startedAt;
   if (diff < 60) return `${diff}s`;
   const m = Math.floor(diff / 60);
   const s = diff % 60;

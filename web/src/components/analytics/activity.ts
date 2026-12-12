@@ -9,16 +9,18 @@ function age(now: number, timestamp?: number) {
 
 export function jobActivity(job: Job, node: Node | undefined, connected: boolean, now: number) {
   const heartbeat = age(now, node?.last_seen_at);
-  // Worker and controller clocks may differ, especially on a resumed VM.
-  const workerNow = node?.worker_time ? node.worker_time + (heartbeat ?? 0) : now;
   const sample = job.execution_id ? node?.execution_activity?.[job.execution_id] : undefined;
-  const sampled = age(workerNow, sample?.sampled_at);
-  const cpu = age(workerNow, sample?.cpu_at);
-  const log = age(workerNow, sample?.log_at);
-  const report = age(workerNow, Math.max(sample?.report_at ?? 0, job.progress?.updated_at ?? 0));
-  const blocked = age(workerNow, sample?.blocked_since);
-  const elapsed = age(workerNow, job.started_at);
-  const gpuAge = age(workerNow, node?.gpu_sampled_at);
+  const sampled = age(now, sample?.sampled_at);
+  const cpu = age(now, sample?.cpu_at);
+  const log = age(now, sample?.log_at);
+  const report = age(now, Math.max(sample?.report_at ?? 0, job.progress?.updated_at ?? 0));
+  const progress = age(now, job.progress?.advanced_at);
+  const interval = job.progress?.interval_sec;
+  // Allow three normal reporting intervals. Never warn based on job age alone.
+  const warnAfter = Math.min(3600, Math.max(300, 3 * (interval ?? 0)));
+  const blocked = age(now, sample?.blocked_since);
+  const elapsed = age(now, job.started_at);
+  const gpuAge = age(now, node?.gpu_sampled_at);
   const cards = node?.gpu_snapshot?.filter((g) => g.assigned_job_id === job.id) ?? [];
   const gpu =
     connected &&
@@ -41,13 +43,14 @@ export function jobActivity(job: Job, node: Node | undefined, connected: boolean
     if (sampled !== undefined && sampled >= staleSeconds) return 'staleSample';
     if (sample?.stopped) return 'stopped';
     if (blocked !== undefined && blocked >= 30) return 'blocked';
+    if (progress !== undefined && progress >= warnAfter) return 'unchanged';
     if (latest < staleSeconds) {
       if (report === latest) return 'report';
       if (log === latest) return 'log';
       return 'cpu';
     }
     if (sampled === undefined) return 'unknown';
-    if (quietFor !== undefined && quietFor >= quietSeconds) return 'quiet';
+    if (progress === undefined && quietFor !== undefined && quietFor >= quietSeconds) return 'quiet';
     return 'idle';
   }
   return {
@@ -56,6 +59,9 @@ export function jobActivity(job: Job, node: Node | undefined, connected: boolean
     cpu,
     log,
     report,
+    progress,
+    interval,
+    warnAfter,
     blocked,
     quietFor,
     sampled,

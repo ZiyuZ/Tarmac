@@ -23,15 +23,15 @@ func TestGPUThresholdLiveUpdate(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	// Reuse a snapshot from a legacy worker, even after settings change.
+	// Recompute the flag using the current policy, even on an older sample.
 	node := &model.Node{ID: "local", Enabled: true, Status: model.NodeStatusOnline,
 		GPUSnapshot: []model.GPUInfo{{Index: 2, MemoryTotalMB: 8192, MemoryUsedMB: 768, MemoryFreeMB: 4096, ExternalBusy: true}}}
 	match := func(minFree int, reserved map[string]map[string]bool) bool {
-		nodeMatch, _, _ := env.ctrl.matchNode(&model.Job{GPUs: 1, MinVRAMMB: minFree}, []*model.Node{node}, nil, reserved)
+		nodeMatch, _ := env.ctrl.matchNode(&model.Job{GPUs: 1, MinVRAMMB: minFree}, []*model.Node{node}, nil, reserved)
 		return nodeMatch != nil
 	}
 	if !match(4096, nil) {
-		t.Fatal("legacy busy flag overrode 50% default")
+		t.Fatal("stale busy flag overrode 50% default")
 	}
 	node.GPUSnapshot[0].MemoryUsedMB = 4096
 	if !match(0, nil) {
@@ -50,10 +50,10 @@ func TestGPUThresholdLiveUpdate(t *testing.T) {
 		limit                           int
 		eligible, firstBusy, secondBusy bool
 	}{
-		{163, false, true, true}, {164, false, false, true}, {767, false, false, true}, {768, true, false, true}, {0, true, false, false},
+		{1, false, false, true}, {10, true, false, true}, {90, true, false, false}, {0, true, false, false},
 	} {
-		code, data := doJSONReq(t, "PUT", env.baseURL+"/api/settings", map[string]int{"external_gpu_busy_mb": tc.limit})
-		if code != 200 || loadSettings(env.store).ExternalGPUBusyMB != tc.limit {
+		code, data := doJSONReq(t, "PUT", env.baseURL+"/api/settings", map[string]int{"external_gpu_busy_percent": tc.limit})
+		if code != 200 || loadSettings(env.store).ExternalGPUBusyPercent != tc.limit {
 			t.Fatalf("save %d: %d %s", tc.limit, code, data)
 		}
 		if match(4096, nil) != tc.eligible {
@@ -78,29 +78,41 @@ func TestGPUThresholdLiveUpdate(t *testing.T) {
 	}
 }
 
-func TestLegacyGPUThreshold(t *testing.T) {
-	env := setupTestController(t)
-	if err := env.store.SetSettings(t.Context(), map[string]string{"external_gpu_busy_mb": "2048"}); err != nil {
-		t.Fatal(err)
+func TestUnknownVRAMCapacity(t *testing.T) {
+	job := &model.Job{GPUs: 1}
+	settings := defaultSettings()
+	node := &model.Node{GPUSnapshot: []model.GPUInfo{{UUID: "unknown", Index: 2, ExternalBusy: true}}}
+	for _, used := range []int{0, 2048} {
+		node.GPUSnapshot[0].MemoryUsedMB = used
+		applyGPUThreshold(node, settings)
+		if card := node.GPUSnapshot[0]; card.ExternalBusy || !card.VRAMCapacityPending {
+			t.Fatalf("missing capacity was misclassified: %+v", card)
+		}
+		if ids, reason := selectGPUs(job, node.GPUSnapshot, nil, settings); len(ids) != 0 || reason.Code != "vram_capacity" || reason.Detail != "GPU 2" {
+			t.Fatalf("expected capacity wait: %v %+v", ids, reason)
+		}
 	}
-	got := loadSettings(env.store)
-	if got.ExternalGPUBusyPercent != 0 || got.ExternalGPUBusyMB != 2048 {
-		t.Fatalf("legacy limit changed: %+v", got)
+	if _, reason := selectGPUs(&model.Job{}, node.GPUSnapshot, nil, settings); reason.Code != "" {
+		t.Fatalf("blocked CPU job: %+v", reason)
 	}
-}
-
-func TestLegacyDefaultThreshold(t *testing.T) {
-	env := setupTestController(t)
-	if err := env.store.SetSettings(t.Context(), map[string]string{"external_gpu_busy_mb": "1024"}); err != nil {
-		t.Fatal(err)
+	node.GPUSnapshot = append(node.GPUSnapshot, model.GPUInfo{UUID: "known", MemoryTotalMB: 8192})
+	if ids, _ := selectGPUs(job, node.GPUSnapshot, nil, settings); len(ids) != 1 || ids[0] != "known" {
+		t.Fatalf("did not use healthy GPU: %v", ids)
 	}
-	if got := loadSettings(env.store); got.ExternalGPUBusyPercent != 50 {
-		t.Fatalf("expected percent default: %+v", got)
+	node.GPUSnapshot = node.GPUSnapshot[:1]
+	disabled := model.Settings{ExternalGPUBusyPercent: 0}
+	applyGPUThreshold(node, disabled)
+	if card := node.GPUSnapshot[0]; card.ExternalBusy || card.VRAMCapacityPending {
+		t.Fatalf("disabled filter: %+v", card)
 	}
-	if err := env.store.SetSettings(t.Context(), map[string]string{"external_gpu_busy_percent": "0"}); err != nil {
-		t.Fatal(err)
+	if ids, _ := selectGPUs(job, node.GPUSnapshot, nil, disabled); len(ids) != 1 {
+		t.Fatal("disabled filter blocked job")
 	}
-	if got := loadSettings(env.store); got.ExternalGPUBusyPercent != 0 || got.ExternalGPUBusyMB != 1024 {
-		t.Fatalf("explicit fixed mode lost: %+v", got)
+	if _, reason := selectGPUs(&model.Job{GPUs: 1, MinVRAMMB: 1024}, node.GPUSnapshot, nil, disabled); reason.Code != "vram" {
+		t.Fatalf("disabled filter ignored job VRAM requirement: %+v", reason)
+	}
+	node.GPUSnapshot[0].MemoryTotalMB = 4096
+	if ids, _ := selectGPUs(job, node.GPUSnapshot, nil, settings); len(ids) != 1 {
+		t.Fatal("still blocked after recovering capacity")
 	}
 }

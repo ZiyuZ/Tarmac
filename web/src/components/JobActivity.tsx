@@ -32,10 +32,14 @@ export function JobActivity({ job, node, connected }: Props) {
   const ago = (s?: number) => (s === undefined ? '—' : interpolate(t.ago, { time: duration(s) }));
   const label = active
     ? `${t[a.state]} ${ago(a[a.state])}`
-    : a.state === 'quiet' || a.state === 'idle'
-      ? `${t[a.state]} ${duration(a.quietFor ?? 0)}`
-      : t[a.state];
+    : a.state === 'unchanged' && a.progress !== undefined
+      ? interpolate(t.unchanged, { minutes: Math.floor(a.progress / 60) })
+      : a.state === 'quiet' || a.state === 'idle'
+        ? `${t[a.state]} ${duration(a.quietFor ?? 0)}`
+        : t[a.state];
   const details = [
+    [t.lastProgress, a.progress === undefined ? t.progressUnknown : ago(a.progress)],
+    ...(a.interval ? [[t.interval, duration(a.interval)]] : []),
     [t.heartbeat, ago(a.heartbeat)],
     [t.sample, ago(a.sampled)],
     [t.lastReport, ago(a.report)],
@@ -56,16 +60,18 @@ export function JobActivity({ job, node, connected }: Props) {
             <Icon aria-hidden className="h-3 w-3" />
             {label}
           </span>
-          {a.gpu !== undefined && <span>GPU {a.gpu}%</span>}
-          {a.report !== undefined && a.state !== 'report' && (
+          {a.gpu !== undefined && (
+            <span className={a.state === 'unchanged' ? '@max-[460px]:hidden' : ''}>GPU {a.gpu}%</span>
+          )}
+          {a.report !== undefined && a.state !== 'report' && a.state !== 'unchanged' && (
             <span className="@max-[480px]:hidden">
               {t.report} {ago(a.report)}
             </span>
           )}
-          <span>
+          <span className="inline-flex items-center gap-1">
             {t.heartbeat} {ago(a.heartbeat)}
+            <ChevronDown aria-hidden className="h-3 w-3" />
           </span>
-          <ChevronDown aria-hidden className="h-3 w-3" />
         </button>
       </PopoverTrigger>
       <PopoverContent align="start" aria-label={t.title} className="w-72 space-y-2 text-xs">
@@ -79,9 +85,9 @@ export function JobActivity({ job, node, connected }: Props) {
           ))}
         </dl>
         <div className="space-y-1 border-t border-[var(--border-hairline)] pt-2 text-[11px] leading-relaxed text-[var(--text-secondary)]">
-          <p>
-            {a.state === 'stopped' ? t.stoppedHint : a.state === 'blocked' ? t.blockedHint : t.hint}
-          </p>
+          {a.state === 'stopped' && <p>{t.stoppedHint}</p>}
+          {a.state === 'blocked' && <p>{t.blockedHint}</p>}
+          <p>{a.progress === undefined ? t.hint : interpolate(t.progressHint, { time: duration(a.warnAfter) })}</p>
           {!a.processSampled && <p>{t.noProcess}</p>}
           {job.gpus > 0 && <p>{t.gpuHint}</p>}
         </div>
