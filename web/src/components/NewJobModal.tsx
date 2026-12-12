@@ -1,7 +1,14 @@
 import { useNewJobForm } from '../hooks/useNewJobForm';
 import { useI18n } from '../i18n';
 import type { Job, Node, Notifier } from '../types';
-import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog';
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from './ui/dialog';
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
 import { Alert } from './ui/alert';
 import { BatchForm } from './new-job/BatchForm';
@@ -13,6 +20,7 @@ interface NewJobModalProps {
   nodes: Node[];
   notifiers: Notifier[];
   defaultBatchId?: string;
+  source?: Job;
   onCreated: (job: Job) => void;
 }
 
@@ -22,10 +30,11 @@ export function NewJobModal({
   nodes,
   notifiers,
   defaultBatchId = '',
+  source,
   onCreated,
 }: NewJobModalProps) {
   const { t } = useI18n();
-  const form = useNewJobForm({ open, onClose, defaultBatchId, onCreated });
+  const form = useNewJobForm({ source, open, onClose, defaultBatchId, onCreated });
   const { mode, setMode, error } = form;
 
   return (
@@ -34,15 +43,19 @@ export function NewJobModal({
         <DialogHeader>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <DialogTitle>{t.newJob.title}</DialogTitle>
-              <DialogDescription>{t.newJob.subtitle}</DialogDescription>
+              <DialogTitle>{source ? t.jobActions.copy : t.newJob.title}</DialogTitle>
+              <DialogDescription>
+                {source ? t.jobActions.copyHint : t.newJob.subtitle}
+              </DialogDescription>
             </div>
-            <Tabs value={mode} onValueChange={(v) => setMode(v as 'single' | 'batch')}>
-              <TabsList>
-                <TabsTrigger value="single">{t.newJob.tabSingle}</TabsTrigger>
-                <TabsTrigger value="batch">{t.newJob.tabBatch}</TabsTrigger>
-              </TabsList>
-            </Tabs>
+            {!source && (
+              <Tabs value={mode} onValueChange={(v) => setMode(v as 'single' | 'batch')}>
+                <TabsList>
+                  <TabsTrigger value="single">{t.newJob.tabSingle}</TabsTrigger>
+                  <TabsTrigger value="batch">{t.newJob.tabBatch}</TabsTrigger>
+                </TabsList>
+              </Tabs>
+            )}
           </div>
         </DialogHeader>
 

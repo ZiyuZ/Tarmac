@@ -1,91 +1,118 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { LogBuffer, type LogLine } from '../logViewer';
 import { api } from '../api';
-import type { Job, JobMetric } from '../types';
+import type { Job, JobMetric, WorkerLogsResponse } from '../types';
 import { isTerminalStatus } from '../utils';
 
-/** Streams job logs over SSE while running (falling back to fetch), or loads them once when finished. */
+/** Keep the byte cursor when switching tabs or fetching the final page on exit. */
 export function useJobLogs(job: Job, enabled: boolean) {
-  const [rawLogs, setRawLogs] = useState('');
+  const buffer = useMemo(() => new LogBuffer(), [job.id, job.execution_id]);
+  const [logLines, setLogLines] = useState<LogLine[]>([]);
   const [logError, setLogError] = useState('');
+  const terminal = isTerminalStatus(job.status);
 
   useEffect(() => {
-    if (!enabled) return;
-    // Each new stream starts at byte zero.
-    setRawLogs('');
+    setLogLines(buffer.snapshot());
     setLogError('');
-    if (!job.execution_id || !job.assigned_node) {
-      return;
-    }
+  }, [buffer]);
+
+  useEffect(() => {
+    if (!enabled || !job.execution_id || !job.assigned_node) return;
 
     let cancelled = false;
-    let es: EventSource | null = null;
+    let stream: EventSource | null = null;
+    let timer: number | undefined;
 
-    if (!isTerminalStatus(job.status)) {
-      es = new EventSource(`/api/jobs/${encodeURIComponent(job.id)}/logs?follow=1`);
-      es.addEventListener('log', (e) => {
-        if (cancelled) return;
-        try {
-          const payload = JSON.parse((e as MessageEvent).data) as { data: string };
-          if (payload.data) {
-            setRawLogs((prev) => prev + payload.data);
-          }
-        } catch {
-          // ignore
-        }
-      });
-      es.addEventListener('eof', () => {
-        es?.close();
-      });
-      es.onerror = () => {
-        es?.close();
-        api
-          .getJobLogs(job.id, 0)
-          .then((res) => {
-            if (!cancelled && res.data) setRawLogs(res.data);
-          })
-          .catch((err) => {
-            if (!cancelled) setLogError(err instanceof Error ? err.message : 'Failed to load logs');
-          });
-      };
-    } else {
-      api
-        .getJobLogs(job.id, 0)
-        .then((res) => {
-          if (!cancelled) setRawLogs(res.data ?? '');
-        })
-        .catch((err) => {
-          if (!cancelled) setLogError(err instanceof Error ? err.message : 'Failed to load logs');
-        });
+    function reconnect() {
+      stream?.close();
+      stream = null;
+      window.clearTimeout(timer);
+      if (!cancelled) timer = window.setTimeout(catchUp, 1500);
     }
 
+    function follow() {
+      stream = new EventSource(
+        `/api/jobs/${encodeURIComponent(job.id)}/logs?follow=1&offset=${buffer.offset}`,
+      );
+      stream.addEventListener('log', (event) => {
+        if (cancelled || event.target !== stream) return;
+        try {
+          const page: WorkerLogsResponse = JSON.parse((event as MessageEvent).data);
+          if (buffer.append(page)) setLogLines(buffer.snapshot());
+        } catch {
+          reconnect();
+        }
+      });
+      stream.addEventListener('eof', reconnect);
+      stream.onerror = reconnect;
+    }
+
+    async function catchUp() {
+      // Drain history over HTTP before switching to the paced live stream.
+      // Publish batches rather than re-rendering the full index for each page.
+      let lastPublish = performance.now();
+      try {
+        while (!cancelled) {
+          const page = await api.getJobLogs(job.id, buffer.offset);
+          if (cancelled) return;
+          const advanced = buffer.append(page);
+          if (page.eof || !advanced) {
+            setLogLines(buffer.snapshot());
+            setLogError('');
+            if (!terminal) {
+              if (page.eof) reconnect();
+              else follow();
+            }
+            return;
+          }
+          if (performance.now() - lastPublish > 150) {
+            setLogLines(buffer.snapshot());
+            lastPublish = performance.now();
+          }
+        }
+      } catch (err) {
+        if (cancelled) return;
+        setLogLines(buffer.snapshot());
+        setLogError(err instanceof Error ? err.message : String(err));
+        if (!terminal) reconnect();
+      }
+    }
+
+    catchUp();
     return () => {
       cancelled = true;
-      es?.close();
+      stream?.close();
+      window.clearTimeout(timer);
     };
-  }, [enabled, job.id, job.execution_id, job.assigned_node, job.status]);
+  }, [enabled, buffer, job.id, job.execution_id, job.assigned_node, terminal]);
 
-  return { rawLogs, logError };
+  return { logLines, logError };
 }
 
 /** Loads job metrics (polling while the job is active) and derives curve/summary/message views. */
 export function useJobMetrics(job: Job) {
   const [metrics, setMetrics] = useState<JobMetric[]>([]);
 
-  const loadMetrics = useCallback(async () => {
-    try {
-      const data = await api.getJobMetrics(job.id, 0);
-      setMetrics(data);
-    } catch {
-      // ignore
-    }
-  }, [job.id]);
-
   useEffect(() => {
+    let cancelled = false;
+    let timer: number | undefined;
+    async function loadMetrics() {
+      try {
+        const data = await api.getJobMetrics(job.id, 0, true);
+        if (!cancelled) setMetrics(data);
+      } catch {
+        // Keep the last successful sample while the controller is unavailable.
+      }
+      if (!cancelled && !isTerminalStatus(job.status)) {
+        timer = window.setTimeout(loadMetrics, 2500);
+      }
+    }
     loadMetrics();
-    if (isTerminalStatus(job.status)) return;
-    const timer = window.setInterval(loadMetrics, 2500);
-    return () => window.clearInterval(timer);
-  }, [job.status, loadMetrics]);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [job.id, job.execution_id, job.status]);
 
   const messageEntries = useMemo(
     () =>
@@ -110,7 +137,7 @@ export function useJobMetrics(job: Job) {
           }
         }
       } else {
-        curve.push(m);
+        if (m.metrics && Object.keys(m.metrics).length > 0) curve.push(m);
       }
     }
     return {

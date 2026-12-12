@@ -93,11 +93,14 @@ tarmac service install worker --listen 0.0.0.0:7701 --password <secret>
 ```
 
 打开 `http://127.0.0.1:7700` 即可管理节点、监控队列与查看指标。首次启动会自动注册本机节点；SSH 与直连 Worker 节点均可在 **节点** 页面直接添加、测试连接并一键启动。
+
 ### GPU 调度
 
 在 **设置 → 调度与执行 → 外部显存占用阈值** 中调整。默认按每张卡总显存的 50% 判断。例如，24 GiB 显卡已用 12 GiB 时仍可调度，超过 12 GiB 才跳过这张卡。可提高到 70%，也可切换到 MiB 设置固定上限。固定上限设为 0 可关闭这项检查。
 
 控制端根据未分配显卡的已用显存估算外部占用，不区分进程。无法获取总容量时使用固定上限（初始值 1024 MiB）。修改会影响后续派发，包括已排队任务。已分配或预留的卡仍会跳过，任务的 `min_vram_mb` 仍须满足。旧版本已保存的 MiB 设置会保留。
+
+Worker 在后台采集 GPU 数据。探测失败或超过 5 秒时，Worker 继续返回最近一次成功的快照，同时提供采样时间 `gpu_sampled_at` 和异常原因 `gpu_probe_error`。控制端暂停向该节点派发新的 GPU 任务，采样恢复后自动继续。CPU 任务和运行中的任务不受此限制。可用 `tarmac show -t <job-id>` 查看排队原因。
 
 ### 常用 CLI 命令
 
@@ -158,70 +161,48 @@ jobs:
 
 ## 进度与指标上报
 
-每个任务运行时会自动注入 `TARMAC_OUTPUT_DIR`、`TARMAC_ARTIFACTS_DIR` 与 `TARMAC_REPORT_URL` 环境变量。业务脚本无需引入 SDK，通过普通 HTTP 请求即可上报进度、阶段状态、训练曲线与最终测试指标。
-
-请将**进度**（`percent`、`step`）、**状态消息**（`message`，仅在阶段切换时发送）与**数值指标**（`metrics`，仅在产出指标时发送）分开上报——只有包含 `metrics` 的请求才会写入指标曲线与数据表，`phase: "test"` 则用于 Test Summary 卡片与批次对比表：
-
-**Python（使用 `httpx` / `requests` 精简写法）**
+每次任务运行时会注入 `TARMAC_JOB_ID`、`TARMAC_JOB_NAME`、`TARMAC_BATCH_ID`、`TARMAC_OUTPUT_DIR`、`TARMAC_ARTIFACTS_DIR` 与 `TARMAC_REPORT_URL`。仓库内置的 `python/tarmac_job.py` 以无第三方依赖的方式封装了上报接口。新版 Worker 会自动将该模块目录追加到 `PYTHONPATH`，任务脚本直接导入即可：
 
 ```python
-import os
-import httpx
-
-
-def report(payload: dict) -> None:
-    if url := os.environ.get("TARMAC_REPORT_URL"):
-        try:
-            httpx.post(url, json=payload, timeout=2)
-        except Exception:
-            pass
-
-# 示例：
-# report({"message": "evaluating"})                                          # 阶段切换提示
-# report({"percent": 45, "step": 7})                                         # 进度条更新
-# report({"phase": "train", "step": 7, "metrics": {"loss": 0.62}})           # 指标曲线/数据表
-# report({"phase": "test", "metrics": {"test/AP": 0.87}})                    # 测试摘要与批次对比
+import tarmac_job as job
 ```
 
-<details>
-<summary>零第三方依赖 Python（标准库）与 curl 示例</summary>
+在 Worker 之外本地运行时，安装或复制该模块一次：
+
+```bash
+pip install ./python   # 在仓库根目录执行
+# 或使用带内置模块的新版 CLI（请勿覆盖已有文件）：
+test -e tarmac_job.py || tarmac python > tarmac_job.py
+```
+
+请将**进度**（`percent`、`step`）、**状态消息**（`message`，仅在阶段切换时发送）与**数值指标**（`metrics`，仅在产出指标时发送）分开上报——它们分别驱动不同的界面元素，且只有包含 `metrics` 的请求才会写入指标曲线与数据表。`phase: "test"` 用于 Test Summary 卡片与批次对比表。
 
 ```python
-import json
-import os
-import urllib.request
+import tarmac_job as job
 
+job.message("evaluating")                              # 阶段切换提示
+job.progress(step=7, total=100)                        # 按 7% 更新进度条
+job.progress(45, step=45)                              # 直接指定百分比
+job.metrics({"loss": 0.62, "val/AP": 0.83}, step=7)    # 训练曲线/数据表（默认 phase="train"）
+job.metrics({"test/AP": 0.87}, phase="test")           # 测试摘要与批次对比
+job.summary({"test/AP": 0.87, "test/loss": 0.19})      # 最终汇总指标
 
-def report_progress(
-    metrics: dict[str, float] | None = None,
-    *,
-    step: float | None = None,
-    percent: float | None = None,
-    message: str = "",
-    phase: str = "train",
-) -> None:
-    url = os.environ.get("TARMAC_REPORT_URL")
-    if not url:
-        return
-    payload: dict[str, object] = {
-        "phase": phase,
-        "message": message,
-        "metrics": metrics or {},
-    }
-    if step is not None:
-        payload["step"] = step
-    if percent is not None:
-        payload["percent"] = percent
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode(),
-        headers={"Content-Type": "application/json"},
-    )
-    try:
-        urllib.request.urlopen(req, timeout=2)
-    except Exception:
-        pass
+path = job.artifact("predictions.json")                # 位于 $TARMAC_ARTIFACTS_DIR 内
+path.write_text('{"ok": true}')
+
+print("普通 stdout/stderr 会实时进入 Logs 面板")
+job.log("training", level="INFO", epoch=1, loss=0.3)
+job.get_logger("train").warning("学习率偏高")
 ```
+
+当 `TARMAC_REPORT_URL` 未设置时，上报调用均为静默 no-op，因此同一脚本可在本地直接运行（`job.artifact()` 仍会正常写入本地产物目录）。若希望缺少配置或上报失败时直接抛错，可使用 `job.Reporter.from_env(strict=True)`：
+
+```python
+reporter = job.Reporter.from_env(strict=True)
+reporter.progress(50)
+```
+
+也可以直接使用 `curl`：
 
 ```bash
 # 上报训练过程指标
@@ -229,13 +210,13 @@ curl -sf -X POST "$TARMAC_REPORT_URL" \
   -H "Content-Type: application/json" \
   -d '{"step": 10, "percent": 50, "phase": "train", "metrics": {"train_loss": 0.12, "val_mAP": 0.78}}'
 
-# 上报最终测试指标（展示在 Test 摘要栏与批次横向对比表）
+# 上报最终测试指标（展示在 Test Summary 与批次对比表）
 curl -sf -X POST "$TARMAC_REPORT_URL" \
   -H "Content-Type: application/json" \
   -d '{"phase": "test", "metrics": {"test_mAP": 0.874, "test_loss": 0.19}}'
 ```
 
-</details>
+任务或批次完成后的 Agent 通知（Paseo 流程）请参见 [skills/tarmac/SKILL.md](skills/tarmac/SKILL.md) 中的 notifier 流程。
 
 ## 文档
 

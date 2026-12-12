@@ -93,11 +93,14 @@ tarmac service install worker --listen 0.0.0.0:7701 --password <secret>
 ```
 
 Open `http://127.0.0.1:7700` to manage nodes, monitor queues, and view metrics. A local worker is registered automatically on first launch; SSH and direct worker nodes can be added and tested directly from the **Nodes** view.
+
 ### GPU scheduling
 
 Under **Settings → Scheduling & Execution → External GPU Busy Threshold**, choose a percentage or a fixed MiB limit. By default, a 24 GiB GPU remains eligible at 12 GiB used and is skipped above that point. Raise the percentage to 70% to allow more shared usage, or set the fixed MiB limit to 0 to disable this check.
 
 The controller uses total reported usage on each unassigned GPU as a proxy for external usage. If capacity is unknown, it uses the fixed limit (initially 1024 MiB). Updates apply to subsequent dispatches, including queued jobs. Assigned or reserved GPUs remain unavailable and jobs still require `min_vram_mb` free. Upgrades preserve previously saved fixed limits.
+
+The worker samples GPUs in the background. If a probe fails or exceeds five seconds, the worker keeps serving the last snapshot with `gpu_sampled_at` and `gpu_probe_error`. The controller pauses new GPU assignments to that node until a successful sample. CPU tasks and running jobs can continue. Use `tarmac show -t <job-id>` to check why a job is queued.
 
 ### CLI Examples
 
@@ -158,70 +161,48 @@ jobs:
 
 ## Reporting Progress and Metrics
 
-Each job receives `TARMAC_OUTPUT_DIR`, `TARMAC_ARTIFACTS_DIR`, and `TARMAC_REPORT_URL` in its environment. Scripts can post progress, status transitions, training curves, and final evaluation metrics via plain HTTP without an SDK.
-
-Keep **progress** (`percent`, `step`), **status messages** (`message`, stage changes only), and **metrics** (`metrics`, numeric values only) separate — only payloads with `metrics` are recorded in the metrics chart/table, while `phase: "test"` populates the Test Summary and Batch Comparison columns:
-
-**Python (`httpx` / `requests`)**
+Each job receives `TARMAC_JOB_ID`, `TARMAC_JOB_NAME`, `TARMAC_BATCH_ID`, `TARMAC_OUTPUT_DIR`, `TARMAC_ARTIFACTS_DIR`, and `TARMAC_REPORT_URL` in its environment. The bundled `python/tarmac_job.py` wraps the reporting endpoint with a small, dependency-free API. The Worker appends it to `PYTHONPATH`, so job scripts can simply:
 
 ```python
-import os
-import httpx
-
-
-def report(payload: dict) -> None:
-    if url := os.environ.get("TARMAC_REPORT_URL"):
-        try:
-            httpx.post(url, json=payload, timeout=2)
-        except Exception:
-            pass
-
-# Examples:
-# report({"message": "evaluating"})                                          # stage transition
-# report({"percent": 45, "step": 7})                                         # progress bar
-# report({"phase": "train", "step": 7, "metrics": {"loss": 0.62}})           # metrics curve/table
-# report({"phase": "test", "metrics": {"test/AP": 0.87}})                    # Test Summary & Compare
+import tarmac_job as job
 ```
 
-<details>
-<summary>Zero-dependency Python (stdlib) &amp; curl examples</summary>
+For local runs outside a Worker, install or vendor it once:
+
+```bash
+pip install ./python   # from the repository root
+# or, with a newer CLI (do not overwrite an existing file):
+test -e tarmac_job.py || tarmac python > tarmac_job.py
+```
+
+Keep **progress** (`percent`, `step`), **status messages** (`message`, stage changes only), and **metrics** (`metrics`, numeric values only) separate — they drive different UI surfaces, and only payloads with `metrics` are recorded in the metrics chart/table. `phase: "test"` populates the Test Summary and Batch Comparison columns.
 
 ```python
-import json
-import os
-import urllib.request
+import tarmac_job as job
 
+job.message("evaluating")                              # stage transition
+job.progress(step=7, total=100)                        # 7% progress bar
+job.progress(45, step=45)                              # explicit percentage
+job.metrics({"loss": 0.62, "val/AP": 0.83}, step=7)    # train curve/table (phase="train" default)
+job.metrics({"test/AP": 0.87}, phase="test")           # Test Summary & Batch Compare
+job.summary({"test/AP": 0.87, "test/loss": 0.19})      # final summary values
 
-def report_progress(
-    metrics: dict[str, float] | None = None,
-    *,
-    step: float | None = None,
-    percent: float | None = None,
-    message: str = "",
-    phase: str = "train",
-) -> None:
-    url = os.environ.get("TARMAC_REPORT_URL")
-    if not url:
-        return
-    payload: dict[str, object] = {
-        "phase": phase,
-        "message": message,
-        "metrics": metrics or {},
-    }
-    if step is not None:
-        payload["step"] = step
-    if percent is not None:
-        payload["percent"] = percent
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode(),
-        headers={"Content-Type": "application/json"},
-    )
-    try:
-        urllib.request.urlopen(req, timeout=2)
-    except Exception:
-        pass
+path = job.artifact("predictions.json")                # inside $TARMAC_ARTIFACTS_DIR
+path.write_text('{"ok": true}')
+
+print("plain stdout/stderr is streamed to the Logs tab")
+job.log("training", level="INFO", epoch=1, loss=0.3)
+job.get_logger("train").warning("high learning rate")
 ```
+
+Reporting calls are no-ops when `TARMAC_REPORT_URL` is unset, so the same script runs locally unchanged (`job.artifact()` still works and writes into the local artifacts directory). Use `job.Reporter.from_env(strict=True)` when you instead want missing configuration or delivery failures to raise:
+
+```python
+reporter = job.Reporter.from_env(strict=True)
+reporter.progress(50)
+```
+
+`curl` works too:
 
 ```bash
 # Report a training step
@@ -235,7 +216,7 @@ curl -sf -X POST "$TARMAC_REPORT_URL" \
   -d '{"phase": "test", "metrics": {"test_mAP": 0.874, "test_loss": 0.19}}'
 ```
 
-</details>
+Agent completion notifications (Paseo) use the notifier flow in [skills/tarmac/SKILL.md](skills/tarmac/SKILL.md).
 
 ## Documentation
 

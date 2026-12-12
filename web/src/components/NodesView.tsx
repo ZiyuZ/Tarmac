@@ -17,6 +17,7 @@ import { interpolate, useI18n } from '../i18n';
 import type { Node } from '../types';
 import type { Theme } from '../hooks/useTheme';
 import { formatRelativeTime } from '../utils';
+import { ClusterOverview } from './analytics/ClusterOverview';
 import { NodeGPU } from './NodeGPU';
 import { NodeModal } from './NodeModal';
 import { NodeStatusBadge } from './StatusBadge';
@@ -80,6 +81,7 @@ export function NodesView({ nodes, theme, onRefresh, onOpenLimit }: NodesViewPro
       )}
 
       <div className="min-h-0 flex-1 overflow-y-auto pr-1">
+        {nodes.length > 0 && <ClusterOverview nodes={nodes} theme={theme} />}
         {nodes.length === 0 ? (
           <Card className="border-dashed px-6 py-12 text-center">
             <p className="text-sm font-medium text-[var(--text-secondary)]">{t.nodes.emptyTitle}</p>
@@ -365,7 +367,16 @@ export function NodesView({ nodes, theme, onRefresh, onOpenLimit }: NodesViewPro
                         </div>
                       )}
 
-                      {!node.gpu_snapshot || node.gpu_snapshot.length === 0 ? (
+                      {node.gpu_probe_error && (
+                        <Alert tone="warning" className="break-words">
+                          {node.gpu_probe_error === 'pending' ? t.waiting.gpu_probe : t.nodes.probeFailed}
+                          {node.gpu_sampled_at && ` · ${formatRelativeTime(node.gpu_sampled_at, lang)}`}
+                          {node.gpu_probe_error !== 'pending' && (
+                            <div className="mt-1 text-[11px] [overflow-wrap:anywhere]">{node.gpu_probe_error}</div>
+                          )}
+                        </Alert>
+                      )}
+                      {node.gpu_probe_error && !node.gpu_snapshot?.length ? null : !node.gpu_snapshot || node.gpu_snapshot.length === 0 ? (
                         <div className="rounded-lg border border-dashed border-[var(--border-hairline)] px-3 py-3 text-center text-[11px] text-[var(--text-muted)]">
                           {isOnline ? t.nodes.noGpus : t.nodes.startToViewGpus}
                         </div>

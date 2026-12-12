@@ -32,8 +32,14 @@ vet:
 race:
     CGO_ENABLED=1 go test -race -count=1 ./...
 
+sdk-test:
+    python3 -m unittest discover -s python/tests
+
+web-test:
+    node --test web/tests/*.test.mjs
+
 # Build embedded assets before compiling Go packages on a clean checkout.
-check: web-build vet test
+check: web-build web-test sdk-test vet test
 
 clean:
     rm -f {{binary}}

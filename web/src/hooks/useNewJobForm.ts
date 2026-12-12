@@ -16,31 +16,39 @@ export interface BatchJobRow {
   dependsPrev: boolean;
 }
 
+// Keep the original argv on submit unless the user edits the shell representation.
+function commandForEditing(argv: string[]) {
+  if (argv.length === 3 && argv[0] === 'bash' && argv[1] === '-lc') return argv[2];
+  return argv.map(arg => /^[A-Za-z0-9_./:@+-]+$/.test(arg) ? arg : "'" + arg.replaceAll("'", "'\\''") + "'").join(' ');
+}
+
 interface Options {
+  source?: Job;
   open: boolean;
   onClose: () => void;
   defaultBatchId: string;
   onCreated: (job: Job) => void;
 }
 
-export function useNewJobForm({ open, onClose, defaultBatchId, onCreated }: Options) {
+export function useNewJobForm({ source, open, onClose, defaultBatchId, onCreated }: Options) {
   const { t } = useI18n();
   const [mode, setMode] = useState<'single' | 'batch'>('single');
-  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(Boolean(source));
 
   // Shared / Single fields
-  const [name, setName] = useState('');
+  const [name, setName] = useState(source ? source.name + '-copy' : '');
   const [batchId, setBatchId] = useState(defaultBatchId);
-  const [commandText, setCommandText] = useState('');
-  const [workDir, setWorkDir] = useState('');
+  const [commandText, setCommandText] = useState(() => source ? commandForEditing(source.command) : '');
+  const [workDir, setWorkDir] = useState(source?.work_dir ?? '');
   const [cleanWorkspace, setCleanWorkspace] = useState(false);
-  const [nodeReq, setNodeReq] = useState('auto');
-  const [gpus, setGpus] = useState(0);
-  const [minVramMb, setMinVramMb] = useState(0);
-  const [priority, setPriority] = useState(0);
-  const [maxRetries, setMaxRetries] = useState(1);
-  const [requireTagsText, setRequireTagsText] = useState('');
-  const [collectGlob, setCollectGlob] = useState('');
+  const [nodeReq, setNodeReq] = useState(source?.node_req || 'auto');
+  const [gpus, setGpus] = useState(source?.gpus ?? 0);
+  const [minVramMb, setMinVramMb] = useState(source?.min_vram_mb ?? 0);
+  const [minDiskGb, setMinDiskGb] = useState(source?.min_disk_gb ?? 0);
+  const [priority, setPriority] = useState(source?.priority ?? 0);
+  const [maxRetries, setMaxRetries] = useState(source?.max_retries ?? 1);
+  const [requireTagsText, setRequireTagsText] = useState(source?.require_tags?.join(', ') ?? '');
+  const [collectGlob, setCollectGlob] = useState(source?.collect_glob ?? '');
   const [dependsOnText, setDependsOnText] = useState('');
   const [onFailure, setOnFailure] = useState<BatchFailurePolicy>('continue');
   const [notifyOn, setNotifyOn] = useState<NotifyPolicy>('smart');
@@ -88,7 +96,11 @@ export function useNewJobForm({ open, onClose, defaultBatchId, onCreated }: Opti
       const created = await api.createJob({
         name: name.trim() || undefined,
         batch_id: batchId.trim() || undefined,
-        command: ['bash', '-lc', trimmed],
+        command: source && commandText === commandForEditing(source.command)
+          ? source.command
+          : ['bash', '-lc', trimmed],
+        node: nodeReq,
+        min_disk_gb: minDiskGb || undefined,
         work_dir: workDir.trim() || undefined,
         clean_workspace: cleanWorkspace || undefined,
         project_dir: workDir.trim() || undefined,
@@ -190,6 +202,7 @@ export function useNewJobForm({ open, onClose, defaultBatchId, onCreated }: Opti
     nodeReq, setNodeReq,
     gpus, setGpus,
     minVramMb, setMinVramMb,
+    minDiskGb, setMinDiskGb,
     priority, setPriority,
     maxRetries, setMaxRetries,
     requireTagsText, setRequireTagsText,

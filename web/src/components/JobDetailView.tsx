@@ -13,6 +13,7 @@ import {
   Terminal,
   X,
 } from 'lucide-react';
+import { QueueReasons } from './QueueReasons';
 import { api } from '../api';
 import { interpolate, useI18n } from '../i18n';
 import { cn } from '../lib/utils';
@@ -58,7 +59,7 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
   const [copiedCmd, setCopiedCmd] = useState(false);
 
   // Logs state
-  const { rawLogs, logError } = useJobLogs(job, tab === 'logs');
+  const { logLines, logError } = useJobLogs(job, tab === 'logs');
 
   const [logLevelFilter, setLogLevelFilter] = useState<LogLevelFilter>('all');
 
@@ -137,7 +138,8 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
               </Tooltip>
             </div>
           )}
-          {job.progress && (
+          <QueueReasons job={job} />
+          {job.progress && job.status !== 'queued' && (
             <ProgressBar
               percent={job.progress.percent}
               step={job.progress.step}
@@ -386,7 +388,7 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
       {/* Tab Body (internal scroll container) */}
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden p-4">
         {tab === 'logs' && (
-          <LogsPanel job={job} rawLogs={rawLogs} logError={logError} levelFilter={logLevelFilter} />
+          <LogsPanel job={job} logLines={logLines} logError={logError} levelFilter={logLevelFilter} />
         )}
 
         {tab === 'messages' && messageEntries.length > 0 && (

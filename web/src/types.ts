@@ -56,6 +56,8 @@ export interface Node {
   disk_total_gb?: number;
   os_info?: string;
   hostname?: string;
+  gpu_probe_error?: string;
+  gpu_sampled_at?: number;
   gpu_snapshot: GPUInfo[];
   created_at: number;
   updated_at: number;
@@ -143,6 +145,7 @@ export interface Job {
   env: Record<string, string>;
   priority: number;
   status: JobStatus;
+  queue_reasons?: { code: string; node?: string; detail?: string }[];
   assigned_node?: string;
   assigned_gpus: string[];
   execution_id?: string;

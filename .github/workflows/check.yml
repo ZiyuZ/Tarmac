@@ -33,6 +33,11 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm run build
 
+      - name: Run frontend and Python SDK tests
+        run: |
+          node --test web/tests/*.test.mjs
+          python3 -m unittest discover -s python/tests
+
       - name: Setup Go
         uses: actions/setup-go@v7
         with:

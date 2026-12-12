@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import * as Plot from '@observablehq/plot';
+import { aggregateUsage } from './analytics/cluster';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import type { NodeUsagePoint } from '../types';
@@ -15,10 +16,9 @@ const SERIES_PALETTE = [
   '#CC79A7', // VRAM %
 ];
 
-interface NodeUsagePlotProps {
-  nodeId: string;
-  theme: Theme;
-}
+type NodeUsagePlotProps = { theme: Theme } & (
+  { nodeId: string; clusterIds?: never } | { nodeId?: never; clusterIds: string[] }
+);
 
 interface UsagePlotPoint {
   time: Date;
@@ -26,13 +26,16 @@ interface UsagePlotPoint {
   series: string;
 }
 
-export function NodeUsagePlot({ nodeId, theme }: NodeUsagePlotProps) {
+export function NodeUsagePlot({ nodeId, clusterIds, theme }: NodeUsagePlotProps) {
   const { t } = useI18n();
   const { prefs } = useChartPrefs();
   const { emaEnabled, emaAlpha } = prefs;
   const [hours, setHours] = useState<'1' | '6' | '24'>('1');
   const [points, setPoints] = useState<NodeUsagePoint[]>([]);
   const [loading, setLoading] = useState(true);
+  const [failures, setFailures] = useState(0);
+  const idsKey = JSON.stringify(clusterIds?.slice().sort() ?? [nodeId]);
+  const isCluster = !!clusterIds;
   const containerRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
 
@@ -45,31 +48,43 @@ export function NodeUsagePlot({ nodeId, theme }: NodeUsagePlotProps) {
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
-
-  const loadUsage = useCallback(async () => {
-    setLoading(true);
-    try {
-      const data = await api.getNodeUsage(nodeId, Number(hours));
-      setPoints(data ?? []);
-    } catch {
-      setPoints([]);
-    } finally {
-      setLoading(false);
-    }
-  }, [nodeId, hours]);
+  }, [loading, points.length > 0]);
 
   useEffect(() => {
-    loadUsage();
-  }, [loadUsage]);
+    let cancelled = false;
+    let timer: number;
+    const ids: string[] = JSON.parse(idsKey);
+    const load = async () => {
+      const data: NodeUsagePoint[] = [];
+      let failed = 0;
+      // Bound simultaneous requests when a cluster has many nodes.
+      for (let i = 0; i < ids.length; i += 4) {
+        const results = await Promise.allSettled(
+          ids.slice(i, i + 4).map((id) => api.getNodeUsage(id, Number(hours))),
+        );
+        if (cancelled) return;
+        for (const result of results) {
+          if (result.status === 'fulfilled') {
+            for (const point of result.value ?? []) data.push(point);
+          } else failed++;
+        }
+      }
+      setFailures(failed);
+      setPoints(isCluster ? aggregateUsage(data, Number(hours)) : data);
+      setLoading(false);
+      timer = window.setTimeout(load, 60000);
+    };
+    setLoading(true);
+    setFailures(0);
+    load();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [idsKey, isCluster, hours]);
 
   const seriesNames = useMemo(
-    () => [
-      `${t.nodes.cpu} %`,
-      `${t.nodes.ram} %`,
-      `${t.nodes.gpuUtil} %`,
-      `${t.nodes.vram} %`,
-    ],
+    () => [`${t.nodes.cpu} %`, `${t.nodes.ram} %`, `${t.nodes.gpuUtil} %`, `${t.nodes.vram} %`],
     [t.nodes.cpu, t.nodes.ram, t.nodes.gpuUtil, t.nodes.vram],
   );
 
@@ -77,8 +92,7 @@ export function NodeUsagePlot({ nodeId, theme }: NodeUsagePlotProps) {
     const out: UsagePlotPoint[] = [];
     for (const p of points) {
       const time = new Date(p.created_at * 1000);
-      const ramPct =
-        p.mem_total_mb > 0 ? Math.min(100, (p.mem_used_mb / p.mem_total_mb) * 100) : 0;
+      const ramPct = p.mem_total_mb > 0 ? Math.min(100, (p.mem_used_mb / p.mem_total_mb) * 100) : 0;
       const vramPct =
         p.vram_total_mb > 0 ? Math.min(100, (p.vram_used_mb / p.vram_total_mb) * 100) : 0;
 
@@ -210,7 +224,7 @@ export function NodeUsagePlot({ nodeId, theme }: NodeUsagePlotProps) {
     );
 
     const chart = Plot.plot({
-      width: Math.max(width || el.clientWidth || 480, 320),
+      width: Math.max(width || el.clientWidth || 480, 210),
       height: 200,
       marginLeft: 44,
       marginRight: 20,
@@ -226,6 +240,9 @@ export function NodeUsagePlot({ nodeId, theme }: NodeUsagePlotProps) {
       x: {
         type: 'time',
         domain: [domainStart, domainEnd],
+        ticks: Math.max(2, Math.floor(width / 90)),
+        tickFormat: (date) =>
+          date.toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit' }),
         label: null,
       },
       y: {
@@ -246,7 +263,17 @@ export function NodeUsagePlot({ nodeId, theme }: NodeUsagePlotProps) {
     return () => {
       chart.remove();
     };
-  }, [plotData, smoothedData, emaEnabled, points.length, hours, seriesNames, theme, width, t.nodes.percentAxis]);
+  }, [
+    plotData,
+    smoothedData,
+    emaEnabled,
+    points.length,
+    hours,
+    seriesNames,
+    theme,
+    width,
+    t.nodes.percentAxis,
+  ]);
 
   return (
     <div className="space-y-2.5 pt-2">
@@ -269,11 +296,16 @@ export function NodeUsagePlot({ nodeId, theme }: NodeUsagePlotProps) {
         </Tabs>
       </div>
 
+      {failures > 0 && (
+        <p role="status" className="text-xs text-[var(--warning-text)]">
+          {t.analytics.partialUsage} {failures}
+        </p>
+      )}
       {loading ? (
         <div className="rounded-lg border border-dashed border-[var(--border-hairline)] py-6 text-center text-[11px] text-[var(--text-muted)]">
           {t.nodes.usageLoading}
         </div>
-      ) : plotData.length === 0 ? (
+      ) : plotData.length === 0 && failures > 0 ? null : plotData.length === 0 ? (
         <div className="rounded-lg border border-dashed border-[var(--border-hairline)] py-6 text-center text-[11px] text-[var(--text-muted)]">
           {t.nodes.usageEmpty}
         </div>

@@ -16,6 +16,7 @@ import { interpolate, useI18n } from './i18n';
 import type { Batch, Job, JobProgressEvent, Node, Notifier } from './types';
 import { useTheme } from './hooks/useTheme';
 import { useGlobalSSE } from './hooks/useSSE';
+import { CommandPalette } from './components/CommandPalette';
 import { BatchesView } from './components/BatchesView';
 import { NewJobModal } from './components/NewJobModal';
 import { Badge } from './components/ui/badge';
@@ -66,9 +67,17 @@ export function App() {
   const [error, setError] = useState('');
 
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
+  const [source, setSource] = useState<Job>();
+  const [searchRequest, setSearchRequest] = useState(0);
   const [newJobOpen, setNewJobOpen] = useState(false);
   const [newJobBatchId, setNewJobBatchId] = useState<string>('');
   const [nodesPopoverOpen, setNodesPopoverOpen] = useState(false);
+
+  const create = (batchId = '', template?: Job) => {
+    setSource(template);
+    setNewJobBatchId(batchId);
+    setNewJobOpen(true);
+  };
 
   const refreshAll = useCallback(async () => {
     try {
@@ -374,6 +383,24 @@ export function App() {
           </h1>
 
           <div className="flex items-center gap-2">
+            <CommandPalette jobs={jobs}
+              create={() => create()}
+              search={() => {
+                setNav('batches');
+                setSelectedJobId(null);
+                setSearchRequest(n => n + 1);
+              }}
+              openJob={(id) => { setNav('batches'); setSelectedJobId(id); }}
+              actions={[
+                ...navItems.map(item => ({ label: item.label, run: () => {
+                  setShowLimit(false);
+                  setNav(item.id);
+                  if (item.id === 'batches') setSelectedJobId(null);
+                } })),
+                { label: t.app.refresh, run: refreshAll },
+                { label: theme === 'light' ? t.app.switchToDark : t.app.switchToLight, run: toggleTheme },
+                ...(selectedJob && nav === 'batches' ? [{ label: t.jobActions.copy, run: () => create('', selectedJob) }] : []),
+              ]} />
             {/* Nodes Online Summary Popover */}
             <Popover open={nodesPopoverOpen} onOpenChange={setNodesPopoverOpen}>
               <PopoverTrigger asChild>
@@ -558,10 +585,9 @@ export function App() {
                         jobs={jobs}
                         selectedJobId={selectedJobId}
                         onSelectJob={(id) => setSelectedJobId(id)}
-                        onOpenNewJob={(batchId) => {
-                          setNewJobBatchId(batchId ?? '');
-                          setNewJobOpen(true);
-                        }}
+                        onOpenNewJob={create}
+                        searchRequest={searchRequest}
+                        onSearchFocused={() => setSearchRequest(0)}
                         onRefresh={refreshAll}
                       />
                     </div>
@@ -597,12 +623,15 @@ export function App() {
       </div>
 
       <NewJobModal
+        key={source?.id ?? 'blank'}
+        source={source}
         open={newJobOpen}
-        onClose={() => setNewJobOpen(false)}
+        onClose={() => { setNewJobOpen(false); setSource(undefined); }}
         nodes={nodes}
         notifiers={notifiers}
         defaultBatchId={newJobBatchId}
         onCreated={(job) => {
+          setNav('batches');
           handleJobUpdated(job);
           setSelectedJobId(job.id);
         }}

@@ -39,7 +39,7 @@ export function AdvancedOptions({ form, notifiers }: { form: NewJobForm; notifie
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                 <div>
                   <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
                     {t.newJob.minVram}
@@ -47,12 +47,17 @@ export function AdvancedOptions({ form, notifiers }: { form: NewJobForm; notifie
                   <Input
                     type="number"
                     min={0}
-                    step={1024}
+                    step={1}
                     value={minVramMb}
                     onChange={(e) => setMinVramMb(Number(e.target.value))}
                     className="tabular-nums"
                   />
                 </div>
+                <label className="text-xs font-medium text-[var(--text-secondary)]">
+                  {t.jobActions.minDisk}
+                  <Input type="number" className="mt-1 tabular-nums" min={0}
+                    value={form.minDiskGb} onChange={(e) => form.setMinDiskGb(Number(e.target.value))} />
+                </label>
                 <div>
                   <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
                     {t.newJob.priority}

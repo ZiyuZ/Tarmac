@@ -519,7 +519,7 @@ export function NotifiersView({ notifiers, nodes, onRefresh }: NotifiersViewProp
                     rows={3}
                     value={commandTemplate}
                     onChange={(e) => setCommandTemplate(e.target.value)}
-                    placeholder="notify-send 'Tarmac' '{{.Summary}}'"
+                    placeholder={'notify-send Tarmac "$TARMAC_NOTIFY_MESSAGE"'}
                     className="font-mono"
                   />
                 </div>

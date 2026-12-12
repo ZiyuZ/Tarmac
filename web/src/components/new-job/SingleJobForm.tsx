@@ -20,6 +20,7 @@ export function SingleJobForm({ form, nodes, notifiers, onClose }: Props) {
     name, setName, batchId, setBatchId, commandText, setCommandText, workDir, setWorkDir,
     nodeReq, setNodeReq, gpus, setGpus, advancedOpen, setAdvancedOpen, submitting,
   } = form;
+  const unavailable = nodeReq !== 'auto' && !nodes.some((n) => n.id === nodeReq);
   return (
     <form onSubmit={form.handleSingleSubmit} className="space-y-4">
       {/* Core Section */}
@@ -84,6 +85,9 @@ export function SingleJobForm({ form, nodes, notifiers, onClose }: Props) {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="auto">{t.newJob.autoNode}</SelectItem>
+                {unavailable && (
+                  <SelectItem value={nodeReq}>{nodeReq} ({t.jobActions.missingNode})</SelectItem>
+                )}
                 {nodes.map((n) => (
                   <SelectItem key={n.id} value={n.id}>
                     {n.id} ({n.kind})
@@ -140,7 +144,7 @@ export function SingleJobForm({ form, nodes, notifiers, onClose }: Props) {
         <Button type="button" variant="outline" onClick={onClose}>
           {t.newJob.cancel}
         </Button>
-        <Button type="submit" disabled={submitting}>
+        <Button type="submit" disabled={submitting || unavailable}>
           {submitting ? t.newJob.submitting : t.newJob.submit}
         </Button>
       </div>

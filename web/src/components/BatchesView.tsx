@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Archive,
@@ -8,6 +8,7 @@ import {
   ChevronDown,
   ChevronRight,
   Cpu,
+  Copy,
   FolderGit2,
   Info,
   Plus,
@@ -17,6 +18,7 @@ import {
   Square,
 } from 'lucide-react';
 import { statuses, useBatchFilter } from '../hooks/useBatchFilter';
+import { QueueReasons } from './QueueReasons';
 import { api } from '../api';
 import { interpolate, useI18n } from '../i18n';
 import type { Batch, Job } from '../types';
@@ -27,6 +29,8 @@ import {
   isTerminalStatus,
 } from '../utils';
 import { errMessage, useFeedback } from './ui/feedback';
+import { SavedFilters } from './SavedFilters';
+import { SelectionBar, SelectionToggle, useJobSelection } from './JobSelection';
 import { BatchCompareModal } from './BatchCompareModal';
 import { JobStatusBadge, StatusDot } from './StatusBadge';
 import { Badge } from './ui/badge';
@@ -42,7 +46,9 @@ interface BatchesViewProps {
   jobs: Job[];
   selectedJobId: string | null;
   onSelectJob: (jobId: string) => void;
-  onOpenNewJob: (batchId?: string) => void;
+  onOpenNewJob: (batchId?: string, source?: Job) => void;
+  searchRequest: number;
+  onSearchFocused: () => void;
   onRefresh: () => void;
 }
 
@@ -52,12 +58,20 @@ export function BatchesView({
   selectedJobId,
   onSelectJob,
   onOpenNewJob,
+  searchRequest, onSearchFocused,
   onRefresh,
 }: BatchesViewProps) {
   const { t, lang } = useI18n();
   const feedback = useFeedback();
   const { tab, setTab, search, setSearch, status, setStatus, totals, filteredBatches, filtering, reset } =
     useBatchFilter(batches, jobs, t.status);
+  const selection = useJobSelection(jobs, onRefresh);
+  const searchInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!searchRequest) return;
+    searchInput.current?.select();
+    onSearchFocused();
+  }, [searchRequest, onSearchFocused]);
   const [collapsedBatches, setCollapsedBatches] = useState<Record<string, boolean>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [compareBatchId, setCompareBatchId] = useState<string | null>(null);
@@ -153,21 +167,28 @@ export function BatchesView({
           </TabsList>
         </Tabs>
 
-        <div className="relative order-last flex w-full items-center @min-[560px]:order-none @min-[560px]:ml-auto @min-[560px]:w-64">
+        <div className="relative order-last flex w-full items-center @min-[620px]:order-none @min-[620px]:ml-auto @min-[620px]:w-64">
           <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[var(--text-muted)]" />
-          <Input value={search} onChange={(e) => setSearch(e.target.value)}
+          <Input ref={searchInput} value={search} onChange={(e) => setSearch(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Escape') setSearch(''); }}
             aria-label={t.batches.filterPlaceholder} placeholder={t.batches.filterPlaceholder}
-            className="bg-[var(--bg-surface)] px-8" />
-          {search && <Button variant="ghost" size="icon-sm" className="absolute right-0.5"
+            className="bg-[var(--bg-surface)] pl-8 pr-16" />
+          {search && <Button variant="ghost" size="icon-sm" className="absolute right-8"
             aria-label={t.batches.clearSearch} onClick={() => setSearch('')}>
             <X className="h-3.5 w-3.5" />
           </Button>}
+          <div className="absolute right-0.5">
+            <SavedFilters current={{ tab, status, search: search.trim() }}
+              apply={(f) => { setTab(f.tab); setSearch(f.search); setStatus(f.status); }} />
+          </div>
         </div>
-          <Button className="h-8" onClick={() => onOpenNewJob()}>
+        <div className="flex items-center gap-1">
+          <SelectionToggle selection={selection} />
+          <Button className="h-8 @max-[340px]:w-8 @max-[340px]:px-0" aria-label={t.batches.newJob} onClick={() => onOpenNewJob()}>
             <Plus className="h-3.5 w-3.5" />
-            {t.batches.newJob}
+            <span className="@max-[340px]:hidden">{t.batches.newJob}</span>
           </Button>
+        </div>
       </div>
 
       {(totals.all > 0 || status !== 'all') && (
@@ -187,6 +208,8 @@ export function BatchesView({
           })}
         </div>
       )}
+
+      {selection.ids && <SelectionBar selection={selection} matches={filteredBatches.flatMap(b => b.visibleJobs)} />}
 
       {/* Scrollable Batch List */}
       <div className="min-h-0 flex-1 overflow-y-auto pr-1">
@@ -210,6 +233,13 @@ export function BatchesView({
                   {/* Batch Header: Line 1 = title + right-aligned actions; Line 2 = status counts + tail-preserved path + time */}
                   <div className="space-y-1.5 border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)]/50 px-3.5 py-2">
                     <div className="flex items-center justify-between gap-2">
+                      {selection.ids && visibleJobs.length > 0 && (
+                        <input type="checkbox" disabled={selection.working}
+                          aria-label={interpolate(t.jobActions.selectBatch, { batch: batch.id })}
+                          checked={visibleJobs.every(j => selection.ids?.has(j.id))}
+                          ref={el => { if (el) el.indeterminate = visibleJobs.some(j => selection.ids?.has(j.id)) && !el.checked; }}
+                          onChange={() => selection.toggle(visibleJobs)} />
+                      )}
                       <button
                         type="button"
                         aria-expanded={!collapsed}
@@ -412,13 +442,21 @@ export function BatchesView({
                                 isSelected ? 'bg-[var(--accent-soft)]' : ''
                               }`}
                             >
+                              {selection.ids && (
+                                <input type="checkbox" className="relative z-10 h-4 w-4 shrink-0 cursor-pointer"
+                                  aria-label={interpolate(t.jobActions.selectJob, { job: job.name })}
+                                  disabled={selection.working} checked={selection.ids.has(job.id)}
+                                  onChange={() => selection.toggle([job])} />
+                              )}
                               <div className="min-w-0 flex-1 space-y-1">
                                 {/* Line 1: status + name + critical badges (left) | inline progress (right) */}
                                 <div className="flex items-center justify-between gap-2">
                                   <div className="flex min-w-0 items-center gap-2">
                                     <JobStatusBadge status={job.status} />
                                     <button type="button" title={job.name} aria-current={isSelected || undefined}
-                                      onClick={() => onSelectJob(job.id)}
+                                      disabled={selection.working}
+                                      aria-pressed={selection.ids?.has(job.id)}
+                                      onClick={() => selection.ids ? selection.toggle([job]) : onSelectJob(job.id)}
                                       className="cursor-pointer truncate text-left text-xs font-semibold text-[var(--text-primary)] after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-[var(--accent)]">
                                       {job.name}
                                     </button>
@@ -459,7 +497,9 @@ export function BatchesView({
                                   <span className="shrink-0 tabular-nums">
                                     {formatDuration(job.started_at, job.finished_at)}
                                   </span>
-                                  {!isTerminalStatus(job.status) && (job.progress?.step !== undefined || job.progress?.message) ? (
+                                  {job.status === 'queued' && job.queue_reasons?.length ? (
+                                    <QueueReasons job={job} compact />
+                                  ) : !isTerminalStatus(job.status) && (job.progress?.step !== undefined || job.progress?.message) ? (
                                     <span className="min-w-0 truncate font-mono text-[var(--text-secondary)]">
                                       {job.progress.step !== undefined ? `${t.batches.step} ${job.progress.step}` : ''}
                                       {job.progress.step !== undefined && job.progress.message ? ' · ' : ''}
@@ -477,9 +517,18 @@ export function BatchesView({
                                 </div>
                               </div>
 
-                              <div
+                              {!selection.ids && <div
                                 className="relative flex items-center gap-0.5 opacity-80 transition-opacity group-hover:opacity-100"
                               >
+                                <Tooltip>
+                                  <TooltipTrigger asChild>
+                                    <Button size="icon-sm" variant="ghost" aria-label={t.jobActions.copy}
+                                      onClick={() => onOpenNewJob('', job)}>
+                                      <Copy className="h-3.5 w-3.5" />
+                                    </Button>
+                                  </TooltipTrigger>
+                                  <TooltipContent>{t.jobActions.copy}</TooltipContent>
+                                </Tooltip>
                                 {job.status === 'queued' && (
                                   <Tooltip>
                                     <TooltipTrigger asChild>
@@ -529,7 +578,7 @@ export function BatchesView({
                                     <TooltipContent>{t.batches.retryTooltip}</TooltipContent>
                                   </Tooltip>
                                 )}
-                              </div>
+                              </div>}
                             </div>
                           );
                         })

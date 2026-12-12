@@ -130,9 +130,9 @@ export const api = {
     request<WorkerLogsResponse>(
       `/api/jobs/${encodeURIComponent(id)}/logs?offset=${offset}`,
     ),
-  getJobMetrics: (id: string, afterId = 0) =>
+  getJobMetrics: (id: string, afterId = 0, includeMessages = false) =>
     request<JobMetric[]>(
-      `/api/jobs/${encodeURIComponent(id)}/metrics?after_id=${afterId}`,
+      `/api/jobs/${encodeURIComponent(id)}/metrics?after_id=${afterId}${includeMessages ? '&include_messages=1' : ''}`,
     ),
   listJobFiles: (id: string, path = '') => {
     const sp = new URLSearchParams();

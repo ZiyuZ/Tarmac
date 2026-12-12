@@ -1,4 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { Download } from 'lucide-react';
+import { Button } from './ui/button';
+import { exportCsv } from './analytics/csv';
 import { formatMetric } from '../utils';
 import { api } from '../api';
 import { interpolate, useI18n } from '../i18n';
@@ -12,16 +15,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from './ui/dialog';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from './ui/table';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './ui/table';
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
 import { Alert } from './ui/alert';
+
+const ComparisonCurves = lazy(() =>
+  import('./analytics/ComparisonCurves').then((m) => ({ default: m.ComparisonCurves })),
+);
+type ComparisonMode = 'test' | 'latest' | 'curves';
 
 interface BatchCompareModalProps {
   batchId: string | null;
@@ -36,16 +37,12 @@ function isMinimizeMetric(key: string): boolean {
   return MINIMIZE_PATTERNS.some((p) => lower.includes(p));
 }
 
-export function BatchCompareModal({
-  batchId,
-  onClose,
-  onSelectJob,
-}: BatchCompareModalProps) {
+export function BatchCompareModal({ batchId, onClose, onSelectJob }: BatchCompareModalProps) {
   const { t } = useI18n();
   const [summary, setSummary] = useState<BatchMetricsSummary | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [mode, setMode] = useState<'test' | 'latest'>('test');
+  const [mode, setMode] = useState<ComparisonMode>('test');
   const [sortCol, setSortCol] = useState<string>('job_name');
   const [sortAsc, setSortAsc] = useState(true);
 
@@ -53,6 +50,7 @@ export function BatchCompareModal({
     if (!batchId) return;
     let cancelled = false;
     setLoading(true);
+    setSummary(null);
     setError('');
     api
       .getBatchMetricsSummary(batchId)
@@ -79,7 +77,7 @@ export function BatchCompareModal({
 
   const columns = useMemo(() => {
     if (!summary) return [];
-    return mode === 'test' ? summary.test_columns ?? [] : summary.latest_columns ?? [];
+    return mode === 'test' ? (summary.test_columns ?? []) : (summary.latest_columns ?? []);
   }, [summary, mode]);
 
   const bestByColumn = useMemo(() => {
@@ -112,9 +110,7 @@ export function BatchCompareModal({
           : b.job_name.localeCompare(a.job_name);
       }
       if (sortCol === 'status') {
-        return sortAsc
-          ? a.status.localeCompare(b.status)
-          : b.status.localeCompare(a.status);
+        return sortAsc ? a.status.localeCompare(b.status) : b.status.localeCompare(a.status);
       }
       if (sortCol === 'node') {
         return sortAsc
@@ -139,21 +135,44 @@ export function BatchCompareModal({
     }
   };
 
+  const download = () => {
+    exportCsv(batchId + '-' + mode, [
+      ['job_id', 'job_name', 'status', 'node', ...columns],
+      ...sortedRows.map((row) => [
+        row.job_id,
+        row.job_name,
+        row.status,
+        row.node,
+        ...columns.map((key) => (mode === 'test' ? row.test_metrics : row.latest_metrics)?.[key]),
+      ]),
+    ]);
+  };
+
   return (
     <Dialog open={!!batchId} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-w-4xl">
         <DialogHeader>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
+            <div className="min-w-0 [overflow-wrap:anywhere]">
               <DialogTitle>{t.batches.compareTitle}</DialogTitle>
               <DialogDescription>
                 {interpolate(t.batches.compareSubtitle, { id: batchId ?? '' })}
               </DialogDescription>
             </div>
-            <Tabs value={mode} onValueChange={(v) => setMode(v as 'test' | 'latest')}>
-              <TabsList>
+            <Tabs
+              value={mode}
+              onValueChange={(v) => {
+                setSortCol('job_name');
+                setSortAsc(true);
+                setMode(v as ComparisonMode);
+              }}
+            >
+              <TabsList className="h-auto flex-wrap [&>button]:px-2 [&>button]:py-1">
                 <TabsTrigger value="test">{t.batches.tabTestFinal}</TabsTrigger>
                 <TabsTrigger value="latest">{t.batches.tabLatest}</TabsTrigger>
+                <TabsTrigger value="curves" disabled={!summary?.latest_columns?.length}>
+                  {t.analytics.curves}
+                </TabsTrigger>
               </TabsList>
             </Tabs>
           </div>
@@ -173,88 +192,112 @@ export function BatchCompareModal({
             <div className="rounded-lg border border-dashed border-[var(--border-hairline)] py-12 text-center text-xs text-[var(--text-muted)]">
               {t.batches.compareEmpty}
             </div>
+          ) : mode === 'curves' ? (
+            <Suspense
+              fallback={
+                <span role="status" className="text-xs">
+                  {t.batches.compareLoading}
+                </span>
+              }
+            >
+              <ComparisonCurves
+                summary={summary}
+                onSelectJob={(id) => {
+                  onSelectJob(id);
+                  onClose();
+                }}
+              />
+            </Suspense>
           ) : (
-            <div className="max-h-[60vh] overflow-auto rounded-lg border border-[var(--border-hairline)]">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead
-                      onClick={() => handleSort('job_name')}
-                      className="cursor-pointer whitespace-nowrap hover:text-[var(--text-primary)]"
-                    >
-                      {t.batches.colJob} {sortCol === 'job_name' ? (sortAsc ? '↑' : '↓') : ''}
-                    </TableHead>
-                    <TableHead
-                      onClick={() => handleSort('status')}
-                      className="cursor-pointer whitespace-nowrap hover:text-[var(--text-primary)]"
-                    >
-                      {t.batches.colStatus} {sortCol === 'status' ? (sortAsc ? '↑' : '↓') : ''}
-                    </TableHead>
-                    <TableHead
-                      onClick={() => handleSort('node')}
-                      className="cursor-pointer whitespace-nowrap hover:text-[var(--text-primary)]"
-                    >
-                      {t.batches.colNode} {sortCol === 'node' ? (sortAsc ? '↑' : '↓') : ''}
-                    </TableHead>
-                    {columns.map((col) => (
+            <>
+              <div className="mb-2 flex justify-end">
+                <Button variant="outline" size="sm" onClick={download}>
+                  <Download className="h-3.5 w-3.5" />
+                  {t.analytics.csv}
+                </Button>
+              </div>
+              <div className="max-h-[60vh] overflow-auto rounded-lg border border-[var(--border-hairline)]">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
                       <TableHead
-                        key={col}
-                        onClick={() => handleSort(col)}
-                        className="cursor-pointer whitespace-nowrap text-right font-mono hover:text-[var(--text-primary)]"
+                        onClick={() => handleSort('job_name')}
+                        className="cursor-pointer whitespace-nowrap hover:text-[var(--text-primary)]"
                       >
-                        {col} {sortCol === col ? (sortAsc ? '↑' : '↓') : ''}
+                        {t.batches.colJob} {sortCol === 'job_name' ? (sortAsc ? '↑' : '↓') : ''}
                       </TableHead>
-                    ))}
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {sortedRows.map((row) => {
-                    const metricMap = mode === 'test' ? row.test_metrics : row.latest_metrics;
-                    return (
-                      <TableRow key={row.job_id}>
-                        <TableCell className="whitespace-nowrap">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onSelectJob(row.job_id);
-                              onClose();
-                            }}
-                            className="font-medium text-[var(--text-primary)] hover:underline cursor-pointer"
-                          >
-                            {row.job_name}
-                          </button>
-                        </TableCell>
-                        <TableCell className="whitespace-nowrap">
-                          <JobStatusBadge status={row.status} />
-                        </TableCell>
-                        <TableCell className="whitespace-nowrap font-mono text-[11px] text-[var(--text-muted)]">
-                          {row.node || '—'}
-                        </TableCell>
-                        {columns.map((col) => {
-                          const val = metricMap?.[col];
-                          const isBest =
-                            typeof val === 'number' &&
-                            bestByColumn[col] !== undefined &&
-                            val === bestByColumn[col];
-                          return (
-                            <TableCell
-                              key={col}
-                              className={`whitespace-nowrap text-right font-mono text-[11px] tabular-nums ${
-                                isBest
-                                  ? 'font-bold text-[var(--success-text)]'
-                                  : 'text-[var(--text-secondary)]'
-                              }`}
+                      <TableHead
+                        onClick={() => handleSort('status')}
+                        className="cursor-pointer whitespace-nowrap hover:text-[var(--text-primary)]"
+                      >
+                        {t.batches.colStatus} {sortCol === 'status' ? (sortAsc ? '↑' : '↓') : ''}
+                      </TableHead>
+                      <TableHead
+                        onClick={() => handleSort('node')}
+                        className="cursor-pointer whitespace-nowrap hover:text-[var(--text-primary)]"
+                      >
+                        {t.batches.colNode} {sortCol === 'node' ? (sortAsc ? '↑' : '↓') : ''}
+                      </TableHead>
+                      {columns.map((col) => (
+                        <TableHead
+                          key={col}
+                          onClick={() => handleSort(col)}
+                          className="cursor-pointer whitespace-nowrap text-right font-mono hover:text-[var(--text-primary)]"
+                        >
+                          {col} {sortCol === col ? (sortAsc ? '↑' : '↓') : ''}
+                        </TableHead>
+                      ))}
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {sortedRows.map((row) => {
+                      const metricMap = mode === 'test' ? row.test_metrics : row.latest_metrics;
+                      return (
+                        <TableRow key={row.job_id}>
+                          <TableCell className="whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onSelectJob(row.job_id);
+                                onClose();
+                              }}
+                              className="font-medium text-[var(--text-primary)] hover:underline cursor-pointer"
                             >
-                              {typeof val === 'number' ? formatMetric(val) : '—'}
-                            </TableCell>
-                          );
-                        })}
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-            </div>
+                              {row.job_name}
+                            </button>
+                          </TableCell>
+                          <TableCell className="whitespace-nowrap">
+                            <JobStatusBadge status={row.status} />
+                          </TableCell>
+                          <TableCell className="whitespace-nowrap font-mono text-[11px] text-[var(--text-muted)]">
+                            {row.node || '—'}
+                          </TableCell>
+                          {columns.map((col) => {
+                            const val = metricMap?.[col];
+                            const isBest =
+                              typeof val === 'number' &&
+                              bestByColumn[col] !== undefined &&
+                              val === bestByColumn[col];
+                            return (
+                              <TableCell
+                                key={col}
+                                className={`whitespace-nowrap text-right font-mono text-[11px] tabular-nums ${
+                                  isBest
+                                    ? 'font-bold text-[var(--success-text)]'
+                                    : 'text-[var(--text-secondary)]'
+                                }`}
+                              >
+                                {typeof val === 'number' ? formatMetric(val) : '—'}
+                              </TableCell>
+                            );
+                          })}
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </div>
+            </>
           )}
         </DialogBody>
       </DialogContent>
