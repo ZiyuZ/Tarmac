@@ -9,34 +9,47 @@ import (
 	"github.com/ZiyuZ/Tarmac/internal/model"
 )
 
-// The insert helpers run against either the default connection or a submission transaction.
+// Store helpers work with a database connection or a transaction.
+type querier interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
 type executor interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }
 
 // SubmitJobs appends jobs atomically, creating the batch only if it does not exist.
 // On success DependsOn contains resolved, unique job IDs in request order.
-func (s *Store) SubmitJobs(ctx context.Context, batch *model.Batch, jobs []*model.Job) error {
+// The returned batch is non-nil only if it was restored from the archive.
+func (s *Store) SubmitJobs(ctx context.Context, batch *model.Batch, jobs []*model.Job) (*model.Batch, error) {
 	if len(jobs) == 0 {
-		return fmt.Errorf("%w: jobs list is required", model.ErrInvalidInput)
+		return nil, fmt.Errorf("%w: jobs list is required", model.ErrInvalidInput)
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer tx.Rollback()
 
 	if err := insertBatch(ctx, tx, batch, true); err != nil {
-		return err
+		return nil, err
 	}
 	if err := validateBatchNotifier(ctx, tx, batch); err != nil {
-		return err
+		return nil, err
 	}
 
+	if err := insertJobs(ctx, tx, batch.ID, jobs); err != nil {
+		return nil, err
+	}
+	return commitQueuedJobs(ctx, tx, batch.ID)
+}
+
+func insertJobs(ctx context.Context, tx *sql.Tx, batchID string, jobs []*model.Job) error {
 	// Insert every name before resolving references, including forward references.
 	for _, job := range jobs {
-		if job == nil || job.BatchID != batch.ID {
-			return fmt.Errorf("%w: expected jobs for batch %s", model.ErrInvalidInput, batch.ID)
+		if job == nil || job.BatchID != batchID {
+			return fmt.Errorf("%w: expected jobs for batch %s", model.ErrInvalidInput, batchID)
 		}
 		if err := insertJob(ctx, tx, job); err != nil {
 			return err
@@ -54,7 +67,7 @@ func (s *Store) SubmitJobs(ctx context.Context, batch *model.Batch, jobs []*mode
 			err := tx.QueryRowContext(ctx, `
 				SELECT id FROM jobs WHERE (batch_id = ? AND name = ?) OR id = ?
 				ORDER BY (batch_id = ? AND name = ?) DESC LIMIT 1`,
-				batch.ID, ref, ref, batch.ID, ref).Scan(&id)
+				batchID, ref, ref, batchID, ref).Scan(&id)
 			if errors.Is(err, sql.ErrNoRows) {
 				return fmt.Errorf("%w: job %q depends on unknown job %q", model.ErrInvalidInput, job.Name, ref)
 			}
@@ -72,7 +85,7 @@ func (s *Store) SubmitJobs(ctx context.Context, batch *model.Batch, jobs []*mode
 		}
 		job.DependsOn = deps
 	}
-	return tx.Commit()
+	return nil
 }
 
 // Existing batches retain their policy. Check the stored destination in the
@@ -107,4 +120,52 @@ func validateBatchNotifier(ctx context.Context, tx *sql.Tx, requested *model.Bat
 		return err
 	}
 	return notifier.ValidateTarget(target)
+}
+
+// RetryJob resets a terminal job and restores its batch in a single transaction.
+// As with SubmitJobs, a nil batch means it was already active.
+func (s *Store) RetryJob(ctx context.Context, id string) (*model.Job, *model.Batch, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer tx.Rollback()
+	job, err := getJob(ctx, tx, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !job.Status.IsTerminal() {
+		return nil, nil, fmt.Errorf("%w: cannot retry job in status %q", model.ErrConflict, job.Status)
+	}
+	job.Status = model.JobStatusQueued
+	job.AssignedNode = ""
+	job.AssignedGPUs = nil
+	job.ExecutionID = ""
+	job.Artifacts = nil
+	job.ExitCode = nil
+	job.FailureReason = ""
+	job.StartedAt = 0
+	job.Progress = nil
+	job.FinishedAt = 0
+	if err := updateJob(ctx, tx, job); err != nil {
+		return nil, nil, err
+	}
+	restored, err := commitQueuedJobs(ctx, tx, job.BatchID)
+	if err != nil {
+		return nil, nil, err
+	}
+	return job, restored, nil
+}
+
+func commitQueuedJobs(ctx context.Context, tx *sql.Tx, batchID string) (*model.Batch, error) {
+	restored, err := scanBatch(tx.QueryRowContext(ctx, `
+		UPDATE batches SET archived = 0, updated_at = ?
+		WHERE id = ? AND archived = 1 RETURNING `+batchSelectCols, model.NowUnix(), batchID))
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return restored, nil
 }

@@ -696,38 +696,27 @@ func (c *Controller) handleArchiveCompletedBatches(w http.ResponseWriter, r *htt
 		writeJSONError(w, http.StatusBadRequest, "provide either all=true or batch_ids")
 		return
 	}
-	ids, err := c.store.ArchiveCompletedBatches(r.Context(), req.BatchIDs)
+	ids, err := c.archiveCompletedBatches(r.Context(), req.BatchIDs, nil)
 	if err != nil {
 		writeErr(w, err)
 		return
-	}
-	if len(ids) > 0 {
-		c.events.Publish("batches_archived", ids)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"archived": ids, "count": len(ids)})
 }
 
 func (c *Controller) handleArchiveBatch(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if _, err := c.store.ArchiveCompletedBatches(r.Context(), []string{id}, nil); err != nil {
+		writeErr(w, err)
+		return
+	}
 	batch, err := c.store.GetBatch(r.Context(), id)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	jobs, err := c.store.ListJobs(r.Context(), store.JobFilter{BatchID: id})
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	for _, j := range jobs {
-		if !j.Status.IsTerminal() {
-			writeJSONError(w, http.StatusConflict, fmt.Sprintf("cannot archive batch %s while job %s is %s", id, j.Name, j.Status))
-			return
-		}
-	}
-	batch.Archived = true
-	if err := c.store.UpdateBatch(r.Context(), batch); err != nil {
-		writeErr(w, err)
+	if !batch.Archived {
+		writeJSONError(w, http.StatusConflict, "only non-empty batches with all jobs finished can be archived")
 		return
 	}
 	c.events.Publish("batch_updated", batch)
@@ -880,13 +869,21 @@ func (c *Controller) submitJobs(ctx context.Context, opts batchOptions, requests
 			DependsOn:      req.DependsOn,
 		})
 	}
-	if err := c.store.SubmitJobs(ctx, batch, jobs); err != nil {
+	restored, err := c.store.SubmitJobs(ctx, batch, jobs)
+	if err != nil {
 		return nil, err
+	}
+	c.publishQueuedJobs(restored, jobs...)
+	return jobs, nil
+}
+
+func (c *Controller) publishQueuedJobs(restored *model.Batch, jobs ...*model.Job) {
+	if restored != nil {
+		c.events.Publish("batch_updated", restored)
 	}
 	for _, job := range jobs {
 		c.events.Publish("job_updated", job)
 	}
-	return jobs, nil
 }
 
 func (c *Controller) handleListJobs(w http.ResponseWriter, r *http.Request) {
@@ -956,31 +953,12 @@ func (c *Controller) handleCancelJob(w http.ResponseWriter, r *http.Request) {
 }
 
 func (c *Controller) handleRetryJob(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	job, err := c.store.GetJob(r.Context(), id)
+	job, restored, err := c.store.RetryJob(r.Context(), r.PathValue("id"))
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	if !job.Status.IsTerminal() {
-		writeJSONError(w, http.StatusConflict, fmt.Sprintf("cannot retry job in status %q", job.Status))
-		return
-	}
-	job.Status = model.JobStatusQueued
-	job.AssignedNode = ""
-	job.AssignedGPUs = nil
-	job.ExecutionID = ""
-	job.Artifacts = nil
-	job.ExitCode = nil
-	job.FailureReason = ""
-	job.StartedAt = 0
-	job.Progress = nil
-	job.FinishedAt = 0
-	if err := c.store.UpdateJob(r.Context(), job); err != nil {
-		writeErr(w, err)
-		return
-	}
-	c.events.Publish("job_updated", job)
+	c.publishQueuedJobs(restored, job)
 	writeJSON(w, http.StatusOK, job)
 }
 
@@ -1483,10 +1461,10 @@ func (c *Controller) handleEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Connection", "keep-alive")
-	flusher.Flush()
 
 	ch, unsub := c.events.Subscribe()
 	defer unsub()
+	flusher.Flush()
 
 	for {
 		select {

@@ -112,6 +112,10 @@ Run `tarmac version` for the local CLI version. The sidebar and **Controller Sta
 
 **Archive all completed** applies to all active batches, including those hidden by filters. Confirm the count in the UI, or use `tarmac archive --completed` for immediate execution. Only nonempty batches whose jobs have all succeeded, failed, been cancelled or been blocked qualify. Restore an individual batch with `tarmac unarchive <batch_id>`.
 
+For automatic cleanup, go to **Settings → Scheduling & Execution → Auto-archive batches**. Choose 24 hours, 3 days or 7 days after the last job finishes. The default is off. Enabling it also archives older eligible batches. Restoring a batch restarts the timer. Appending a job or retrying one brings the batch back to the active list. Archiving leaves logs and artifacts in place.
+
+On combined charts, hover over a legend label to preview a line. Click or tap to lock the focus and tap again to reset. The axes stay fixed. Use the picker to change which jobs or metrics appear.
+
 ### CLI Examples
 
 ```bash

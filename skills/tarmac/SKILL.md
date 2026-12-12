@@ -45,7 +45,7 @@ Key flags:
 - `--require <tags>`, `--min-vram <MB>`, `--min-disk <GB>`, `-r, --retries <N>`, `--collect "<glob>"`.
 - `--on-failure <continue|stop_batch>`, `--notify-self` or `--notify <ref>`, `--notify-on <smart|batch_only|every_job|failure_only|none>`.
 
-Omit retry, failure and notification options to inherit controller defaults. Existing batches retain their own policies. Use `--retries 0` to prevent automatic retries. For different projects with the same directory name, give each a distinct `project = "name"` in `.tarmac.toml`. The scheduler reserves the resolved workspace on each node, including during sync.
+Omit retry, failure and notification options to inherit controller defaults. Existing batches retain their own policies. One retry means up to two attempts, including the initial run. Use `--retries 0` to prevent automatic retries. For different projects with the same directory name, give each a distinct `project = "name"` in `.tarmac.toml`. The scheduler reserves the resolved workspace on each node, including during sync.
 
 ### Multi-job batch (`tarmac submit`)
 
@@ -176,6 +176,8 @@ A sent record means the command succeeded. It does not confirm that the agent re
 
 Check the local CLI with `tarmac version` and the connected controller with `GET /api/version`. For an explicit request to archive all finished batches, use `tarmac archive --completed`. This immediately archives every nonempty batch with only terminal jobs (including failures, cancellations and blocked jobs). Use `tarmac archive <batch_id>` for a specific batch.
 
+Read `GET /api/settings` for the controller-wide archive policy. Change it only on request. Send `PUT /api/settings` with `{"auto_archive_hours":72}` for 3 days. Valid hours are 0 (off, the default), 24, 72 and 168. The controller checks on startup, on policy changes and every minute. Enabling it can archive existing batches immediately. The timer starts at the last job's completion or the last restore, whichever came later. A successful append or retry restores the batch automatically. Archived jobs remain accessible by ID, with logs and artifacts intact.
+
 ```bash
 tarmac cancel <job_id>
 tarmac retry <job_id>                    # terminal jobs only
@@ -271,6 +273,7 @@ Use the smallest coordinate set that describes the measurement. Send numeric val
 
 - Use the same metric key for comparable measurements, e.g. `loss` with `phase="train"` and `phase="val"`. The phase identifies the series. Use `phase="test"` for held-out evaluation and `job.summary(...)` for final run-level values. The two appear separately. Use validation results to select a checkpoint. Report its actual path only when the script saved one.
 - A numbered observation is identified by execution, phase, epoch and step. Split payloads at the same coordinate merge for display, with the last value winning for each key. Never send the same measurement both as `loss` and `train/loss`. Use a group prefix for related measurements or a family such as `AP@1s`, `AP@2s`.
+- In combined charts, hover a legend label to preview one line, tap to lock it and tap again to reset. Use the picker to choose which jobs or metrics to compare.
 - Users can star metrics, select a primary metric and its direction per project, pin a point, compare linked panels, or switch to the table. The highlighted row gives the values from one observation. Column extrema may come from different rows. Display precision is configurable from 1–6 places, default 4. Ranking and CSV use raw values.
 - Query `GET /api/jobs/{id}/metrics?attempt=current` for the dashboard's execution. Add `&include_messages=1` or `&after_id=N` as needed. The default is the current attempt. Use `attempt=all` for all recorded attempts. Retried jobs also have a history download in the Results tab. Keep records with unknown execution IDs out of current-run analysis. Batch comparison reads `GET /api/batches/{id}/metrics-summary` and returns `rows[].phase_metrics[phase][key]` with `value` and the reported coordinates.
 - Include `&include_messages=1` to get standalone configuration snapshots, messages and conclusions. Reports are in ascending ID order. Read the last occurrence of each field in the selected execution.

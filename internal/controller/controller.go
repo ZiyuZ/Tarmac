@@ -137,6 +137,9 @@ func (c *Controller) Start(ctx context.Context) error {
 	c.listenAddr = ln.Addr().String()
 	c.mu.Unlock()
 
+	stopArchive := c.startAutoArchive(ctx)
+	defer stopArchive()
+
 	errCh := make(chan error, 1)
 	go func() {
 		if err := c.httpServer.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {

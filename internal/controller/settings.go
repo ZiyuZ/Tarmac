@@ -44,6 +44,9 @@ func loadSettings(st *store.Store) model.Settings {
 			cfg.UsageRetentionHours = v
 		}
 	}
+	if hours, err := strconv.Atoi(kv["auto_archive_hours"]); err == nil && validAutoArchiveHours(hours) {
+		cfg.AutoArchiveHours = hours
+	}
 	if raw, ok := kv["default_max_retries"]; ok {
 		if v, err := strconv.Atoi(raw); err == nil && v >= 0 && v <= 10 {
 			cfg.DefaultMaxRetries = v
@@ -76,6 +79,10 @@ func loadSettings(st *store.Store) model.Settings {
 	return cfg
 }
 
+func validAutoArchiveHours(hours int) bool {
+	return hours == 0 || hours == 24 || hours == 72 || hours == 168
+}
+
 func isValidOnFailure(v string) bool {
 	return v == string(model.OnFailureContinue) || v == string(model.OnFailureStopBatch)
 }
@@ -103,6 +110,7 @@ func (c *Controller) handleUpdateSettings(w http.ResponseWriter, r *http.Request
 	var req struct {
 		UsageSampleIntervalSec   *int    `json:"usage_sample_interval_sec"`
 		UsageRetentionHours      *int    `json:"usage_retention_hours"`
+		AutoArchiveHours         *int    `json:"auto_archive_hours"`
 		DefaultMaxRetries        *int    `json:"default_max_retries"`
 		DefaultOnFailure         *string `json:"default_on_failure"`
 		DefaultNotifyOn          *string `json:"default_notify_on"`
@@ -134,6 +142,13 @@ func (c *Controller) handleUpdateSettings(w http.ResponseWriter, r *http.Request
 			return
 		}
 		cur.UsageRetentionHours = *req.UsageRetentionHours
+	}
+	if req.AutoArchiveHours != nil {
+		if !validAutoArchiveHours(*req.AutoArchiveHours) {
+			writeJSONError(w, http.StatusBadRequest, "auto_archive_hours must be 0, 24, 72 or 168")
+			return
+		}
+		cur.AutoArchiveHours = *req.AutoArchiveHours
 	}
 	if req.DefaultMaxRetries != nil {
 		if *req.DefaultMaxRetries < 0 || *req.DefaultMaxRetries > 10 {
@@ -188,6 +203,7 @@ func (c *Controller) handleUpdateSettings(w http.ResponseWriter, r *http.Request
 	if err := c.store.SetSettings(r.Context(), map[string]string{
 		"usage_sample_interval_sec":   strconv.Itoa(cur.UsageSampleIntervalSec),
 		"usage_retention_hours":       strconv.Itoa(cur.UsageRetentionHours),
+		"auto_archive_hours":          strconv.Itoa(cur.AutoArchiveHours),
 		"default_max_retries":         strconv.Itoa(cur.DefaultMaxRetries),
 		"default_on_failure":          cur.DefaultOnFailure,
 		"default_notify_on":           cur.DefaultNotifyOn,
@@ -205,6 +221,9 @@ func (c *Controller) handleUpdateSettings(w http.ResponseWriter, r *http.Request
 	c.settings = cur
 	c.mu.Unlock()
 
+	if previous.AutoArchiveHours != cur.AutoArchiveHours {
+		c.autoArchive(r.Context(), cur.AutoArchiveHours)
+	}
 	if previous.ExternalGPUBusyPercent != cur.ExternalGPUBusyPercent {
 		// Refresh subscribers immediately, including paused and offline nodes.
 		if nodes, err := c.store.ListNodes(r.Context()); err == nil {

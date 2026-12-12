@@ -38,7 +38,7 @@ func TestDeliveryRechecksNotifierAfterSubmission(t *testing.T) {
 			}
 			batch := &model.Batch{ID: "run", NotifyOn: model.NotifyFailureOnly, NotifierRef: tc.ref}
 			job := &model.Job{ID: "j1", BatchID: batch.ID, Name: "train", Command: []string{"false"}}
-			if err := st.SubmitJobs(ctx, batch, []*model.Job{job}); err != nil {
+			if _, err := st.SubmitJobs(ctx, batch, []*model.Job{job}); err != nil {
 				t.Fatal(err)
 			}
 			if tc.change == "deleted" {

@@ -174,6 +174,7 @@ type NodeUsage struct {
 type Settings struct {
 	UsageSampleIntervalSec   int    `json:"usage_sample_interval_sec"`
 	UsageRetentionHours      int    `json:"usage_retention_hours"`
+	AutoArchiveHours         int    `json:"auto_archive_hours"`
 	DefaultMaxRetries        int    `json:"default_max_retries"`
 	DefaultOnFailure         string `json:"default_on_failure"`
 	DefaultNotifyOn          string `json:"default_notify_on"`

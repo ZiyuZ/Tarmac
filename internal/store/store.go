@@ -561,12 +561,12 @@ func insertBatch(ctx context.Context, db executor, b *model.Batch, ifMissing boo
 	return nil
 }
 
+const batchSelectCols = `id, project_dir, on_failure, notify_on, notifier_ref,
+	notify_debounce_sec, summary_cursor_at, archived, created_at, updated_at`
+
 // GetBatch fetches a batch by ID.
 func (s *Store) GetBatch(ctx context.Context, id string) (*model.Batch, error) {
-	row := s.db.QueryRowContext(ctx, `
-		SELECT id, project_dir, on_failure, notify_on, notifier_ref,
-			notify_debounce_sec, summary_cursor_at, archived, created_at, updated_at
-		FROM batches WHERE id = ?`, id)
+	row := s.db.QueryRowContext(ctx, `SELECT `+batchSelectCols+` FROM batches WHERE id = ?`, id)
 	b, err := scanBatch(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("%w: batch %s", model.ErrNotFound, id)
@@ -576,10 +576,7 @@ func (s *Store) GetBatch(ctx context.Context, id string) (*model.Batch, error) {
 
 // ListBatches returns batches optionally filtered by archived state.
 func (s *Store) ListBatches(ctx context.Context, archived *bool) ([]*model.Batch, error) {
-	query := `
-		SELECT id, project_dir, on_failure, notify_on, notifier_ref,
-			notify_debounce_sec, summary_cursor_at, archived, created_at, updated_at
-		FROM batches`
+	query := `SELECT ` + batchSelectCols + ` FROM batches`
 	var args []any
 	if archived != nil {
 		query += ` WHERE archived = ?`
@@ -604,9 +601,11 @@ func (s *Store) ListBatches(ctx context.Context, archived *bool) ([]*model.Batch
 	return batches, rows.Err()
 }
 
-// ArchiveCompletedBatches applies the eligibility check in the same statement
-// as the write. A nil list means all batches, an empty list means none.
-func (s *Store) ArchiveCompletedBatches(ctx context.Context, ids []string) ([]string, error) {
+// ArchiveCompletedBatches checks eligibility atomically with the write.
+// Nil ids means all batches, an empty list means none. Automatic archival
+// also checks the cutoff against the last restore (batch updated_at) and
+// each job's finish time, or its final update if no finish time was recorded.
+func (s *Store) ArchiveCompletedBatches(ctx context.Context, ids []string, cutoff *int64) ([]string, error) {
 	filter, err := json.Marshal(ids)
 	if err != nil {
 		return nil, err
@@ -615,11 +614,14 @@ func (s *Store) ArchiveCompletedBatches(ctx context.Context, ids []string) ([]st
 		UPDATE batches SET archived = 1, updated_at = ?
 		WHERE archived = 0
 		  AND (? OR id IN (SELECT value FROM json_each(?)))
+		  AND (:cutoff IS NULL OR updated_at <= :cutoff)
 		  AND EXISTS (SELECT 1 FROM jobs WHERE batch_id = batches.id)
 		  AND NOT EXISTS (
-			SELECT 1 FROM jobs WHERE batch_id = batches.id AND status NOT IN (?, ?, ?, ?)
+			SELECT 1 FROM jobs WHERE batch_id = batches.id
+			  AND (status NOT IN (?, ?, ?, ?)
+			    OR (:cutoff IS NOT NULL AND CASE WHEN finished_at > 0 THEN finished_at ELSE updated_at END > :cutoff))
 		  )
-		RETURNING id`, model.NowUnix(), ids == nil, string(filter),
+		RETURNING id`, model.NowUnix(), ids == nil, string(filter), sql.Named("cutoff", cutoff),
 		model.JobStatusSucceeded, model.JobStatusFailed, model.JobStatusCancelled, model.JobStatusBlocked)
 	if err != nil {
 		return nil, err
@@ -796,7 +798,11 @@ const jobSelectCols = `
 
 // GetJob fetches a job by ID (including its DependsOn list).
 func (s *Store) GetJob(ctx context.Context, id string) (*model.Job, error) {
-	row := s.db.QueryRowContext(ctx, `SELECT `+jobSelectCols+` FROM jobs WHERE id = ?`, id)
+	return getJob(ctx, s.db, id)
+}
+
+func getJob(ctx context.Context, db querier, id string) (*model.Job, error) {
+	row := db.QueryRowContext(ctx, `SELECT `+jobSelectCols+` FROM jobs WHERE id = ?`, id)
 	j, err := scanJob(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("%w: job %s", model.ErrNotFound, id)
@@ -804,7 +810,7 @@ func (s *Store) GetJob(ctx context.Context, id string) (*model.Job, error) {
 	if err != nil {
 		return nil, err
 	}
-	deps, err := s.ListJobDeps(ctx, j.ID)
+	deps, err := listJobDeps(ctx, db, j.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -877,6 +883,10 @@ func (s *Store) ListJobs(ctx context.Context, filter JobFilter) ([]*model.Job, e
 
 // UpdateJob updates a job's mutable fields.
 func (s *Store) UpdateJob(ctx context.Context, j *model.Job) error {
+	return updateJob(ctx, s.db, j)
+}
+
+func updateJob(ctx context.Context, db executor, j *model.Job) error {
 	if j == nil || j.ID == "" {
 		return fmt.Errorf("%w: job id is required", model.ErrInvalidInput)
 	}
@@ -916,7 +926,7 @@ func (s *Store) UpdateJob(ctx context.Context, j *model.Job) error {
 		exitCode = sql.NullInt64{Int64: int64(*j.ExitCode), Valid: true}
 	}
 
-	res, err := s.db.ExecContext(ctx, `
+	res, err := db.ExecContext(ctx, `
 		UPDATE jobs SET
 			name = ?, command_json = ?, work_dir = ?, clean_workspace = ?, node_req = ?, require_tags_json = ?,
 			gpus = ?, min_vram_mb = ?, min_disk_gb = ?, collect_glob = ?, env_json = ?,
@@ -1063,7 +1073,11 @@ func addJobDep(ctx context.Context, tx *sql.Tx, jobID, dependsOnJobID string) er
 
 // ListJobDeps returns the IDs of jobs that jobID directly depends on.
 func (s *Store) ListJobDeps(ctx context.Context, jobID string) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	return listJobDeps(ctx, s.db, jobID)
+}
+
+func listJobDeps(ctx context.Context, db querier, jobID string) ([]string, error) {
+	rows, err := db.QueryContext(ctx, `
 		SELECT depends_on_job_id FROM job_deps WHERE job_id = ? ORDER BY depends_on_job_id ASC`, jobID)
 	if err != nil {
 		return nil, err
@@ -1251,11 +1265,7 @@ func (s *Store) GetNotifier(ctx context.Context, name string) (*model.Notifier, 
 	return getNotifier(ctx, s.db, name)
 }
 
-type rowQuerier interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-}
-
-func getNotifier(ctx context.Context, db rowQuerier, name string) (*model.Notifier, error) {
+func getNotifier(ctx context.Context, db querier, name string) (*model.Notifier, error) {
 	row := db.QueryRowContext(ctx, `
 		SELECT name, kind, config_json, enabled, created_at, updated_at
 		FROM notifiers WHERE name = ?`, name)
