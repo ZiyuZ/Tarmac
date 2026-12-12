@@ -5,19 +5,19 @@ import "encoding/json"
 // UISettings contains the dashboard preferences shared by clients of a controller.
 // Published settings snapshots, including their maps and slices, are immutable.
 type UISettings struct {
-	Theme             string                  `json:"theme"`
-	LightPalette      Palette                 `json:"lightPalette"`
-	DarkPalette       Palette                 `json:"darkPalette"`
-	Lang              string                  `json:"lang"`
-	MetricsView       string                  `json:"metricsView"`
-	MetricsTransposed bool                    `json:"metricsTransposed"`
-	Layout            string                  `json:"layout"`
-	MetricDecimals    int                     `json:"metricDecimals"`
-	EMAEnabled        bool                    `json:"emaEnabled"`
-	EMAAlpha          float64                 `json:"emaAlpha"`
-	Sort              MetricSort              `json:"sort"`
-	Projects          map[string]*MetricFocus `json:"projects"`
-	Filters           []SavedFilter           `json:"filters"`
+	Theme                string                  `json:"theme"`
+	Palette              Palette                 `json:"palette"`
+	Lang                 string                  `json:"lang"`
+	MetricsView          string                  `json:"metricsView"`
+	MetricsTransposed    bool                    `json:"metricsTransposed"`
+	ComparisonTransposed bool                    `json:"comparisonTransposed"`
+	Layout               string                  `json:"layout"`
+	MetricDecimals       int                     `json:"metricDecimals"`
+	EMAEnabled           bool                    `json:"emaEnabled"`
+	EMAAlpha             float64                 `json:"emaAlpha"`
+	Sort                 MetricSort              `json:"sort"`
+	Projects             map[string]*MetricFocus `json:"projects"`
+	Filters              []SavedFilter           `json:"filters"`
 }
 
 type Palette string

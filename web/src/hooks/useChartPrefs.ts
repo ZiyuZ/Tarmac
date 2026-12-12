@@ -5,6 +5,7 @@ export type ChartPrefs = Pick<
   UISettings,
   | 'metricsView'
   | 'metricsTransposed'
+  | 'comparisonTransposed'
   | 'layout'
   | 'metricDecimals'
   | 'emaEnabled'
@@ -16,6 +17,7 @@ export type ChartPrefs = Pick<
 const initial: ChartPrefs = {
   metricsView: 'chart',
   metricsTransposed: false,
+  comparisonTransposed: false,
   layout: 'auto',
   metricDecimals: 4,
   emaEnabled: false,

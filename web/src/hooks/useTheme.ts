@@ -1,6 +1,6 @@
 import { useLayoutEffect } from 'react';
 import { useSystemSettings } from './useSystemSettings';
-import type { UISettings } from '../types';
+import { palettes, type UISettings } from '../types';
 
 export type Theme = UISettings['theme'];
 
@@ -8,7 +8,7 @@ export function useTheme() {
   const { settings, updateUI } = useSystemSettings();
   const theme =
     settings?.ui.theme ?? (document.documentElement.classList.contains('dark') ? 'dark' : 'light');
-  const palette = settings?.ui[theme === 'dark' ? 'darkPalette' : 'lightPalette'];
+  const palette = settings && palettes[settings.ui.palette][theme];
   useLayoutEffect(() => {
     if (!palette) return;
     document.documentElement.dataset.palette = palette;

@@ -26,7 +26,6 @@ export function AppearanceSection({
 }) {
   const { t } = useI18n();
   const { settings, updateUI } = useSystemSettings();
-  const paletteKey = theme === 'dark' ? 'darkPalette' : 'lightPalette';
   return (
     <Card className="divide-y divide-[var(--border-hairline)] overflow-hidden">
       <SectionHeader
@@ -53,24 +52,24 @@ export function AppearanceSection({
       <fieldset disabled={disabled} className="min-w-0 px-3.5 py-2.5">
         <legend className="sr-only">{t.settings.palette}</legend>
         <div className="grid grid-cols-3 gap-2">
-          {palettes[theme].map((id) => (
+          {(Object.keys(palettes) as UISettings['palette'][]).map((id) => (
             <label key={id} className="min-w-0 cursor-pointer has-disabled:cursor-not-allowed has-disabled:opacity-50">
               <input
                 type="radio"
                 name="palette"
                 className="peer sr-only"
                 value={id}
-                checked={id === settings?.ui[paletteKey]}
-                onChange={() => updateUI({ [paletteKey]: id }, 'appearance')}
+                checked={id === settings?.ui.palette}
+                onChange={() => updateUI({ palette: id }, 'appearance')}
               />
               <span className="flex h-full flex-col rounded-lg border border-[var(--border-strong)] p-0.5 text-center text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] peer-checked:border-[var(--accent)] peer-checked:bg-[var(--accent-soft)] peer-checked:text-[var(--accent)] peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-[var(--accent)]">
-                <span data-palette={id} aria-hidden="true" className="flex h-8 items-center gap-1.5 rounded-md bg-[var(--bg-canvas)] px-2">
+                <span data-palette={palettes[id][theme]} aria-hidden="true" className="flex h-8 items-center gap-1.5 rounded-md bg-[var(--bg-canvas)] px-2">
                   <span className="text-xs font-semibold text-[var(--text-primary)]">Aa</span>
                   <span className="ml-auto size-2 rounded-full bg-[var(--accent)]" />
                   <span className="size-2 rounded-full bg-[var(--log-number)]" />
                   <span className="size-2 rounded-full bg-[var(--log-literal)]" />
                 </span>
-                <span className="my-auto py-1">{t.settings.palettes[id]}</span>
+                <span className="my-auto py-1">{t.settings.palettes[palettes[id][theme]]}</span>
               </span>
             </label>
           ))}

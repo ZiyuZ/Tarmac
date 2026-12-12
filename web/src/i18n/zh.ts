@@ -510,8 +510,9 @@ export const zh: TranslationKeys = {
     themeLabel: '显示模式',
     palette: '配色',
     palettes: {
-      paper: '纸白', sage: '鼠尾草绿', sand: '暖沙',
-      slate: '蓝灰', 'tokyo-night': 'Tokyo Night', 'one-dark': 'One Dark',
+      paper: '默认', slate: '默认',
+      'tokyo-day': 'Tokyo Day', 'tokyo-night': 'Tokyo Night',
+      'one-light': 'One Light', 'one-dark': 'One Dark',
     },
     light: '浅色',
     dark: '深色',

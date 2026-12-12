@@ -26,7 +26,7 @@ Tarmac 通过单个可执行文件在本机和远端 Linux/WSL2 机器上排队�
   <img src="docs/assets/screenshot.zh-CN.webp" alt="Tarmac 暗色界面，展示任务队列、训练进度与结构化实时日志" width="100%" />
 </p>
 
-在 **设置 → 外观与语言** 中，可以为浅色和深色模式分别选择配色。[查看六套配色对比](docs/assets/palettes.webp)
+在 **设置 → 外观与语言** 中选择默认、Tokyo 或 One。切换明暗时会沿用同一组配色。[查看三组明暗配色对比](docs/assets/palettes.webp)
 
 ## Agent-First 设计
 

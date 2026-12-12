@@ -2,8 +2,10 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -21,6 +23,58 @@ func openTestStore(t *testing.T) *Store {
 		_ = s.Close()
 	})
 	return s
+}
+
+func TestPaletteMigration(t *testing.T) {
+	s := openTestStore(t)
+	for _, tc := range []struct{ theme, light, dark, want string }{
+		{"dark", "paper", "tokyo-night", "tokyo"},
+		{"dark", "paper", "one-dark", "one"},
+		{"dark", "sand", "slate", "default"},
+		{"light", "paper", "tokyo-night", "default"},
+		{"light", "sage", "one-dark", "one"},
+		{"light", "sand", "tokyo-night", "tokyo"},
+		{"light", "sand", "", "default"},
+		{"dark", "", "", "default"},
+	} {
+		ui := map[string]any{
+			"theme": tc.theme, "lang": "zh-CN", "metricsTransposed": true,
+			"sort": map[string]any{"key": "loss", "ascending": false},
+		}
+		if tc.light != "" {
+			ui["lightPalette"] = tc.light
+		}
+		if tc.dark != "" {
+			ui["darkPalette"] = tc.dark
+		}
+		raw, err := json.Marshal(ui)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SetSettings(t.Context(), map[string]string{"ui": string(raw)}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.db.Exec("PRAGMA user_version = 5"); err != nil {
+			t.Fatal(err)
+		}
+		delete(ui, "lightPalette")
+		delete(ui, "darkPalette")
+		ui["palette"] = tc.want
+		// A second startup must not rewrite the migrated choice.
+		for range 2 {
+			if err := initOrValidateSchema(s.db, "test"); err != nil {
+				t.Fatal(err)
+			}
+			settings, err := s.GetSettings(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got map[string]any
+			if err := json.Unmarshal([]byte(settings["ui"]), &got); err != nil || !reflect.DeepEqual(got, ui) {
+				t.Fatalf("migration %+v: got %s, want %v, error %v", tc, settings["ui"], ui, err)
+			}
+		}
+	}
 }
 
 func TestStorePragmas(t *testing.T) {

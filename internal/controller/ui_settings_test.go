@@ -44,19 +44,17 @@ func TestSharedUISettings(t *testing.T) {
 	}
 	defaults := check("").UI
 	if defaults.Theme != "light" || defaults.Lang != "auto" || defaults.MetricsView != "chart" || defaults.MetricsTransposed ||
-		defaults.LightPalette != "paper" || defaults.DarkPalette != "slate" ||
+		defaults.Palette != "default" || defaults.ComparisonTransposed ||
 		defaults.Layout != "auto" || defaults.MetricDecimals != 4 || defaults.EMAEnabled || defaults.EMAAlpha != 0.6 ||
 		defaults.Sort.Key != "" || !defaults.Sort.Ascending || defaults.Filters == nil || defaults.Projects == nil {
 		t.Fatalf("incomplete UI defaults: %+v", defaults)
 	}
-	previous := defaults.LightPalette
-	for _, pair := range []struct{ light, dark model.Palette }{{"sage", "tokyo-night"}, {"sand", "one-dark"}, {"paper", "slate"}} {
-		dark := check(fmt.Sprintf(`{"ui":{"theme":"dark","darkPalette":%q}}`, pair.dark)).UI
-		light := check(fmt.Sprintf(`{"ui":{"theme":"light","lightPalette":%q}}`, pair.light)).UI
-		if dark.LightPalette != previous || dark.DarkPalette != pair.dark || light.DarkPalette != pair.dark || light.LightPalette != pair.light {
-			t.Fatalf("palette update for %v: dark=%+v light=%+v", pair, dark, light)
+	for _, palette := range []model.Palette{"tokyo", "one", "default"} {
+		dark := check(fmt.Sprintf(`{"ui":{"theme":"dark","palette":%q}}`, palette)).UI
+		light := check(`{"ui":{"theme":"light"}}`).UI
+		if dark.Palette != palette || light.Palette != palette {
+			t.Fatalf("theme switch lost palette %q: dark=%+v light=%+v", palette, dark, light)
 		}
-		previous = pair.light
 	}
 	const id = `["val","指标/mae"]`
 	first := check(`{"ui":{
@@ -85,9 +83,18 @@ func TestSharedUISettings(t *testing.T) {
 		t.Fatal("partial update lost preferences from another device")
 	}
 
+	s.UI.ComparisonTransposed = true
+	if got := check(`{"ui":{"comparisonTransposed":true}}`); !reflect.DeepEqual(got, s) {
+		t.Fatalf("transposing comparison changed other preferences: %+v", got.UI)
+	}
 	s.UI.MetricsTransposed = false
 	if got := check(`{"ui":{"metricsTransposed":false}}`); !reflect.DeepEqual(got, s) {
 		t.Fatalf("turning off transposition changed other preferences: %+v", got.UI)
+	}
+
+	s.UI.ComparisonTransposed = false
+	if got := check(`{"ui":{"comparisonTransposed":false}}`); !reflect.DeepEqual(got, s) {
+		t.Fatalf("resetting comparison changed other preferences: %+v", got.UI)
 	}
 
 	// Replacing a whole project can clear its primary, null removes a project.
@@ -95,17 +102,6 @@ func TestSharedUISettings(t *testing.T) {
 	if len(s.UI.Projects) != 1 || s.UI.Projects["exp/a"] == nil || s.UI.Projects["exp/a"].Primary != nil ||
 		len(s.UI.Projects["exp/a"].Favorites) != 0 || len(s.UI.Filters) != 0 || s.UI.Sort != defaults.Sort {
 		t.Fatalf("clear preferences: %+v", s.UI)
-	}
-}
-
-func TestLoadUISettingsWithNoPalettes(t *testing.T) {
-	env := setupTestController(t)
-	if err := env.store.SetSettings(t.Context(), map[string]string{"ui": `{"theme":"dark","lang":"zh-CN"}`}); err != nil {
-		t.Fatal(err)
-	}
-	ui := loadSettings(env.store).UI
-	if ui.Theme != "dark" || ui.Lang != "zh-CN" || ui.LightPalette != "paper" || ui.DarkPalette != "slate" {
-		t.Fatalf("missing palette preferences: %+v", ui)
 	}
 }
 
@@ -124,8 +120,8 @@ func TestRejectUISettingsAtomically(t *testing.T) {
 	defer stop()
 	for _, bad := range []string{
 		`{"theme":"unknown"}`, `{"lang":"bad"}`, `{"metricsView":"grid"}`, `{"layout":"table"}`,
-		`{"lightPalette":"one-dark"}`, `{"darkPalette":"sand"}`, `{"lightPalette":"sage","darkPalette":"unknown"}`,
-		`{"lightPalette":null}`, `{"darkPalette":null}`, `{"darkPalette":2}`, `{"lightPalette":""}`,
+		`{"lightPalette":"paper"}`, `{"darkPalette":"one-dark"}`, `{"palette":"tokyo-night"}`,
+		`{"palette":null}`, `{"palette":2}`, `{"palette":""}`, `{"comparisonTransposed":1}`, `{"comparisonTransposed":"true"}`,
 		`{"metricsTransposed":"false"}`, `{"metricsTransposed":1}`,
 		`{"metricDecimals":0}`, `{"metricDecimals":7}`, `{"metricDecimals":1.5}`,
 		`{"emaEnabled":"yes"}`, `{"emaAlpha":0.09}`, `{"emaAlpha":1}`, `{"sort":{"asc":true}}`,

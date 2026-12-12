@@ -66,7 +66,7 @@ func Open(dbPath string) (*Store, error) {
 	return &Store{db: db}, nil
 }
 
-const currentSchemaVersion = 5
+const currentSchemaVersion = 6
 
 var requiredSchemaColumns = map[string][]string{
 	"nodes":             {"id", "kind", "worker_url", "cpu_percent", "mem_used_mb", "disk_free_gb", "os_info", "hostname"},
@@ -129,6 +129,22 @@ func initOrValidateSchema(db *sql.DB, dsn string) error {
 			WHERE attempt > 0 AND execution_id <> ''
 			  AND status IN ('succeeded', 'failed', 'cancelled', 'blocked');`); err != nil {
 			return fmt.Errorf("upgrade job attempts in %s: %w", dbLoc, err)
+		}
+		fallthrough
+	case 5:
+		// Preserve the active family. The retired sage and sand light
+		// palettes use the user's previous dark choice when available.
+		if _, err := tx.Exec(`UPDATE settings SET value = json_set(
+			json_remove(value, '$.lightPalette', '$.darkPalette'), '$.palette',
+			CASE
+				WHEN coalesce(value ->> '$.theme', 'light') = 'light'
+					AND coalesce(value ->> '$.lightPalette', 'paper') = 'paper' THEN 'default'
+				WHEN value ->> '$.darkPalette' = 'tokyo-night' THEN 'tokyo'
+				WHEN value ->> '$.darkPalette' = 'one-dark' THEN 'one'
+				ELSE 'default'
+			END)
+			WHERE key = 'ui' AND json_valid(value)`); err != nil {
+			return fmt.Errorf("upgrade UI palette in %s: %w", dbLoc, err)
 		}
 	case currentSchemaVersion:
 	default:

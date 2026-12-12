@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   comparisonColumns,
+  comparisonCsv,
   configColumns,
   sampleTitle,
 } from '../src/components/analytics/comparison.ts';
@@ -111,4 +112,21 @@ test('exclude failed runs from ranking and put differing fields first', () => {
   );
   assert.equal(cols[0].value(rows[0]), 'null');
   assert.equal(cols[0].value(rows[1]), undefined);
+});
+
+test('comparison CSV follows the table orientation and job order without rounding or filling gaps', () => {
+  const rows = [
+    { job_id: 'b', job_name: 'B', node: 'n', status: 'succeeded', phase_metrics: { val: { loss: { value: 0.12345678 } } } },
+    { job_id: 'a', job_name: 'A', status: 'failed', phase_metrics: {}, config: { seed: 42 } },
+  ];
+  const metrics = comparisonColumns({ rows }, 'latest');
+  assert.deepEqual(comparisonCsv(rows, metrics, true), [
+    ['job_id', 'b', 'a'],
+    ['job_name', 'B', 'A'],
+    ['status', 'succeeded', 'failed'],
+    ['node', 'n', undefined],
+    ['val/loss', 0.12345678, undefined],
+  ]);
+  assert.deepEqual(comparisonCsv(rows, metrics, false)[1], ['b', 'B', 'succeeded', 'n', 0.12345678]);
+  assert.deepEqual(comparisonCsv(rows, configColumns(rows), true).at(-1), ['config.seed', undefined, '42']);
 });

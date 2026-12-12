@@ -39,7 +39,7 @@ export function sampleTitle(sample: MetricSample) {
     .join(' · ');
 }
 
-interface ConfigColumn {
+export interface ConfigColumn {
   name: string;
   label?: 'elapsed' | 'conclusion';
   value: (row: BatchMetricsSummaryRow) => number | string | undefined;
@@ -76,4 +76,22 @@ export function configColumns(rows: BatchMetricsSummaryRow[]) {
     (values.size > 1 ? columns : common).push({ name: 'config.' + key, value });
   }
   return columns.concat(common);
+}
+
+export function comparisonCsv(
+  rows: BatchMetricsSummaryRow[],
+  fields: (ComparisonColumn | ConfigColumn)[],
+  transposed: boolean,
+) {
+  const data = [
+    ['job_id', 'job_name', 'status', 'node', ...fields.map((field) => field.name)],
+    ...rows.map((row) => [
+      row.job_id,
+      row.job_name,
+      row.status,
+      row.node,
+      ...fields.map((field) => ('value' in field ? field.value(row) : field.sample(row)?.value)),
+    ]),
+  ];
+  return transposed ? data[0].map((_, i) => data.map((row) => row[i])) : data;
 }

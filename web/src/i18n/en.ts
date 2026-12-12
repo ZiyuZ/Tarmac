@@ -508,8 +508,9 @@ export const en = {
     themeLabel: 'Mode',
     palette: 'Color palette',
     palettes: {
-      paper: 'Paper', sage: 'Sage', sand: 'Sand',
-      slate: 'Slate', 'tokyo-night': 'Tokyo Night', 'one-dark': 'One Dark',
+      paper: 'Default', slate: 'Default',
+      'tokyo-day': 'Tokyo Day', 'tokyo-night': 'Tokyo Night',
+      'one-light': 'One Light', 'one-dark': 'One Dark',
     },
     light: 'Light',
     dark: 'Dark',

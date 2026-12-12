@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { SeriesLegend, SeriesPicker } from '../SeriesLegend';
 import { MetricChart, palette, type MetricSeries } from '../MetricChart';
-import { ChevronLeft, ChevronRight, Download, RefreshCw } from 'lucide-react';
+import { ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react';
 import { api } from '../../api';
 import { useI18n } from '../../i18n';
 import type { BatchMetricsSummary, JobMetric } from '../../types';
@@ -10,6 +10,8 @@ import { formatMetric } from '../../utils';
 import { Button } from '../ui/button';
 import { LoadingState } from '../ui/loading-state';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
+import { createPortal } from 'react-dom';
+import { ExportCsvButton } from './ExportCsvButton';
 import { exportCsv } from './csv';
 import { curvePoints } from './curves';
 import { coordinateDetail, curveAxis } from './metrics';
@@ -18,13 +20,14 @@ import type { ComparisonColumn } from './comparison';
 const colors = palette.slice(0, 6);
 
 interface Props {
+  exportSlot: HTMLDivElement | null;
   prefs: ChartPrefs;
   summary: BatchMetricsSummary;
   columns: ComparisonColumn[];
   onSelectJob: (id: string) => void;
 }
 
-export function ComparisonCurves({ summary, columns, prefs, onSelectJob }: Props) {
+export function ComparisonCurves({ exportSlot, summary, columns, prefs, onSelectJob }: Props) {
   const { t } = useI18n();
   const [metricIndex, setMetricIndex] = useState(0);
   const metric = columns[metricIndex] ?? columns[0];
@@ -144,7 +147,7 @@ export function ComparisonCurves({ summary, columns, prefs, onSelectJob }: Props
   }
 
   return (
-    <div className="space-y-3 text-xs">
+    <div className="min-h-0 space-y-3 overflow-y-auto text-xs">
       <div className="flex flex-wrap items-center gap-2">
         <Select
           value={String(metricIndex)}
@@ -178,10 +181,11 @@ export function ComparisonCurves({ summary, columns, prefs, onSelectJob }: Props
           <RefreshCw className="h-3.5 w-3.5" />
           <span className="max-sm:sr-only">{t.app.refresh}</span>
         </Button>
-        <Button variant="outline" size="sm" onClick={save} disabled={loading || !points.length}>
-          <Download className="h-3.5 w-3.5" />
-          <span className="max-sm:sr-only">{t.analytics.csv}</span>
-        </Button>
+        {exportSlot &&
+          createPortal(
+            <ExportCsvButton onClick={save} disabled={loading || !points.length} />,
+            exportSlot,
+          )}
         <SeriesPicker
           names={candidates.map((j) => j.job_name)}
           selected={jobs.map((j) => j.job_name)}
@@ -239,7 +243,9 @@ export function ComparisonCurves({ summary, columns, prefs, onSelectJob }: Props
                 >
                   <ChevronRight className="h-4 w-4" />
                 </Button>
-                <Button variant="ghost" size="xs"
+                <Button
+                  variant="ghost"
+                  size="xs"
                   type="button"
                   className="block truncate max-w-full"
                   onClick={() => onSelectJob(chosen.jobId)}

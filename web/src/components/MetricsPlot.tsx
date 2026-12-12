@@ -1,6 +1,6 @@
 import { createPortal } from 'react-dom';
 import { useCallback, useMemo, useState } from 'react';
-import { ArrowLeft, ArrowRightLeft, ChartSpline, Grid2X2 } from 'lucide-react';
+import { ArrowLeft, ChartSpline, Grid2X2 } from 'lucide-react';
 import { useI18n } from '../i18n';
 import type { JobMetric } from '../types';
 import { computeEMA, formatMetric } from '../utils';
@@ -11,7 +11,7 @@ import { MetricGrid } from './MetricGrid';
 import { bestObservation, metricGroups, preferSplit, trainingView } from './analytics/metrics';
 import { MetricChart, palette, type MetricSeries } from './MetricChart';
 import { MetricTable } from './MetricTable';
-import { Button } from './ui/button';
+import { TransposeButton } from './ui/TransposeButton';
 import { Hint } from './ui/tooltip';
 import { Card } from './ui/card';
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
@@ -135,19 +135,11 @@ export function MetricsPlot({
           <div className="flex min-w-0 items-center gap-1">
             <MetricFocus columns={columns} focus={focus} save={save} canEdit={canEdit} />
             {!chart && (
-              <Hint text={t.metrics.transpose}>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={t.metrics.transpose}
-                  aria-pressed={prefs.metricsTransposed}
-                  disabled={!canEdit}
-                  className="text-[var(--text-muted)] aria-pressed:bg-[var(--accent-soft)] aria-pressed:text-[var(--accent)]"
-                  onClick={() => updatePrefs({ metricsTransposed: !prefs.metricsTransposed })}
-                >
-                  <ArrowRightLeft className="size-3.5 -rotate-45" />
-                </Button>
-              </Hint>
+              <TransposeButton
+                pressed={prefs.metricsTransposed}
+                disabled={!canEdit}
+                onToggle={() => updatePrefs({ metricsTransposed: !prefs.metricsTransposed })}
+              />
             )}
           </div>,
           metricSlot,

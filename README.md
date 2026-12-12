@@ -26,7 +26,7 @@ Tarmac queues, dispatches, and monitors shell commands across local and remote L
   <img src="docs/assets/screenshot.webp" alt="Tarmac dashboard showing the job queue, training progress and structured logs in dark mode" width="100%" />
 </p>
 
-Choose a palette for each mode in **Settings → Appearance & Language**. [Compare all six palettes](docs/assets/palettes.webp).
+Choose Default, Tokyo or One in **Settings → Appearance & Language**. Switching between light and dark keeps the selected family. [Compare the three pairs](docs/assets/palettes.webp).
 
 ## Agent-First Workflow
 

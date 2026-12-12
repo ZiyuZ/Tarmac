@@ -338,17 +338,18 @@ export interface SavedFilter {
 }
 
 export const palettes = {
-  light: ['paper', 'sage', 'sand'],
-  dark: ['slate', 'tokyo-night', 'one-dark'],
+  default: { light: 'paper', dark: 'slate' },
+  tokyo: { light: 'tokyo-day', dark: 'tokyo-night' },
+  one: { light: 'one-light', dark: 'one-dark' },
 } as const;
 
 export interface UISettings {
-  theme: keyof typeof palettes;
-  lightPalette: (typeof palettes.light)[number];
-  darkPalette: (typeof palettes.dark)[number];
+  theme: 'light' | 'dark';
+  palette: keyof typeof palettes;
   lang: 'auto' | 'en' | 'zh-CN';
   metricsView: 'chart' | 'table';
   metricsTransposed: boolean;
+  comparisonTransposed: boolean;
   layout: 'auto' | 'overlay' | 'split';
   metricDecimals: number;
   emaEnabled: boolean;
