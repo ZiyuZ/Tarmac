@@ -16,9 +16,24 @@ import (
 	"github.com/ZiyuZ/Tarmac/internal/model"
 )
 
-// DefaultExternalBusyThresholdMB is the default VRAM usage threshold (in MiB)
-// above which an unowned GPU is considered externally busy.
-const DefaultExternalBusyThresholdMB = 512
+// DefaultExternalBusyThresholdMB is the initial fixed limit and fallback for unknown capacity.
+const DefaultExternalBusyThresholdMB = 1024
+
+// DefaultExternalBusyPercent applies independently to each device.
+const DefaultExternalBusyPercent = 50
+
+// ExternallyBusy uses total reported usage as a proxy on unassigned devices.
+// A positive percentage takes priority over the fixed limit. If the driver
+// cannot report capacity, use the fixed limit. Two zeros disable the filter.
+func ExternallyBusy(g model.GPUInfo, percent, thresholdMB int) bool {
+	if g.AssignedJobID != "" {
+		return false
+	}
+	if percent > 0 && g.MemoryTotalMB > 0 {
+		return int64(g.MemoryUsedMB)*100 > int64(g.MemoryTotalMB)*int64(percent)
+	}
+	return thresholdMB > 0 && g.MemoryUsedMB > thresholdMB
+}
 
 // Detector queries GPU state via nvidia-smi without CGO.
 type Detector struct {
@@ -31,9 +46,6 @@ type Detector struct {
 func NewDetector(nvidiaSMI string, thresholdMB int) *Detector {
 	if nvidiaSMI == "" {
 		nvidiaSMI = "nvidia-smi"
-	}
-	if thresholdMB <= 0 {
-		thresholdMB = DefaultExternalBusyThresholdMB
 	}
 	return &Detector{
 		NvidiaSMI:               nvidiaSMI,
@@ -78,15 +90,11 @@ func (d *Detector) Detect(ctx context.Context, activeOwners map[string]string) (
 		return nil, fmt.Errorf("nvidia-smi failed: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
 
-	threshold := d.ExternalBusyThresholdMB
-	if threshold <= 0 {
-		threshold = DefaultExternalBusyThresholdMB
-	}
-	return ParseCSV(stdout.String(), activeOwners, threshold)
+	return ParseCSV(stdout.String(), activeOwners, d.ExternalBusyThresholdMB)
 }
 
 // ParseCSV parses nvidia-smi CSV output (without header, nounits) and applies
-// ownership and external-busy detection.
+// ownership and external-busy detection. A nonpositive limit selects the default percentage.
 func ParseCSV(output string, activeOwners map[string]string, externalBusyThresholdMB int) ([]model.GPUInfo, error) {
 	trimmed := strings.TrimSpace(output)
 	if trimmed == "" {
@@ -96,6 +104,11 @@ func ParseCSV(output string, activeOwners map[string]string, externalBusyThresho
 	r := csv.NewReader(strings.NewReader(trimmed))
 	r.TrimLeadingSpace = true
 
+	percent := 0
+	if externalBusyThresholdMB <= 0 {
+		percent = DefaultExternalBusyPercent
+		externalBusyThresholdMB = DefaultExternalBusyThresholdMB
+	}
 	gpus := make([]model.GPUInfo, 0)
 	for {
 		rec, err := r.Read()
@@ -142,9 +155,7 @@ func ParseCSV(output string, activeOwners map[string]string, externalBusyThresho
 			}
 		}
 
-		externalBusy := owner == "" && memUsed > externalBusyThresholdMB
-
-		gpus = append(gpus, model.GPUInfo{
+		g := model.GPUInfo{
 			Index:         idx,
 			UUID:          uuid,
 			Name:          name,
@@ -152,9 +163,10 @@ func ParseCSV(output string, activeOwners map[string]string, externalBusyThresho
 			MemoryFreeMB:  memFree,
 			MemoryUsedMB:  memUsed,
 			Utilization:   util,
-			ExternalBusy:  externalBusy,
 			AssignedJobID: owner,
-		})
+		}
+		g.ExternalBusy = ExternallyBusy(g, percent, externalBusyThresholdMB)
+		gpus = append(gpus, g)
 	}
 	return gpus, nil
 }

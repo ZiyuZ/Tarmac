@@ -70,3 +70,18 @@ echo "0, GPU-9999, NVIDIA A100-SXM4-80GB, 81920, 80000, 1920, 12"
 		t.Fatalf("unexpected gpus: %+v", gpus)
 	}
 }
+
+func TestDefaultThresholdPerDevice(t *testing.T) {
+	gpus, err := ParseCSV(`0, large, GPU, 24576, 18432, 6144, 1
+1, small, GPU, 8192, 2048, 6144, 1
+2, owned, GPU, 8192, 2048, 6144, 1
+3, unknown, GPU, N/A, N/A, 6144, 1`, map[string]string{"owned": "job"}, 0)
+	if err != nil || len(gpus) != 4 {
+		t.Fatalf("parse: %v %+v", err, gpus)
+	}
+	for i, want := range []bool{false, true, false, true} {
+		if gpus[i].ExternalBusy != want {
+			t.Errorf("device %d: %+v", i, gpus[i])
+		}
+	}
+}

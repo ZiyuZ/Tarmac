@@ -35,15 +35,27 @@ export function MonitoringSection({ settings, disabled, saved, update }: Props) 
           onValueChange={(v) => update('monitoring', 'usage_sample_interval_sec', Number(v))}
         >
           <TabsList className="tabular-nums">
-            <TabsTrigger value="5" disabled={disabled}>5s</TabsTrigger>
-            <TabsTrigger value="10" disabled={disabled}>10s</TabsTrigger>
-            <TabsTrigger value="30" disabled={disabled}>30s</TabsTrigger>
-            <TabsTrigger value="60" disabled={disabled}>60s</TabsTrigger>
+            <TabsTrigger value="5" disabled={disabled}>
+              5s
+            </TabsTrigger>
+            <TabsTrigger value="10" disabled={disabled}>
+              10s
+            </TabsTrigger>
+            <TabsTrigger value="30" disabled={disabled}>
+              30s
+            </TabsTrigger>
+            <TabsTrigger value="60" disabled={disabled}>
+              60s
+            </TabsTrigger>
           </TabsList>
         </Tabs>
       </SettingRow>
 
-      <SettingRow label={t.settings.retentionLabel} tip={t.settings.retentionTip} desc={t.settings.retentionDesc}>
+      <SettingRow
+        label={t.settings.retentionLabel}
+        tip={t.settings.retentionTip}
+        desc={t.settings.retentionDesc}
+      >
         <UnitNumberInput
           value={settings.usage_retention_hours}
           min={1}

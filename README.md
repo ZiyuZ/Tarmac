@@ -93,6 +93,12 @@ tarmac service install worker --listen 0.0.0.0:7701 --password <secret>
 ```
 
 Open `http://127.0.0.1:7700` to manage nodes, monitor queues, and view metrics. A local worker is registered automatically on first launch; SSH and direct worker nodes can be added and tested directly from the **Nodes** view.
+### GPU scheduling
+
+Under **Settings → Scheduling & Execution → External GPU Busy Threshold**, choose a percentage or a fixed MiB limit. By default, a 24 GiB GPU remains eligible at 12 GiB used and is skipped above that point. Raise the percentage to 70% to allow more shared usage, or set the fixed MiB limit to 0 to disable this check.
+
+The controller uses total reported usage on each unassigned GPU as a proxy for external usage. If capacity is unknown, it uses the fixed limit (initially 1024 MiB). Updates apply to subsequent dispatches, including queued jobs. Assigned or reserved GPUs remain unavailable and jobs still require `min_vram_mb` free. Upgrades preserve previously saved fixed limits.
+
 ### CLI Examples
 
 ```bash

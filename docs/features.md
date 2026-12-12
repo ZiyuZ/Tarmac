@@ -43,7 +43,7 @@
 
 - [ ] **GPU 与系统监控增强**：
   - [ ] 纯 Go 解析 `nvidia-smi` 实时采集各卡显存/利用率/温度，支持多卡自动分配并以 `CUDA_DEVICE_ORDER=PCI_BUS_ID` + `GPU-UUID` 精准绑定 `CUDA_VISIBLE_DEVICES`。
-  - [ ] 外部显存占用检测（`external_busy`）：派发前检查目标 GPU 实际空闲显存，避免与非 Tarmac 进程撞显存 OOM。
+  - [x] 外部显存占用检测（`external_busy`）：按单卡显存比例（默认 50%）或固定 MiB 阈值过滤，另行检查任务最低空闲显存。
   - [ ] 节点历史资源曲线（最近 1–24 小时 GPU/显存/CPU 趋势图）。
   - [ ] 节点磁盘剩余空间采集与派发前 `--min-disk` 准入检查。
 - [ ] **节点标签与自动选节点增强**：

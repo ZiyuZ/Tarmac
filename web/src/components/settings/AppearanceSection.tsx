@@ -26,7 +26,9 @@ export function AppearanceSection({
 
       <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
         <div>
-          <div className="text-xs font-medium text-[var(--text-primary)]">{t.settings.themeLabel}</div>
+          <div className="text-xs font-medium text-[var(--text-primary)]">
+            {t.settings.themeLabel}
+          </div>
           <div className="text-[11px] text-[var(--text-muted)]">{t.settings.themeDesc}</div>
         </div>
         <Tabs value={theme} onValueChange={(v) => onSetTheme(v as Theme)}>
@@ -45,7 +47,9 @@ export function AppearanceSection({
 
       <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
         <div>
-          <div className="text-xs font-medium text-[var(--text-primary)]">{t.settings.languageLabel}</div>
+          <div className="text-xs font-medium text-[var(--text-primary)]">
+            {t.settings.languageLabel}
+          </div>
           <div className="text-[11px] text-[var(--text-muted)]">{t.settings.languageDesc}</div>
         </div>
         <Tabs value={lang} onValueChange={(v) => setLang(v as 'en' | 'zh-CN')}>

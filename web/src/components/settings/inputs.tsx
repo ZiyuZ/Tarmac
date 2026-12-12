@@ -8,11 +8,20 @@ interface UnitNumberInputProps {
   min: number;
   max: number;
   unit: string;
+  label?: string;
   disabled?: boolean;
   onCommit: (next: number) => void;
 }
 
-export function UnitNumberInput({ value, min, max, unit, disabled, onCommit }: UnitNumberInputProps) {
+export function UnitNumberInput({
+  value,
+  min,
+  max,
+  unit,
+  label,
+  disabled,
+  onCommit,
+}: UnitNumberInputProps) {
   const [draft, setDraft] = useState(String(value));
   const debounceRef = useRef<number | null>(null);
 
@@ -48,6 +57,7 @@ export function UnitNumberInput({ value, min, max, unit, disabled, onCommit }: U
     <div className="flex h-8 w-32 items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 focus-within:border-[var(--accent)]">
       <input
         type="number"
+        aria-label={label}
         min={min}
         max={max}
         value={draft}
@@ -67,7 +77,7 @@ export function UnitNumberInput({ value, min, max, unit, disabled, onCommit }: U
         onBlur={() => commit(draft)}
         onKeyDown={(e) => {
           if (e.key === 'Enter') {
-            commit(draft);
+            e.preventDefault();
             (e.currentTarget as HTMLInputElement).blur();
           }
         }}

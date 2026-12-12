@@ -109,38 +109,38 @@ type GPUInfo struct {
 
 // Node represents a compute node (local or remote SSH).
 type Node struct {
-	ID            string            `json:"id"`
-	Kind          NodeKind          `json:"kind"`
-	WorkerURL     string            `json:"worker_url,omitempty"`
-	SSHHost       string            `json:"ssh_host,omitempty"`
-	SSHUser       string            `json:"ssh_user,omitempty"`
-	SSHPort       int               `json:"ssh_port"`
-	AuthMode      AuthMode          `json:"auth_mode"`
-	PasswordEnc   string            `json:"-"`
-	WorkRoot      string            `json:"work_root"`
-	DataDir       string            `json:"data_dir"`
-	NvidiaSMI     string            `json:"nvidia_smi"`
-	Priority      int               `json:"priority"`
-	IsDefault     bool              `json:"is_default"`
-	Enabled       bool              `json:"enabled"`
-	Paused        bool              `json:"paused"`
-	Tags          []string          `json:"tags"`
-	Env           map[string]string `json:"env"`
-	Token         string            `json:"-"`
-	WorkerPort    int               `json:"worker_port"`
-	Status        NodeStatus        `json:"status"`
-	LastError     string            `json:"last_error,omitempty"`
-	LastSeenAt    int64             `json:"last_seen_at,omitempty"`
-	GPUSnapshot   []GPUInfo         `json:"gpu_snapshot"`
-	CPUPercent    float64           `json:"cpu_percent"`
-	MemUsedMB     int               `json:"mem_used_mb"`
-	MemTotalMB    int               `json:"mem_total_mb"`
-	DiskFreeGB    float64           `json:"disk_free_gb"`
-	DiskTotalGB   float64           `json:"disk_total_gb"`
-	OSInfo        string            `json:"os_info,omitempty"`
-	Hostname      string            `json:"hostname,omitempty"`
-	CreatedAt     int64             `json:"created_at"`
-	UpdatedAt     int64             `json:"updated_at"`
+	ID          string            `json:"id"`
+	Kind        NodeKind          `json:"kind"`
+	WorkerURL   string            `json:"worker_url,omitempty"`
+	SSHHost     string            `json:"ssh_host,omitempty"`
+	SSHUser     string            `json:"ssh_user,omitempty"`
+	SSHPort     int               `json:"ssh_port"`
+	AuthMode    AuthMode          `json:"auth_mode"`
+	PasswordEnc string            `json:"-"`
+	WorkRoot    string            `json:"work_root"`
+	DataDir     string            `json:"data_dir"`
+	NvidiaSMI   string            `json:"nvidia_smi"`
+	Priority    int               `json:"priority"`
+	IsDefault   bool              `json:"is_default"`
+	Enabled     bool              `json:"enabled"`
+	Paused      bool              `json:"paused"`
+	Tags        []string          `json:"tags"`
+	Env         map[string]string `json:"env"`
+	Token       string            `json:"-"`
+	WorkerPort  int               `json:"worker_port"`
+	Status      NodeStatus        `json:"status"`
+	LastError   string            `json:"last_error,omitempty"`
+	LastSeenAt  int64             `json:"last_seen_at,omitempty"`
+	GPUSnapshot []GPUInfo         `json:"gpu_snapshot"`
+	CPUPercent  float64           `json:"cpu_percent"`
+	MemUsedMB   int               `json:"mem_used_mb"`
+	MemTotalMB  int               `json:"mem_total_mb"`
+	DiskFreeGB  float64           `json:"disk_free_gb"`
+	DiskTotalGB float64           `json:"disk_total_gb"`
+	OSInfo      string            `json:"os_info,omitempty"`
+	Hostname    string            `json:"hostname,omitempty"`
+	CreatedAt   int64             `json:"created_at"`
+	UpdatedAt   int64             `json:"updated_at"`
 }
 
 // NodeUsage records a time-series host & GPU resource snapshot for a node.
@@ -165,6 +165,7 @@ type Settings struct {
 	DefaultNotifyOn          string `json:"default_notify_on"`
 	DefaultNotifyDebounceSec int    `json:"default_notify_debounce_sec"`
 	CancelGraceSeconds       int    `json:"cancel_grace_seconds"`
+	ExternalGPUBusyPercent   int    `json:"external_gpu_busy_percent"`
 	ExternalGPUBusyMB        int    `json:"external_gpu_busy_mb"`
 	ArtifactMaxMB            int    `json:"artifact_max_mb"`
 }
@@ -207,40 +208,40 @@ type SyncSummary struct {
 
 // Job represents a single execution task within a batch.
 type Job struct {
-	ID            string            `json:"id"`
-	BatchID       string            `json:"batch_id"`
-	Name          string            `json:"name"`
-	Command       []string          `json:"command"`
+	ID             string            `json:"id"`
+	BatchID        string            `json:"batch_id"`
+	Name           string            `json:"name"`
+	Command        []string          `json:"command"`
 	WorkDir        string            `json:"work_dir,omitempty"`
 	CleanWorkspace bool              `json:"clean_workspace,omitempty"`
 	NodeReq        string            `json:"node_req"`
-	RequireTags   []string          `json:"require_tags"`
-	GPUs          int               `json:"gpus"`
-	MinVRAMMB     int               `json:"min_vram_mb"`
-	MinDiskGB     int               `json:"min_disk_gb"`
-	CollectGlob   string            `json:"collect_glob,omitempty"`
-	Env           map[string]string `json:"env"`
-	Priority      int               `json:"priority"`
-	Status        JobStatus         `json:"status"`
-	AssignedNode  string            `json:"assigned_node,omitempty"`
-	AssignedGPUs  []string          `json:"assigned_gpus"`
-	ExecutionID   string            `json:"execution_id,omitempty"`
-	Attempt       int               `json:"attempt"`
-	MaxRetries    int               `json:"max_retries"`
-	ExitCode      *int              `json:"exit_code,omitempty"`
-	FailureReason string            `json:"failure_reason,omitempty"`
-	GitCommit     string            `json:"git_commit,omitempty"`
-	GitDirty      bool              `json:"git_dirty"`
-	GitDiff       string            `json:"git_diff,omitempty"`
-	SyncSummary   *SyncSummary      `json:"sync_summary,omitempty"`
-	OutputDir     string            `json:"output_dir,omitempty"`
-	Artifacts     []ArtifactInfo    `json:"artifacts"`
-	Progress      *JobProgress      `json:"progress,omitempty"`
-	DependsOn     []string          `json:"depends_on,omitempty"`
-	StartedAt     int64             `json:"started_at,omitempty"`
-	FinishedAt    int64             `json:"finished_at,omitempty"`
-	CreatedAt     int64             `json:"created_at"`
-	UpdatedAt     int64             `json:"updated_at"`
+	RequireTags    []string          `json:"require_tags"`
+	GPUs           int               `json:"gpus"`
+	MinVRAMMB      int               `json:"min_vram_mb"`
+	MinDiskGB      int               `json:"min_disk_gb"`
+	CollectGlob    string            `json:"collect_glob,omitempty"`
+	Env            map[string]string `json:"env"`
+	Priority       int               `json:"priority"`
+	Status         JobStatus         `json:"status"`
+	AssignedNode   string            `json:"assigned_node,omitempty"`
+	AssignedGPUs   []string          `json:"assigned_gpus"`
+	ExecutionID    string            `json:"execution_id,omitempty"`
+	Attempt        int               `json:"attempt"`
+	MaxRetries     int               `json:"max_retries"`
+	ExitCode       *int              `json:"exit_code,omitempty"`
+	FailureReason  string            `json:"failure_reason,omitempty"`
+	GitCommit      string            `json:"git_commit,omitempty"`
+	GitDirty       bool              `json:"git_dirty"`
+	GitDiff        string            `json:"git_diff,omitempty"`
+	SyncSummary    *SyncSummary      `json:"sync_summary,omitempty"`
+	OutputDir      string            `json:"output_dir,omitempty"`
+	Artifacts      []ArtifactInfo    `json:"artifacts"`
+	Progress       *JobProgress      `json:"progress,omitempty"`
+	DependsOn      []string          `json:"depends_on,omitempty"`
+	StartedAt      int64             `json:"started_at,omitempty"`
+	FinishedAt     int64             `json:"finished_at,omitempty"`
+	CreatedAt      int64             `json:"created_at"`
+	UpdatedAt      int64             `json:"updated_at"`
 }
 
 // JobMetric represents a single time-series metric data point for a job.
@@ -401,6 +402,7 @@ type WorkerExecResponse struct {
 	PID           int    `json:"pid"`
 	StartedAt     int64  `json:"started_at"`
 }
+
 // WorkerLogsResponse is returned by GET /logs/{exec_id}.
 type WorkerLogsResponse struct {
 	Data       string `json:"data"`

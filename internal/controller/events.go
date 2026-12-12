@@ -7,8 +7,8 @@ import (
 
 // SSEEvent represents a server-sent event broadcast to Web UI and CLI clients.
 type SSEEvent struct {
-	Type string `json:"type"`
-	Data any    `json:"data"`
+	Type string          `json:"type"`
+	Data json.RawMessage `json:"data"`
 }
 
 // EventHub manages SSE subscribers and broadcasts events without blocking callers.
@@ -43,9 +43,17 @@ func (h *EventHub) Subscribe() (<-chan SSEEvent, func()) {
 
 // Publish broadcasts an event to all subscribers, dropping if a subscriber's buffer is full.
 func (h *EventHub) Publish(eventType string, data any) {
-	ev := SSEEvent{Type: eventType, Data: data}
 	h.mu.RLock()
 	defer h.mu.RUnlock()
+	if len(h.subs) == 0 {
+		return
+	}
+	// Snapshot mutable jobs and nodes before their publishers resume work.
+	payload, err := json.Marshal(data)
+	if err != nil {
+		return
+	}
+	ev := SSEEvent{Type: eventType, Data: payload}
 	for ch := range h.subs {
 		select {
 		case ch <- ev:
@@ -54,10 +62,6 @@ func (h *EventHub) Publish(eventType string, data any) {
 	}
 }
 
-func formatSSE(ev SSEEvent) ([]byte, error) {
-	b, err := json.Marshal(ev.Data)
-	if err != nil {
-		return nil, err
-	}
-	return []byte("event: " + ev.Type + "\ndata: " + string(b) + "\n\n"), nil
+func formatSSE(ev SSEEvent) []byte {
+	return []byte("event: " + ev.Type + "\ndata: " + string(ev.Data) + "\n\n")
 }

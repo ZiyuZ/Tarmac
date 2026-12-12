@@ -14,7 +14,13 @@ interface Props {
   update: UpdateSetting;
 }
 
-const NOTIFY_POLICIES: NotifyPolicy[] = ['smart', 'batch_only', 'every_job', 'failure_only', 'none'];
+const NOTIFY_POLICIES: NotifyPolicy[] = [
+  'smart',
+  'batch_only',
+  'every_job',
+  'failure_only',
+  'none',
+];
 
 export function NotificationsSection({ settings, disabled, saved, update }: Props) {
   const { t } = useI18n();
@@ -53,7 +59,11 @@ export function NotificationsSection({ settings, disabled, saved, update }: Prop
         </Tabs>
       </SettingRow>
 
-      <SettingRow label={t.settings.debounceLabel} tip={t.settings.debounceTip} desc={t.settings.debounceDesc}>
+      <SettingRow
+        label={t.settings.debounceLabel}
+        tip={t.settings.debounceTip}
+        desc={t.settings.debounceDesc}
+      >
         <UnitNumberInput
           value={settings.default_notify_debounce_sec}
           min={0}

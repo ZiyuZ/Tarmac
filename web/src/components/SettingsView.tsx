@@ -17,10 +17,11 @@ interface SettingsViewProps {
 
 export function SettingsView({ theme, onSetTheme, connected }: SettingsViewProps) {
   const { t } = useI18n();
-  const { settings, savedSection, error, backendDisabled, updateSetting } = useSystemSettings(connected);
-  const sectionProps = {
+  const { settings, savedSection, error, saving, backendDisabled, updateSetting } =
+    useSystemSettings(connected);
+  const sectionProps = settings && {
     settings,
-    disabled: backendDisabled,
+    disabled: backendDisabled || saving,
     saved: savedSection,
     update: updateSetting,
   };
@@ -40,14 +41,19 @@ export function SettingsView({ theme, onSetTheme, connected }: SettingsViewProps
             </Alert>
           )}
 
-          <div
-            className={cn('space-y-4 transition-opacity', backendDisabled && 'pointer-events-none opacity-60')}
-            aria-disabled={backendDisabled}
-          >
-            <SchedulingSection {...sectionProps} />
-            <MonitoringSection {...sectionProps} />
-            <NotificationsSection {...sectionProps} />
-          </div>
+          {sectionProps && (
+            <div
+              className={cn(
+                'space-y-4 transition-opacity',
+                backendDisabled && 'pointer-events-none opacity-60',
+              )}
+              aria-disabled={backendDisabled}
+            >
+              <SchedulingSection {...sectionProps} />
+              <MonitoringSection {...sectionProps} />
+              <NotificationsSection {...sectionProps} />
+            </div>
+          )}
         </div>
       </div>
     </div>

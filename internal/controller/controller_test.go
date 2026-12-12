@@ -549,7 +549,7 @@ func TestSettingsAPI(t *testing.T) {
 		s.DefaultNotifyOn != "smart" ||
 		s.DefaultNotifyDebounceSec != 30 ||
 		s.CancelGraceSeconds != 5 ||
-		s.ExternalGPUBusyMB != 1024 ||
+		s.ExternalGPUBusyPercent != 50 || s.ExternalGPUBusyMB != 1024 ||
 		s.ArtifactMaxMB != 100 {
 		t.Fatalf("unexpected default settings: %s (err=%v)", string(data), err)
 	}
@@ -562,6 +562,9 @@ func TestSettingsAPI(t *testing.T) {
 		{"default_on_failure": "invalid"},
 		{"default_notify_on": "invalid"},
 		{"cancel_grace_seconds": 0},
+		{"external_gpu_busy_percent": -1},
+		{"external_gpu_busy_percent": 101},
+		{"external_gpu_busy_mb": -1},
 		{"artifact_max_mb": 5000},
 	} {
 		badCode, _ := doJSONReq(t, "PUT", env.baseURL+"/api/settings", badBody)
@@ -598,7 +601,7 @@ func TestSettingsAPI(t *testing.T) {
 		s.DefaultNotifyOn != "batch_only" ||
 		s.DefaultNotifyDebounceSec != 60 ||
 		s.CancelGraceSeconds != 15 ||
-		s.ExternalGPUBusyMB != 2048 ||
+		s.ExternalGPUBusyPercent != 0 || s.ExternalGPUBusyMB != 2048 ||
 		s.ArtifactMaxMB != 250 {
 		t.Fatalf("unexpected updated settings: %s (err=%v)", string(data), err)
 	}

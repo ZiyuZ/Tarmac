@@ -1,51 +1,35 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import type { SystemSettings } from '../types';
-
-export const DEFAULT_SETTINGS: SystemSettings = {
-  usage_sample_interval_sec: 10,
-  usage_retention_hours: 72,
-  default_max_retries: 1,
-  default_on_failure: 'continue',
-  cancel_grace_seconds: 5,
-  external_gpu_busy_mb: 1024,
-  default_notify_on: 'smart',
-  default_notify_debounce_sec: 30,
-  artifact_max_mb: 100,
-};
 
 export type SectionKey = 'scheduling' | 'monitoring' | 'notifications';
 
 export function useSystemSettings(connected: boolean) {
-  const [settings, setSettings] = useState<SystemSettings>(DEFAULT_SETTINGS);
+  const [settings, setSettings] = useState<SystemSettings | null>(null);
   const [fetchFailed, setFetchFailed] = useState(false);
   const [savedSection, setSavedSection] = useState<SectionKey | null>(null);
   const [error, setError] = useState('');
   const fadeTimerRef = useRef<number | null>(null);
-  const hasFetchedRef = useRef(false);
-
+  const inFlight = useRef(false);
+  const [saving, setSaving] = useState(false);
   const backendDisabled = !connected || fetchFailed;
 
-  const fetchSettings = useCallback(() => {
+  useEffect(() => {
+    let active = true;
     api
       .getSettings()
-      .then((s) => {
+      .then((data) => {
+        if (!active) return;
+        setSettings(data);
         setFetchFailed(false);
-        if (s) {
-          setSettings((prev) => ({ ...prev, ...s }));
-        }
       })
       .catch(() => {
-        setFetchFailed(true);
+        if (active) setFetchFailed(true);
       });
-  }, []);
-
-  useEffect(() => {
-    if (connected || !hasFetchedRef.current) {
-      hasFetchedRef.current = true;
-      fetchSettings();
-    }
-  }, [connected, fetchSettings]);
+    return () => {
+      active = false;
+    };
+  }, [connected]);
 
   useEffect(() => {
     return () => {
@@ -58,24 +42,31 @@ export function useSystemSettings(connected: boolean) {
     key: K,
     value: SystemSettings[K],
   ) => {
-    if (backendDisabled) return;
+    if (backendDisabled || !settings || inFlight.current) return;
+    inFlight.current = true;
+    setSaving(true);
+    setSavedSection(null);
     const next = { ...settings, [key]: value };
     setSettings(next);
     setError('');
     try {
-      const updated = await api.updateSettings(next);
+      const updated = await api.updateSettings({ [key]: value });
       if (updated) {
-        setSettings((prev) => ({ ...prev, ...updated }));
+        setSettings(updated);
       }
       setSavedSection(section);
       if (fadeTimerRef.current !== null) window.clearTimeout(fadeTimerRef.current);
       fadeTimerRef.current = window.setTimeout(() => setSavedSection(null), 1800);
     } catch (err) {
+      setSettings(settings);
       setError(err instanceof Error ? err.message : 'Failed to save settings');
+    } finally {
+      inFlight.current = false;
+      setSaving(false);
     }
   };
 
-  return { settings, savedSection, error, backendDisabled, updateSetting };
+  return { settings, savedSection, error, saving, backendDisabled, updateSetting };
 }
 
 export type UpdateSetting = ReturnType<typeof useSystemSettings>['updateSetting'];

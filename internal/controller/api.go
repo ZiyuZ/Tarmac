@@ -99,6 +99,10 @@ func (c *Controller) handleListNodes(w http.ResponseWriter, r *http.Request) {
 	if nodes == nil {
 		nodes = []*model.Node{}
 	}
+	settings := c.getSettings()
+	for _, node := range nodes {
+		applyGPUThreshold(node, settings)
+	}
 	writeJSON(w, http.StatusOK, nodes)
 }
 
@@ -201,7 +205,7 @@ func (c *Controller) handleCreateNode(w http.ResponseWriter, r *http.Request) {
 	if n.IsDefault {
 		_ = c.store.SetDefaultNode(r.Context(), n.ID)
 	}
-	c.events.Publish("node_updated", n)
+	c.publishNode(n)
 	writeJSON(w, http.StatusCreated, n)
 }
 
@@ -284,7 +288,7 @@ func (c *Controller) handleUpdateNode(w http.ResponseWriter, r *http.Request) {
 	if req.IsDefault {
 		_ = c.store.SetDefaultNode(r.Context(), existing.ID)
 	}
-	c.events.Publish("node_updated", existing)
+	c.publishNode(existing)
 	writeJSON(w, http.StatusOK, existing)
 }
 
@@ -307,13 +311,13 @@ func (c *Controller) handleStartNode(w http.ResponseWriter, r *http.Request) {
 	}
 	node.Status = model.NodeStatusStarting
 	_ = c.store.UpdateNode(r.Context(), node)
-	c.events.Publish("node_updated", node)
+	c.publishNode(node)
 
 	if _, err := c.transport.StartNode(r.Context(), node); err != nil {
 		node.Status = model.NodeStatusError
 		node.LastError = err.Error()
 		_ = c.store.UpdateNode(r.Context(), node)
-		c.events.Publish("node_updated", node)
+		c.publishNode(node)
 		writeJSONError(w, http.StatusBadGateway, err.Error())
 		return
 	}
@@ -321,7 +325,7 @@ func (c *Controller) handleStartNode(w http.ResponseWriter, r *http.Request) {
 	node.LastError = ""
 	node.LastSeenAt = model.NowUnix()
 	_ = c.store.UpdateNode(r.Context(), node)
-	c.events.Publish("node_updated", node)
+	c.publishNode(node)
 	writeJSON(w, http.StatusOK, node)
 }
 
@@ -335,7 +339,7 @@ func (c *Controller) handleStopNode(w http.ResponseWriter, r *http.Request) {
 	c.transport.StopNode(id, true)
 	node.Status = model.NodeStatusOffline
 	_ = c.store.UpdateNode(r.Context(), node)
-	c.events.Publish("node_updated", node)
+	c.publishNode(node)
 	writeJSON(w, http.StatusOK, node)
 }
 
@@ -352,7 +356,7 @@ func (c *Controller) handlePauseNode(paused bool) http.HandlerFunc {
 			writeErr(w, err)
 			return
 		}
-		c.events.Publish("node_updated", node)
+		c.publishNode(node)
 		writeJSON(w, http.StatusOK, node)
 	}
 }
@@ -368,7 +372,7 @@ func (c *Controller) handleSetDefaultNode(w http.ResponseWriter, r *http.Request
 		writeErr(w, err)
 		return
 	}
-	c.events.Publish("node_updated", node)
+	c.publishNode(node)
 	writeJSON(w, http.StatusOK, node)
 }
 
@@ -871,21 +875,21 @@ func (c *Controller) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 	}
 
 	job := &model.Job{
-		ID:          "j-" + randomHex(6),
-		BatchID:     req.BatchID,
-		Name:        req.Name,
-		Command:     req.Command,
+		ID:             "j-" + randomHex(6),
+		BatchID:        req.BatchID,
+		Name:           req.Name,
+		Command:        req.Command,
 		WorkDir:        req.WorkDir,
 		CleanWorkspace: req.CleanWorkspace,
 		NodeReq:        req.Node,
-		RequireTags: req.RequireTags,
-		GPUs:        gpus,
-		MinVRAMMB:   req.MinVRAMMB,
-		MinDiskGB:   req.MinDiskGB,
-		CollectGlob: req.CollectGlob,
-		Env:         req.Env,
-		Priority:    req.Priority,
-		MaxRetries:  maxRetries,
+		RequireTags:    req.RequireTags,
+		GPUs:           gpus,
+		MinVRAMMB:      req.MinVRAMMB,
+		MinDiskGB:      req.MinDiskGB,
+		CollectGlob:    req.CollectGlob,
+		Env:            req.Env,
+		Priority:       req.Priority,
+		MaxRetries:     maxRetries,
 	}
 	if err := c.store.CreateJob(r.Context(), job); err != nil {
 		writeErr(w, err)
@@ -982,20 +986,20 @@ func (c *Controller) handleSubmitBatch(w http.ResponseWriter, r *http.Request) {
 			workDir = req.ProjectDir
 		}
 		job := &model.Job{
-			ID:          "j-" + randomHex(6),
-			BatchID:     req.BatchID,
-			Name:        jr.Name,
-			Command:     jr.Command,
+			ID:             "j-" + randomHex(6),
+			BatchID:        req.BatchID,
+			Name:           jr.Name,
+			Command:        jr.Command,
 			WorkDir:        workDir,
 			CleanWorkspace: jr.CleanWorkspace,
 			NodeReq:        jr.Node,
-			GPUs:        gpus,
-			MinVRAMMB:   jr.MinVRAMMB,
-			MinDiskGB:   jr.MinDiskGB,
-			CollectGlob: jr.CollectGlob,
-			Env:         jr.Env,
-			Priority:    jr.Priority,
-			MaxRetries:  maxRetries,
+			GPUs:           gpus,
+			MinVRAMMB:      jr.MinVRAMMB,
+			MinDiskGB:      jr.MinDiskGB,
+			CollectGlob:    jr.CollectGlob,
+			Env:            jr.Env,
+			Priority:       jr.Priority,
+			MaxRetries:     maxRetries,
 		}
 		if err := c.store.CreateJob(r.Context(), job); err != nil {
 			writeErr(w, err)
@@ -1611,112 +1615,6 @@ func (c *Controller) handleListNotifications(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusOK, logs)
 }
 
-func (c *Controller) handleGetSettings(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, c.getSettings())
-}
-
-func (c *Controller) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
-	cur := c.getSettings()
-	var req struct {
-		UsageSampleIntervalSec   *int    `json:"usage_sample_interval_sec"`
-		UsageRetentionHours      *int    `json:"usage_retention_hours"`
-		DefaultMaxRetries        *int    `json:"default_max_retries"`
-		DefaultOnFailure         *string `json:"default_on_failure"`
-		DefaultNotifyOn          *string `json:"default_notify_on"`
-		DefaultNotifyDebounceSec *int    `json:"default_notify_debounce_sec"`
-		CancelGraceSeconds       *int    `json:"cancel_grace_seconds"`
-		ExternalGPUBusyMB        *int    `json:"external_gpu_busy_mb"`
-		ArtifactMaxMB            *int    `json:"artifact_max_mb"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSONError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if req.UsageSampleIntervalSec != nil {
-		if *req.UsageSampleIntervalSec < 5 || *req.UsageSampleIntervalSec > 300 {
-			writeJSONError(w, http.StatusBadRequest, "usage_sample_interval_sec must be between 5 and 300")
-			return
-		}
-		cur.UsageSampleIntervalSec = *req.UsageSampleIntervalSec
-	}
-	if req.UsageRetentionHours != nil {
-		if *req.UsageRetentionHours < 1 || *req.UsageRetentionHours > 720 {
-			writeJSONError(w, http.StatusBadRequest, "usage_retention_hours must be between 1 and 720")
-			return
-		}
-		cur.UsageRetentionHours = *req.UsageRetentionHours
-	}
-	if req.DefaultMaxRetries != nil {
-		if *req.DefaultMaxRetries < 0 || *req.DefaultMaxRetries > 10 {
-			writeJSONError(w, http.StatusBadRequest, "default_max_retries must be between 0 and 10")
-			return
-		}
-		cur.DefaultMaxRetries = *req.DefaultMaxRetries
-	}
-	if req.DefaultOnFailure != nil {
-		if !isValidOnFailure(*req.DefaultOnFailure) {
-			writeJSONError(w, http.StatusBadRequest, "default_on_failure must be 'continue' or 'stop_batch'")
-			return
-		}
-		cur.DefaultOnFailure = *req.DefaultOnFailure
-	}
-	if req.DefaultNotifyOn != nil {
-		if !isValidNotifyOn(*req.DefaultNotifyOn) {
-			writeJSONError(w, http.StatusBadRequest, "default_notify_on must be smart, batch_only, every_job, failure_only, or none")
-			return
-		}
-		cur.DefaultNotifyOn = *req.DefaultNotifyOn
-	}
-	if req.DefaultNotifyDebounceSec != nil {
-		if *req.DefaultNotifyDebounceSec < 0 || *req.DefaultNotifyDebounceSec > 600 {
-			writeJSONError(w, http.StatusBadRequest, "default_notify_debounce_sec must be between 0 and 600")
-			return
-		}
-		cur.DefaultNotifyDebounceSec = *req.DefaultNotifyDebounceSec
-	}
-	if req.CancelGraceSeconds != nil {
-		if *req.CancelGraceSeconds < 1 || *req.CancelGraceSeconds > 120 {
-			writeJSONError(w, http.StatusBadRequest, "cancel_grace_seconds must be between 1 and 120")
-			return
-		}
-		cur.CancelGraceSeconds = *req.CancelGraceSeconds
-	}
-	if req.ExternalGPUBusyMB != nil {
-		if *req.ExternalGPUBusyMB < 0 || *req.ExternalGPUBusyMB > 65536 {
-			writeJSONError(w, http.StatusBadRequest, "external_gpu_busy_mb must be between 0 and 65536")
-			return
-		}
-		cur.ExternalGPUBusyMB = *req.ExternalGPUBusyMB
-	}
-	if req.ArtifactMaxMB != nil {
-		if *req.ArtifactMaxMB < 1 || *req.ArtifactMaxMB > 2048 {
-			writeJSONError(w, http.StatusBadRequest, "artifact_max_mb must be between 1 and 2048")
-			return
-		}
-		cur.ArtifactMaxMB = *req.ArtifactMaxMB
-	}
-
-	if err := c.store.SetSettings(r.Context(), map[string]string{
-		"usage_sample_interval_sec":   strconv.Itoa(cur.UsageSampleIntervalSec),
-		"usage_retention_hours":       strconv.Itoa(cur.UsageRetentionHours),
-		"default_max_retries":         strconv.Itoa(cur.DefaultMaxRetries),
-		"default_on_failure":          cur.DefaultOnFailure,
-		"default_notify_on":           cur.DefaultNotifyOn,
-		"default_notify_debounce_sec": strconv.Itoa(cur.DefaultNotifyDebounceSec),
-		"cancel_grace_seconds":        strconv.Itoa(cur.CancelGraceSeconds),
-		"external_gpu_busy_mb":        strconv.Itoa(cur.ExternalGPUBusyMB),
-		"artifact_max_mb":             strconv.Itoa(cur.ArtifactMaxMB),
-	}); err != nil {
-		writeErr(w, err)
-		return
-	}
-
-	c.mu.Lock()
-	c.settings = cur
-	c.mu.Unlock()
-	writeJSON(w, http.StatusOK, cur)
-}
-
 // --- Global SSE handler ---
 
 func (c *Controller) handleEvents(w http.ResponseWriter, r *http.Request) {
@@ -1741,11 +1639,9 @@ func (c *Controller) handleEvents(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				return
 			}
-			b, err := formatSSE(ev)
-			if err != nil {
-				continue
+			if _, err := w.Write(formatSSE(ev)); err != nil {
+				return
 			}
-			_, _ = io.Writer(w).Write(b)
 			flusher.Flush()
 		}
 	}

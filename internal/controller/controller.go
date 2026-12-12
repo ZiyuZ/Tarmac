@@ -9,11 +9,11 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/ZiyuZ/Tarmac/internal/gpu"
 	"github.com/ZiyuZ/Tarmac/internal/model"
 	"github.com/ZiyuZ/Tarmac/internal/notify"
 	"github.com/ZiyuZ/Tarmac/internal/store"
@@ -48,6 +48,7 @@ type Controller struct {
 	httpServer *http.Server
 	mux        *http.ServeMux
 
+	settingsWriteMu sync.Mutex
 	mu              sync.RWMutex
 	listenAddr      string
 	nodeStatuses    map[string]*model.WorkerStatusResponse
@@ -83,13 +84,13 @@ func New(cfg Config, st *store.Store, tm *transport.Manager, sy *syncer.Syncer, 
 	}
 
 	c := &Controller{
-		cfg:           cfg,
-		store:         st,
-		transport:     tm,
-		syncer:        sy,
-		notify:        ne,
-		events:        NewEventHub(),
-		listenAddr:    cfg.ListenAddr,
+		cfg:             cfg,
+		store:           st,
+		transport:       tm,
+		syncer:          sy,
+		notify:          ne,
+		events:          NewEventHub(),
+		listenAddr:      cfg.ListenAddr,
 		nodeStatuses:    make(map[string]*model.WorkerStatusResponse),
 		metricCursors:   make(map[string]int),
 		lastUsageAt:     make(map[string]int64),
@@ -181,7 +182,7 @@ func (c *Controller) reconcileNodes(ctx context.Context) {
 			if node.Status == model.NodeStatusOnline {
 				node.Status = model.NodeStatusOffline
 				_ = c.store.UpdateNodeTelemetry(ctx, node)
-				c.events.Publish("node_updated", node)
+				c.publishNode(node)
 			}
 			continue
 		}
@@ -191,7 +192,7 @@ func (c *Controller) reconcileNodes(ctx context.Context) {
 			node.Status = model.NodeStatusOffline
 			node.LastError = err.Error()
 			_ = c.store.UpdateNodeTelemetry(ctx, node)
-			c.events.Publish("node_updated", node)
+			c.publishNode(node)
 			continue
 		}
 
@@ -200,6 +201,7 @@ func (c *Controller) reconcileNodes(ctx context.Context) {
 		node.LastError = ""
 		node.LastSeenAt = now
 		node.GPUSnapshot = status.GPUs
+		applyGPUThreshold(node, c.getSettings())
 		node.CPUPercent = status.CPUPercent
 		node.MemUsedMB = status.MemUsedMB
 		node.MemTotalMB = status.MemTotalMB
@@ -257,7 +259,7 @@ func (c *Controller) reconcileNodes(ctx context.Context) {
 		}
 
 		if shouldPublish {
-			c.events.Publish("node_updated", node)
+			c.publishNode(node)
 		}
 
 		activeExecs := make(map[string]struct{}, len(status.Running)+len(status.Queued)+len(status.Completed))
@@ -715,6 +717,20 @@ func (c *Controller) checkDepsReady(job *model.Job, jobByID map[string]*model.Jo
 	return true, false
 }
 
+func (c *Controller) publishNode(node *model.Node) {
+	snapshot := *node
+	snapshot.GPUSnapshot = append([]model.GPUInfo(nil), node.GPUSnapshot...)
+	applyGPUThreshold(&snapshot, c.getSettings())
+	c.events.Publish("node_updated", &snapshot)
+}
+
+// Workers may report a busy flag computed with a different or older default.
+func applyGPUThreshold(node *model.Node, settings model.Settings) {
+	for i, g := range node.GPUSnapshot {
+		node.GPUSnapshot[i].ExternalBusy = gpu.ExternallyBusy(g, settings.ExternalGPUBusyPercent, settings.ExternalGPUBusyMB)
+	}
+}
+
 func (c *Controller) matchNode(
 	job *model.Job,
 	nodes []*model.Node,
@@ -756,18 +772,18 @@ func (c *Controller) matchNode(
 
 		var available []string
 		for _, g := range node.GPUSnapshot {
-			if g.ExternalBusy || g.AssignedJobID != "" {
-				continue
-			}
-			if reservedGPUs[node.ID] != nil && reservedGPUs[node.ID][g.UUID] {
-				continue
-			}
-			if job.MinVRAMMB > 0 && g.MemoryFreeMB < job.MinVRAMMB {
+			if g.AssignedJobID != "" || gpu.ExternallyBusy(g, c.settings.ExternalGPUBusyPercent, c.settings.ExternalGPUBusyMB) {
 				continue
 			}
 			id := g.UUID
 			if id == "" {
 				id = fmt.Sprintf("%d", g.Index)
+			}
+			if reservedGPUs[node.ID][id] {
+				continue
+			}
+			if job.MinVRAMMB > 0 && g.MemoryFreeMB < job.MinVRAMMB {
+				continue
 			}
 			available = append(available, id)
 			if len(available) == job.GPUs {
@@ -901,90 +917,4 @@ func hasAllTags(have, req []string) bool {
 		}
 	}
 	return true
-}
-
-func defaultSettings() model.Settings {
-	return model.Settings{
-		UsageSampleIntervalSec:   30,
-		UsageRetentionHours:      72,
-		DefaultMaxRetries:        1,
-		DefaultOnFailure:         string(model.OnFailureContinue),
-		DefaultNotifyOn:          string(model.NotifySmart),
-		DefaultNotifyDebounceSec: 30,
-		CancelGraceSeconds:       5,
-		ExternalGPUBusyMB:        1024,
-		ArtifactMaxMB:            100,
-	}
-}
-
-func loadSettings(st *store.Store) model.Settings {
-	cfg := defaultSettings()
-	if st == nil {
-		return cfg
-	}
-	kv, err := st.GetSettings(context.Background())
-	if err != nil {
-		return cfg
-	}
-	if raw, ok := kv["usage_sample_interval_sec"]; ok {
-		if v, err := strconv.Atoi(raw); err == nil && v >= 5 && v <= 300 {
-			cfg.UsageSampleIntervalSec = v
-		}
-	}
-	if raw, ok := kv["usage_retention_hours"]; ok {
-		if v, err := strconv.Atoi(raw); err == nil && v >= 1 && v <= 720 {
-			cfg.UsageRetentionHours = v
-		}
-	}
-	if raw, ok := kv["default_max_retries"]; ok {
-		if v, err := strconv.Atoi(raw); err == nil && v >= 0 && v <= 10 {
-			cfg.DefaultMaxRetries = v
-		}
-	}
-	if raw, ok := kv["default_on_failure"]; ok && isValidOnFailure(raw) {
-		cfg.DefaultOnFailure = raw
-	}
-	if raw, ok := kv["default_notify_on"]; ok && isValidNotifyOn(raw) {
-		cfg.DefaultNotifyOn = raw
-	}
-	if raw, ok := kv["default_notify_debounce_sec"]; ok {
-		if v, err := strconv.Atoi(raw); err == nil && v >= 0 && v <= 600 {
-			cfg.DefaultNotifyDebounceSec = v
-		}
-	}
-	if raw, ok := kv["cancel_grace_seconds"]; ok {
-		if v, err := strconv.Atoi(raw); err == nil && v >= 1 && v <= 120 {
-			cfg.CancelGraceSeconds = v
-		}
-	}
-	if raw, ok := kv["external_gpu_busy_mb"]; ok {
-		if v, err := strconv.Atoi(raw); err == nil && v >= 0 && v <= 65536 {
-			cfg.ExternalGPUBusyMB = v
-		}
-	}
-	if raw, ok := kv["artifact_max_mb"]; ok {
-		if v, err := strconv.Atoi(raw); err == nil && v >= 1 && v <= 2048 {
-			cfg.ArtifactMaxMB = v
-		}
-	}
-	return cfg
-}
-
-func isValidOnFailure(v string) bool {
-	return v == string(model.OnFailureContinue) || v == string(model.OnFailureStopBatch)
-}
-
-func isValidNotifyOn(v string) bool {
-	switch model.NotifyPolicy(v) {
-	case model.NotifySmart, model.NotifyBatchOnly, model.NotifyEveryJob, model.NotifyFailureOnly, model.NotifyNone:
-		return true
-	default:
-		return false
-	}
-}
-
-func (c *Controller) getSettings() model.Settings {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return c.settings
 }

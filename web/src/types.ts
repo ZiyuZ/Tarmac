@@ -293,6 +293,7 @@ export interface SystemSettings {
   default_max_retries: number;
   default_on_failure: BatchFailurePolicy;
   cancel_grace_seconds: number;
+  external_gpu_busy_percent: number;
   external_gpu_busy_mb: number;
   default_notify_on: NotifyPolicy;
   default_notify_debounce_sec: number;

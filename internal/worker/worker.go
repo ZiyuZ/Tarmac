@@ -89,6 +89,7 @@ type Server struct {
 	queue      []*execution
 	ackedDirs  map[string]ackedRecord
 }
+
 // NewServer creates a new Worker Server with the given configuration.
 func NewServer(cfg Config) (*Server, error) {
 	if cfg.ListenAddr == "" {
@@ -114,7 +115,7 @@ func NewServer(cfg Config) (*Server, error) {
 	}
 	det := cfg.GPUDetector
 	if det == nil {
-		det = gpu.NewDetector(cfg.NvidiaSMI, gpu.DefaultExternalBusyThresholdMB)
+		det = gpu.NewDetector(cfg.NvidiaSMI, 0)
 	}
 
 	s := &Server{
