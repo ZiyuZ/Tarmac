@@ -291,6 +291,7 @@ export const en = {
     viewTable: 'Table View',
   },
   metrics: {
+    transpose: 'Transpose table',
     details: 'Run details',
     elapsed: 'Duration (s)',
     config: 'Config',

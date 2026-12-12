@@ -3,12 +3,19 @@ import { useSystemSettings } from './useSystemSettings';
 
 export type ChartPrefs = Pick<
   UISettings,
-  'metricsView' | 'layout' | 'metricDecimals' | 'emaEnabled' | 'emaAlpha' | 'sort'
+  | 'metricsView'
+  | 'metricsTransposed'
+  | 'layout'
+  | 'metricDecimals'
+  | 'emaEnabled'
+  | 'emaAlpha'
+  | 'sort'
 >;
 
 // First render only. Controls remain read-only until the controller responds.
 const initial: ChartPrefs = {
   metricsView: 'chart',
+  metricsTransposed: false,
   layout: 'auto',
   metricDecimals: 4,
   emaEnabled: false,

@@ -3,16 +3,17 @@ package model
 // UISettings contains the dashboard preferences shared by clients of a controller.
 // Published settings snapshots, including their maps and slices, are immutable.
 type UISettings struct {
-	Theme          string                  `json:"theme"`
-	Lang           string                  `json:"lang"`
-	MetricsView    string                  `json:"metricsView"`
-	Layout         string                  `json:"layout"`
-	MetricDecimals int                     `json:"metricDecimals"`
-	EMAEnabled     bool                    `json:"emaEnabled"`
-	EMAAlpha       float64                 `json:"emaAlpha"`
-	Sort           MetricSort              `json:"sort"`
-	Projects       map[string]*MetricFocus `json:"projects"`
-	Filters        []SavedFilter           `json:"filters"`
+	Theme             string                  `json:"theme"`
+	Lang              string                  `json:"lang"`
+	MetricsView       string                  `json:"metricsView"`
+	MetricsTransposed bool                    `json:"metricsTransposed"`
+	Layout            string                  `json:"layout"`
+	MetricDecimals    int                     `json:"metricDecimals"`
+	EMAEnabled        bool                    `json:"emaEnabled"`
+	EMAAlpha          float64                 `json:"emaAlpha"`
+	Sort              MetricSort              `json:"sort"`
+	Projects          map[string]*MetricFocus `json:"projects"`
+	Filters           []SavedFilter           `json:"filters"`
 }
 
 // An empty key sorts on the run's coordinate (epoch, step or sample).

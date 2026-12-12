@@ -43,20 +43,20 @@ func TestSharedUISettings(t *testing.T) {
 		return got
 	}
 	defaults := check("").UI
-	if defaults.Theme != "light" || defaults.Lang != "auto" || defaults.MetricsView != "chart" ||
+	if defaults.Theme != "light" || defaults.Lang != "auto" || defaults.MetricsView != "chart" || defaults.MetricsTransposed ||
 		defaults.Layout != "auto" || defaults.MetricDecimals != 4 || defaults.EMAEnabled || defaults.EMAAlpha != 0.6 ||
 		defaults.Sort.Key != "" || !defaults.Sort.Ascending || defaults.Filters == nil || defaults.Projects == nil {
 		t.Fatalf("incomplete UI defaults: %+v", defaults)
 	}
 	const id = `["val","指标/mae"]`
 	first := check(`{"ui":{
-		"theme":"dark","lang":"zh-CN","layout":"split","metricsView":"table","metricDecimals":3,
+		"theme":"dark","lang":"zh-CN","layout":"split","metricsView":"table","metricsTransposed":true,"metricDecimals":3,
 		"emaEnabled":true,"emaAlpha":0.25,"sort":{"key":"[\"val\",\"指标/mae\"]","ascending":false},
 		"filters":[{"tab":"active","search":"train","status":"running"}],
 		"projects":{"exp/a":{"favorites":["[\"val\",\"指标/mae\"]"],"primary":{"id":"[\"val\",\"指标/mae\"]","goal":"min"}}}
 	}}`).UI
 	focus := first.Projects["exp/a"]
-	if first.Theme != "dark" || first.Lang != "zh-CN" || first.MetricsView != "table" || first.Layout != "split" ||
+	if first.Theme != "dark" || first.Lang != "zh-CN" || first.MetricsView != "table" || !first.MetricsTransposed || first.Layout != "split" ||
 		first.MetricDecimals != 3 || !first.EMAEnabled || first.EMAAlpha != 0.25 || first.Sort.Key != id ||
 		first.Sort.Ascending || focus == nil || focus.Primary == nil || focus.Primary.ID != id ||
 		focus.Primary.Goal != "min" || len(focus.Favorites) != 1 || focus.Favorites[0] != id ||
@@ -69,10 +69,15 @@ func TestSharedUISettings(t *testing.T) {
 		t.Fatal("scheduler update changed UI preferences")
 	}
 	s = check(`{"ui":{"projects":{"exp/b":{"favorites":[]}},"emaEnabled":false}}`)
-	if s.DefaultMaxRetries != 2 || s.UI.EMAEnabled || s.UI.Sort != first.Sort ||
+	if s.DefaultMaxRetries != 2 || s.UI.EMAEnabled || !s.UI.MetricsTransposed || s.UI.Sort != first.Sort ||
 		len(s.UI.Projects) != 2 || !reflect.DeepEqual(s.UI.Projects["exp/a"], focus) ||
 		!reflect.DeepEqual(s.UI.Filters, first.Filters) {
 		t.Fatal("partial update lost preferences from another device")
+	}
+
+	s.UI.MetricsTransposed = false
+	if got := check(`{"ui":{"metricsTransposed":false}}`); !reflect.DeepEqual(got, s) {
+		t.Fatalf("turning off transposition changed other preferences: %+v", got.UI)
 	}
 
 	// Replacing a whole project can clear its primary, null removes a project.
@@ -98,6 +103,7 @@ func TestRejectUISettingsAtomically(t *testing.T) {
 	defer stop()
 	for _, bad := range []string{
 		`{"theme":"unknown"}`, `{"lang":"bad"}`, `{"metricsView":"grid"}`, `{"layout":"table"}`,
+		`{"metricsTransposed":"false"}`, `{"metricsTransposed":1}`,
 		`{"metricDecimals":0}`, `{"metricDecimals":7}`, `{"metricDecimals":1.5}`,
 		`{"emaEnabled":"yes"}`, `{"emaAlpha":0.09}`, `{"emaAlpha":1}`, `{"sort":{"asc":true}}`,
 		`{"projects":null}`, `{"projects":{"exp":{"favorites":[],"primary":{"id":"x","goal":"up"}}}}`,

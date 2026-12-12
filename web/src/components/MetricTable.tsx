@@ -22,7 +22,7 @@ interface Props {
 export function MetricTable({ rows, columns, axis, decimals, bestX, pinned, onPin }: Props) {
   const { t } = useI18n();
   const {
-    prefs: { sort },
+    prefs: { sort, metricsTransposed: transposed },
     updatePrefs,
     canEdit,
   } = useChartPrefs();
@@ -50,121 +50,186 @@ export function MetricTable({ rows, columns, axis, decimals, bestX, pinned, onPi
     });
   }, [rows, sortKey, ascending]);
 
-  const body = useMemo(
-    () =>
-      sorted.map(({ x, detail, values }) => (
-        <TableRow
-          key={x}
-          aria-selected={x === pinned}
+  // Both orientations use the same sorted observations and metric extrema.
+  // Keep the grid memoized while the hovered column changes.
+  const grid = useMemo(() => {
+    function metricHeader(column?: MetricColumn) {
+      const key = column?.id ?? '';
+      const active = sortKey === key;
+      const SortIcon = active ? (ascending ? ChevronUp : ChevronDown) : ChevronsUpDown;
+      const GoalIcon = column?.goal === 'min' ? ArrowDown : ArrowUp;
+      const goal = column?.goal
+        ? column.goal === 'min'
+          ? t.metrics.lower
+          : t.metrics.higher
+        : undefined;
+      return (
+        <TableHead
+          key={key}
+          scope={transposed && column ? 'row' : 'col'}
+          aria-sort={active ? (ascending ? 'ascending' : 'descending') : undefined}
           className={cn(
-            'cursor-pointer',
-            x === bestX && 'bg-[var(--accent-soft)]',
-            x === pinned && 'outline outline-1 -outline-offset-1 outline-[var(--accent)]',
+            'p-0',
+            transposed &&
+              column &&
+              'sticky left-0 z-10 border-r border-[var(--border-hairline)] bg-[var(--bg-surface)] font-sans',
+            !key &&
+              'sticky left-0 z-10 border-r border-[var(--border-hairline)] bg-[var(--bg-subtle)]',
           )}
-          onClick={() => onPin(x)}
         >
-          <TableHead
-            scope="row"
-            className={cn(
-              'sticky left-0 z-10 border-r border-[var(--border-hairline)] bg-[var(--bg-surface)] py-1.5 text-right text-[var(--text-primary)]',
-              x === bestX && 'text-[var(--accent)]',
-            )}
-          >
+          <Hint text={goal}>
             <button
               type="button"
-              aria-pressed={x === pinned}
-              className="w-full cursor-pointer text-right"
+              disabled={!canEdit}
+              onClick={() =>
+                updatePrefs({
+                  sort: { key, ascending: active ? !ascending : !column || column.goal === 'min' },
+                })
+              }
+              className={cn(
+                'flex w-full cursor-pointer items-center justify-end gap-1 px-3 py-2.5 hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--accent)]',
+                active && 'text-[var(--accent)]',
+              )}
             >
-              {x === bestX && <span className="mr-2 font-sans text-[10px]">{t.metrics.best}</span>}
-              {x}
-              {detail && (
-                <span className="ml-2 text-[10px] font-normal text-[var(--text-muted)]">
-                  {detail}
-                </span>
+              <SortIcon aria-hidden="true" className={cn('size-3.5', !active && 'opacity-50')} />
+              <span
+                className={
+                  transposed && column
+                    ? 'max-w-[min(13rem,32vw)] whitespace-normal [overflow-wrap:anywhere]'
+                    : undefined
+                }
+              >
+                {column?.name ?? axis}
+              </span>
+              {goal && (
+                <>
+                  <GoalIcon aria-hidden="true" className="size-3 text-[var(--success-text)]" />
+                  <span className="sr-only">{goal}</span>
+                </>
               )}
             </button>
-          </TableHead>
-          {ranked.map(({ id, best }) => {
-            const value = values.get(id);
-            const display = value === undefined ? '—' : formatMetric(value, decimals);
-            const isBest = best !== undefined && best === value;
-            const detail =
-              value !== undefined && Number(display) !== value
-                ? (isBest ? t.metrics.best + ' · ' : '') + value
-                : undefined;
-            return (
-              <TableCell
-                key={id}
-                aria-label={detail}
-                className={cn('text-right', value === undefined && 'text-[var(--text-muted)]')}
-              >
-                {isBest ? (
-                  <span className="-mx-1.5 rounded bg-[var(--success-soft)] px-1.5 py-0.5 font-bold text-[var(--success-text)]">
-                    <span className="sr-only">{t.metrics.best} </span>
-                    {display}
-                  </span>
-                ) : (
-                  display
-                )}
-              </TableCell>
-            );
-          })}
-        </TableRow>
-      )),
-    [sorted, ranked, decimals, bestX, pinned, onPin, t.metrics.best],
-  );
+          </Hint>
+        </TableHead>
+      );
+    }
 
-  function header(column?: MetricColumn) {
-    const key = column?.id ?? '';
-    const active = sortKey === key;
-    const SortIcon = active ? (ascending ? ChevronUp : ChevronDown) : ChevronsUpDown;
-    const GoalIcon = column?.goal === 'min' ? ArrowDown : ArrowUp;
-    const goal = column?.goal
-      ? column.goal === 'min'
-        ? t.metrics.lower
-        : t.metrics.higher
-      : undefined;
-    return (
-      <TableHead
-        key={key}
-        scope="col"
-        aria-sort={active ? (ascending ? 'ascending' : 'descending') : undefined}
-        className={cn(
-          'p-0',
-          !key &&
-            'sticky left-0 z-10 border-r border-[var(--border-hairline)] bg-[var(--bg-subtle)]',
-        )}
-      >
-        <Hint text={goal}>
+    function coordinateHeader({ x, detail }: Observation) {
+      return (
+        <TableHead
+          key={x}
+          scope={transposed ? 'col' : 'row'}
+          className={cn(
+            'py-1.5 text-right text-[var(--text-primary)]',
+            !transposed &&
+              'sticky left-0 z-10 border-r border-[var(--border-hairline)] bg-[var(--bg-surface)]',
+            x === bestX && 'text-[var(--accent)]',
+            transposed &&
+              x === pinned &&
+              'bg-[var(--accent-soft)] shadow-[inset_0_2px_var(--accent)]',
+          )}
+          onClick={transposed ? () => onPin(x) : undefined}
+        >
           <button
             type="button"
-            disabled={!canEdit}
-            onClick={() =>
-              updatePrefs({
-                sort: { key, ascending: active ? !ascending : !column || column.goal === 'min' },
-              })
-            }
-            className={cn(
-              'flex w-full cursor-pointer items-center justify-end gap-1 px-3 py-2.5 hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--accent)]',
-              active && 'text-[var(--accent)]',
-            )}
+            aria-pressed={x === pinned}
+            className="w-full cursor-pointer text-right"
           >
-            <SortIcon aria-hidden="true" className={cn('size-3.5', !active && 'opacity-50')} />
-            {column?.name ?? axis}
-            {goal && (
-              <>
-                <GoalIcon aria-hidden="true" className="size-3 text-[var(--success-text)]" />
-                <span className="sr-only">{goal}</span>
-              </>
+            {x === bestX && <span className="mr-2 font-sans text-[10px]">{t.metrics.best}</span>}
+            {x}
+            {detail && (
+              <span className="ml-2 text-[10px] font-normal text-[var(--text-muted)]">
+                {detail}
+              </span>
             )}
           </button>
-        </Hint>
-      </TableHead>
-    );
-  }
+        </TableHead>
+      );
+    }
+
+    function valueCell(row: Observation, { id, best }: (typeof ranked)[number]) {
+      const value = row.values.get(id);
+      const display = value === undefined ? '—' : formatMetric(value, decimals);
+      const isBest = best !== undefined && best === value;
+      const detail =
+        value !== undefined && Number(display) !== value
+          ? (isBest ? t.metrics.best + ' · ' : '') + value
+          : undefined;
+      return (
+        <TableCell
+          key={transposed ? row.x : id}
+          onClick={transposed ? () => onPin(row.x) : undefined}
+          aria-label={detail}
+          className={cn(
+            'text-right',
+            transposed && 'cursor-pointer',
+            transposed && row.x === bestX && 'bg-[var(--accent-soft)]',
+            transposed &&
+              row.x === pinned &&
+              'bg-[var(--accent-soft)] shadow-[inset_1px_0_var(--accent),inset_-1px_0_var(--accent)]',
+            value === undefined && 'text-[var(--text-muted)]',
+          )}
+        >
+          {isBest ? (
+            <span className="-mx-1.5 rounded bg-[var(--success-soft)] px-1.5 py-0.5 font-bold text-[var(--success-text)]">
+              <span className="sr-only">{t.metrics.best} </span>
+              {display}
+            </span>
+          ) : (
+            display
+          )}
+        </TableCell>
+      );
+    }
+
+    return {
+      headers: [
+        metricHeader(),
+        ...(transposed ? sorted.map(coordinateHeader) : ranked.map(metricHeader)),
+      ],
+      body: transposed
+        ? ranked.map((column) => (
+            <TableRow key={column.id}>
+              {metricHeader(column)}
+              {sorted.map((row) => valueCell(row, column))}
+            </TableRow>
+          ))
+        : sorted.map((row) => (
+            <TableRow
+              key={row.x}
+              aria-selected={row.x === pinned}
+              className={cn(
+                'cursor-pointer',
+                row.x === bestX && 'bg-[var(--accent-soft)]',
+                row.x === pinned && 'outline outline-1 -outline-offset-1 outline-[var(--accent)]',
+              )}
+              onClick={() => onPin(row.x)}
+            >
+              {coordinateHeader(row)}
+              {ranked.map((column) => valueCell(row, column))}
+            </TableRow>
+          )),
+    };
+  }, [
+    transposed,
+    sorted,
+    ranked,
+    sortKey,
+    ascending,
+    axis,
+    decimals,
+    bestX,
+    pinned,
+    onPin,
+    t.metrics,
+    canEdit,
+    updatePrefs,
+  ]);
 
   return (
-    <Card className="isolate max-h-[min(60vh,32rem)] max-w-full scroll-pl-24 overflow-auto">
+    <Card
+      key={transposed ? 'metrics' : 'observations'}
+      className="isolate max-h-[min(60vh,32rem)] max-w-full scroll-pl-24 overflow-auto"
+    >
       <Table
         className="border-separate border-spacing-0 whitespace-nowrap"
         onMouseOver={(event) =>
@@ -175,18 +240,15 @@ export function MetricTable({ rows, columns, axis, decimals, bestX, pinned, onPi
         onMouseLeave={() => setHovered(-1)}
       >
         <colgroup>
-          {Array.from({ length: 1 + columns.length }, (_, i) => (
+          {Array.from({ length: grid.headers.length }, (_, i) => (
             <col key={i} className={hovered === i ? 'bg-[var(--accent-soft)]' : undefined} />
           ))}
         </colgroup>
         <TableHeader className="z-20 shadow-[0_1px_var(--border-hairline)]">
-          <TableRow className="hover:bg-transparent">
-            {header()}
-            {columns.map(header)}
-          </TableRow>
+          <TableRow className="hover:bg-transparent">{grid.headers}</TableRow>
         </TableHeader>
         <MetricTableBody className="font-mono text-[11px] text-[var(--text-secondary)] [&_tr+tr>*]:border-t [&_tr+tr>*]:border-[var(--border-hairline)]">
-          {body}
+          {grid.body}
         </MetricTableBody>
       </Table>
     </Card>

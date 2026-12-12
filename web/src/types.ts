@@ -341,6 +341,7 @@ export interface UISettings {
   theme: 'dark' | 'light';
   lang: 'auto' | 'en' | 'zh-CN';
   metricsView: 'chart' | 'table';
+  metricsTransposed: boolean;
   layout: 'auto' | 'overlay' | 'split';
   metricDecimals: number;
   emaEnabled: boolean;

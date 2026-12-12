@@ -1,7 +1,6 @@
-import { Hint } from './ui/tooltip';
 import { createPortal } from 'react-dom';
 import { useCallback, useMemo, useState } from 'react';
-import { ArrowLeft, ChartSpline, Grid2X2 } from 'lucide-react';
+import { ArrowLeft, ArrowRightLeft, ChartSpline, Grid2X2 } from 'lucide-react';
 import { useI18n } from '../i18n';
 import type { JobMetric } from '../types';
 import { computeEMA, formatMetric } from '../utils';
@@ -12,6 +11,8 @@ import { MetricGrid } from './MetricGrid';
 import { bestObservation, metricGroups, preferSplit, trainingView } from './analytics/metrics';
 import { MetricChart, palette, type MetricSeries } from './MetricChart';
 import { MetricTable } from './MetricTable';
+import { Button } from './ui/button';
+import { Hint } from './ui/tooltip';
 import { Card } from './ui/card';
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
 
@@ -131,7 +132,24 @@ export function MetricsPlot({
     <div className="min-w-0 space-y-2.5">
       {metricSlot &&
         createPortal(
-          <MetricFocus columns={columns} focus={focus} save={save} canEdit={canEdit} />,
+          <div className="flex min-w-0 items-center gap-1">
+            <MetricFocus columns={columns} focus={focus} save={save} canEdit={canEdit} />
+            {!chart && (
+              <Hint text={t.metrics.transpose}>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={t.metrics.transpose}
+                  aria-pressed={prefs.metricsTransposed}
+                  disabled={!canEdit}
+                  className="text-[var(--text-muted)] aria-pressed:bg-[var(--accent-soft)] aria-pressed:text-[var(--accent)]"
+                  onClick={() => updatePrefs({ metricsTransposed: !prefs.metricsTransposed })}
+                >
+                  <ArrowRightLeft className="size-3.5 -rotate-45" />
+                </Button>
+              </Hint>
+            )}
+          </div>,
           metricSlot,
         )}
       <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs empty:hidden">
@@ -172,7 +190,7 @@ export function MetricsPlot({
                   setGroup(name);
                   reset();
                 }}
-                className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] aria-pressed:bg-[var(--accent-soft)] aria-pressed:text-blue-700 dark:aria-pressed:text-blue-300"
+                className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] aria-pressed:bg-[var(--accent-soft)] aria-pressed:text-[var(--accent)]"
               >
                 <span className="truncate">
                   {name === null

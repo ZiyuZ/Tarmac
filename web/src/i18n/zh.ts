@@ -293,6 +293,7 @@ export const zh: TranslationKeys = {
     viewTable: '表格视图',
   },
   metrics: {
+    transpose: '转置表格',
     details: '运行详情',
     elapsed: '耗时（秒）',
     config: '配置',
