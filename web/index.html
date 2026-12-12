@@ -6,6 +6,16 @@
     <meta name="theme-color" content="#fafaf9" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="Tarmac" />
+    <style>
+      :root, [data-palette="paper"] { --bg-canvas: #fafaf9 }
+      .dark, [data-palette="slate"] { --bg-canvas: #181e28 }
+      [data-palette="tokyo-night"] { --bg-canvas: #1a1b26 }
+      [data-palette="one-dark"] { --bg-canvas: #21252b }
+      [data-palette="sage"] { --bg-canvas: #edf3ef }
+      [data-palette="sand"] { --bg-canvas: #f5efe4 }
+      html { background: var(--bg-canvas) }
+      html.dark { color-scheme: dark }
+    </style>
     <script>
       // Match useTheme and useI18n before the first stylesheet or module loads.
       (() => {
@@ -13,13 +23,14 @@
         let language = navigator.language
         try {
           root.classList.toggle('dark', localStorage.getItem('tarmac-theme') === 'dark')
+          root.dataset.palette = localStorage.getItem('tarmac-palette') || ''
           language = localStorage.getItem('tarmac-lang') || language
         } catch {}
         root.lang = language.startsWith('zh') ? 'zh-CN' : 'en'
         const color = document.querySelector('meta[name="theme-color"]')
-        const syncTheme = () => color.content = root.classList.contains('dark') ? '#181e28' : '#fafaf9'
+        const syncTheme = () => color.content = getComputedStyle(root).getPropertyValue('--bg-canvas').trim()
         syncTheme()
-        new MutationObserver(syncTheme).observe(root, { attributeFilter: ['class'] })
+        new MutationObserver(syncTheme).observe(root, { attributeFilter: ['class', 'data-palette'] })
 
         const failed = () => root.setAttribute('data-launch-error', '')
         const onError = event => {
@@ -35,8 +46,6 @@
       })()
     </script>
     <style>
-      html { background: #fafaf9 }
-      html.dark { background: #181e28; color-scheme: dark }
       #launch { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 1rem; font: 14px system-ui; text-align: center; padding: 1rem; color: #575753 }
       .dark #launch { color: #c9cdd3 }
       #launch a { display: block; margin: 1rem auto 0; width: fit-content; padding: .5rem 1rem; border-radius: .5rem; background: #2563eb; color: white; text-decoration: none }

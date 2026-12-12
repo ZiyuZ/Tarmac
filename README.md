@@ -26,6 +26,8 @@ Tarmac queues, dispatches, and monitors shell commands across local and remote L
   <img src="docs/assets/screenshot.webp" alt="Tarmac dashboard showing the job queue, training progress and structured logs in dark mode" width="100%" />
 </p>
 
+Choose a palette for each mode in **Settings → Appearance & Language**. [Compare all six palettes](docs/assets/palettes.webp).
+
 ## Agent-First Workflow
 
 Tarmac is designed to be operated directly by coding agents (Codex, Claude Code, Paseo, Antigravity, etc.) as easily as by humans:

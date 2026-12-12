@@ -199,7 +199,7 @@ tarmac service start|stop|restart server|worker
 tarmac service logs server|worker [-f] [-n 100]   # Linux (journalctl)
 ```
 
-`GET /api/settings` includes `ui`. Send only changed fields to `PUT /api/settings`. For example, `{"ui":{"metricsView":"table","sort":{"key":"","ascending":true}}}` sorts the coordinate column ascending. The controller shares theme, language, chart layout, precision, table orientation (`metricsTransposed`), sorting, project metrics and saved filters across browsers. Change these only when requested. Keep secrets out of saved filters.
+`GET /api/settings` includes `ui`. Send only changed fields to `PUT /api/settings`. For example, `{"ui":{"metricsView":"table","sort":{"key":"","ascending":true}}}` sorts the coordinate column ascending. The controller shares theme, language, chart layout, precision, table orientation (`metricsTransposed`), sorting, project metrics and saved filters across browsers. Change these only when requested. Switching `theme` between `light` and `dark` preserves the separate choices for `lightPalette` (`paper`, `sage`, `sand`) and `darkPalette` (`slate`, `tokyo-night`, `one-dark`). Keep secrets out of saved filters.
 
 ## 5. In-Job Environment & Reporting Contract
 

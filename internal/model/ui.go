@@ -1,9 +1,13 @@
 package model
 
+import "encoding/json"
+
 // UISettings contains the dashboard preferences shared by clients of a controller.
 // Published settings snapshots, including their maps and slices, are immutable.
 type UISettings struct {
 	Theme             string                  `json:"theme"`
+	LightPalette      Palette                 `json:"lightPalette"`
+	DarkPalette       Palette                 `json:"darkPalette"`
 	Lang              string                  `json:"lang"`
 	MetricsView       string                  `json:"metricsView"`
 	MetricsTransposed bool                    `json:"metricsTransposed"`
@@ -14,6 +18,19 @@ type UISettings struct {
 	Sort              MetricSort              `json:"sort"`
 	Projects          map[string]*MetricFocus `json:"projects"`
 	Filters           []SavedFilter           `json:"filters"`
+}
+
+type Palette string
+
+// Decode into a fresh string so explicit null fails palette validation,
+// while an omitted field leaves the saved choice intact.
+func (p *Palette) UnmarshalJSON(data []byte) error {
+	var value string
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*p = Palette(value)
+	return nil
 }
 
 // An empty key sorts on the run's coordinate (epoch, step or sample).

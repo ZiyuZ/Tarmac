@@ -505,7 +505,12 @@ export const en = {
     },
     updateAvailable: 'A Tarmac update is available',
     reload: 'Reload',
-    themeLabel: 'Color Theme',
+    themeLabel: 'Mode',
+    palette: 'Color palette',
+    palettes: {
+      paper: 'Paper', sage: 'Sage', sand: 'Sand',
+      slate: 'Slate', 'tokyo-night': 'Tokyo Night', 'one-dark': 'One Dark',
+    },
     light: 'Light',
     dark: 'Dark',
     languageLabel: 'Display Language',

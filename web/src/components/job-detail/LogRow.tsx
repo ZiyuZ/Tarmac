@@ -21,8 +21,8 @@ const levelColors: Record<string, string> = {
   SUCCESS: 'bg-[var(--success-soft)] text-[var(--success-text)]',
   WARNING: warning,
   ERROR: danger,
-  CRITICAL: 'bg-rose-700 text-white',
-  FATAL: 'bg-rose-700 text-white',
+  CRITICAL: 'bg-[var(--critical-bg)] text-[var(--critical-text)]',
+  FATAL: 'bg-[var(--critical-bg)] text-[var(--critical-text)]',
 };
 
 // Split only the visible rows. Keep one match index across all styled tokens,

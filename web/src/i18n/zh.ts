@@ -507,7 +507,12 @@ export const zh: TranslationKeys = {
     },
     updateAvailable: 'Tarmac 界面有更新',
     reload: '重新加载',
-    themeLabel: '配色主题',
+    themeLabel: '显示模式',
+    palette: '配色',
+    palettes: {
+      paper: '纸白', sage: '鼠尾草绿', sand: '暖沙',
+      slate: '蓝灰', 'tokyo-night': 'Tokyo Night', 'one-dark': 'One Dark',
+    },
     light: '浅色',
     dark: '深色',
     languageLabel: '界面语言',

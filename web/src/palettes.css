@@ -1,0 +1,284 @@
+/* The same selectors paint the document and the preview swatches.
+   Canvas colors live in index.html so they are available before CSS loads. */
+:root, [data-palette="paper"] {
+  --bg-surface: #ffffff;
+  --bg-subtle: #f4f4f2;
+  --bg-hover: #efefec;
+  --border-hairline: #e4e4e0;
+  --border-strong: #d0d0ca;
+  --text-primary: #161615;
+  --text-secondary: #575753;
+  --text-muted: #6e6e68;
+  --accent: #2563eb;
+  --accent-soft: #eff6ff;
+  --code-bg: #f4f4f2;
+  --log-bg: #fafaf9;
+  --danger-text: #e11d48;
+  --danger-soft: rgba(244, 63, 94, 0.1);
+  --danger-border: rgba(244, 63, 94, 0.3);
+  --warning-text: #92400e;
+  --warning-soft: rgba(245, 158, 11, 0.1);
+  --warning-border: rgba(245, 158, 11, 0.3);
+  --success-text: #047857;
+  --success-soft: rgba(16, 185, 129, 0.1);
+  --success-border: rgba(16, 185, 129, 0.3);
+  --bg-raised: var(--bg-surface);
+  --bg-tabs: var(--bg-subtle);
+  --overlay: rgb(0 0 0 / 45%);
+  --action-bg: #18181b;
+  --action-hover: #27272a;
+  --action-text: #fafafa;
+  --action-border: transparent;
+  --meter: #3f3f46;
+  --progress: #18181b;
+  --switch-track: var(--accent);
+  --switch-thumb: #fff;
+  --critical-bg: #be123c;
+  --critical-text: #fff;
+  --log-key: #0369a1;
+  --log-number: #0f766e;
+  --log-string: #92400e;
+  --log-literal: #7e22ce;
+  --log-source: #6d28d9;
+
+  --series-1: #3784df;
+  --series-2: #dd7534;
+  --series-3: #14a083;
+  --series-4: #9b72e5;
+  --series-5: #df568d;
+  --series-6: #0798af;
+  --series-7: #ba9515;
+  --series-8: #d05b54;
+  --series-9: #779e36;
+  --series-10: #6682b7;
+  --series-11: #b66db9;
+  --series-12: #bd7953;
+  --series-13: #579b9a;
+}
+
+.dark, [data-palette="slate"] {
+  /* Recessed fields, working surfaces, then raised controls and overlays. */
+  --bg-surface: #202834;
+  --bg-subtle: #283241;
+  --bg-hover: #313e50;
+  --bg-raised: #2a3545;
+  --bg-tabs: #19212d;
+  --overlay: rgb(12 18 29 / 64%);
+  --border-hairline: #354153;
+  --border-strong: #52627a;
+  --text-primary: #e5ebf4;
+  --text-secondary: #bac6d7;
+  --text-muted: #9facbf;
+  --code-bg: #1b2330;
+  --log-bg: #1a222f;
+
+  /* Soft fills keep actions quieter than the data they control. */
+  --accent: #94bdff;
+  --accent-soft: rgb(109 166 253 / 15%);
+  --action-bg: #324b6b;
+  --action-hover: #405e84;
+  --action-text: #e0edff;
+  --action-border: #4c698e;
+  --meter: #8da8cc;
+  --progress: #8bb6f4;
+  --switch-track: #487ec6;
+
+  --danger-text: #ffacb6;
+  --danger-soft: rgb(241 116 135 / 12%);
+  --danger-border: rgb(241 116 135 / 35%);
+  --warning-text: #f3ce8a;
+  --warning-soft: rgb(230 176 80 / 12%);
+  --warning-border: rgb(230 176 80 / 33%);
+  --success-text: #83dbbc;
+  --success-soft: rgb(76 201 160 / 12%);
+  --success-border: rgb(76 201 160 / 31%);
+  --log-key: #94c7f6;
+  --log-number: #81dace;
+  --log-string: #e9c88d;
+  --log-literal: #d1b2f7;
+  --log-source: #b9b4ed;
+
+  --series-1: #83b6ff;
+  --series-2: #f1ab73;
+  --series-3: #64d2b2;
+  --series-4: #bba0ff;
+  --series-5: #ef8dbc;
+  --series-6: #69c9e8;
+  --series-7: #e6ca72;
+  --series-8: #f48b88;
+  --series-9: #add17f;
+  --series-10: #96a8d8;
+  --series-11: #d79cde;
+  --series-12: #d6a489;
+  --series-13: #8bc5c5;
+}
+
+[data-palette="tokyo-night"] {
+  /* Tokyo Night. Reserve the saturated colors for data and small indicators. */
+  --bg-surface: #1f2335;
+  --bg-subtle: #292e42;
+  --bg-hover: #303650;
+  --bg-raised: #24283b;
+  --bg-tabs: #191b29;
+  --overlay: rgb(12 14 20 / 65%);
+  --border-hairline: #343a55;
+  --border-strong: #545c7e;
+  --text-primary: #c0caf5;
+  --text-secondary: #a9b1d6;
+  --text-muted: #929bc1;
+  --code-bg: #191b29;
+  --log-bg: #16161e;
+
+  --accent: #7aa2f7;
+  --accent-soft: rgb(122 162 247 / 13%);
+  --action-bg: #24283b;
+  --action-hover: #2d3550;
+  --action-text: #a3bbef;
+  --action-border: #414e72;
+  --meter: #8996c4;
+  --progress: var(--accent);
+  --switch-track: #3d59a1;
+  --switch-thumb: var(--text-primary);
+
+  --danger-text: #f7768e;
+  --danger-soft: rgb(247 118 142 / 10%);
+  --danger-border: rgb(247 118 142 / 30%);
+  --critical-bg: #653046;
+  --critical-text: #ffc2d0;
+  --warning-text: #e0af68;
+  --warning-soft: rgb(224 175 104 / 10%);
+  --warning-border: rgb(224 175 104 / 30%);
+  --success-text: #9ece6a;
+  --success-soft: rgb(158 206 106 / 9%);
+  --success-border: rgb(158 206 106 / 27%);
+  --log-key: #7dcfff;
+  --log-number: #ff9e64;
+  --log-string: var(--success-text);
+  --log-literal: #bb9af7;
+  --log-source: #9aa5ce;
+
+  /* Keep status dots, row highlights and resource bars on the same palette. */
+  --color-blue-500: var(--accent);
+  --color-emerald-500: var(--success-text);
+  --color-amber-500: var(--warning-text);
+  --color-rose-500: var(--danger-text);
+  --color-sky-500: #7dcfff;
+  --color-indigo-500: #bb9af7;
+
+  --series-1: var(--accent);
+  --series-2: #ff9e64;
+  --series-3: #73daca;
+  --series-4: #bb9af7;
+  --series-5: var(--danger-text);
+  --series-6: #7dcfff;
+  --series-7: var(--warning-text);
+  --series-8: #ff8a72;
+  --series-9: var(--success-text);
+  --series-10: #9aa5ce;
+  --series-11: #e09bea;
+  --series-12: #d2a98a;
+  --series-13: #41a6b5;
+}
+
+[data-palette="one-dark"] {
+  --bg-surface: #282c34;
+  --bg-subtle: #323842;
+  --bg-hover: #3b424e;
+  --bg-raised: #303640;
+  --bg-tabs: #21252b;
+  --overlay: rgb(15 17 21 / 62%);
+  --border-hairline: #3b414d;
+  --border-strong: #575f6b;
+  --text-primary: #d0d5de;
+  --text-secondary: #abb2bf;
+  --text-muted: #98a2b2;
+  --code-bg: #21252b;
+  --log-bg: #23272e;
+  --accent: #61afef;
+  --accent-soft: rgb(97 175 239 / 12%);
+  --action-bg: #303947;
+  --action-hover: #394959;
+  --action-text: #9bccf7;
+  --action-border: #495c72;
+  --meter: #9cabbc;
+  --progress: var(--accent);
+  --switch-track: #396893;
+  --switch-thumb: var(--text-primary);
+  --danger-text: #ed828b;
+  --warning-text: #e5c07b;
+  --success-text: #98c379;
+  --log-key: #56b6c2;
+  --log-number: #d19a66;
+  --log-string: var(--success-text);
+  --log-literal: #c678dd;
+  --log-source: #abb2bf;
+  --color-blue-500: var(--accent);
+  --color-emerald-500: var(--success-text);
+  --color-amber-500: var(--warning-text);
+  --color-rose-500: var(--danger-text);
+  --series-1: var(--accent);
+  --series-2: #d19a66;
+  --series-3: var(--success-text);
+  --series-4: #c678dd;
+  --series-5: #e06c75;
+  --series-6: #56b6c2;
+  --series-7: var(--warning-text);
+}
+
+[data-palette="sage"] {
+  --bg-surface: #fcfefc;
+  --bg-subtle: #e2ece6;
+  --bg-hover: #d9e7df;
+  --border-hairline: #d1dfd7;
+  --border-strong: #a2bcae;
+  --text-primary: #20362f;
+  --text-secondary: #435e54;
+  --text-muted: #526e62;
+  --accent: #146b59;
+  --accent-soft: #d2ebe1;
+  --code-bg: #e6f0eb;
+  --log-bg: #f2f7f4;
+  --action-bg: #285d50;
+  --action-hover: #184b3e;
+  --meter: #578774;
+  --progress: var(--accent);
+  --color-blue-500: var(--accent);
+  --success-text: #3e701f;
+  --log-key: #116b63;
+  --log-number: #95501b;
+  --log-literal: #83458d;
+  --log-source: #465580;
+  --series-1: #177967;
+  --series-2: #c26634;
+  --series-3: #3872af;
+  --series-4: #8857ad;
+}
+
+[data-palette="sand"] {
+  --bg-surface: #fffcf6;
+  --bg-subtle: #f2e9da;
+  --bg-hover: #ede0cf;
+  --border-hairline: #e3d7c6;
+  --border-strong: #bea991;
+  --text-primary: #392f28;
+  --text-secondary: #625345;
+  --text-muted: #766352;
+  --accent: #994626;
+  --accent-soft: #f4decd;
+  --code-bg: #f2e9da;
+  --log-bg: #faf6ed;
+  --action-bg: #884b32;
+  --action-hover: #73381e;
+  --meter: #a8754d;
+  --progress: var(--accent);
+  --color-blue-500: var(--accent);
+  --log-key: #974522;
+  --log-number: #20686b;
+  --log-string: #53672c;
+  --log-literal: #844b77;
+  --log-source: #58517e;
+  --series-1: #ad502c;
+  --series-2: #197977;
+  --series-3: #4e64a7;
+  --series-4: #9e5483;
+}

@@ -44,9 +44,19 @@ func TestSharedUISettings(t *testing.T) {
 	}
 	defaults := check("").UI
 	if defaults.Theme != "light" || defaults.Lang != "auto" || defaults.MetricsView != "chart" || defaults.MetricsTransposed ||
+		defaults.LightPalette != "paper" || defaults.DarkPalette != "slate" ||
 		defaults.Layout != "auto" || defaults.MetricDecimals != 4 || defaults.EMAEnabled || defaults.EMAAlpha != 0.6 ||
 		defaults.Sort.Key != "" || !defaults.Sort.Ascending || defaults.Filters == nil || defaults.Projects == nil {
 		t.Fatalf("incomplete UI defaults: %+v", defaults)
+	}
+	previous := defaults.LightPalette
+	for _, pair := range []struct{ light, dark model.Palette }{{"sage", "tokyo-night"}, {"sand", "one-dark"}, {"paper", "slate"}} {
+		dark := check(fmt.Sprintf(`{"ui":{"theme":"dark","darkPalette":%q}}`, pair.dark)).UI
+		light := check(fmt.Sprintf(`{"ui":{"theme":"light","lightPalette":%q}}`, pair.light)).UI
+		if dark.LightPalette != previous || dark.DarkPalette != pair.dark || light.DarkPalette != pair.dark || light.LightPalette != pair.light {
+			t.Fatalf("palette update for %v: dark=%+v light=%+v", pair, dark, light)
+		}
+		previous = pair.light
 	}
 	const id = `["val","指标/mae"]`
 	first := check(`{"ui":{
@@ -88,6 +98,17 @@ func TestSharedUISettings(t *testing.T) {
 	}
 }
 
+func TestLoadUISettingsWithNoPalettes(t *testing.T) {
+	env := setupTestController(t)
+	if err := env.store.SetSettings(t.Context(), map[string]string{"ui": `{"theme":"dark","lang":"zh-CN"}`}); err != nil {
+		t.Fatal(err)
+	}
+	ui := loadSettings(env.store).UI
+	if ui.Theme != "dark" || ui.Lang != "zh-CN" || ui.LightPalette != "paper" || ui.DarkPalette != "slate" {
+		t.Fatalf("missing palette preferences: %+v", ui)
+	}
+}
+
 func TestRejectUISettingsAtomically(t *testing.T) {
 	env := setupTestController(t)
 	url := env.baseURL + "/api/settings"
@@ -103,6 +124,8 @@ func TestRejectUISettingsAtomically(t *testing.T) {
 	defer stop()
 	for _, bad := range []string{
 		`{"theme":"unknown"}`, `{"lang":"bad"}`, `{"metricsView":"grid"}`, `{"layout":"table"}`,
+		`{"lightPalette":"one-dark"}`, `{"darkPalette":"sand"}`, `{"lightPalette":"sage","darkPalette":"unknown"}`,
+		`{"lightPalette":null}`, `{"darkPalette":null}`, `{"darkPalette":2}`, `{"lightPalette":""}`,
 		`{"metricsTransposed":"false"}`, `{"metricsTransposed":1}`,
 		`{"metricDecimals":0}`, `{"metricDecimals":7}`, `{"metricDecimals":1.5}`,
 		`{"emaEnabled":"yes"}`, `{"emaAlpha":0.09}`, `{"emaAlpha":1}`, `{"sort":{"asc":true}}`,

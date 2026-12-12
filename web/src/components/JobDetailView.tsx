@@ -188,7 +188,7 @@ export function JobDetailView({ job, node, connected, onClose, onRefresh }: JobD
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           <div className="min-w-0">
             {oom && (
-              <span className="mr-2 rounded bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+              <span className="mr-2 rounded bg-[var(--critical-bg)] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--critical-text)]">
                 {t.jobDetail.oomBanner}
               </span>
             )}

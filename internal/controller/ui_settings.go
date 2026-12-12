@@ -13,6 +13,8 @@ import (
 func defaultUISettings() model.UISettings {
 	return model.UISettings{
 		Theme:          "light",
+		LightPalette:   "paper",
+		DarkPalette:    "slate",
 		Lang:           "auto",
 		MetricsView:    "chart",
 		Layout:         "auto",
@@ -55,6 +57,10 @@ func validateUISettings(ui model.UISettings) error {
 	switch {
 	case ui.Theme != "dark" && ui.Theme != "light":
 		return errors.New("ui.theme must be light or dark")
+	case ui.LightPalette != "paper" && ui.LightPalette != "sage" && ui.LightPalette != "sand":
+		return errors.New("ui.lightPalette must be paper, sage or sand")
+	case ui.DarkPalette != "slate" && ui.DarkPalette != "tokyo-night" && ui.DarkPalette != "one-dark":
+		return errors.New("ui.darkPalette must be slate, tokyo-night or one-dark")
 	case ui.Lang != "auto" && ui.Lang != "en" && ui.Lang != "zh-CN":
 		return errors.New("ui.lang must be auto, en or zh-CN")
 	case ui.MetricsView != "chart" && ui.MetricsView != "table":

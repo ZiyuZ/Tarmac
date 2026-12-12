@@ -59,9 +59,11 @@ test('launch sets the saved theme before loading the dashboard stylesheet', () =
   assert.ok(script && style && script.index < style.index);
   assert.match(style[0], /data-launch-style/);
   assert.match(style[0], /media="not all"/);
-  const settings = { 'tarmac-theme': 'dark', 'tarmac-lang': 'zh-CN' };
+  const canvas = html.slice(0, script.index).match(/\[data-palette="one-dark"\]\s*\{\s*--bg-canvas:\s*(#[0-9a-f]+)/i)?.[1];
+  assert.ok(canvas, 'launch CSS needs the saved palette before React starts');
+  const settings = { 'tarmac-theme': 'dark', 'tarmac-palette': 'one-dark', 'tarmac-lang': 'zh-CN' };
   const classes = new Set();
-  const root = { classList: {
+  const root = { dataset: {}, classList: {
     toggle: (name, on) => on ? classes.add(name) : classes.delete(name),
     contains: name => classes.has(name),
   } };
@@ -70,15 +72,18 @@ test('launch sets the saved theme before loading the dashboard stylesheet', () =
     document: { documentElement: root, querySelector: () => meta },
     localStorage: { getItem: key => settings[key] },
     navigator: { language: 'en' },
+    getComputedStyle: element => ({
+      getPropertyValue: key => {
+        assert.equal(key, '--bg-canvas');
+        assert.equal(element.dataset.palette, 'one-dark');
+        return ' ' + canvas + ' ';
+      },
+    }),
     MutationObserver: class { observe() {} },
     window: { addEventListener() {} },
     setTimeout() {},
   });
   assert.equal(root.lang, 'zh-CN');
   assert.equal(classes.has('dark'), true);
-  const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
-  const canvas = css.match(/\.dark\s*\{[^}]*--bg-canvas:\s*(#[a-f0-9]+);/i)?.[1];
-  assert.ok(canvas);
   assert.equal(meta.content, canvas);
-  assert.ok(html.includes('html.dark { background: ' + canvas));
 });

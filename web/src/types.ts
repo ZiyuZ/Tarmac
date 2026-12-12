@@ -337,8 +337,15 @@ export interface SavedFilter {
   search: string;
 }
 
+export const palettes = {
+  light: ['paper', 'sage', 'sand'],
+  dark: ['slate', 'tokyo-night', 'one-dark'],
+} as const;
+
 export interface UISettings {
-  theme: 'dark' | 'light';
+  theme: keyof typeof palettes;
+  lightPalette: (typeof palettes.light)[number];
+  darkPalette: (typeof palettes.dark)[number];
   lang: 'auto' | 'en' | 'zh-CN';
   metricsView: 'chart' | 'table';
   metricsTransposed: boolean;
