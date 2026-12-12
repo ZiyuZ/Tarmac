@@ -1,19 +1,33 @@
 import { useI18n } from '../../i18n';
 import type { DirectAuthMode, NodeForm } from '../../hooks/useNodeForm';
-import { Input } from '../ui/input';
+import { FieldLabel, Input } from '../ui/input';
 import { Switch } from '../ui/switch';
 import { Tabs, TabsList, TabsTrigger } from '../ui/tabs';
 
 export function DirectSettings({ form }: { form: NodeForm }) {
   const { t } = useI18n();
-  const { isEdit, workerUrl, setWorkerUrl, directAuthMode, setDirectAuthMode, password, setPassword, rotateToken, setRotateToken, workerToken, setWorkerToken } = form;
+  const {
+    isEdit,
+    workerUrl,
+    setWorkerUrl,
+    directAuthMode,
+    setDirectAuthMode,
+    password,
+    setPassword,
+    rotateToken,
+    setRotateToken,
+    workerToken,
+    setWorkerToken,
+  } = form;
   return (
     <div className="space-y-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 p-3">
       <div>
-        <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-          {t.nodes.workerUrl} <span className="text-[var(--danger-text)]">*</span>
-        </label>
+        <FieldLabel htmlFor="node-worker-url" required>
+          {t.nodes.workerUrl}
+        </FieldLabel>
         <Input
+          id="node-worker-url"
+          aria-required="true"
           value={workerUrl}
           onChange={(e) => setWorkerUrl(e.target.value)}
           placeholder={t.nodes.workerUrlPlaceholder}
@@ -35,10 +49,9 @@ export function DirectSettings({ form }: { form: NodeForm }) {
       {directAuthMode === 'password' ? (
         <div className="space-y-2.5">
           <div>
-            <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-              {t.nodes.sshPassword}
-            </label>
+            <FieldLabel htmlFor="node-worker-password">{t.nodes.sshPassword}</FieldLabel>
             <Input
+              id="node-worker-password"
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
@@ -55,10 +68,9 @@ export function DirectSettings({ form }: { form: NodeForm }) {
         </div>
       ) : (
         <div>
-          <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-            {t.nodes.workerToken}
-          </label>
+          <FieldLabel htmlFor="node-worker-token">{t.nodes.workerToken}</FieldLabel>
           <Input
+            id="node-worker-token"
             type="password"
             value={workerToken}
             onChange={(e) => setWorkerToken(e.target.value)}

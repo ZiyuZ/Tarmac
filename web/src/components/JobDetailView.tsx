@@ -75,6 +75,7 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
     return () => window.clearInterval(timer);
   }, [job.status]);
 
+  const command = job.command.join(' ');
   const oom = job.status === 'failed' && isOOMOrSigkill(job);
 
   useEffect(() => {
@@ -84,72 +85,14 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
   }, [tab, messageEntries.length]);
 
   return (
-    <Card className="flex h-full min-h-0 flex-col overflow-hidden">
+    <Card className="@container flex h-full min-h-0 flex-col overflow-y-auto">
       {/* Header */}
-      <div className="flex shrink-0 flex-wrap items-start justify-between gap-3 border-b border-[var(--border-hairline)] px-5 py-3.5">
-        <div className="min-w-0 flex-1 space-y-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <JobStatusBadge status={job.status} />
-            <h2 className="truncate text-sm font-semibold text-[var(--text-primary)]">{job.name}</h2>
-            <span className="font-mono text-xs text-[var(--text-muted)]">{job.id}</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <code className="min-w-0 flex-1 truncate font-mono text-xs text-[var(--text-secondary)]">
-              {job.command.join(' ')}
-            </code>
-            <Button
-              size="xs"
-              variant="ghost"
-              onClick={() => setCmdOpen((v) => !v)}
-              className="shrink-0 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-            >
-              <Terminal className="h-3 w-3" />
-              {cmdOpen ? t.jobDetail.hideFullCommand : t.jobDetail.viewFullCommand}
-            </Button>
-          </div>
-          {cmdOpen && (
-            <div className="relative mt-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--code-bg)] p-2.5 pr-9">
-              <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed text-[var(--text-primary)]">
-                {job.command.join(' ')}
-              </pre>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    size="icon-sm"
-                    aria-label={copiedCmd ? t.jobDetail.copied : t.jobDetail.copyCommand}
-                    variant="ghost"
-                    onClick={() => {
-                      navigator.clipboard?.writeText(job.command.join(' '));
-                      setCopiedCmd(true);
-                      window.setTimeout(() => setCopiedCmd(false), 1500);
-                    }}
-                    className="absolute right-1.5 top-1.5"
-                  >
-                    {copiedCmd ? (
-                      <Check className="h-3.5 w-3.5 text-[var(--success-text)]" />
-                    ) : (
-                      <Copy className="h-3.5 w-3.5" />
-                    )}
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>
-                  {copiedCmd ? t.jobDetail.copied : t.jobDetail.copyCommand}
-                </TooltipContent>
-              </Tooltip>
-            </div>
-          )}
-          <QueueReasons job={job} />
-          {job.progress && job.status !== 'queued' && (
-            <ProgressBar
-              percent={job.progress.percent}
-              step={job.progress.step}
-              message={job.progress.message}
-              stepLabel={t.batches.step}
-              className="pt-1.5"
-            />
-          )}
+      <div className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 gap-y-1 border-b border-[var(--border-hairline)] px-3 py-2.5 @min-[520px]:px-4 @min-[520px]:py-3">
+        <div className="flex min-h-7 min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <JobStatusBadge status={job.status} />
+          <h2 className="text-sm font-semibold [overflow-wrap:anywhere]">{job.name}</h2>
+          <span className="font-mono text-[11px] text-[var(--text-muted)] [overflow-wrap:anywhere]">{job.id}</span>
         </div>
-
         <div className="flex shrink-0 items-center gap-1.5">
           {!isTerminalStatus(job.status) ? (
             <Button
@@ -204,10 +147,65 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
             <TooltipContent>{t.jobDetail.close}</TooltipContent>
           </Tooltip>
         </div>
+        <div className="col-span-2 min-w-0 space-y-1">
+          <button
+            type="button"
+            aria-expanded={cmdOpen}
+            aria-label={cmdOpen ? t.jobDetail.hideFullCommand : t.jobDetail.viewFullCommand}
+            title={cmdOpen ? t.jobDetail.hideFullCommand : t.jobDetail.viewFullCommand}
+            onClick={() => setCmdOpen((v) => !v)}
+            className="flex min-h-6 w-full cursor-pointer items-center gap-2 rounded text-left text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+          >
+            <Terminal className="h-3.5 w-3.5 shrink-0" />
+            {cmdOpen ? <span>{t.jobDetail.hideFullCommand}</span> : <code className="truncate">{command}</code>}
+            {cmdOpen ? <ChevronDown className="h-3.5 w-3.5 shrink-0" /> : <ChevronRight className="h-3.5 w-3.5 shrink-0" />}
+          </button>
+          {cmdOpen && (
+            <div className="relative mt-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--code-bg)] p-2.5 pr-9">
+              <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed text-[var(--text-primary)]">
+                {command}
+              </pre>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    size="icon-sm"
+                    aria-label={copiedCmd ? t.jobDetail.copied : t.jobDetail.copyCommand}
+                    variant="ghost"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(command);
+                      setCopiedCmd(true);
+                      window.setTimeout(() => setCopiedCmd(false), 1500);
+                    }}
+                    className="absolute right-1.5 top-1.5"
+                  >
+                    {copiedCmd ? (
+                      <Check className="h-3.5 w-3.5 text-[var(--success-text)]" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>
+                  {copiedCmd ? t.jobDetail.copied : t.jobDetail.copyCommand}
+                </TooltipContent>
+              </Tooltip>
+            </div>
+          )}
+          <QueueReasons job={job} />
+          {job.progress && job.status !== 'queued' && (
+            <ProgressBar
+              percent={job.progress.percent}
+              step={job.progress.step}
+              message={job.progress.message}
+              stepLabel={t.batches.step}
+              className="pt-1.5"
+            />
+          )}
+        </div>
       </div>
 
       {/* Metadata Grid */}
-      <div className="grid shrink-0 grid-cols-2 gap-3 border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 px-5 py-2.5 text-xs sm:grid-cols-4">
+      <div className="grid shrink-0 grid-cols-2 gap-x-3 gap-y-1.5 border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 px-3 py-2 text-xs @min-[520px]:grid-cols-4 @min-[520px]:px-4">
         <div>
           <div className="text-[11px] text-[var(--text-muted)]">{t.jobDetail.nodeAndGpus}</div>
           <div className="mt-0.5 truncate font-mono text-[var(--text-primary)]">
@@ -242,7 +240,7 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
       {/* Failure / OOM Banner */}
       {(job.failure_reason || oom) && (
         <div
-          className={`flex shrink-0 items-start gap-2.5 border-b border-[var(--border-hairline)] px-5 py-2 text-xs ${
+          className={`flex shrink-0 items-start gap-2.5 border-b border-[var(--border-hairline)] px-3 py-2 @min-[520px]:px-4 text-xs ${
             oom
               ? 'bg-rose-500/12 text-[var(--danger-text)]'
               : 'bg-amber-500/10 text-[var(--warning-text)]'
@@ -264,9 +262,10 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
 
       {/* Collapsible Git Snapshot */}
       {job.git_commit && (
-        <div className="shrink-0 border-b border-[var(--border-hairline)] px-5 py-2">
+        <div className="shrink-0 border-b border-[var(--border-hairline)] px-3 py-2 @min-[520px]:px-4">
           <button
             type="button"
+            aria-expanded={gitOpen}
             onClick={() => setGitOpen((v) => !v)}
             className="flex items-center gap-2 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
           >
@@ -281,7 +280,7 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
           </button>
           {gitOpen && (
             <div className="mt-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--code-bg)] p-3">
-              <div className="mb-1.5 font-mono text-[11px] text-[var(--text-muted)]">
+              <div className="mb-1.5 break-all font-mono text-[11px] text-[var(--text-muted)]">
                 {t.jobDetail.commit}: {job.git_commit}
               </div>
               {job.git_diff ? (
@@ -297,16 +296,16 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
       )}
 
       {/* Tabs Bar */}
-      <div className="shrink-0 border-b border-[var(--border-hairline)] px-5 py-2">
+      <div className="shrink-0 border-b border-[var(--border-hairline)] px-3 py-2 @min-[520px]:px-4">
         <Tabs
           value={tab}
           onValueChange={(v) => setTab(v as DetailTab)}
           className="flex flex-wrap items-center justify-between gap-2"
         >
-          <TabsList>
+          <TabsList className="max-w-full @max-[440px]:w-full @max-[440px]:[&>button]:grow @max-[440px]:[&>button]:px-1.5">
             <TabsTrigger value="logs">{t.jobDetail.tabLogs}</TabsTrigger>
             {messageEntries.length > 0 && (
-              <TabsTrigger value="messages">
+              <TabsTrigger value="messages" className="gap-1">
                 <span>{t.jobDetail.tabMessages}</span>
                 <span className="rounded-full bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums text-[var(--text-muted)]">
                   {messageEntries.length}
@@ -314,11 +313,14 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
               </TabsTrigger>
             )}
             <TabsTrigger value="metrics">{t.jobDetail.tabMetrics}</TabsTrigger>
-            <TabsTrigger value="files">{t.jobDetail.tabFiles}</TabsTrigger>
+            <TabsTrigger value="files" aria-label={t.jobDetail.tabFiles}>
+              <span className="@max-[440px]:hidden">{t.jobDetail.tabFiles}</span>
+              <span className="@min-[440px]:hidden">{t.jobDetail.tabFilesShort}</span>
+            </TabsTrigger>
           </TabsList>
 
           {/* Contextual right-side tab action bar */}
-          <div className="flex h-8 items-center gap-1">
+          <div className="flex items-center gap-1 empty:hidden">
             {tab === 'logs' && (
               <Tabs
                 value={logLevelFilter}
@@ -347,6 +349,7 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
                       variant="ghost"
                       size="icon-sm"
                       aria-label={t.jobDetail.viewChart}
+                      aria-pressed={metricsView === 'chart'}
                       onClick={() => setMetricsView('chart')}
                       className={cn(
                         metricsView === 'chart'
@@ -367,6 +370,7 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
                       variant="ghost"
                       size="icon-sm"
                       aria-label={t.jobDetail.viewTable}
+                      aria-pressed={metricsView === 'table'}
                       onClick={() => setMetricsView('table')}
                       className={cn(
                         metricsView === 'table'
@@ -386,7 +390,7 @@ export function JobDetailView({ job, theme, onClose, onRefresh }: JobDetailViewP
       </div>
 
       {/* Tab Body (internal scroll container) */}
-      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden p-4">
+      <div className="relative flex min-h-[min(16rem,55dvh)] flex-1 flex-col overflow-hidden p-2.5 @min-[520px]:p-4">
         {tab === 'logs' && (
           <LogsPanel job={job} logLines={logLines} logError={logError} levelFilter={logLevelFilter} />
         )}

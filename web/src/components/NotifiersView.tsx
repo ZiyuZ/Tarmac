@@ -26,7 +26,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from './ui/dialog';
-import { Input, Textarea } from './ui/input';
+import { FieldLabel, Input, Textarea } from './ui/input';
 import {
   Select,
   SelectContent,
@@ -222,7 +222,7 @@ export function NotifiersView({ notifiers, nodes, onRefresh }: NotifiersViewProp
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3">
+    <div className="@container flex h-full min-h-0 flex-col gap-3">
       {/* Toolbar: Tabs left, Actions right */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5">
         <Tabs value={tab} onValueChange={(v) => setTab(v as 'history' | 'channels')}>
@@ -239,23 +239,29 @@ export function NotifiersView({ notifiers, nodes, onRefresh }: NotifiersViewProp
           {tab === 'history' && (
             <Button
               variant="outline"
-              className="h-8"
+              size="icon"
+              title={t.notifiers.refreshHistory}
+              aria-label={t.notifiers.refreshHistory}
               onClick={loadHistory}
               disabled={historyLoading}
             >
               <RefreshCw className={`h-3.5 w-3.5 ${historyLoading ? 'animate-spin' : ''}`} />
-              {t.notifiers.refreshHistory}
             </Button>
           )}
-          <Button className="h-8" onClick={openCreate}>
+          <Button
+            aria-label={t.notifiers.newNotifier}
+            title={t.notifiers.newNotifier}
+            className="@max-[365px]:w-8 @max-[365px]:px-0"
+            onClick={openCreate}
+          >
             <Plus className="h-3.5 w-3.5" />
-            {t.notifiers.newNotifier}
+            <span className="@max-[365px]:hidden">{t.notifiers.newNotifier}</span>
           </Button>
         </div>
       </div>
 
       {/* Tab Body */}
-      <div className="min-h-0 flex-1 overflow-y-auto pr-1">
+      <div className="min-h-0 flex-1 overflow-y-auto">
         {tab === 'history' && (
           <div className="space-y-3 pb-2">
             {historyError && (
@@ -264,7 +270,10 @@ export function NotifiersView({ notifiers, nodes, onRefresh }: NotifiersViewProp
               </Alert>
             )}
 
-            {history.length === 0 ? (
+            {!history.length && historyLoading && (
+              <p role="status" className="py-12 text-center text-xs text-[var(--text-muted)]">{t.app.loading}</p>
+            )}
+            {!history.length && !historyLoading && !historyError && (
               <Card className="border-dashed px-6 py-12 text-center">
                 <Bell className="mx-auto h-6 w-6 text-[var(--text-muted)]" />
                 <p className="mt-2 text-sm font-medium text-[var(--text-secondary)]">
@@ -274,21 +283,22 @@ export function NotifiersView({ notifiers, nodes, onRefresh }: NotifiersViewProp
                   {t.notifiers.historyEmptyDesc}
                 </p>
               </Card>
-            ) : (
+            )}
+            {history.length > 0 && (
               <Card className="overflow-hidden">
-                <Table>
-                  <TableHeader>
+                <Table className="table-fixed [overflow-wrap:anywhere] @max-[760px]:block">
+                  <TableHeader className="@max-[760px]:sr-only">
                     <TableRow>
-                      <TableHead className="w-8" />
-                      <TableHead>{t.notifiers.colTime}</TableHead>
-                      <TableHead>{t.notifiers.colChannel}</TableHead>
-                      <TableHead>{t.notifiers.colTarget}</TableHead>
-                      <TableHead>{t.notifiers.colEvent}</TableHead>
-                      <TableHead>{t.notifiers.colStatus}</TableHead>
+                      <TableHead className="w-10" />
+                      <TableHead className="w-36">{t.notifiers.colTime}</TableHead>
+                      <TableHead className="w-[14%]">{t.notifiers.colChannel}</TableHead>
+                      <TableHead className="w-[26%]">{t.notifiers.colTarget}</TableHead>
+                      <TableHead className="w-[16%]">{t.notifiers.colEvent}</TableHead>
+                      <TableHead className="w-20">{t.notifiers.colStatus}</TableHead>
                       <TableHead>{t.notifiers.colDetails}</TableHead>
                     </TableRow>
                   </TableHeader>
-                  <TableBody>
+                  <TableBody className="@max-[760px]:block">
                     {history.map((item) => {
                       const isExpanded = expandedRow === item.id;
                       const isSent = item.status === 'sent';
@@ -297,40 +307,48 @@ export function NotifiersView({ notifiers, nodes, onRefresh }: NotifiersViewProp
                         <Fragment key={item.id}>
                           <TableRow
                             onClick={() => hasDetails && setExpandedRow(isExpanded ? null : item.id)}
-                            className={hasDetails ? 'cursor-pointer' : ''}
+                            className={`font-mono text-[11px] text-[var(--text-secondary)]
+                              @max-[760px]:grid @max-[760px]:grid-cols-[1.75rem_minmax(0,1fr)_auto] @max-[760px]:items-center
+                              @max-[760px]:gap-x-2 @max-[760px]:gap-y-1 @max-[760px]:py-2.5 @max-[760px]:pr-3 @max-[760px]:pl-1
+                              @max-[760px]:[&>td]:p-0 ${hasDetails ? 'cursor-pointer' : ''}`}
                           >
-                            <TableCell className="w-8 text-[var(--text-muted)]">
-                              {hasDetails &&
-                                (isExpanded ? (
-                                  <ChevronDown className="h-3.5 w-3.5" />
-                                ) : (
-                                  <ChevronRight className="h-3.5 w-3.5" />
-                                ))}
+                            <TableCell className="py-1 pr-0 pl-2 text-[var(--text-muted)] @max-[760px]:row-span-3">
+                              {hasDetails && (
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  aria-label={`${t.notifiers.colDetails} · ${item.notifier_name} · ${formatTimestamp(item.created_at)}`}
+                                  aria-expanded={isExpanded}
+                                >
+                                  {isExpanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+                                </Button>
+                              )}
                             </TableCell>
-                            <TableCell className="whitespace-nowrap font-mono text-[11px] text-[var(--text-secondary)]">
+                            <TableCell className="whitespace-nowrap @max-[760px]:col-start-2 @max-[760px]:row-start-2 @max-[760px]:text-[var(--text-muted)]">
                               {formatTimestamp(item.created_at)}
                             </TableCell>
-                            <TableCell className="font-mono text-[11px] font-medium text-[var(--text-primary)]">
+                            <TableCell className="font-semibold text-[var(--text-primary)] @max-[760px]:col-start-2 @max-[760px]:row-start-1 @max-[760px]:text-xs">
                               {item.notifier_name || '—'}
                             </TableCell>
-                            <TableCell className="font-mono text-[11px] text-[var(--text-secondary)]">
+                            <TableCell className="@max-[760px]:col-span-2 @max-[760px]:col-start-2 @max-[760px]:row-start-3">
                               {[item.batch_id, item.job_id].filter(Boolean).join(' / ') || '—'}
                             </TableCell>
-                            <TableCell className="font-mono text-[11px] text-[var(--text-secondary)]">
+                            <TableCell className="@max-[760px]:col-start-3 @max-[760px]:row-start-2 @max-[760px]:max-w-24 @max-[760px]:text-right">
                               {item.event_type}
                             </TableCell>
-                            <TableCell>
+                            <TableCell className="font-sans @max-[760px]:col-start-3 @max-[760px]:row-start-1 @max-[760px]:text-right">
                               <Badge variant={isSent ? 'success' : 'destructive'}>
                                 {isSent ? t.notifiers.statusSent : t.notifiers.statusFailed}
                               </Badge>
                             </TableCell>
-                            <TableCell className="max-w-xs truncate font-mono text-[11px] text-[var(--text-muted)]">
-                              {item.error || item.payload || '—'}
+                            <TableCell className="truncate text-[var(--text-muted)] @max-[760px]:hidden">
+                              {isExpanded ? null : item.error || item.payload || '—'}
                             </TableCell>
                           </TableRow>
                           {isExpanded && hasDetails && (
-                            <TableRow key={`${item.id}-details`} className="bg-[var(--bg-subtle)]/40">
-                              <TableCell colSpan={7} className="p-3">
+                            <TableRow key={`${item.id}-details`} className="bg-[var(--bg-subtle)]/40 @max-[760px]:block">
+                              <TableCell colSpan={7} className="p-3 @max-[760px]:block">
                                 <div className="space-y-2">
                                   {item.error && (
                                     <div className="rounded-md border border-[var(--danger-border)] bg-[var(--danger-soft)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--danger-text)]">
@@ -338,7 +356,7 @@ export function NotifiersView({ notifiers, nodes, onRefresh }: NotifiersViewProp
                                     </div>
                                   )}
                                   {item.payload && (
-                                    <pre className="max-h-40 overflow-auto rounded-md border border-[var(--border-hairline)] bg-[var(--code-bg)] p-2.5 font-mono text-[11px] text-[var(--text-primary)]">
+                                    <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-md border border-[var(--border-hairline)] bg-[var(--code-bg)] p-2.5 font-mono text-[11px] text-[var(--text-primary)]">
                                       {item.payload}
                                     </pre>
                                   )}
@@ -373,7 +391,7 @@ export function NotifiersView({ notifiers, nodes, onRefresh }: NotifiersViewProp
                     key={n.name}
                     className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 hover:bg-[var(--bg-hover)]/40"
                   >
-                    <div className="min-w-0 flex-1 space-y-1">
+                    <div className="min-w-0 flex-auto basis-52 space-y-1 [overflow-wrap:anywhere]">
                       <div className="flex flex-wrap items-center gap-2">
                         {n.kind === 'command' ? (
                           <Terminal className="h-3.5 w-3.5 text-[var(--text-muted)]" />
@@ -385,7 +403,7 @@ export function NotifiersView({ notifiers, nodes, onRefresh }: NotifiersViewProp
                         </span>
                         <Badge className="rounded px-1.5 py-0 text-[10px]">{n.kind}</Badge>
                         {n.config?.node_id && (
-                          <Badge className="rounded px-1.5 py-0 font-mono text-[10px]">
+                          <Badge className="max-w-full rounded px-1.5 py-0 font-mono text-[10px] whitespace-normal">
                             <Server className="h-2.5 w-2.5" />
                             {n.config.node_id}
                           </Badge>
@@ -401,10 +419,10 @@ export function NotifiersView({ notifiers, nodes, onRefresh }: NotifiersViewProp
                       </code>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
                       {testFeedback[n.name] && (
                         <span
-                          className={`text-[11px] font-medium ${
+                          className={`text-[11px] font-medium [overflow-wrap:anywhere] ${
                             testFeedback[n.name].ok
                               ? 'text-[var(--success-text)]'
                               : 'text-[var(--danger-text)]'
@@ -465,10 +483,10 @@ export function NotifiersView({ notifiers, nodes, onRefresh }: NotifiersViewProp
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                    {t.notifiers.presetName} <span className="text-[var(--danger-text)]">*</span>
-                  </label>
+                  <FieldLabel htmlFor="notifier-preset-name" required>{t.notifiers.presetName}</FieldLabel>
                   <Input
+                    id="notifier-preset-name"
+                    aria-required="true"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder="codex or slack-alerts"
@@ -476,11 +494,9 @@ export function NotifiersView({ notifiers, nodes, onRefresh }: NotifiersViewProp
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                    {t.notifiers.kind}
-                  </label>
+                  <FieldLabel htmlFor="notifier-kind">{t.notifiers.kind}</FieldLabel>
                   <Select value={kind} onValueChange={(v) => setKind(v as NotifierKind)}>
-                    <SelectTrigger>
+                    <SelectTrigger id="notifier-kind">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -492,11 +508,9 @@ export function NotifiersView({ notifiers, nodes, onRefresh }: NotifiersViewProp
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                  {t.notifiers.executionNode}
-                </label>
+                <FieldLabel htmlFor="notifier-execution-node">{t.notifiers.executionNode}</FieldLabel>
                 <Select value={nodeId} onValueChange={setNodeId}>
-                  <SelectTrigger>
+                  <SelectTrigger id="notifier-execution-node">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -512,10 +526,9 @@ export function NotifiersView({ notifiers, nodes, onRefresh }: NotifiersViewProp
 
               {kind === 'command' ? (
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                    {t.notifiers.commandTemplate}
-                  </label>
+                  <FieldLabel htmlFor="notifier-command-template">{t.notifiers.commandTemplate}</FieldLabel>
                   <Textarea
+                    id="notifier-command-template"
                     rows={3}
                     value={commandTemplate}
                     onChange={(e) => setCommandTemplate(e.target.value)}
@@ -526,10 +539,9 @@ export function NotifiersView({ notifiers, nodes, onRefresh }: NotifiersViewProp
               ) : (
                 <>
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                      {t.notifiers.webhookUrl}
-                    </label>
+                    <FieldLabel htmlFor="notifier-webhook-url">{t.notifiers.webhookUrl}</FieldLabel>
                     <Input
+                      id="notifier-webhook-url"
                       type="url"
                       value={webhookUrl}
                       onChange={(e) => setWebhookUrl(e.target.value)}
@@ -538,10 +550,9 @@ export function NotifiersView({ notifiers, nodes, onRefresh }: NotifiersViewProp
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                      {t.notifiers.headers}
-                    </label>
+                    <FieldLabel htmlFor="notifier-headers">{t.notifiers.headers}</FieldLabel>
                     <Textarea
+                      id="notifier-headers"
                       rows={2}
                       value={headersText}
                       onChange={(e) => setHeadersText(e.target.value)}

@@ -53,13 +53,13 @@ export function FilesPanel({
   }, [currentPath, job.id]);
 
   return (
-    <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
+    <div className="min-h-0 flex-1 space-y-4 overflow-y-auto [overflow-wrap:anywhere]">
       {job.sync_summary && (
         <div className="overflow-hidden rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/30">
           {job.sync_summary.skipped_local ? (
             <div className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
               <span className="flex items-center gap-2 font-medium text-[var(--text-secondary)]">
-                <FolderSync className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                <FolderSync className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
                 {t.jobDetail.syncedCode}
               </span>
               <span className="text-[11px] text-[var(--text-muted)]">
@@ -83,12 +83,12 @@ export function FilesPanel({
                     <span className="flex items-center gap-2 font-medium text-[var(--text-secondary)]">
                       {hasChanges ? (
                         syncOpen ? (
-                          <ChevronDown className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
                         ) : (
-                          <ChevronRight className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
                         )
                       ) : (
-                        <FolderSync className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                        <FolderSync className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
                       )}
                       {t.jobDetail.syncedCode}
                     </span>
@@ -145,24 +145,26 @@ export function FilesPanel({
           </h3>
           <div className="divide-y divide-[var(--border-hairline)] rounded-lg border border-[var(--border-hairline)]">
             {job.artifacts.map((art) => (
-              <div key={art.path} className="flex items-center justify-between px-3 py-2 text-xs">
+              <div key={art.path} className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
                 <span className="flex items-center gap-2 font-mono text-[var(--text-primary)]">
-                  <FileText className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                  <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
                   {art.path}
                 </span>
-                <div className="flex items-center gap-3">
+                <div className="flex shrink-0 items-center gap-2">
                   <span className="tabular-nums text-[11px] text-[var(--text-muted)]">
                     {formatBytes(art.size_bytes)}
                   </span>
                   <Button
                     variant="ghost"
                     size="sm"
+                    aria-label={t.jobDetail.download}
+                    className="@max-[420px]:w-7 @max-[420px]:px-0"
                     onClick={() =>
                       triggerDownload(api.downloadJobFileUrl(job.id, `artifacts/${art.path}`))
                     }
                   >
                     <Download className="h-3 w-3" />
-                    {t.jobDetail.download}
+                    <span className="@max-[420px]:hidden">{t.jobDetail.download}</span>
                   </Button>
                 </div>
               </div>
@@ -209,7 +211,7 @@ export function FilesPanel({
             {fileEntries.map((entry) => (
               <div
                 key={entry.path}
-                className="flex items-center justify-between px-3 py-2 text-xs hover:bg-[var(--bg-hover)]/50"
+                className="flex items-center justify-between gap-2 px-3 py-2 text-xs hover:bg-[var(--bg-hover)]/50"
               >
                 {entry.is_dir ? (
                   <button
@@ -217,16 +219,16 @@ export function FilesPanel({
                     onClick={() => setCurrentPath(entry.path)}
                     className="flex items-center gap-2 font-mono font-medium text-[var(--text-primary)] hover:text-[var(--text-secondary)] cursor-pointer"
                   >
-                    <Folder className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                    <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
                     {entry.name}/
                   </button>
                 ) : (
                   <span className="flex items-center gap-2 font-mono text-[var(--text-primary)]">
-                    <FileText className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                    <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
                     {entry.name}
                   </span>
                 )}
-                <div className="flex items-center gap-3">
+                <div className="flex shrink-0 items-center gap-2">
                   {!entry.is_dir && (
                     <>
                       <span className="tabular-nums text-[11px] text-[var(--text-muted)]">
@@ -235,10 +237,12 @@ export function FilesPanel({
                       <Button
                         variant="ghost"
                         size="sm"
+                        aria-label={t.jobDetail.download}
+                        className="@max-[420px]:w-7 @max-[420px]:px-0"
                         onClick={() => triggerDownload(api.downloadJobFileUrl(job.id, entry.path))}
                       >
                         <Download className="h-3 w-3" />
-                        {t.jobDetail.download}
+                        <span className="@max-[420px]:hidden">{t.jobDetail.download}</span>
                       </Button>
                     </>
                   )}

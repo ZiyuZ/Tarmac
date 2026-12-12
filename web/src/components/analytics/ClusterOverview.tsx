@@ -28,14 +28,9 @@ export function ClusterOverview({ nodes, theme }: { nodes: Node[]; theme: Theme 
   ] as const;
 
   return (
-    <Card className="mb-4 space-y-3 p-4">
+    <Card className="@container mb-4 space-y-3 p-3.5">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-        <h2 className="font-semibold">
-          {t.analytics.overview}
-          <span className="ml-2 font-normal text-[var(--text-muted)]">
-            {stats.online} / {nodes.length} {t.status.online}
-          </span>
-        </h2>
+        <h2 className="font-semibold">{t.analytics.overview}</h2>
         <button
           type="button"
           aria-expanded={open}
@@ -51,9 +46,9 @@ export function ClusterOverview({ nodes, theme }: { nodes: Node[]; theme: Theme 
           )}
         </button>
       </div>
-      <dl className="grid grid-cols-2 gap-3 md:grid-cols-6">
+      <dl className="grid grid-cols-2 gap-3 @min-[680px]:grid-cols-[1.4fr_1fr_1fr_1fr_1.6fr]">
         {statsList.map(([title, value], index) => (
-          <div key={title} className={index === statsList.length - 1 ? 'col-span-2' : ''}>
+          <div key={title} className={index === statsList.length - 1 ? 'col-span-2 @min-[680px]:col-span-1' : ''}>
             <dt className="text-[11px] text-[var(--text-muted)]">{title}</dt>
             <dd className="mt-1 text-sm font-semibold tabular-nums">{value}</dd>
           </div>

@@ -35,7 +35,6 @@ export function SchedulingSection({ settings, disabled, saved, update, showLimit
       <SectionHeader
         icon={<Cpu className="h-3.5 w-3.5 text-[var(--text-muted)]" />}
         title={t.settings.schedulingTitle}
-        desc={t.settings.schedulingDesc}
         right={<SavedPill saved={saved} section="scheduling" />}
       />
 
@@ -58,7 +57,7 @@ export function SchedulingSection({ settings, disabled, saved, update, showLimit
           value={settings.default_on_failure}
           onValueChange={(v) => update('scheduling', 'default_on_failure', v as BatchFailurePolicy)}
         >
-          <TabsList>
+          <TabsList aria-label={t.settings.defaultOnFailureLabel}>
             <TabsTrigger value="continue" disabled={disabled}>
               {t.policies.continue}
             </TabsTrigger>
@@ -75,6 +74,7 @@ export function SchedulingSection({ settings, disabled, saved, update, showLimit
         desc={t.settings.cancelGraceDesc}
       >
         <UnitNumberInput
+          label={t.settings.cancelGraceLabel}
           value={settings.cancel_grace_seconds}
           min={1}
           max={120}

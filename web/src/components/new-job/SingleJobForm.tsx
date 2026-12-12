@@ -3,7 +3,7 @@ import type { Node, Notifier } from '../../types';
 import { useI18n } from '../../i18n';
 import type { NewJobForm } from '../../hooks/useNewJobForm';
 import { Button } from '../ui/button';
-import { Input, Textarea } from '../ui/input';
+import { FieldLabel, Input, Textarea } from '../ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { AdvancedOptions } from './AdvancedOptions';
 
@@ -17,49 +17,60 @@ interface Props {
 export function SingleJobForm({ form, nodes, notifiers, onClose }: Props) {
   const { t } = useI18n();
   const {
-    name, setName, batchId, setBatchId, commandText, setCommandText, workDir, setWorkDir,
-    nodeReq, setNodeReq, gpus, setGpus, advancedOpen, setAdvancedOpen, submitting,
+    name,
+    setName,
+    batchId,
+    setBatchId,
+    commandText,
+    setCommandText,
+    workDir,
+    setWorkDir,
+    nodeReq,
+    setNodeReq,
+    gpus,
+    setGpus,
+    advancedOpen,
+    setAdvancedOpen,
+    submitting,
   } = form;
   const unavailable = nodeReq !== 'auto' && !nodes.some((n) => n.id === nodeReq);
   return (
     <form onSubmit={form.handleSingleSubmit} className="space-y-4">
       {/* Core Section */}
       <div className="space-y-3">
-        <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-          {t.newJob.sectionCore}
-        </div>
         <div>
-          <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-            {t.newJob.command} <span className="text-[var(--danger-text)]">*</span>
-          </label>
+          <FieldLabel htmlFor="job-command" required>
+            {t.newJob.command}
+          </FieldLabel>
           <Textarea
+            id="job-command"
+            aria-required="true"
+            aria-describedby="job-command-hint"
             rows={2}
             value={commandText}
             onChange={(e) => setCommandText(e.target.value)}
             placeholder="uv run python train.py --epochs 50 --lr 3e-4"
             className="font-mono"
           />
-          <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+          <p id="job-command-hint" className="mt-1 text-[11px] text-[var(--text-muted)]">
             {t.newJob.commandHint}
           </p>
         </div>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
-            <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-              {t.newJob.jobName}
-            </label>
+            <FieldLabel htmlFor="job-name">{t.newJob.jobName}</FieldLabel>
             <Input
+              id="job-name"
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="exp-v1-baseline"
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-              {t.newJob.batchId}
-            </label>
+            <FieldLabel htmlFor="job-batch-id">{t.newJob.batchId}</FieldLabel>
             <Input
+              id="job-batch-id"
               value={batchId}
               onChange={(e) => setBatchId(e.target.value)}
               placeholder={t.newJob.batchPlaceholder}
@@ -70,23 +81,20 @@ export function SingleJobForm({ form, nodes, notifiers, onClose }: Props) {
       </div>
 
       {/* Target Section */}
-      <div className="space-y-3 border-t border-[var(--border-hairline)] pt-3">
-        <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-          {t.newJob.sectionTarget}
-        </div>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <div className="border-t border-[var(--border-hairline)] pt-3">
+        <div className="grid grid-cols-[minmax(0,1fr)_5rem] gap-3 sm:grid-cols-[minmax(0,1fr)_6rem_minmax(0,1fr)]">
           <div>
-            <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-              {t.newJob.targetNode}
-            </label>
+            <FieldLabel htmlFor="job-target-node">{t.newJob.targetNode}</FieldLabel>
             <Select value={nodeReq} onValueChange={setNodeReq}>
-              <SelectTrigger>
+              <SelectTrigger id="job-target-node">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="auto">{t.newJob.autoNode}</SelectItem>
                 {unavailable && (
-                  <SelectItem value={nodeReq}>{nodeReq} ({t.jobActions.missingNode})</SelectItem>
+                  <SelectItem value={nodeReq}>
+                    {nodeReq} ({t.jobActions.missingNode})
+                  </SelectItem>
                 )}
                 {nodes.map((n) => (
                   <SelectItem key={n.id} value={n.id}>
@@ -97,10 +105,9 @@ export function SingleJobForm({ form, nodes, notifiers, onClose }: Props) {
             </Select>
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-              {t.newJob.gpus}
-            </label>
+            <FieldLabel htmlFor="job-gpus">{t.newJob.gpus}</FieldLabel>
             <Input
+              id="job-gpus"
               type="number"
               min={0}
               max={16}
@@ -109,11 +116,10 @@ export function SingleJobForm({ form, nodes, notifiers, onClose }: Props) {
               className="tabular-nums"
             />
           </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-              {t.newJob.workDir}
-            </label>
+          <div className="col-span-full sm:col-span-1">
+            <FieldLabel htmlFor="job-work-dir">{t.newJob.workDir}</FieldLabel>
             <Input
+              id="job-work-dir"
               value={workDir}
               onChange={(e) => setWorkDir(e.target.value)}
               placeholder={t.newJob.workDirPlaceholder}
@@ -127,6 +133,7 @@ export function SingleJobForm({ form, nodes, notifiers, onClose }: Props) {
       <div className="border-t border-[var(--border-hairline)] pt-3">
         <button
           type="button"
+          aria-expanded={advancedOpen}
           onClick={() => setAdvancedOpen((v) => !v)}
           className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
         >

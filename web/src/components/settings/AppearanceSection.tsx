@@ -5,7 +5,7 @@ import type { Theme } from '../../hooks/useTheme';
 import { Card } from '../ui/card';
 import { Switch } from '../ui/switch';
 import { Tabs, TabsList, TabsTrigger } from '../ui/tabs';
-import { InfoTip, SectionHeader } from './shared';
+import { SectionHeader, SettingRow } from './shared';
 
 export function AppearanceSection({
   theme,
@@ -24,15 +24,9 @@ export function AppearanceSection({
         desc={t.settings.appearanceDesc}
       />
 
-      <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
-        <div>
-          <div className="text-xs font-medium text-[var(--text-primary)]">
-            {t.settings.themeLabel}
-          </div>
-          <div className="text-[11px] text-[var(--text-muted)]">{t.settings.themeDesc}</div>
-        </div>
+      <SettingRow label={t.settings.themeLabel}>
         <Tabs value={theme} onValueChange={(v) => onSetTheme(v as Theme)}>
-          <TabsList>
+          <TabsList aria-label={t.settings.themeLabel}>
             <TabsTrigger value="light">
               <Sun className="h-3 w-3" />
               {t.settings.light}
@@ -43,31 +37,18 @@ export function AppearanceSection({
             </TabsTrigger>
           </TabsList>
         </Tabs>
-      </div>
+      </SettingRow>
 
-      <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
-        <div>
-          <div className="text-xs font-medium text-[var(--text-primary)]">
-            {t.settings.languageLabel}
-          </div>
-          <div className="text-[11px] text-[var(--text-muted)]">{t.settings.languageDesc}</div>
-        </div>
+      <SettingRow label={t.settings.languageLabel}>
         <Tabs value={lang} onValueChange={(v) => setLang(v as 'en' | 'zh-CN')}>
-          <TabsList>
+          <TabsList aria-label={t.settings.languageLabel}>
             <TabsTrigger value="en">English</TabsTrigger>
             <TabsTrigger value="zh-CN">中文</TabsTrigger>
           </TabsList>
         </Tabs>
-      </div>
+      </SettingRow>
 
-      <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-primary)]">
-            <span>{t.settings.emaSmoothingLabel}</span>
-            <InfoTip text={t.settings.emaSmoothingTip} />
-          </div>
-          <div className="text-[11px] text-[var(--text-muted)]">{t.settings.emaSmoothingDesc}</div>
-        </div>
+      <SettingRow grow label={t.settings.emaSmoothingLabel} tip={t.settings.emaSmoothingTip} desc={t.settings.emaSmoothingDesc}>
         <div className="flex items-center gap-3">
           {chartPrefs.emaEnabled && (
             <div className="flex items-center gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 py-1">
@@ -93,7 +74,7 @@ export function AppearanceSection({
             aria-label={t.settings.emaSmoothingLabel}
           />
         </div>
-      </div>
+      </SettingRow>
     </Card>
   );
 }

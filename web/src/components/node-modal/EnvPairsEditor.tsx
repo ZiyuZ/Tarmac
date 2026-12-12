@@ -14,9 +14,7 @@ export function EnvPairsEditor({ envPairs, setEnvPairs }: EnvPairsEditorProps) {
   return (
     <div>
       <div className="mb-1.5 flex items-center justify-between">
-        <label className="text-xs font-medium text-[var(--text-secondary)]">
-          {t.nodes.envVars}
-        </label>
+        <span className="text-xs font-medium text-[var(--text-secondary)]">{t.nodes.envVars}</span>
         <Button
           type="button"
           size="xs"
@@ -32,6 +30,7 @@ export function EnvPairsEditor({ envPairs, setEnvPairs }: EnvPairsEditorProps) {
           {envPairs.map((pair, idx) => (
             <div key={idx} className="flex items-center gap-2">
               <Input
+                aria-label={`${t.nodes.envKey} ${idx + 1}`}
                 value={pair.key}
                 onChange={(e) => {
                   const next = [...envPairs];
@@ -39,9 +38,10 @@ export function EnvPairsEditor({ envPairs, setEnvPairs }: EnvPairsEditorProps) {
                   setEnvPairs(next);
                 }}
                 placeholder="DATA_ROOT"
-                className="w-1/3 font-mono"
+                className="min-w-0 w-2/5 font-mono"
               />
               <Input
+                aria-label={`${t.nodes.envValue} ${idx + 1}`}
                 value={pair.value}
                 onChange={(e) => {
                   const next = [...envPairs];
@@ -49,12 +49,12 @@ export function EnvPairsEditor({ envPairs, setEnvPairs }: EnvPairsEditorProps) {
                   setEnvPairs(next);
                 }}
                 placeholder="/mnt/datasets"
-                className="flex-1 font-mono"
+                className="min-w-0 flex-1 font-mono"
               />
               <Button
                 type="button"
                 size="icon-sm"
-                aria-label={t.common.delete}
+                aria-label={`${t.common.delete} ${pair.key || idx + 1}`}
                 variant="ghost"
                 onClick={() => setEnvPairs((prev) => prev.filter((_, i) => i !== idx))}
                 className="hover:text-[var(--danger-text)]"

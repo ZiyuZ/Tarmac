@@ -1,6 +1,29 @@
 import * as React from 'react';
 import { cn } from '../../lib/utils';
 
+interface FieldLabelProps {
+  htmlFor: string;
+  children: React.ReactNode;
+  required?: boolean;
+}
+
+export function FieldLabel({ htmlFor, children, required }: FieldLabelProps) {
+  return (
+    <label
+      htmlFor={htmlFor}
+      className="mb-1 block text-xs font-medium text-[var(--text-secondary)]"
+    >
+      {children}
+      {required && (
+        <span aria-hidden="true" className="text-[var(--danger-text)]">
+          {' '}
+          *
+        </span>
+      )}
+    </label>
+  );
+}
+
 export const Input = React.forwardRef<
   HTMLInputElement,
   React.InputHTMLAttributes<HTMLInputElement>

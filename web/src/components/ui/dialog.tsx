@@ -1,6 +1,7 @@
 import * as React from 'react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
+import { useI18n } from '../../i18n';
 import { cn } from '../../lib/utils';
 
 export const Dialog = DialogPrimitive.Root;
@@ -32,22 +33,29 @@ export const DialogContent = React.forwardRef<
     <DialogPrimitive.Content
       ref={ref}
       className={cn(
-        'tarmac-dialog fixed left-1/2 top-1/2 z-50 flex max-h-[90vh] w-[calc(100%-2rem)] max-w-xl -translate-x-1/2 -translate-y-1/2 flex-col rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-2xl focus:outline-none',
+        'tarmac-dialog fixed left-1/2 top-1/2 z-50 flex max-h-[calc(100dvh-1.5rem)] w-[calc(100%-2rem)] sm:max-h-[90dvh] max-w-xl -translate-x-1/2 -translate-y-1/2 flex-col rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-2xl focus:outline-none',
         className,
       )}
       {...props}
     >
       {children}
-      <DialogPrimitive.Close
-        className="absolute right-4 top-4 rounded-md p-1 text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus:outline-none"
-        aria-label="Close"
-      >
-        <X className="h-4 w-4" />
-      </DialogPrimitive.Close>
+      <DialogCloseButton />
     </DialogPrimitive.Content>
   </DialogPortal>
 ));
 DialogContent.displayName = DialogPrimitive.Content.displayName;
+
+function DialogCloseButton() {
+  const { t } = useI18n();
+  return (
+    <DialogPrimitive.Close
+      className="absolute top-2 right-2 cursor-pointer rounded-md p-2 text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] sm:top-2.5 sm:right-3"
+      aria-label={t.common.close}
+    >
+      <X className="h-4 w-4" />
+    </DialogPrimitive.Close>
+  );
+}
 
 export function DialogHeader({
   className,
@@ -56,7 +64,7 @@ export function DialogHeader({
   return (
     <div
       className={cn(
-        'flex flex-col space-y-1 border-b border-[var(--border-hairline)] px-5 py-4 pr-10',
+        'flex flex-col space-y-1 border-b border-[var(--border-hairline)] px-4 py-3 pr-12 [overflow-wrap:anywhere] sm:py-4 sm:pl-5',
         className,
       )}
       {...props}
@@ -94,7 +102,7 @@ export function DialogBody({
 }: React.HTMLAttributes<HTMLDivElement>) {
   return (
     <div
-      className={cn('min-h-0 flex-1 overflow-y-auto px-5 py-4', className)}
+      className={cn('min-h-0 flex-1 overflow-y-auto px-5 py-4 max-sm:px-4 max-sm:py-3', className)}
       {...props}
     />
   );

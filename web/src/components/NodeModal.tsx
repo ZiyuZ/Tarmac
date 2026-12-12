@@ -11,14 +11,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from './ui/dialog';
-import { Input } from './ui/input';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from './ui/select';
+import { FieldLabel, Input } from './ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import { Switch } from './ui/switch';
 import { Alert } from './ui/alert';
 import { DirectSettings } from './node-modal/DirectSettings';
@@ -37,9 +31,23 @@ export function NodeModal({ open, editingNode, onClose, onSaved }: NodeModalProp
   const { t } = useI18n();
   const form = useNodeForm({ open, editingNode, onClose, onSaved });
   const {
-    isEdit, id, setId, kind, setKind, workRoot, setWorkRoot, dataDir, setDataDir,
-    isDefault, setIsDefault, submitting, testing, testResult, error,
-    handleTestConnection, handleSubmit,
+    isEdit,
+    id,
+    setId,
+    kind,
+    setKind,
+    workRoot,
+    setWorkRoot,
+    dataDir,
+    setDataDir,
+    isDefault,
+    setIsDefault,
+    submitting,
+    testing,
+    testResult,
+    error,
+    handleTestConnection,
+    handleSubmit,
   } = form;
 
   return (
@@ -55,18 +63,16 @@ export function NodeModal({ open, editingNode, onClose, onSaved }: NodeModalProp
         </DialogHeader>
         <DialogBody>
           <form onSubmit={handleSubmit} className="space-y-4">
-            {error && (
-              <Alert tone="danger">
-                {error}
-              </Alert>
-            )}
+            {error && <Alert tone="danger">{error}</Alert>}
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
-                <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                  {t.nodes.nodeId} {!isEdit && <span className="text-[var(--danger-text)]">*</span>}
-                </label>
+                <FieldLabel htmlFor="node-id" required={!isEdit}>
+                  {t.nodes.nodeId}
+                </FieldLabel>
                 <Input
+                  id="node-id"
+                  aria-required={!isEdit}
                   disabled={isEdit}
                   value={id}
                   onChange={(e) => setId(e.target.value)}
@@ -75,9 +81,7 @@ export function NodeModal({ open, editingNode, onClose, onSaved }: NodeModalProp
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                  {t.nodes.kind}
-                </label>
+                <FieldLabel htmlFor="node-kind">{t.nodes.kind}</FieldLabel>
                 <Select
                   value={kind}
                   onValueChange={(v) => {
@@ -94,7 +98,7 @@ export function NodeModal({ open, editingNode, onClose, onSaved }: NodeModalProp
                     }
                   }}
                 >
-                  <SelectTrigger>
+                  <SelectTrigger id="node-kind">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -106,16 +110,14 @@ export function NodeModal({ open, editingNode, onClose, onSaved }: NodeModalProp
               </div>
             </div>
 
-
             {kind === 'direct' && <DirectSettings form={form} />}
             {kind === 'ssh' && <SshSettings form={form} />}
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div className="sm:col-span-2">
-                <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                  {t.nodes.workRoot}
-                </label>
+                <FieldLabel htmlFor="node-work-root">{t.nodes.workRoot}</FieldLabel>
                 <Input
+                  id="node-work-root"
                   value={workRoot}
                   onChange={(e) => setWorkRoot(e.target.value)}
                   placeholder="~/tarmac-work"
@@ -149,11 +151,7 @@ export function NodeModal({ open, editingNode, onClose, onSaved }: NodeModalProp
                   {t.nodes.cancel}
                 </Button>
                 <Button type="submit" disabled={submitting}>
-                  {submitting
-                    ? t.nodes.saving
-                    : isEdit
-                      ? t.nodes.saveChanges
-                      : t.nodes.createNode}
+                  {submitting ? t.nodes.saving : isEdit ? t.nodes.saveChanges : t.nodes.createNode}
                 </Button>
               </div>
             </div>

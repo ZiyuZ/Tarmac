@@ -1,10 +1,10 @@
 import { Plus, Trash2 } from 'lucide-react';
-import type { BatchFailurePolicy, Notifier, NotifyPolicy } from '../../types';
+import type { Notifier } from '../../types';
 import { useI18n } from '../../i18n';
 import type { NewJobForm } from '../../hooks/useNewJobForm';
 import { Button } from '../ui/button';
-import { Input, Textarea } from '../ui/input';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
+import { FieldLabel, Input, Textarea } from '../ui/input';
+import { JobPolicies } from './JobPolicies';
 import { Switch } from '../ui/switch';
 import { Tabs, TabsList, TabsTrigger } from '../ui/tabs';
 
@@ -17,19 +17,26 @@ interface Props {
 export function BatchForm({ form, notifiers, onClose }: Props) {
   const { t } = useI18n();
   const {
-    batchId, setBatchId, workDir, setWorkDir, onFailure, setOnFailure, notifyOn, setNotifyOn,
-    notifierRef, setNotifierRef, batchInputMode, setBatchInputMode, batchRows, setBatchRows,
-    batchJsonText, setBatchJsonText, submitting,
+    batchId,
+    setBatchId,
+    workDir,
+    setWorkDir,
+    batchInputMode,
+    setBatchInputMode,
+    batchRows,
+    setBatchRows,
+    batchJsonText,
+    setBatchJsonText,
+    submitting,
   } = form;
   return (
     <form onSubmit={form.handleBatchSubmit} className="space-y-4">
       {/* Batch Header Settings */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div>
-          <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-            {t.newJob.batchId}
-          </label>
+          <FieldLabel htmlFor="job-batch-id">{t.newJob.batchId}</FieldLabel>
           <Input
+            id="job-batch-id"
             value={batchId}
             onChange={(e) => setBatchId(e.target.value)}
             placeholder={t.newJob.batchPlaceholder}
@@ -37,10 +44,9 @@ export function BatchForm({ form, notifiers, onClose }: Props) {
           />
         </div>
         <div>
-          <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-            {t.newJob.batchProjectDir}
-          </label>
+          <FieldLabel htmlFor="job-batch-project-dir">{t.newJob.batchProjectDir}</FieldLabel>
           <Input
+            id="job-batch-project-dir"
             value={workDir}
             onChange={(e) => setWorkDir(e.target.value)}
             placeholder={t.newJob.workDirPlaceholder}
@@ -49,65 +55,11 @@ export function BatchForm({ form, notifiers, onClose }: Props) {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <div>
-          <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-            {t.newJob.onFailure}
-          </label>
-          <Select
-            value={onFailure}
-            onValueChange={(v) => setOnFailure(v as BatchFailurePolicy)}
-          >
-            <SelectTrigger>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="continue">{t.policies.continue}</SelectItem>
-              <SelectItem value="stop_batch">{t.policies.stop_batch}</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-        <div>
-          <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-            {t.newJob.notifyPolicy}
-          </label>
-          <Select
-            value={notifyOn}
-            onValueChange={(v) => setNotifyOn(v as NotifyPolicy)}
-          >
-            <SelectTrigger>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="smart">{t.policies.smart}</SelectItem>
-              <SelectItem value="batch_only">{t.policies.batch_only}</SelectItem>
-              <SelectItem value="every_job">{t.policies.every_job}</SelectItem>
-              <SelectItem value="failure_only">{t.policies.failure_only}</SelectItem>
-              <SelectItem value="none">{t.policies.none}</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-        <div>
-          <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-            {t.newJob.notifierPreset}
-          </label>
-          <Input
-            list="tarmac-notifiers-list-batch"
-            value={notifierRef}
-            onChange={(e) => setNotifierRef(e.target.value)}
-            placeholder={t.newJob.notifierPlaceholder}
-          />
-          <datalist id="tarmac-notifiers-list-batch">
-            {notifiers.map((n) => (
-              <option key={n.name} value={n.name} />
-            ))}
-          </datalist>
-        </div>
-      </div>
+      <JobPolicies form={form} notifiers={notifiers} />
 
       {/* Job Rows vs JSON Paste */}
       <div className="border-t border-[var(--border-hairline)] pt-3">
-        <div className="mb-2.5 flex items-center justify-between">
+        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
           <Tabs
             value={batchInputMode}
             onValueChange={(v) => setBatchInputMode(v as 'rows' | 'json')}
@@ -141,13 +93,14 @@ export function BatchForm({ form, notifiers, onClose }: Props) {
         </div>
 
         {batchInputMode === 'rows' ? (
-          <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
+          <div className="space-y-2 sm:max-h-56 sm:overflow-y-auto sm:pr-1">
             {batchRows.map((row, idx) => (
               <div
                 key={idx}
                 className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 p-2"
               >
                 <Input
+                  aria-label={`${t.newJob.jobName} ${idx + 1}`}
                   value={row.name}
                   onChange={(e) => {
                     const next = [...batchRows];
@@ -155,33 +108,37 @@ export function BatchForm({ form, notifiers, onClose }: Props) {
                     setBatchRows(next);
                   }}
                   placeholder={`step-${idx + 1}`}
-                  className="w-28 bg-[var(--bg-surface)] font-mono"
+                  className="min-w-0 flex-1 bg-[var(--bg-surface)] font-mono sm:w-28 sm:flex-none"
                 />
                 <Input
+                  aria-label={`${t.newJob.command} ${idx + 1}`}
                   value={row.commandText}
                   onChange={(e) => {
                     const next = [...batchRows];
                     next[idx] = { ...next[idx], commandText: e.target.value };
                     setBatchRows(next);
                   }}
-                  placeholder="python train.py --seed 1"
-                  className="min-w-[180px] flex-1 bg-[var(--bg-surface)] font-mono"
+                  placeholder="uv run train.py --seed 1"
+                  className="order-last min-w-0 basis-full bg-[var(--bg-surface)] font-mono sm:order-none sm:flex-1"
                 />
-                <Input
-                  type="number"
-                  min={0}
-                  max={16}
-                  value={row.gpus}
-                  onChange={(e) => {
-                    const next = [...batchRows];
-                    next[idx] = { ...next[idx], gpus: Number(e.target.value) };
-                    setBatchRows(next);
-                  }}
-                  aria-label={t.newJob.gpus}
-                  className="w-16 bg-[var(--bg-surface)] tabular-nums"
-                />
+                <label className="flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
+                  GPU
+                  <Input
+                    type="number"
+                    min={0}
+                    max={16}
+                    value={row.gpus}
+                    onChange={(e) => {
+                      const next = [...batchRows];
+                      next[idx] = { ...next[idx], gpus: Number(e.target.value) };
+                      setBatchRows(next);
+                    }}
+                    aria-label={`${t.newJob.gpus} ${idx + 1}`}
+                    className="w-14 bg-[var(--bg-surface)] px-2 tabular-nums"
+                  />
+                </label>
                 {idx > 0 && (
-                  <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)] cursor-pointer">
+                  <label className="order-last inline-flex items-center gap-1.5 sm:order-none text-[11px] text-[var(--text-secondary)] cursor-pointer">
                     <Switch
                       checked={row.dependsPrev}
                       onCheckedChange={(checked) => {
@@ -197,11 +154,9 @@ export function BatchForm({ form, notifiers, onClose }: Props) {
                   <Button
                     type="button"
                     size="icon-sm"
-                    aria-label={t.common.delete}
+                    aria-label={`${t.common.delete} ${row.name || idx + 1}`}
                     variant="ghost"
-                    onClick={() =>
-                      setBatchRows((prev) => prev.filter((_, i) => i !== idx))
-                    }
+                    onClick={() => setBatchRows((prev) => prev.filter((_, i) => i !== idx))}
                     className="hover:text-[var(--danger-text)]"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -213,6 +168,7 @@ export function BatchForm({ form, notifiers, onClose }: Props) {
         ) : (
           <Textarea
             rows={7}
+            aria-label={t.newJob.batchModeJson}
             value={batchJsonText}
             onChange={(e) => setBatchJsonText(e.target.value)}
             placeholder={t.newJob.jsonPlaceholder}

@@ -31,6 +31,56 @@ import { Alert } from './ui/alert';
 
 const NodeUsagePlot = lazy(() => import('./NodeUsagePlot').then((m) => ({ default: m.NodeUsagePlot })));
 
+function ResourceMeter({ label, value, percent }: { label: string; value: string; percent?: number }) {
+  return (
+    <div className="contents flex-auto flex-wrap items-center gap-x-2 gap-y-1 @min-[540px]:flex @min-[540px]:content-end">
+      <span className="font-medium text-[var(--text-muted)]">{label}</span>
+      {percent !== undefined && (
+        <div className="h-1.5 min-w-6 flex-1 overflow-hidden rounded-full bg-[var(--border-hairline)] @min-[540px]:order-last @min-[540px]:basis-full">
+          <div
+            className="h-full rounded-full bg-zinc-700 transition-[width] dark:bg-zinc-300"
+            style={{ width: `${Math.min(100, Math.max(0, percent))}%` }}
+          />
+        </div>
+      )}
+      <span className="col-start-3 ml-auto text-right font-mono tabular-nums">{value}</span>
+    </div>
+  );
+}
+
+function NodeResources({ node }: { node: Node }) {
+  const { t } = useI18n();
+  const {
+    cpu_percent: cpu,
+    mem_used_mb: used = 0,
+    mem_total_mb: memory = 0,
+    disk_free_gb: free,
+    disk_total_gb: disk = 0,
+  } = node;
+  if (cpu === undefined && !memory && free === undefined) return null;
+  return (
+    <div className="grid grid-cols-[auto_minmax(1.5rem,1fr)_auto] items-center gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-[11px] @min-[540px]:flex @min-[540px]:items-stretch @min-[540px]:gap-4">
+      {cpu !== undefined && <ResourceMeter label={t.nodes.cpu} value={`${cpu.toFixed(1)}%`} percent={cpu} />}
+      {memory > 0 && (
+        <ResourceMeter
+          label={t.nodes.ram}
+          value={`${(used / 1024).toFixed(1)} / ${(memory / 1024).toFixed(1)} GB`}
+          percent={(used / memory) * 100}
+        />
+      )}
+      {free !== undefined && (
+        <ResourceMeter
+          label={t.nodes.disk}
+          value={disk > 0
+            ? `${interpolate(t.nodes.diskFree, { free: free.toFixed(0) })} / ${disk.toFixed(0)} GB`
+            : interpolate(t.nodes.diskFree, { free: free.toFixed(1) })}
+          percent={disk > 0 ? ((disk - free) / disk) * 100 : undefined}
+        />
+      )}
+    </div>
+  );
+}
+
 interface NodesViewProps {
   nodes: Node[];
   theme: Theme;
@@ -103,7 +153,7 @@ export function NodesView({ nodes, theme, onRefresh, onOpenLimit }: NodesViewPro
         </Alert>
       )}
 
-      <div className="min-h-0 flex-1 overflow-y-auto pr-1">
+      <div className="min-h-0 flex-1 overflow-y-auto">
         {nodes.length > 0 && <ClusterOverview nodes={nodes} theme={theme} />}
         {nodes.length === 0 ? (
           <Card className="border-dashed px-6 py-12 text-center">
@@ -117,10 +167,10 @@ export function NodesView({ nodes, theme, onRefresh, onOpenLimit }: NodesViewPro
               const busy = busyId === node.id;
 
               return (
-                <Card key={node.id} className="flex flex-col justify-between p-4">
+                <Card key={node.id} className="@container flex min-w-0 flex-col justify-between p-3.5">
                   <div>
                     <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
+                      <div className="min-w-0 flex-auto basis-60 space-y-1 [overflow-wrap:anywhere]">
                         <div className="flex flex-wrap items-center gap-2">
                           <Server className="h-4 w-4 text-[var(--text-muted)]" />
                           <span className="font-mono text-sm font-semibold text-[var(--text-primary)]">
@@ -128,32 +178,32 @@ export function NodesView({ nodes, theme, onRefresh, onOpenLimit }: NodesViewPro
                           </span>
                           <NodeStatusBadge status={node.status} paused={node.paused} />
                           {node.is_default && (
-                            <Badge variant="warning">
+                            <Badge variant="warning" title={t.nodes.isDefaultTooltip}>
                               <Star className="h-2.5 w-2.5 fill-current" />
                               {t.nodes.defaultBadge}
                             </Badge>
                           )}
                         </div>
-                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-muted)]">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[var(--text-muted)]">
                           <span className="font-mono">{node.kind}</span>
                           {node.kind === 'ssh' && node.ssh_host && (
                             <span className="font-mono">
-                              · {node.ssh_user ? `${node.ssh_user}@` : ''}
+                              {node.ssh_user ? `${node.ssh_user}@` : ''}
                               {node.ssh_host}:{node.ssh_port || 22}
                             </span>
                           )}
                           {node.kind === 'direct' && node.worker_url && (
-                            <span className="font-mono">· {node.worker_url}</span>
+                            <span className="font-mono">{node.worker_url}</span>
                           )}
-                          {node.os_info && <span>· {node.os_info}</span>}
+                          {node.os_info && <span>{node.os_info}</span>}
                           {node.priority !== 0 && (
                             <span className="font-mono">
-                              · {t.nodes.priority} {node.priority}
+                              {t.nodes.priority} {node.priority}
                             </span>
                           )}
                           {node.last_seen_at ? (
                             <span>
-                              · {t.nodes.seen}{' '}
+                              {t.nodes.seen}{' '}
                               <span className="tabular-nums font-mono">
                                 {formatRelativeTime(node.last_seen_at, lang)}
                               </span>
@@ -209,42 +259,29 @@ export function NodesView({ nodes, theme, onRefresh, onOpenLimit }: NodesViewPro
                           </Button>
                         )}
 
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <Button
-                              size="icon-sm"
-                              aria-label={node.is_default ? t.nodes.isDefaultTooltip : t.nodes.setDefaultTooltip}
-                              variant="outline"
-                              disabled={busy}
-                              onClick={() => {
-                                if (!node.is_default) {
-                                  runAction(node.id, () => api.setDefaultNode(node.id));
-                                }
-                              }}
-                              className={node.is_default ? 'cursor-default' : undefined}
-                            >
-                              <Star
-                                className={`h-3.5 w-3.5 ${
-                                  node.is_default
-                                    ? 'fill-current text-amber-500'
-                                    : 'text-[var(--text-muted)]'
-                                }`}
-                              />
-                            </Button>
-                          </TooltipTrigger>
-                          <TooltipContent>
-                            {node.is_default
-                              ? t.nodes.isDefaultTooltip
-                              : t.nodes.setDefaultTooltip}
-                          </TooltipContent>
-                        </Tooltip>
+                        {!node.is_default && (
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <Button
+                                size="icon-sm"
+                                aria-label={t.nodes.setDefaultTooltip}
+                                variant="ghost"
+                                disabled={busy}
+                                onClick={() => runAction(node.id, () => api.setDefaultNode(node.id))}
+                              >
+                                <Star className="h-3.5 w-3.5" />
+                              </Button>
+                            </TooltipTrigger>
+                            <TooltipContent>{t.nodes.setDefaultTooltip}</TooltipContent>
+                          </Tooltip>
+                        )}
 
                         <Tooltip>
                           <TooltipTrigger asChild>
                             <Button
                               size="icon-sm"
                               aria-label={t.nodes.editTooltip}
-                              variant="outline"
+                              variant="ghost"
                               onClick={() => {
                                 setEditingNode(node);
                                 setModalOpen(true);
@@ -260,7 +297,7 @@ export function NodesView({ nodes, theme, onRefresh, onOpenLimit }: NodesViewPro
                           <TooltipTrigger asChild>
                             <Button
                               size="icon-sm"
-                              variant="outline"
+                              variant="ghost"
                               disabled={busy}
                               aria-label={t.common.delete}
                               onClick={async () => {
@@ -282,7 +319,7 @@ export function NodesView({ nodes, theme, onRefresh, onOpenLimit }: NodesViewPro
                     </div>
 
                     {node.last_error && (
-                      <div className="mt-2.5 rounded-lg border border-[var(--danger-border)] bg-[var(--danger-soft)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--danger-text)]">
+                      <div className="mt-2.5 rounded-lg [overflow-wrap:anywhere] border border-[var(--danger-border)] bg-[var(--danger-soft)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--danger-text)]">
                         {node.last_error}
                       </div>
                     )}
@@ -290,7 +327,7 @@ export function NodesView({ nodes, theme, onRefresh, onOpenLimit }: NodesViewPro
                     {node.tags && node.tags.length > 0 && (
                       <div className="mt-2.5 flex flex-wrap gap-1.5">
                         {node.tags.map((tag) => (
-                          <Badge key={tag} className="rounded-md font-mono text-[10px]">
+                          <Badge key={tag} className="rounded-md font-mono text-[10px] whitespace-normal [overflow-wrap:anywhere]">
                             {tag}
                           </Badge>
                         ))}
@@ -298,97 +335,7 @@ export function NodesView({ nodes, theme, onRefresh, onOpenLimit }: NodesViewPro
                     )}
 
                     <div className="mt-4 space-y-2.5">
-                      {/* Live CPU, RAM & Disk Telemetry */}
-                      {(node.cpu_percent !== undefined ||
-                        (node.mem_total_mb ?? 0) > 0 ||
-                        node.disk_free_gb !== undefined) && (
-                        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                          {node.cpu_percent !== undefined && (
-                            <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2">
-                              <div className="flex items-center justify-between text-[11px]">
-                                <span className="font-medium text-[var(--text-muted)]">
-                                  {t.nodes.cpu}
-                                </span>
-                                <span className="tabular-nums font-mono text-[var(--text-primary)]">
-                                  {node.cpu_percent.toFixed(1)}%
-                                </span>
-                              </div>
-                              <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
-                                <div
-                                  className="h-full rounded-full bg-zinc-700 transition-all dark:bg-zinc-300"
-                                  style={{
-                                    width: `${Math.min(100, Math.max(0, node.cpu_percent))}%`,
-                                  }}
-                                />
-                              </div>
-                            </div>
-                          )}
-
-                          {(node.mem_total_mb ?? 0) > 0 && (
-                            <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2">
-                              <div className="flex items-center justify-between text-[11px]">
-                                <span className="font-medium text-[var(--text-muted)]">
-                                  {t.nodes.ram}
-                                </span>
-                                <span className="tabular-nums font-mono text-[var(--text-primary)]">
-                                  {((node.mem_used_mb ?? 0) / 1024).toFixed(1)} /{' '}
-                                  {((node.mem_total_mb ?? 0) / 1024).toFixed(1)} GB
-                                </span>
-                              </div>
-                              <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
-                                <div
-                                  className="h-full rounded-full bg-zinc-700 transition-all dark:bg-zinc-300"
-                                  style={{
-                                    width: `${Math.min(
-                                      100,
-                                      ((node.mem_used_mb ?? 0) / (node.mem_total_mb ?? 1)) * 100,
-                                    )}%`,
-                                  }}
-                                />
-                              </div>
-                            </div>
-                          )}
-
-                          {node.disk_free_gb !== undefined && (
-                            <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2">
-                              <div className="flex items-center justify-between text-[11px]">
-                                <span className="font-medium text-[var(--text-muted)]">
-                                  {t.nodes.disk}
-                                </span>
-                                <span className="tabular-nums font-mono text-[var(--text-primary)]">
-                                  {(node.disk_total_gb ?? 0) > 0
-                                    ? `${interpolate(t.nodes.diskFree, {
-                                        free: node.disk_free_gb.toFixed(0),
-                                      })} / ${(node.disk_total_gb ?? 0).toFixed(0)} GB`
-                                    : interpolate(t.nodes.diskFree, {
-                                        free: node.disk_free_gb.toFixed(1),
-                                      })}
-                                </span>
-                              </div>
-                              <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
-                                <div
-                                  className="h-full rounded-full bg-zinc-700 transition-all dark:bg-zinc-300"
-                                  style={{
-                                    width: `${
-                                      (node.disk_total_gb ?? 0) > 0
-                                        ? Math.min(
-                                            100,
-                                            Math.max(
-                                              0,
-                                              (((node.disk_total_gb ?? 0) - node.disk_free_gb) /
-                                                (node.disk_total_gb ?? 1)) *
-                                                100,
-                                            ),
-                                          )
-                                        : 0
-                                    }%`,
-                                  }}
-                                />
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      )}
+                      <NodeResources node={node} />
 
                       {node.gpu_probe_error && (
                         <Alert tone="warning" className="break-words">
@@ -413,6 +360,7 @@ export function NodesView({ nodes, theme, onRefresh, onOpenLimit }: NodesViewPro
                       <div className="border-t border-[var(--border-hairline)] pt-2.5">
                         <button
                           type="button"
+                          aria-expanded={!!expandedUsage[node.id]}
                           onClick={() =>
                             setExpandedUsage((prev) => ({
                               ...prev,

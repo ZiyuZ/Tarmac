@@ -44,7 +44,7 @@ export function NewJobModal({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <DialogTitle>{source ? t.jobActions.copy : t.newJob.title}</DialogTitle>
-              <DialogDescription>
+              <DialogDescription className={source ? undefined : 'sr-only'}>
                 {source ? t.jobActions.copyHint : t.newJob.subtitle}
               </DialogDescription>
             </div>

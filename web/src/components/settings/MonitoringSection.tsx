@@ -21,7 +21,6 @@ export function MonitoringSection({ settings, disabled, saved, update }: Props) 
       <SectionHeader
         icon={<Sliders className="h-3.5 w-3.5 text-[var(--text-muted)]" />}
         title={t.settings.monitoringTitle}
-        desc={t.settings.monitoringDesc}
         right={<SavedPill saved={saved} section="monitoring" />}
       />
 
@@ -34,7 +33,7 @@ export function MonitoringSection({ settings, disabled, saved, update }: Props) 
           value={String(settings.usage_sample_interval_sec)}
           onValueChange={(v) => update('monitoring', 'usage_sample_interval_sec', Number(v))}
         >
-          <TabsList className="tabular-nums">
+          <TabsList aria-label={t.settings.sampleIntervalLabel} className="tabular-nums">
             <TabsTrigger value="5" disabled={disabled}>
               5s
             </TabsTrigger>
@@ -57,6 +56,7 @@ export function MonitoringSection({ settings, disabled, saved, update }: Props) 
         desc={t.settings.retentionDesc}
       >
         <UnitNumberInput
+          label={t.settings.retentionLabel}
           value={settings.usage_retention_hours}
           min={1}
           max={720}

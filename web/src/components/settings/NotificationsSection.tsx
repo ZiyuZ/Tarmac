@@ -36,7 +36,6 @@ export function NotificationsSection({ settings, disabled, saved, update }: Prop
       <SectionHeader
         icon={<Bell className="h-3.5 w-3.5 text-[var(--text-muted)]" />}
         title={t.settings.notificationsTitle}
-        desc={t.settings.notificationsDesc}
         right={<SavedPill saved={saved} section="notifications" />}
       />
 
@@ -49,7 +48,7 @@ export function NotificationsSection({ settings, disabled, saved, update }: Prop
           value={settings.default_notify_on}
           onValueChange={(v) => update('notifications', 'default_notify_on', v as NotifyPolicy)}
         >
-          <TabsList className="h-auto min-h-8 flex-wrap">
+          <TabsList aria-label={t.settings.defaultNotifyOnLabel} className="h-auto min-h-8 flex-wrap">
             {NOTIFY_POLICIES.map((p) => (
               <TabsTrigger key={p} value={p} className="py-1.5" disabled={disabled}>
                 {t.policies[p]}
@@ -65,6 +64,7 @@ export function NotificationsSection({ settings, disabled, saved, update }: Prop
         desc={t.settings.debounceDesc}
       >
         <UnitNumberInput
+          label={t.settings.debounceLabel}
           value={settings.default_notify_debounce_sec}
           min={0}
           max={600}
@@ -80,6 +80,7 @@ export function NotificationsSection({ settings, disabled, saved, update }: Prop
         desc={t.settings.artifactLimitDesc}
       >
         <UnitNumberInput
+          label={t.settings.artifactLimitLabel}
           value={settings.artifact_max_mb}
           min={1}
           max={2048}

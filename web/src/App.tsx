@@ -180,22 +180,18 @@ export function App() {
     id: NavTab;
     label: string;
     icon: typeof Layers;
-    badge?: string | number;
-    badgeTone?: 'blue' | 'muted';
+    badge?: number;
   }[] = [
     {
       id: 'batches',
       label: t.nav.batches,
       icon: Layers,
       badge: runningCount > 0 ? runningCount : undefined,
-      badgeTone: 'blue',
     },
     {
       id: 'nodes',
       label: t.nav.nodes,
       icon: Cpu,
-      badge: `${onlineNodes}/${nodes.length}`,
-      badgeTone: 'muted',
     },
     {
       id: 'notifiers',
@@ -268,16 +264,10 @@ export function App() {
                   >
                     <span className="flex min-w-0 flex-col items-center gap-1 sm:flex-row sm:gap-2.5">
                       <Icon className="h-4 w-4 shrink-0" />
-                      <span className={`max-w-full truncate text-[11px] sm:text-xs ${sidebarCollapsed ? 'sm:hidden' : ''}`}>{item.label}</span>
+                      <span className={`max-w-full truncate text-[11px] max-[360px]:text-[10px] sm:text-xs ${sidebarCollapsed ? 'sm:hidden' : ''}`}>{item.label}</span>
                     </span>
                     {!sidebarCollapsed && item.badge !== undefined && (
-                      <span
-                        className={`hidden sm:block rounded-full px-1.5 py-0.5 tabular-nums text-[10px] font-semibold ${
-                          item.badgeTone === 'blue'
-                            ? 'bg-blue-500/15 text-blue-600 dark:text-blue-400'
-                            : 'text-[var(--text-muted)]'
-                        }`}
-                      >
+                      <span className="hidden rounded-full bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-blue-700 sm:block dark:text-blue-300">
                         {item.badge}
                       </span>
                     )}
@@ -297,7 +287,7 @@ export function App() {
             <PopoverTrigger asChild>
               <button
                 type="button"
-                className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer ${
+                className={`flex h-10 w-full items-center gap-2 rounded-lg px-3 py-1.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer sm:h-8 sm:px-2.5 ${
                   sidebarCollapsed ? 'justify-center sm:px-0' : 'justify-between'
                 }`}
                 aria-label={t.settings.controllerTitle}
@@ -312,7 +302,7 @@ export function App() {
                 </span>
               </button>
             </PopoverTrigger>
-            <PopoverContent side="right" align="end" className="w-72 p-0">
+            <PopoverContent side="right" align="end" className="w-72 max-w-[min(18rem,calc(100vw-3.5rem))] p-0">
               <div className="border-b border-[var(--border-hairline)] px-3.5 py-2.5">
                 <div className="text-xs font-semibold text-[var(--text-primary)]">
                   {t.settings.controllerTitle}
@@ -329,7 +319,7 @@ export function App() {
                   <span className="text-[11px] text-[var(--text-muted)]">
                     {t.settings.endpoint}
                   </span>
-                  <code className="font-mono text-[11px] text-[var(--text-primary)]">
+                  <code className="text-right font-mono text-[11px] text-[var(--text-primary)] [overflow-wrap:anywhere]">
                     {typeof window !== 'undefined' ? window.location.origin : 'http://127.0.0.1:7700'}
                   </code>
                 </div>
@@ -350,7 +340,7 @@ export function App() {
                   <span className="text-[11px] text-[var(--text-muted)]">
                     {t.settings.clusterSummary}
                   </span>
-                  <span className="tabular-nums text-[11px] text-[var(--text-secondary)]">
+                  <span className="text-right text-[11px] tabular-nums text-[var(--text-secondary)]">
                     {interpolate(t.settings.nodesCount, {
                       online: onlineNodes,
                       total: nodes.length,
@@ -394,12 +384,12 @@ export function App() {
 
       {/* Right Column: Fixed Header + Internal Scroll Main */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)]/90 px-4 backdrop-blur-md sm:px-6">
+        <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 sm:px-5">
           <h1 className="truncate text-sm font-semibold tracking-tight text-[var(--text-primary)]">
             {activeTitle}
           </h1>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
             <CommandPalette jobs={jobs}
               create={() => create()}
               search={() => {
@@ -421,13 +411,13 @@ export function App() {
             {/* Nodes Online Summary Popover */}
             <Popover open={nodesPopoverOpen} onOpenChange={setNodesPopoverOpen}>
               <PopoverTrigger asChild>
-                <Button variant="outline" aria-label={t.app.clusterOverview} size="default" className="h-8 gap-2 px-2.5">
-                  <span className="text-xs tabular-nums sm:hidden">{onlineNodes}/{nodes.length}</span>
+                <Button variant="ghost" aria-label={t.app.clusterOverview} size="default" className="px-2">
                   <span
                     className={`h-2 w-2 rounded-full ${
                       onlineNodes > 0 ? 'bg-emerald-500' : 'bg-zinc-400'
                     }`}
                   />
+                  <span className="text-xs tabular-nums sm:hidden">{onlineNodes}/{nodes.length}</span>
                   <span className="hidden sm:inline tabular-nums text-[11px]">
                     {interpolate(t.app.nodesOnline, {
                       online: onlineNodes,
@@ -489,7 +479,7 @@ export function App() {
                           className="w-full px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--bg-hover)]/60 cursor-pointer"
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <span className="flex items-center gap-1.5 font-mono text-xs font-medium text-[var(--text-primary)]">
+                            <span className="flex min-w-0 items-center gap-1.5 font-mono text-xs font-medium text-[var(--text-primary)] [overflow-wrap:anywhere]">
                               <span
                                 className={`h-1.5 w-1.5 rounded-full ${
                                   node.status === 'online'
@@ -533,16 +523,17 @@ export function App() {
               </PopoverContent>
             </Popover>
 
+            <span aria-hidden="true" className="mx-1 h-4 w-px bg-[var(--border-hairline)]" />
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
-                  variant="outline"
+                  variant="ghost"
                   size="default"
                   aria-label={t.app.switchLang}
                   onClick={toggleLang}
-                  className="h-8 gap-1.5 px-2.5"
+                  className="px-2"
                 >
-                  <Globe className="h-3.5 w-3.5" />
+                  <Globe className="hidden h-3.5 w-3.5 sm:block" />
                   <span className="text-[11px]">{lang === 'en' ? '中文' : 'EN'}</span>
                 </Button>
               </TooltipTrigger>
@@ -552,10 +543,9 @@ export function App() {
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
-                  variant="outline"
+                  variant="ghost"
                   size="icon"
                   onClick={toggleTheme}
-                  className="h-8 w-8"
                   aria-label={theme === 'light' ? t.app.switchToDark : t.app.switchToLight}
                 >
                   {theme === 'light' ? (

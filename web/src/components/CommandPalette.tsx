@@ -99,7 +99,7 @@ export function CommandPalette({ jobs, actions, openJob, create, search }: Props
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
         <Button
-          variant="outline"
+          variant="ghost"
           size="icon"
           title={t.jobActions.commands + ' (Ctrl/⌘ K)'}
           aria-label={t.jobActions.commands}
