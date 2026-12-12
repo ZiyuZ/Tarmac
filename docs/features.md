@@ -28,7 +28,7 @@
 
 ### 4. 实时观测、通知与产物
 - [ ] `stdout`/`stderr` 持久化落盘 + SSE 实时流 + ANSI/`\r` 清洗。
-- [ ] `TARMAC_REPORT_URL` 零依赖进度与指标上报接口（README 提供 Python 标准库与 `curl` 极简片段）。
+- [x] `TARMAC_REPORT_URL` 进度与指标上报接口，支持 [Python 内置模块、uv 目录安装和直接使用 `curl`](../README.zh-CN.md#进度与指标上报)。
 - [ ] **产物回收**：注入 `TARMAC_OUTPUT_DIR`（保留远端，支持在线浏览与 `tarmac pull`）与 `TARMAC_ARTIFACTS_DIR`（结束自动回收，带体积上限保护），支持可选 `--collect "<glob>"` 兜底。
 - [ ] **可插拔通知引擎**：
   - [ ] 渠道预设（Web UI 管理）：本地 `command` 模板（适配 Codex / Paseo / AGY 等）与 `webhook`。

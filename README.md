@@ -119,12 +119,12 @@ tarmac run -b exp-v1 -n verify-a --after <upstream_job_id> -- \
 
 # Submit or export a batch manifest
 tarmac submit batch.yaml
-tarmac export exp-v1 -f yaml
+tarmac export -f yaml exp-v1
 
 # Follow logs, inspect job details, and pull artifacts
-tarmac logs <job_id> -f
+tarmac logs -f <job_id>
 tarmac show <job_id>
-tarmac pull <job_id> -o ./artifacts
+tarmac pull -o ./artifacts <job_id>
 
 # Print or install the bundled Agent Skill
 tarmac skill
@@ -133,7 +133,7 @@ tarmac skill install
 # Queue, node, and service controls
 tarmac cancel <job_id>
 tarmac retry <job_id>
-tarmac reorder <job_id> --front
+tarmac reorder --front <job_id>
 tarmac archive <batch_id>
 tarmac node pause worker-01
 tarmac node resume worker-01
@@ -161,21 +161,42 @@ jobs:
 
 ## Reporting Progress and Metrics
 
-Each job receives `TARMAC_JOB_ID`, `TARMAC_JOB_NAME`, `TARMAC_BATCH_ID`, `TARMAC_OUTPUT_DIR`, `TARMAC_ARTIFACTS_DIR`, and `TARMAC_REPORT_URL` in its environment. The bundled `python/tarmac_job.py` wraps the reporting endpoint with a small, dependency-free API. The Worker appends it to `PYTHONPATH`, so job scripts can simply:
+### Run a job with uv on a worker
 
-```python
-import tarmac_job as job
-```
-
-For local runs outside a Worker, install or vendor it once:
+Updated workers append the directory containing the bundled `tarmac_job` module to `PYTHONPATH`. Python 3.9+ scripts can use `import tarmac_job as job` without adding an SDK dependency. If the worker has [uv](https://docs.astral.sh/uv/), submit from the training project root.
 
 ```bash
-pip install ./python   # from the repository root
-# or, with a newer CLI (do not overwrite an existing file):
+tarmac run -n train -- uv run python train.py
+```
+
+For one GPU, add `-g 1` before `--`. The SDK uses only the standard library. It reads the job identifiers (`TARMAC_JOB_ID`, `TARMAC_JOB_NAME`, `TARMAC_BATCH_ID`), paths (`TARMAC_OUTPUT_DIR`, `TARMAC_ARTIFACTS_DIR`) and reporting endpoint (`TARMAC_REPORT_URL`) from the environment set by the worker.
+
+### Use the SDK locally with uv
+
+uv can install `tarmac-job` directly from the [`python/`](python/) directory in a Tarmac checkout. No manual wheel build or PyPI release is needed. Run these commands from a training project next to the `Tarmac/` checkout.
+
+```bash
+# Use the SDK for this invocation only
+uv run --with ../Tarmac/python python train.py
+
+# For repeated use, add a directory dependency to an existing uv project
+uv add ../Tarmac/python
+uv run python train.py
+```
+
+For SDK development, use `uv add --editable ../Tarmac/python` when adding the dependency. Run `just sdk-test` from the Tarmac repository root to test the directory install.
+
+**Check paths before remote runs.** `uv add` records a local path in the project configuration. Tarmac normally syncs only the job's working directory. If the worker lacks `../Tarmac/python`, uv can fail before the script starts. Prefer the bundled module on workers and `uv run --with` for local testing.
+
+If the project needs an explicit dependency across machines and every node can access the repository, use `uv add "git+https://github.com/ZiyuZ/Tarmac.git#subdirectory=python"` and sync `uv.lock`. For older workers without repository access, export the module next to the script using an updated CLI and include it in the sync.
+
+```bash
 test -e tarmac_job.py || tarmac python > tarmac_job.py
 ```
 
-Keep **progress** (`percent`, `step`), **status messages** (`message`, stage changes only), and **metrics** (`metrics`, numeric values only) separate — they drive different UI surfaces, and only payloads with `metrics` are recorded in the metrics chart/table. `phase: "test"` populates the Test Summary and Batch Comparison columns.
+### Reporting example
+
+Use `message` for stage changes, `progress` for the progress bar and `metrics` for numeric curves. Final values from `summary` or `phase="test"` appear in Test Summary and Batch Comparison.
 
 ```python
 import tarmac_job as job

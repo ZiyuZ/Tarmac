@@ -33,10 +33,14 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm run build
 
-      - name: Run frontend and Python SDK tests
-        run: |
-          node --test web/tests/*.test.mjs
-          python3 -m unittest discover -s python/tests
+      - name: Run frontend tests
+        run: node --test web/tests/*.test.mjs
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+
+      - name: Test the Python SDK installed from its directory
+        run: uv run --no-project --with ./python python -I -m unittest discover -s python/tests
 
       - name: Setup Go
         uses: actions/setup-go@v7

@@ -9,7 +9,8 @@ from tempfile import TemporaryDirectory
 from typing import ClassVar
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+if not sys.flags.isolated:  # Keep -I tests on the installed package.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import tarmac_job
 
 

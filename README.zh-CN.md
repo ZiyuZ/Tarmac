@@ -119,12 +119,12 @@ tarmac run -b exp-v1 -n verify-a --after <upstream_job_id> -- \
 
 # 批量提交或导出批次清单
 tarmac submit batch.yaml
-tarmac export exp-v1 -f yaml
+tarmac export -f yaml exp-v1
 
 # 实时日志、任务详情与产物拉取
-tarmac logs <job_id> -f
+tarmac logs -f <job_id>
 tarmac show <job_id>
-tarmac pull <job_id> -o ./artifacts
+tarmac pull -o ./artifacts <job_id>
 
 # 查看或一键安装内置 Agent Skill
 tarmac skill
@@ -133,7 +133,7 @@ tarmac skill install
 # 队列、节点与后台服务控制
 tarmac cancel <job_id>
 tarmac retry <job_id>
-tarmac reorder <job_id> --front
+tarmac reorder --front <job_id>
 tarmac archive <batch_id>
 tarmac node pause worker-01
 tarmac node resume worker-01
@@ -161,21 +161,42 @@ jobs:
 
 ## 进度与指标上报
 
-每次任务运行时会注入 `TARMAC_JOB_ID`、`TARMAC_JOB_NAME`、`TARMAC_BATCH_ID`、`TARMAC_OUTPUT_DIR`、`TARMAC_ARTIFACTS_DIR` 与 `TARMAC_REPORT_URL`。仓库内置的 `python/tarmac_job.py` 以无第三方依赖的方式封装了上报接口。新版 Worker 会自动将该模块目录追加到 `PYTHONPATH`，任务脚本直接导入即可：
+### 在 Worker 上用 uv 运行
 
-```python
-import tarmac_job as job
-```
-
-在 Worker 之外本地运行时，安装或复制该模块一次：
+新版 Worker 会把内置的 `tarmac_job` 模块目录追加到 `PYTHONPATH`。使用 Python 3.9+ 的任务可以直接 `import tarmac_job as job`。如果节点已安装 [uv](https://docs.astral.sh/uv/)，在训练项目根目录提交即可，无需给项目添加 SDK 依赖。
 
 ```bash
-pip install ./python   # 在仓库根目录执行
-# 或使用带内置模块的新版 CLI（请勿覆盖已有文件）：
+tarmac run -n train -- uv run python train.py
+```
+
+如需一张 GPU，在 `--` 前加 `-g 1`。Worker 会注入任务标识（`TARMAC_JOB_ID`、`TARMAC_JOB_NAME`、`TARMAC_BATCH_ID`）、目录（`TARMAC_OUTPUT_DIR`、`TARMAC_ARTIFACTS_DIR`）和上报地址（`TARMAC_REPORT_URL`）。SDK 自动读取这些变量，只依赖 Python 标准库。
+
+### 在本地用 uv 加载 SDK
+
+uv 可以直接从 Tarmac 仓库的 [`python/`](python/) 目录安装 `tarmac-job`，无需手动构建 wheel 或发布到 PyPI。下面假设训练项目和 `Tarmac/` 是同级目录，命令在训练项目中执行。
+
+```bash
+# 只在本次运行中使用 SDK
+uv run --with ../Tarmac/python python train.py
+
+# 要长期使用，在已有的 uv 项目里添加目录依赖
+uv add ../Tarmac/python
+uv run python train.py
+```
+
+如果同时在开发 SDK，添加依赖时用 `uv add --editable ../Tarmac/python`。在 Tarmac 仓库根目录运行 `just sdk-test` 可测试目录安装。
+
+**跨机运行时注意路径。** `uv add` 会把本地路径写进项目配置。远端同步通常只包含任务工作目录。若节点上没有 `../Tarmac/python`，uv 可能在启动脚本前就报错。远端任务优先使用 Worker 内置模块，本地调试用 `uv run --with`。
+
+如果项目需要显式声明依赖，且各节点都能访问仓库，可用 `uv add "git+https://github.com/ZiyuZ/Tarmac.git#subdirectory=python"` 并同步 `uv.lock`。若旧 Worker 无法访问仓库，可在脚本所在目录用新版 CLI 导出模块，并确保同步包含该文件。
+
+```bash
 test -e tarmac_job.py || tarmac python > tarmac_job.py
 ```
 
-请将**进度**（`percent`、`step`）、**状态消息**（`message`，仅在阶段切换时发送）与**数值指标**（`metrics`，仅在产出指标时发送）分开上报——它们分别驱动不同的界面元素，且只有包含 `metrics` 的请求才会写入指标曲线与数据表。`phase: "test"` 用于 Test Summary 卡片与批次对比表。
+### 上报示例
+
+用 `message` 记录阶段切换，用 `progress` 更新进度，用 `metrics` 记录数值曲线。用 `summary` 或 `phase="test"` 上报的最终指标会出现在测试摘要和批次对比中。
 
 ```python
 import tarmac_job as job

@@ -1,4 +1,4 @@
-// Package python bundles the same module installed by pip with the worker.
+// Package python embeds the same module that uv installs from this directory.
 package python
 
 import _ "embed"

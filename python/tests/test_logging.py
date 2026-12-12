@@ -6,7 +6,8 @@ import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+if not sys.flags.isolated:  # Keep -I tests on the installed package.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import tarmac_job as job
 
 

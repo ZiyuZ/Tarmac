@@ -33,7 +33,11 @@ race:
     CGO_ENABLED=1 go test -race -count=1 ./...
 
 sdk-test:
-    python3 -m unittest discover -s python/tests
+    if command -v uv >/dev/null; then \
+        uv run --no-project --with ./python python -I -m unittest discover -s python/tests; \
+    else \
+        python3 -m unittest discover -s python/tests; \
+    fi
 
 web-test:
     node --test web/tests/*.test.mjs
