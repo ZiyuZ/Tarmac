@@ -76,16 +76,15 @@ export function CommandPalette({ jobs, actions, openJob, create, search }: Props
     { label: t.batches.filterPlaceholder, hint: '/', run: search },
     ...actions,
   ].filter((a) => a.label.toLowerCase().includes(q));
-  if (open) {
-    for (const job of jobs) {
-      if (results.length >= 40) break;
-      if ([job.name, job.batch_id, job.id].some((s) => s.toLowerCase().includes(q))) {
-        results.push({
-          label: job.name,
-          hint: job.batch_id + ' · ' + job.id,
-          run: () => openJob(job.id),
-        });
-      }
+  // Radix retains the dialog during its exit animation. Keep its rows until unmount.
+  for (const job of jobs) {
+    if (results.length >= 40) break;
+    if (!q || [job.name, job.batch_id, job.id].some((s) => s.toLowerCase().includes(q))) {
+      results.push({
+        label: job.name,
+        hint: job.batch_id + ' · ' + job.id,
+        run: () => openJob(job.id),
+      });
     }
   }
   const index = Math.max(0, Math.min(active, results.length - 1));
