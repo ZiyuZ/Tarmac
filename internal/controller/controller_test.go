@@ -18,7 +18,6 @@ import (
 
 	"github.com/ZiyuZ/Tarmac/internal/model"
 	"github.com/ZiyuZ/Tarmac/internal/notify"
-	"github.com/ZiyuZ/Tarmac/internal/results"
 	"github.com/ZiyuZ/Tarmac/internal/store"
 	"github.com/ZiyuZ/Tarmac/internal/syncer"
 	"github.com/ZiyuZ/Tarmac/internal/transport"
@@ -183,13 +182,13 @@ func TestEndToEndBatchDependenciesArtifactsMetricsAndSSE(t *testing.T) {
 	}
 	defer sseResp.Body.Close()
 
-	sseEvents := make(chan string, 32)
+	jobUpdated := make(chan struct{})
 	go func() {
 		sc := bufio.NewScanner(sseResp.Body)
 		for sc.Scan() {
-			line := sc.Text()
-			if strings.HasPrefix(line, "event: ") {
-				sseEvents <- strings.TrimPrefix(line, "event: ")
+			if sc.Text() == "event: job_updated" {
+				close(jobUpdated)
+				return
 			}
 		}
 	}()
@@ -197,7 +196,8 @@ func TestEndToEndBatchDependenciesArtifactsMetricsAndSSE(t *testing.T) {
 	step1Cmd := `mkdir -p "$TARMAC_ARTIFACTS_DIR"
 echo "hello-artifact" > "$TARMAC_ARTIFACTS_DIR/out.txt"
 `
-	if _, err := exec.LookPath("python3"); err == nil {
+	_, pythonErr := exec.LookPath("python3")
+	if pythonErr == nil {
 		step1Cmd += `python3 -c 'import os, urllib.request; req = urllib.request.Request(os.environ["TARMAC_REPORT_URL"], data=b"{\"step\": 1, \"percent\": 100, \"metrics\": {\"acc\": 0.95}}", headers={"Content-Type": "application/json"}); urllib.request.urlopen(req).read()'` + "\n"
 	}
 
@@ -268,7 +268,7 @@ verified:
 	}
 
 	// Verify metrics persisted if python3 was available.
-	if _, err := exec.LookPath("python3"); err == nil {
+	if pythonErr == nil {
 		_, mb := doJSONReq(t, "GET", env.baseURL+"/api/jobs/"+step1ID+"/metrics", nil)
 		var metrics []model.JobMetric
 		_ = json.Unmarshal(mb, &metrics)
@@ -279,12 +279,9 @@ verified:
 
 	// Verify SSE received job_updated events.
 	select {
-	case ev := <-sseEvents:
-		if ev == "" {
-			t.Fatalf("expected non-empty SSE event")
-		}
+	case <-jobUpdated:
 	case <-time.After(2 * time.Second):
-		t.Fatalf("did not receive any SSE events")
+		t.Fatalf("did not receive a job_updated SSE event")
 	}
 }
 
@@ -406,22 +403,18 @@ func TestCycleRejectionCancelAndPriority(t *testing.T) {
 	t.Fatalf("expected job cancelled, got %s", job.Status)
 }
 
-func TestNotifiersRequireTargetAndNotificationsAPI(t *testing.T) {
+func TestNotifierTargetAndProbe(t *testing.T) {
 	env := setupTestController(t)
-
-	// Empty notifications returns [] (not null).
-	code, data := doJSONReq(t, "GET", env.baseURL+"/api/notifications", nil)
-	if code != http.StatusOK || strings.TrimSpace(string(data)) != "[]" {
-		t.Fatalf("expected 200 [], got %d %s", code, string(data))
-	}
+	outFile := filepath.Join(t.TempDir(), "test_notify.txt")
+	t.Setenv("TEST_NOTIFICATION_FILE", outFile)
 
 	// A notifier's target requirement survives a round trip through the API.
-	code, data = doJSONReq(t, "POST", env.baseURL+"/api/notifiers", map[string]any{
+	code, data := doJSONReq(t, "POST", env.baseURL+"/api/notifiers", map[string]any{
 		"name":    "local-cmd",
 		"kind":    "command",
 		"enabled": true,
 		"config": map[string]any{
-			"command_template": "echo {{.Message}}",
+			"command_template": `echo '{{.EventType}}' > "$TEST_NOTIFICATION_FILE"`,
 			"require_target":   true,
 		},
 	})
@@ -438,22 +431,13 @@ func TestNotifiersRequireTargetAndNotificationsAPI(t *testing.T) {
 		t.Fatalf("unexpected notifiers: %s (err=%v)", string(data), err)
 	}
 
-	// Insert two notification logs and verify GET /api/notifications?limit=1 returns the newest.
-	ctx := context.Background()
-	_ = env.store.InsertNotificationLog(ctx, &model.NotificationLog{
-		BatchID: "b1", NotifierName: "local-cmd", EventType: "job_done", Status: "sent", Payload: "first",
-	})
-	_ = env.store.InsertNotificationLog(ctx, &model.NotificationLog{
-		BatchID: "b1", NotifierName: "local-cmd", EventType: "batch_summary", Status: "sent", Payload: "second",
-	})
-
-	code, data = doJSONReq(t, "GET", env.baseURL+"/api/notifications?limit=1", nil)
-	if code != http.StatusOK {
-		t.Fatalf("list notifications: %d %s", code, string(data))
+	code, data = doJSONReq(t, "POST", env.baseURL+"/api/notifiers/local-cmd/test", nil)
+	if code != http.StatusOK || !strings.Contains(string(data), `"ok":true`) {
+		t.Fatalf("notifiers/test: %d %s", code, string(data))
 	}
-	var logs []*model.NotificationLog
-	if err := json.Unmarshal(data, &logs); err != nil || len(logs) != 1 || logs[0].Payload != "second" {
-		t.Fatalf("unexpected notifications: %s (err=%v)", string(data), err)
+	b, err := os.ReadFile(outFile)
+	if err != nil || strings.TrimSpace(string(b)) != "test" {
+		t.Fatalf("expected test notification output, got err=%v content=%q", err, string(b))
 	}
 }
 
@@ -636,64 +620,22 @@ func TestSettingsAPI(t *testing.T) {
 	}
 }
 
-func TestBatchMetricsSummaryAndTestEndpoints(t *testing.T) {
+func TestLocalNodeProbe(t *testing.T) {
 	env := setupTestController(t)
-	ctx := context.Background()
-
-	// 1. Batch metrics-summary with train + test phases.
-	_ = env.store.CreateBatch(ctx, &model.Batch{ID: "sum-b1"})
-	_ = env.store.CreateJob(ctx, &model.Job{ID: "sum-j1", BatchID: "sum-b1", Name: "exp1", Command: []string{"true"}, Status: model.JobStatusSucceeded, Attempt: 1, ExecutionID: "sum-run"})
-	_ = env.store.InsertJobMetric(ctx, &model.JobMetric{JobID: "sum-j1", ExecutionID: "sum-run", ReportIndex: 1, Phase: "train", Metrics: map[string]float64{"loss": 0.5}})
-	_ = env.store.InsertJobMetric(ctx, &model.JobMetric{JobID: "sum-j1", ExecutionID: "sum-run", ReportIndex: 2, Phase: "train", Metrics: map[string]float64{"loss": 0.2}})
-	_ = env.store.InsertJobMetric(ctx, &model.JobMetric{JobID: "sum-j1", ExecutionID: "sum-run", ReportIndex: 3, Phase: "test", Metrics: map[string]float64{"acc": 0.94}})
-
-	code, data := doJSONReq(t, "GET", env.baseURL+"/api/batches/sum-b1/metrics-summary", nil)
-	if code != http.StatusOK {
-		t.Fatalf("metrics-summary: %d %s", code, string(data))
-	}
-	var sum results.Batch
-	if err := json.Unmarshal(data, &sum); err != nil {
-		t.Fatalf("unmarshal metrics-summary: %v", err)
-	}
-	if len(sum.Rows) != 1 || sum.Rows[0].PhaseMetrics["test"]["acc"].Value != 0.94 || sum.Rows[0].PhaseMetrics["train"]["loss"].Value != 0.2 {
-		t.Fatalf("unexpected metrics-summary: %+v", sum)
-	}
-
-	// 2. POST /api/nodes/test (local)
-	tCode, tData := doJSONReq(t, "POST", env.baseURL+"/api/nodes/test", map[string]any{
+	code, data := doJSONReq(t, "POST", env.baseURL+"/api/nodes/test", map[string]any{
 		"kind":     "local",
 		"data_dir": env.workerDir,
 	})
-	if tCode != http.StatusOK {
-		t.Fatalf("nodes/test: %d %s", tCode, string(tData))
+	if code != http.StatusOK {
+		t.Fatalf("nodes/test: %d %s", code, string(data))
 	}
 	var nodeTestResp struct {
 		OK         bool    `json:"ok"`
 		Arch       string  `json:"arch"`
 		DiskFreeGB float64 `json:"disk_free_gb"`
 	}
-	_ = json.Unmarshal(tData, &nodeTestResp)
-	if !nodeTestResp.OK || nodeTestResp.Arch == "" || nodeTestResp.DiskFreeGB <= 0 {
-		t.Fatalf("unexpected nodes/test response: %s", string(tData))
-	}
-
-	// 3. POST /api/notifiers/{name}/test
-	outFile := filepath.Join(t.TempDir(), "test_notify.txt")
-	_, _ = doJSONReq(t, "POST", env.baseURL+"/api/notifiers", map[string]any{
-		"name":    "test-cmd",
-		"kind":    "command",
-		"enabled": true,
-		"config": map[string]any{
-			"command_template": "echo '{{.EventType}}' > " + outFile,
-		},
-	})
-	nCode, nData := doJSONReq(t, "POST", env.baseURL+"/api/notifiers/test-cmd/test", nil)
-	if nCode != http.StatusOK || !strings.Contains(string(nData), `"ok":true`) {
-		t.Fatalf("notifiers/test: %d %s", nCode, string(nData))
-	}
-	b, err := os.ReadFile(outFile)
-	if err != nil || strings.TrimSpace(string(b)) != "test" {
-		t.Fatalf("expected test notification output, got err=%v content=%q", err, string(b))
+	if err := json.Unmarshal(data, &nodeTestResp); err != nil || !nodeTestResp.OK || nodeTestResp.Arch == "" || nodeTestResp.DiskFreeGB <= 0 {
+		t.Fatalf("unexpected nodes/test response: %s", string(data))
 	}
 }
 

@@ -65,6 +65,17 @@ test('cluster trends deduplicate node samples by time and exclude CPU-only nodes
   assert.equal(second.cpu_percent, 30);
 });
 
+test('cluster time ranges use 30, 120 and 300 second sampling windows', () => {
+  const points = [0, 29, 30, 119, 120, 299, 300].map(created_at => ({
+    node_id: 'one', created_at, cpu_percent: 30, mem_used_mb: 0, mem_total_mb: 0,
+    gpu_util_avg: 0, vram_used_mb: 0, vram_total_mb: 0,
+  }));
+  const times = hours => aggregateUsage(points, hours).map(point => point.created_at);
+  assert.deepEqual(times(1), [29, 30, 119, 120, 299, 300]);
+  assert.deepEqual(times(6), [119, 120, 300]);
+  assert.deepEqual(times(24), [299, 300]);
+});
+
 test('identify unusual values per phase without including test results or messages', () => {
   const entries = [1, 2, 1, 2, 9].map((loss, step) => ({ phase:'train', step, metrics: { loss } }));
   const points = curvePoints(

@@ -114,14 +114,14 @@ func runCLI(t *testing.T, args ...string) string {
 func TestCLIEndToEndWorkflow(t *testing.T) {
 	serverURL := startCLIEnv(t)
 
-	// Verify embedded Web UI placeholder is served at /.
+	// The controller should serve the embedded dashboard at /.
 	resp, err := http.Get(serverURL + "/")
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200 for embedded web UI, got %d", resp.StatusCode)
+	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") {
+		t.Fatalf("embedded dashboard: %d %s", resp.StatusCode, resp.Header.Get("Content-Type"))
 	}
 
 	// 1. tarmac run (JSON by default)
@@ -262,11 +262,10 @@ func TestCLISkillAndHelpFlags(t *testing.T) {
 	// Root help: -h, --help, help
 	for _, args := range [][]string{{"-h"}, {"--help"}, {"help"}} {
 		out := runCLI(t, args...)
-		if !strings.Contains(out, "tarmac skill") {
-			t.Fatalf("%v output missing 'tarmac skill': %s", args, out)
-		}
-		if strings.Contains(out, "GPU job queue") {
-			t.Fatalf("%v output should not emphasize GPU job queue: %s", args, out)
+		for _, command := range []string{"tarmac skill", "result", "compare", "diagnose", "python"} {
+			if !strings.Contains(out, command) {
+				t.Errorf("%v help missing %q", args, command)
+			}
 		}
 	}
 
@@ -279,11 +278,7 @@ func TestCLISkillAndHelpFlags(t *testing.T) {
 		{"help", "run"},
 		{"help", "node"},
 	} {
-		var stdout, stderr bytes.Buffer
-		code := Run(args, &stdout, &stderr)
-		if code != 0 {
-			t.Fatalf("cli %v failed (code=%d): stderr=%s stdout=%s", args, code, stderr.String(), stdout.String())
-		}
+		runCLI(t, args...)
 	}
 
 	// tarmac skill prints embedded SKILL.md

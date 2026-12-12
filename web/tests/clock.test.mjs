@@ -3,17 +3,13 @@ import test from 'node:test';
 import { ControllerClock } from '../src/clock.ts';
 import { jobActivity } from '../src/components/analytics/activity.ts';
 
-test('the selected time range uses controller time, independent of browser wall time', () => {
+test('job activity uses elapsed time since the controller clock sample', () => {
   const clock = new ControllerClock();
   const server = 1797078238;
   assert.equal(clock.now(0), undefined);
   clock.observe(String(server * 1000), 100);
   const now = clock.now(1110);
   assert.equal(now, server + 1);
-  const latest = server - 15;
-  for (const hours of [1, 6, 24]) {
-    assert.ok(now - hours * 3600 <= latest && latest <= now);
-  }
   const state = jobActivity(
     { execution_id: 'e', progress: { advanced_at: server - 350 } },
     { status: 'online', last_seen_at: server - 1 },

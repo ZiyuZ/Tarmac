@@ -39,6 +39,9 @@ func TestNotificationArchiveAPI(t *testing.T) {
 		}
 		got := make([]int64, len(logs))
 		for i, l := range logs {
+			if l.Payload != "test" {
+				t.Fatalf("missing notification payload: %+v", l)
+			}
 			got[i] = l.ID
 		}
 		if !slices.Equal(got, ids) {
@@ -53,7 +56,9 @@ func TestNotificationArchiveAPI(t *testing.T) {
 			t.Fatalf("archive %v: %d %s", ids, code, data)
 		}
 	}
+	check("") // An empty list must be encoded as [] rather than null.
 	a, b, c := insert("one", "sent"), insert("two", "failed"), insert("one", "sent")
+	check("?limit=1", c)
 	check("?archived=false&limit=2", c, b)
 	// An incoming delivery must stay visible if it wasn't in the selected page.
 	d := insert("two", "sent")

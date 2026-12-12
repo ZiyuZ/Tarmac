@@ -139,15 +139,17 @@ func TestExecReportLogsFilesAndAck(t *testing.T) {
 	_, baseURL := startTestServer(t, "tok-abc", 0)
 	outDir := filepath.Join(t.TempDir(), "job-out")
 
-	// Use python3 or curl if available, otherwise test /report directly.
+	// Exercise the raw reporting endpoint from the job when either client is available.
 	reportCmd := `echo "line1:$TARMAC_JOB_ID:$CUDA_VISIBLE_DEVICES:$PYTHONUNBUFFERED"
 echo "line2" >&2
 mkdir -p "$TARMAC_ARTIFACTS_DIR"
 echo "artifact-data" > "$TARMAC_ARTIFACTS_DIR/result.txt"
 `
-	if _, err := exec.LookPath("python3"); err == nil {
+	_, pythonErr := exec.LookPath("python3")
+	_, curlErr := exec.LookPath("curl")
+	if pythonErr == nil {
 		reportCmd += `python3 -c 'import os, urllib.request; req = urllib.request.Request(os.environ["TARMAC_REPORT_URL"], data=b"{\"step\": 5, \"percent\": 50, \"metrics\": {\"loss\": 0.12}}", headers={"Content-Type": "application/json"}); urllib.request.urlopen(req).read()'` + "\n"
-	} else if _, err := exec.LookPath("curl"); err == nil {
+	} else if curlErr == nil {
 		reportCmd += `curl -sS -X POST -H "Content-Type: application/json" -d '{"step":5,"percent":50,"metrics":{"loss":0.12}}' "$TARMAC_REPORT_URL" >/dev/null` + "\n"
 	}
 
@@ -223,13 +225,14 @@ echo "artifact-data" > "$TARMAC_ARTIFACTS_DIR/result.txt"
 	}
 
 	// Verify metrics reported via TARMAC_REPORT_URL.
-	if _, err := exec.LookPath("python3"); err == nil {
+	if pythonErr == nil || curlErr == nil {
 		mResp := doAuthReq(t, "GET", baseURL+"/metrics/exec-1", "tok-abc", nil)
-		var metrics []map[string]any
-		_ = json.NewDecoder(mResp.Body).Decode(&metrics)
+		var metrics []model.WorkerMetricEntry
+		err := json.NewDecoder(mResp.Body).Decode(&metrics)
 		mResp.Body.Close()
-		if len(metrics) != 1 {
-			t.Fatalf("expected 1 metric entry, got %d", len(metrics))
+		if err != nil || len(metrics) != 1 || metrics[0].Metrics["loss"] != 0.12 ||
+			metrics[0].Step == nil || *metrics[0].Step != 5 || metrics[0].Percent == nil || *metrics[0].Percent != 50 {
+			t.Fatalf("unexpected report: %+v (%v)", metrics, err)
 		}
 	}
 

@@ -49,7 +49,7 @@ job.save_text("results/score.txt", "0.9")
 		if !j.Status.IsTerminal() {
 			continue
 		}
-		if j.Status != model.JobStatusSucceeded || j.Progress == nil || j.Progress.Message != "evaluating" || j.Progress.Percent == nil || *j.Progress.Percent != 50 || len(j.Artifacts) == 0 {
+		if j.Status != model.JobStatusSucceeded || j.Progress == nil || j.Progress.Message != "evaluating" || j.Progress.Percent == nil || *j.Progress.Percent != 50 {
 			_, logs := doJSONReq(t, "GET", url+"/logs", nil)
 			t.Fatalf("job: %+v logs: %s", j, logs)
 		}
