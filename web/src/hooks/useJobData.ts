@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { mergeMetricSteps } from '../components/analytics/curves';
 import { LogBuffer, type LogLine } from '../logViewer';
 import { api } from '../api';
 import type { Job, JobMetric, WorkerLogsResponse } from '../types';
@@ -92,14 +93,28 @@ export function useJobLogs(job: Job, enabled: boolean) {
 /** Loads job metrics (polling while the job is active) and derives curve/summary/message views. */
 export function useJobMetrics(job: Job) {
   const [metrics, setMetrics] = useState<JobMetric[]>([]);
+  useEffect(() => setMetrics([]), [job.id, job.execution_id]);
 
   useEffect(() => {
     let cancelled = false;
     let timer: number | undefined;
+    let after = 0;
     async function loadMetrics() {
       try {
-        const data = await api.getJobMetrics(job.id, 0, true);
-        if (!cancelled) setMetrics(data);
+        const data = await api.getJobMetrics(job.id, after, true);
+        if (!cancelled && (after === 0 || data.length)) {
+          const cursor = after;
+          const incoming = cursor ? data.filter((row) => row.id > cursor) : data;
+          if (!cursor) setMetrics(incoming);
+          else if (incoming.length) {
+            setMetrics((prev) => {
+              // A worker replay can replace pre-upgrade, untagged history.
+              if (incoming[0].execution_id !== prev[0]?.execution_id) return incoming;
+              return prev.concat(incoming);
+            });
+          }
+          after = incoming.at(-1)?.id ?? cursor;
+        }
       } catch {
         // Keep the last successful sample while the controller is unavailable.
       }
@@ -141,7 +156,7 @@ export function useJobMetrics(job: Job) {
       }
     }
     return {
-      curveMetrics: curve,
+      curveMetrics: mergeMetricSteps(curve),
       testSummaryEntries: Array.from(summaryMap.entries()),
     };
   }, [metrics]);

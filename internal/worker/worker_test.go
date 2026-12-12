@@ -585,11 +585,19 @@ func TestWorkerQueueReorderAndCancelQueued(t *testing.T) {
 		t.Fatalf("expected q1 running, got %+v", resp1)
 	}
 
+	// A retry shares its output directory with a previous execution.
+	q2Dir := filepath.Join(tmp, "q2")
+	if err := os.Mkdir(q2Dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(q2Dir, "metrics.jsonl"), []byte(`{"message":"previous attempt"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	r2 := doAuthReq(t, "POST", baseURL+"/exec", "tok-q", model.WorkerExecRequest{
 		ExecutionID: "q2",
 		JobID:       "j2",
 		Command:     []string{"echo q2-ran"},
-		OutputDir:   filepath.Join(tmp, "q2"),
+		OutputDir:   q2Dir,
 	})
 	var resp2 model.WorkerExecResponse
 	_ = json.NewDecoder(r2.Body).Decode(&resp2)
@@ -625,6 +633,13 @@ func TestWorkerQueueReorderAndCancelQueued(t *testing.T) {
 	c2.Body.Close()
 	if c2.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 cancelling queued q2, got %d", c2.StatusCode)
+	}
+	metrics := doAuthReq(t, "GET", baseURL+"/metrics/q2", "tok-q", nil)
+	var entries []json.RawMessage
+	err := json.NewDecoder(metrics.Body).Decode(&entries)
+	metrics.Body.Close()
+	if metrics.StatusCode != http.StatusOK || err != nil || entries == nil || len(entries) != 0 {
+		t.Fatalf("cancelled retry should have no reports: %s, %v, %v", metrics.Status, entries, err)
 	}
 
 	// Cancel running q1 -> q3 should automatically dequeue and run to completion

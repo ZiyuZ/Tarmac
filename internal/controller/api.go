@@ -760,7 +760,7 @@ func (c *Controller) handleBatchMetricsSummary(w http.ResponseWriter, r *http.Re
 	rows := make([]model.JobMetricsSummaryRow, 0, len(jobs))
 
 	for _, j := range jobs {
-		metrics, err := c.store.ListJobMetrics(r.Context(), j.ID, 0)
+		metrics, err := c.store.ListCurrentJobReports(r.Context(), j.ID, 0, false)
 		if err != nil {
 			writeErr(w, err)
 			return
@@ -1407,7 +1407,11 @@ func (c *Controller) readLocalJobLogs(job *model.Job, offset, limit int64) (*mod
 func (c *Controller) handleJobMetrics(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	afterID, _ := strconv.ParseInt(r.URL.Query().Get("after_id"), 10, 64)
-	metrics, err := c.store.ListJobReports(r.Context(), id, afterID, r.URL.Query().Get("include_messages") == "1")
+	list := c.store.ListJobReports
+	if r.URL.Query().Get("attempt") == "current" {
+		list = c.store.ListCurrentJobReports
+	}
+	metrics, err := list(r.Context(), id, afterID, r.URL.Query().Get("include_messages") == "1")
 	if err != nil {
 		writeErr(w, err)
 		return

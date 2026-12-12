@@ -56,7 +56,7 @@ type Controller struct {
 	listenAddr      string
 	queueReasons    map[string][]model.QueueReason
 	nodeStatuses    map[string]*model.WorkerStatusResponse
-	metricCursors   map[string]int    // execution_id -> number of metrics already persisted
+	metricCursors   map[string]int    // execution_id -> reports processed, including progress-only entries
 	lastUsageAt     map[string]int64  // node_id -> unix timestamp of last node_usage sample
 	lastNodeEventAt map[string]int64  // node_id -> unix timestamp of last node_updated SSE event
 	lastNodeState   map[string]string // node_id -> state key for throttling idle SSE events
@@ -337,14 +337,14 @@ func (c *Controller) reconcileRunningExec(ctx context.Context, client transport.
 		c.events.Publish("job_updated", job)
 	}
 
-	c.mergeReports(ctx, client, job)
+	_ = c.mergeReports(ctx, client, job)
 }
 
-func (c *Controller) mergeReports(ctx context.Context, client transport.WorkerClient, job *model.Job) {
+func (c *Controller) mergeReports(ctx context.Context, client transport.WorkerClient, job *model.Job) error {
 	execID := job.ExecutionID
 	entries, err := client.Metrics(ctx, execID)
 	if err != nil || len(entries) == 0 {
-		return
+		return nil
 	}
 
 	c.mu.Lock()
@@ -352,24 +352,29 @@ func (c *Controller) mergeReports(ctx context.Context, client transport.WorkerCl
 	c.mu.Unlock()
 
 	if len(entries) <= prevCount {
-		return
+		return nil
 	}
 
 	prog := &model.JobProgress{}
 	if job.Progress != nil {
 		*prog = *job.Progress
 	}
-	for _, entry := range entries[prevCount:] {
+	for i, entry := range entries[prevCount:] {
 		if len(entry.Metrics) > 0 || entry.Message != "" {
-			_ = c.store.InsertJobMetric(ctx, &model.JobMetric{
-				JobID:     job.ID,
-				Phase:     entry.Phase,
-				Step:      entry.Step,
-				Percent:   entry.Percent,
-				Message:   entry.Message,
-				Metrics:   entry.Metrics,
-				CreatedAt: entry.Timestamp,
-			})
+			if err := c.store.InsertJobMetric(ctx, &model.JobMetric{
+				ExecutionID: execID,
+				ReportIndex: prevCount + i + 1,
+				JobID:       job.ID,
+				Phase:       entry.Phase,
+				Step:        entry.Step,
+				Percent:     entry.Percent,
+				Message:     entry.Message,
+				Metrics:     entry.Metrics,
+				CreatedAt:   entry.Timestamp,
+			}); err != nil {
+				// Leave the cursor unchanged. A replay skips already stored rows.
+				return err
+			}
 		}
 		if entry.Step != nil {
 			prog.Step = entry.Step
@@ -388,7 +393,9 @@ func (c *Controller) mergeReports(ctx context.Context, client transport.WorkerCl
 		}
 	}
 	job.Progress = prog
-	_ = c.store.UpdateJob(ctx, job)
+	if err := c.store.UpdateJob(ctx, job); err != nil {
+		return err
+	}
 
 	c.mu.Lock()
 	c.metricCursors[execID] = len(entries)
@@ -399,12 +406,15 @@ func (c *Controller) mergeReports(ctx context.Context, client transport.WorkerCl
 		"batch_id": job.BatchID,
 		"progress": job.Progress,
 	})
+	return nil
 }
 
 func (c *Controller) reconcileCompletedExec(ctx context.Context, client transport.WorkerClient, exec model.WorkerExecSummary) {
 	job, err := c.store.GetJob(ctx, exec.JobID)
 	if err != nil {
-		_ = client.Ack(ctx, exec.ExecutionID)
+		if errors.Is(err, model.ErrNotFound) {
+			_ = client.Ack(ctx, exec.ExecutionID)
+		}
 		return
 	}
 	if job.ExecutionID != exec.ExecutionID {
@@ -413,8 +423,10 @@ func (c *Controller) reconcileCompletedExec(ctx context.Context, client transpor
 		return
 	}
 
-	// Merge into the same object that is subsequently saved as terminal.
-	c.mergeReports(ctx, client, job)
+	// Keep the execution available for replay if a local write failed.
+	if err := c.mergeReports(ctx, client, job); err != nil {
+		return
+	}
 
 	// Collect lightweight artifacts before acknowledging.
 	job.Status = model.JobStatusCollecting
@@ -464,7 +476,9 @@ func (c *Controller) reconcileCompletedExec(ctx context.Context, client transpor
 		}
 	}
 
-	_ = c.store.UpdateJob(ctx, job)
+	if err := c.store.UpdateJob(ctx, job); err != nil {
+		return
+	}
 	c.events.Publish("job_updated", job)
 
 	_ = client.Ack(ctx, exec.ExecutionID)

@@ -41,9 +41,11 @@ __all__ = [
 _http = build_opener(ProxyHandler({}))
 
 
-def _number(value: float) -> float:
+def _number(value: float) -> int | float:
     if isinstance(value, (bool, str, bytes)):
         raise TypeError("expected a numeric value")
+    if isinstance(value, int):
+        return value
     value = float(value)
     if not math.isfinite(value):
         raise ValueError("values must be finite")

@@ -145,7 +145,16 @@ func initOrValidateSchema(db *sql.DB, dsn string) error {
 			}
 		}
 	}
-	_, _ = db.Exec(`DELETE FROM job_metrics WHERE metrics_json IN ('', 'null', '{}')`)
+	// Legacy rows lack a source position. Keep them intact, including
+	// message-only reports, and only enforce uniqueness on indexed reports.
+	for _, column := range []string{"execution_id TEXT", "report_index INTEGER"} {
+		if _, err := db.Exec("ALTER TABLE job_metrics ADD COLUMN " + column); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
+			return fmt.Errorf("migrate job_metrics in %s: %w", dbLoc, err)
+		}
+	}
+	if _, err := db.Exec(metricSourceIndex); err != nil {
+		return fmt.Errorf("index job_metrics in %s: %w", dbLoc, err)
+	}
 	return nil
 }
 
@@ -1089,11 +1098,15 @@ func (s *Store) InsertJobMetric(ctx context.Context, m *model.JobMetric) error {
 	}
 
 	res, err := s.db.ExecContext(ctx, `
-		INSERT INTO job_metrics (job_id, phase, step, percent, message, metrics_json, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		m.JobID, m.Phase, step, percent, m.Message, metricsJSON, m.CreatedAt,
+		INSERT INTO job_metrics (job_id, execution_id, report_index, phase, step, percent, message, metrics_json, created_at)
+		VALUES (?, NULLIF(?, ''), NULLIF(?, 0), ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(job_id, execution_id, report_index) DO NOTHING`,
+		m.JobID, m.ExecutionID, m.ReportIndex, m.Phase, step, percent, m.Message, metricsJSON, m.CreatedAt,
 	)
 	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
 		return err
 	}
 	id, err := res.LastInsertId()
@@ -1110,11 +1123,31 @@ func (s *Store) ListJobMetrics(ctx context.Context, jobID string, afterID int64)
 
 // ListJobReports optionally includes stage messages without numeric samples.
 func (s *Store) ListJobReports(ctx context.Context, jobID string, afterID int64, includeMessages bool) ([]*model.JobMetric, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, job_id, COALESCE(phase, 'train'), step, percent, COALESCE(message, ''), metrics_json, created_at
-		FROM job_metrics
-		WHERE job_id = ? AND id > ? AND (? OR metrics_json <> '{}')
-		ORDER BY id ASC`, jobID, afterID, includeMessages)
+	return s.listJobReports(ctx, jobID, afterID, includeMessages, false)
+}
+
+// ListCurrentJobReports scopes the dashboard to the current attempt while
+// retaining the complete history for API clients and diagnostics.
+func (s *Store) ListCurrentJobReports(ctx context.Context, jobID string, afterID int64, includeMessages bool) ([]*model.JobMetric, error) {
+	return s.listJobReports(ctx, jobID, afterID, includeMessages, true)
+}
+
+func (s *Store) listJobReports(ctx context.Context, jobID string, afterID int64, includeMessages, current bool) ([]*model.JobMetric, error) {
+	query := `SELECT m.id, m.job_id, COALESCE(m.execution_id, ''), COALESCE(m.report_index, 0),
+		COALESCE(m.phase, 'train'), m.step, m.percent, COALESCE(m.message, ''), m.metrics_json, m.created_at
+		FROM job_metrics m JOIN jobs j ON j.id = m.job_id
+		WHERE m.job_id = ? AND m.id > ?
+		AND (m.metrics_json NOT IN ('', 'null', '{}') OR (? AND m.message <> ''))`
+	if current {
+		// A live worker replays the entire execution after an upgrade. Only
+		// fall back to legacy timestamps when no tagged reports exist yet.
+		query += ` AND (m.execution_id = j.execution_id OR
+			(m.execution_id IS NULL AND j.status NOT IN ('queued','syncing')
+			AND (j.attempt = 0 OR (j.started_at > 0 AND (j.attempt = 1 OR m.created_at >= j.started_at)))
+			AND NOT EXISTS (SELECT 1 FROM job_metrics tagged
+				WHERE tagged.job_id = j.id AND tagged.execution_id = j.execution_id)))`
+	}
+	rows, err := s.db.QueryContext(ctx, query+" ORDER BY m.id ASC", jobID, afterID, includeMessages)
 	if err != nil {
 		return nil, err
 	}
@@ -1125,7 +1158,7 @@ func (s *Store) ListJobReports(ctx context.Context, jobID string, afterID int64,
 		var m model.JobMetric
 		var step, percent sql.NullFloat64
 		var metricsJSON string
-		if err := rows.Scan(&m.ID, &m.JobID, &m.Phase, &step, &percent, &m.Message, &metricsJSON, &m.CreatedAt); err != nil {
+		if err := rows.Scan(&m.ID, &m.JobID, &m.ExecutionID, &m.ReportIndex, &m.Phase, &step, &percent, &m.Message, &metricsJSON, &m.CreatedAt); err != nil {
 			return nil, err
 		}
 		if step.Valid {
@@ -1136,7 +1169,7 @@ func (s *Store) ListJobReports(ctx context.Context, jobID string, afterID int64,
 			v := percent.Float64
 			m.Percent = &v
 		}
-		if err := json.Unmarshal([]byte(metricsJSON), &m.Metrics); err != nil {
+		if err := json.Unmarshal([]byte(metricsJSON), &m.Metrics); err != nil || m.Metrics == nil {
 			m.Metrics = map[string]float64{}
 		}
 		out = append(out, &m)

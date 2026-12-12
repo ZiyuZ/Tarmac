@@ -18,11 +18,33 @@ function quantile(sorted: number[], q: number) {
   return sorted[lower] * (1 - fraction) + sorted[Math.ceil(position)] * fraction;
 }
 
+// Reports may split a single step into multiple metric payloads. Keep phases
+// independent, merge by key in report order, and preserve unnumbered samples.
+export function mergeMetricSteps(entries: JobMetric[]): JobMetric[] {
+  const rows: JobMetric[] = [];
+  const positions = new Map<string, number>();
+  for (const entry of entries) {
+    if (entry.step === undefined) {
+      rows.push(entry);
+      continue;
+    }
+    const key = JSON.stringify([entry.phase || 'train', entry.step, entry.metrics?.epoch]);
+    const index = positions.get(key);
+    if (index === undefined) {
+      positions.set(key, rows.length);
+      rows.push(entry);
+    } else {
+      rows[index] = { ...entry, metrics: { ...rows[index].metrics, ...entry.metrics } };
+    }
+  }
+  return rows;
+}
+
 // Look for unusual observations within each job and phase independently.
 // The summary and final results have no place on a training trajectory.
 export function curvePoints(jobId: string, name: string, entries: JobMetric[], metric: string) {
   const series = new Map<string, Point[]>();
-  for (const entry of entries) {
+  for (const entry of mergeMetricSteps(entries)) {
     const phase = entry.phase?.trim().toLowerCase() || 'train';
     const value = entry.metrics?.[metric];
     if ((phase !== 'train' && phase !== 'val') || !Number.isFinite(value)) continue;

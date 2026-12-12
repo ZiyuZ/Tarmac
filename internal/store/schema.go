@@ -1,5 +1,8 @@
 package store
 
+const metricSourceIndex = `CREATE UNIQUE INDEX IF NOT EXISTS idx_job_metric_source
+    ON job_metrics(job_id, execution_id, report_index);`
+
 const schemaSQL = `
 CREATE TABLE IF NOT EXISTS nodes (
 	id TEXT PRIMARY KEY,
@@ -100,6 +103,8 @@ CREATE INDEX IF NOT EXISTS idx_job_deps_dep ON job_deps(depends_on_job_id);
 CREATE TABLE IF NOT EXISTS job_metrics (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+	execution_id TEXT,
+	report_index INTEGER,
 	phase TEXT DEFAULT 'train',
 	step REAL,
 	percent REAL,
@@ -109,6 +114,7 @@ CREATE TABLE IF NOT EXISTS job_metrics (
 );
 
 CREATE INDEX IF NOT EXISTS idx_job_metrics_job ON job_metrics(job_id, id);
+` + metricSourceIndex + `
 
 CREATE TABLE IF NOT EXISTS notifiers (
 	name TEXT PRIMARY KEY,

@@ -137,7 +137,7 @@ export const api = {
     ),
   getJobMetrics: (id: string, afterId = 0, includeMessages = false) =>
     request<JobMetric[]>(
-      `/api/jobs/${encodeURIComponent(id)}/metrics?after_id=${afterId}${includeMessages ? '&include_messages=1' : ''}`,
+      `/api/jobs/${encodeURIComponent(id)}/metrics?attempt=current&after_id=${afterId}${includeMessages ? '&include_messages=1' : ''}`,
     ),
   listJobFiles: (id: string, path = '') => {
     const sp = new URLSearchParams();

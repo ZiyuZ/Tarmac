@@ -1058,6 +1058,13 @@ func (s *Server) handleGetMetrics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ex.mu.Lock()
+	// A cancelled queue entry never established a start offset. Its shared
+	// output directory may still hold reports from previous attempts.
+	if ex.startedAt == 0 {
+		ex.mu.Unlock()
+		writeJSON(w, http.StatusOK, []json.RawMessage{})
+		return
+	}
 	metricsPath := ex.metricsPath
 	start := ex.metricsStart
 	ex.mu.Unlock()

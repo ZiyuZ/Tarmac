@@ -213,6 +213,7 @@ export interface SubmitBatchRequest {
 }
 
 export interface JobMetric {
+  execution_id?: string;
   id: number;
   job_id: string;
   phase?: string;

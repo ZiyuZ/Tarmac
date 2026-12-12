@@ -3,6 +3,7 @@ import os
 import sys
 import threading
 import unittest
+from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -98,22 +99,31 @@ class TarmacJobTest(unittest.TestCase):
         self.assertEqual(
             bodies[0],
             {
-                "step": 3.0,
-                "percent": 50.0,
+                "step": 3,
+                "percent": 50,
                 "message": "half",
                 "metrics": {"loss": 1.5},
                 "phase": "train",
             },
         )
-        self.assertEqual(bodies[1], {"step": 2.0, "percent": 25.0})
+        self.assertEqual(bodies[1], {"step": 2, "percent": 25.0})
         self.assertEqual(
             bodies[2],
-            {"step": 4.0, "metrics": {"val/AP": 0.5, "fps": 10.0}, "phase": "train"},
+            {"step": 4, "metrics": {"val/AP": 0.5, "fps": 10}, "phase": "train"},
         )
         self.assertEqual(
             bodies[3], {"metrics": {"val/AP": 0.6, "loss": 0.2}, "phase": "summary"}
         )
-        self.assertEqual(bodies[4], {"step": 5.0, "message": "done"})
+        self.assertEqual(bodies[4], {"step": 5, "message": "done"})
+
+    def test_metrics_preserve_integers_in_json(self):
+        reporter = tarmac_job.Reporter(report_url=self.url)
+        count = 2**53 + 1  # Not exactly representable as a float.
+        self.assertTrue(reporter.metrics(step=7, count=count, lr=Decimal("1.25e-7")))
+        body = _Handler.received[0][2]
+        self.assertIs(type(body["step"]), int)
+        self.assertIs(type(body["metrics"]["count"]), int)
+        self.assertEqual(body["metrics"], {"count": count, "lr": 1.25e-7})
 
     def test_disabled_and_strict(self):
         reporter = tarmac_job.Reporter()
@@ -137,6 +147,8 @@ class TarmacJobTest(unittest.TestCase):
             {"message": " "},
             {"metrics": {}},
             {"metrics": {" ": 1}},
+            {"metrics": {"loss": False}},
+            {"metrics": {"loss": float("inf")}},
             {"step": 1, "phase": ""},
         ):
             with (

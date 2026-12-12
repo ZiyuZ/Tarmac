@@ -261,14 +261,16 @@ type Job struct {
 
 // JobMetric represents a single time-series metric data point for a job.
 type JobMetric struct {
-	ID        int64              `json:"id"`
-	JobID     string             `json:"job_id"`
-	Phase     string             `json:"phase,omitempty"`
-	Step      *float64           `json:"step,omitempty"`
-	Percent   *float64           `json:"percent,omitempty"`
-	Message   string             `json:"message,omitempty"`
-	Metrics   map[string]float64 `json:"metrics"`
-	CreatedAt int64              `json:"created_at"`
+	ExecutionID string             `json:"execution_id,omitempty"`
+	ReportIndex int                `json:"-"` // one-based position in the worker's per-execution log
+	ID          int64              `json:"id"`
+	JobID       string             `json:"job_id"`
+	Phase       string             `json:"phase,omitempty"`
+	Step        *float64           `json:"step,omitempty"`
+	Percent     *float64           `json:"percent,omitempty"`
+	Message     string             `json:"message,omitempty"`
+	Metrics     map[string]float64 `json:"metrics"`
+	CreatedAt   int64              `json:"created_at"`
 }
 
 // JobMetricsSummaryRow represents one job's test and latest train/val metrics for batch comparison.
