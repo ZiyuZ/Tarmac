@@ -69,8 +69,11 @@ func loadSettings(st *store.Store) model.Settings {
 	if raw, ok := kv["external_gpu_busy_mb"]; ok {
 		if v, err := strconv.Atoi(raw); err == nil && v >= 0 && v <= 65536 {
 			cfg.ExternalGPUBusyMB = v
-			// Legacy installations only stored the fixed limit.
-			cfg.ExternalGPUBusyPercent = 0
+			// Older controllers persisted 1024 MiB even when the user only
+			// changed unrelated settings. Let that legacy default migrate to 50%.
+			if v != gpu.DefaultExternalBusyThresholdMB {
+				cfg.ExternalGPUBusyPercent = 0
+			}
 		}
 	}
 	if raw, ok := kv["external_gpu_busy_percent"]; ok {

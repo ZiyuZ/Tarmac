@@ -3,6 +3,7 @@ import type { Batch, Job, JobProgressEvent, Node } from '../types';
 
 export interface SSEHandlers {
   onNodeUpdated?: (node: Node) => void;
+  onBatchesArchived?: (ids: string[]) => void;
   onBatchUpdated?: (batch: Batch) => void;
   onJobUpdated?: (job: Job) => void;
   onJobProgress?: (ev: JobProgressEvent) => void;
@@ -40,6 +41,15 @@ export function useGlobalSSE(handlers: SSEHandlers) {
           handlersRef.current.onNodeUpdated?.(data);
         } catch {
           // ignore malformed payload
+        }
+      });
+
+      es.addEventListener('batches_archived', (e) => {
+        try {
+          const ids = JSON.parse((e as MessageEvent).data);
+          if (Array.isArray(ids)) handlersRef.current.onBatchesArchived?.(ids);
+        } catch {
+          // Ignore malformed events.
         }
       });
 

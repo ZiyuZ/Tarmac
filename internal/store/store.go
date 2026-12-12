@@ -543,6 +543,38 @@ func (s *Store) ListBatches(ctx context.Context, archived *bool) ([]*model.Batch
 	return batches, rows.Err()
 }
 
+// ArchiveCompletedBatches applies the eligibility check in the same statement
+// as the write. A nil list means all batches, an empty list means none.
+func (s *Store) ArchiveCompletedBatches(ctx context.Context, ids []string) ([]string, error) {
+	filter, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		UPDATE batches SET archived = 1, updated_at = ?
+		WHERE archived = 0
+		  AND (? OR id IN (SELECT value FROM json_each(?)))
+		  AND EXISTS (SELECT 1 FROM jobs WHERE batch_id = batches.id)
+		  AND NOT EXISTS (
+			SELECT 1 FROM jobs WHERE batch_id = batches.id AND status NOT IN (?, ?, ?, ?)
+		  )
+		RETURNING id`, model.NowUnix(), ids == nil, string(filter),
+		model.JobStatusSucceeded, model.JobStatusFailed, model.JobStatusCancelled, model.JobStatusBlocked)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	archived := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		archived = append(archived, id)
+	}
+	return archived, rows.Err()
+}
+
 // UpdateBatch updates mutable fields on a batch.
 func (s *Store) UpdateBatch(ctx context.Context, b *model.Batch) error {
 	if b == nil || b.ID == "" {

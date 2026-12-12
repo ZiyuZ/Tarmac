@@ -59,6 +59,7 @@ export function App() {
     }
   }, [sidebarCollapsed]);
 
+  const [version, setVersion] = useState('');
   const [batches, setBatches] = useState<Batch[]>([]);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [nodes, setNodes] = useState<Node[]>([]);
@@ -81,12 +82,14 @@ export function App() {
 
   const refreshAll = useCallback(async () => {
     try {
-      const [b, j, n, nf] = await Promise.all([
+      const [b, j, n, nf, info] = await Promise.all([
         api.listBatches(),
         api.listJobs(),
         api.listNodes(),
         api.listNotifiers(),
+        api.getVersion().catch(() => null),
       ]);
+      setVersion(info?.version ?? '');
       setBatches(b);
       setJobs(j);
       setNodes(n);
@@ -147,6 +150,10 @@ export function App() {
   const { connected } = useGlobalSSE({
     onNodeUpdated: handleNodeUpdated,
     onBatchUpdated: handleBatchUpdated,
+    onBatchesArchived: (ids) => {
+      const archived = new Set(ids);
+      setBatches((prev) => prev.map((b) => archived.has(b.id) ? { ...b, archived: true } : b));
+    },
     onJobUpdated: handleJobUpdated,
     onJobProgress: handleJobProgress,
     onReconnect: refreshAll,
@@ -229,6 +236,10 @@ export function App() {
                 <div className="truncate text-sm font-semibold leading-none tracking-tight">
                   {t.app.title}
                 </div>
+                {version && (
+                  <div className="mt-0.5 truncate font-mono text-[10px] leading-3 text-[var(--text-muted)]"
+                    title={`${t.settings.controllerVersion} ${version}`}>{version}</div>
+                )}
               </div>
             )}
           </div>
@@ -308,6 +319,12 @@ export function App() {
                 </div>
               </div>
               <div className="space-y-2.5 px-3.5 py-3 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-[var(--text-muted)]">
+                    {t.settings.controllerVersion}
+                  </span>
+                  <code className="font-mono text-[11px]">{version || '—'}</code>
+                </div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] text-[var(--text-muted)]">
                     {t.settings.endpoint}

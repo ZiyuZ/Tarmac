@@ -52,6 +52,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  getVersion: () => request<{ version: string }>('/api/version'),
   // Nodes
   listNodes: () => request<Node[]>('/api/nodes'),
   createNode: (payload: NodePayload) =>
@@ -93,6 +94,10 @@ export const api = {
     request<{ batch: Batch; jobs: Job[] }>(`/api/batches/${encodeURIComponent(id)}`),
   getBatchMetricsSummary: (id: string) =>
     request<BatchMetricsSummary>(`/api/batches/${encodeURIComponent(id)}/metrics-summary`),
+  archiveCompleted: (ids: string[]) =>
+    request<{ archived: string[]; count: number }>('/api/batches/archive-completed', {
+      method: 'POST', body: JSON.stringify({ batch_ids: ids }),
+    }),
   archiveBatch: (id: string) =>
     request<Batch>(`/api/batches/${encodeURIComponent(id)}/archive`, { method: 'POST' }),
   unarchiveBatch: (id: string) =>

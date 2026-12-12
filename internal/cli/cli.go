@@ -178,7 +178,7 @@ Commands:
   cancel     Cancel a queued or running job
   retry      Retry a job
   reorder    Move a queued job earlier or later in the queue
-  archive    Archive a completed batch
+  archive    Archive one batch or all completed batches (--completed)
   unarchive  Restore an archived batch
   service    Install, uninstall, restart, or inspect server/worker daemon
   python     Print the bundled tarmac_job.py reporting module
@@ -229,6 +229,7 @@ func cmdServer(args []string, stdout, stderr io.Writer) error {
 	sy := syncer.New("")
 	ne := notify.NewEngine(st, nil)
 	ctrl := controller.New(controller.Config{
+		Version:       Version,
 		ListenAddr:    *listen,
 		DataDir:       *dataDir,
 		StaticHandler: web.Handler(),
@@ -893,14 +894,29 @@ func cmdArchive(args []string, archive bool, stdout, stderr io.Writer) error {
 	fs.SetOutput(stderr)
 	address := fs.String("address", "", "Controller URL")
 	fs.StringVar(address, "a", "", "Shorthand for --address")
+	var completed bool
+	if archive {
+		fs.BoolVar(&completed, "completed", false, "Archive every nonempty batch whose jobs have all ended")
+	}
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if fs.NArg() < 1 {
+	client := newAPIClient(*address)
+	if completed {
+		if fs.NArg() != 0 {
+			return fmt.Errorf("usage: tarmac archive --completed")
+		}
+		_, raw, err := client.doJSON(context.Background(), http.MethodPost, "/api/batches/archive-completed", map[string]bool{"all": true}, nil)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(stdout, string(raw))
+		return nil
+	}
+	if fs.NArg() != 1 {
 		return fmt.Errorf("usage: tarmac %s <batch_id>", action)
 	}
 	id := fs.Arg(0)
-	client := newAPIClient(*address)
 	_, raw, err := client.doJSON(context.Background(), http.MethodPost, fmt.Sprintf("/api/batches/%s/%s", url.PathEscape(id), action), nil, nil)
 	if err != nil {
 		return err

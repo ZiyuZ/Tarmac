@@ -63,7 +63,7 @@ export function BatchesView({
 }: BatchesViewProps) {
   const { t, lang } = useI18n();
   const feedback = useFeedback();
-  const { tab, setTab, search, setSearch, status, setStatus, totals, filteredBatches, filtering, reset } =
+  const { tab, setTab, search, setSearch, status, setStatus, totals, completedIds, filteredBatches, filtering, reset } =
     useBatchFilter(batches, jobs, t.status);
   const selection = useJobSelection(jobs, onRefresh);
   const searchInput = useRef<HTMLInputElement>(null);
@@ -73,6 +73,7 @@ export function BatchesView({
     onSearchFocused();
   }, [searchRequest, onSearchFocused]);
   const [collapsedBatches, setCollapsedBatches] = useState<Record<string, boolean>>({});
+  const [archiving, setArchiving] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [compareBatchId, setCompareBatchId] = useState<string | null>(null);
   const [infoOpenBatches, setInfoOpenBatches] = useState<Record<string, boolean>>({});
@@ -80,6 +81,29 @@ export function BatchesView({
   const toggleBatch = (id: string) => {
     const update = filtering ? setFilteredCollapsed : setCollapsedBatches;
     update((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const archiveCompleted = async () => {
+    const count = completedIds.length;
+    if (!count || archiving) return;
+    const ok = await feedback.confirm({
+      title: interpolate(t.batches.archiveAllConfirm, { count }),
+      description: t.batches.archiveAllDescription,
+      confirmLabel: t.batches.archive,
+    });
+    if (!ok) return;
+    setArchiving(true);
+    try {
+      const result = await api.archiveCompleted(completedIds);
+      feedback.success(interpolate(t.batches.archiveAllDone, {
+        archived: result.count, skipped: count - result.count,
+      }));
+      onRefresh();
+    } catch (err) {
+      feedback.error(`${t.common.actionFailed}: ${errMessage(err)}`);
+    } finally {
+      setArchiving(false);
+    }
   };
 
   const handleArchiveBatch = async (id: string) => {
@@ -191,7 +215,7 @@ export function BatchesView({
         </div>
       </div>
 
-      {(totals.all > 0 || status !== 'all') && (
+      {(totals.all > 0 || status !== 'all' || (tab === 'active' && activeCount > 0)) && (
         <div role="group" aria-label={t.batches.filterStatus}
           className="flex shrink-0 flex-wrap items-center gap-1">
           {(['all', ...statuses] as const).map((key) => {
@@ -206,6 +230,14 @@ export function BatchesView({
               </button>
             );
           })}
+          {tab === 'active' && !selection.ids && (
+            <Button variant="outline" size="sm" className="ml-auto"
+              disabled={completedIds.length === 0 || archiving || busyId !== null} onClick={archiveCompleted}>
+              <Archive className="h-3.5 w-3.5" />
+              {t.batches.archiveAll}
+              <span className="tabular-nums text-[var(--text-muted)]">{completedIds.length}</span>
+            </Button>
+          )}
         </div>
       )}
 

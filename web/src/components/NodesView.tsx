@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import {
   Activity,
   ChevronDown,
@@ -9,12 +9,13 @@ import {
   Plus,
   PowerOff,
   Server,
+  SlidersHorizontal,
   Star,
   Trash2,
 } from 'lucide-react';
 import { api } from '../api';
 import { interpolate, useI18n } from '../i18n';
-import type { Node } from '../types';
+import type { Node, SystemSettings } from '../types';
 import type { Theme } from '../hooks/useTheme';
 import { formatRelativeTime } from '../utils';
 import { ClusterOverview } from './analytics/ClusterOverview';
@@ -46,6 +47,23 @@ export function NodesView({ nodes, theme, onRefresh, onOpenLimit }: NodesViewPro
   const [actionError, setActionError] = useState('');
   const [expandedUsage, setExpandedUsage] = useState<Record<string, boolean>>({});
 
+  const [settings, setSettings] = useState<SystemSettings | null>(null);
+  useEffect(() => {
+    let active = true;
+    const load = () => api.getSettings().then((s) => {
+      if (active) setSettings(s);
+    }).catch(() => {});
+    load();
+    window.addEventListener('focus', load);
+    return () => {
+      active = false;
+      window.removeEventListener('focus', load);
+    };
+  }, []);
+  const limit = !settings ? '—' : settings.external_gpu_busy_percent > 0
+    ? `${settings.external_gpu_busy_percent}%`
+    : `${settings.external_gpu_busy_mb} MiB`;
+
   const runAction = async (id: string, fn: () => Promise<unknown>) => {
     setBusyId(id);
     setActionError('');
@@ -61,7 +79,12 @@ export function NodesView({ nodes, theme, onRefresh, onOpenLimit }: NodesViewPro
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
-      <div className="flex shrink-0 items-center justify-end">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
+        <Button variant="outline" onClick={onOpenLimit} title={t.settings.externalBusyLabel}>
+          <SlidersHorizontal className="h-3.5 w-3.5" />
+          {t.nodes.globalLimit}
+          <span className="font-semibold tabular-nums">{limit}</span>
+        </Button>
         <Button
           className="h-8"
           onClick={() => {

@@ -47,6 +47,12 @@ export function useBatchFilter(batches: Batch[], jobs: Job[], labels: Record<Job
     return map;
   }, [jobs]);
 
+  // The global archive action always considers all jobs, including hidden rows.
+  const completedIds = useMemo(() => batches.filter((batch) => {
+    const group = jobsByBatch.get(batch.id);
+    return !batch.archived && group?.length && group.every((job) => isTerminalStatus(job.status));
+  }).map((batch) => batch.id), [batches, jobsByBatch]);
+
   // Counts reflect the current tab and text query, before narrowing by status.
   const matches = useMemo(
     () =>
@@ -97,6 +103,7 @@ export function useBatchFilter(batches: Batch[], jobs: Job[], labels: Record<Job
     setStatus,
     totals,
     filteredBatches,
+    completedIds,
     filtering: Boolean(query) || status !== 'all',
     reset: () => {
       setSearch('');

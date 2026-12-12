@@ -246,6 +246,16 @@ jobs:
 	if !strings.Contains(expJSON, `"batch_id": "cli-b1"`) {
 		t.Fatalf("unexpected export json: %s", expJSON)
 	}
+
+	for _, want := range []int{1, 0} {
+		raw := runCLI(t, "--address", serverURL, "archive", "--completed")
+		var result struct {
+			Count int `json:"count"`
+		}
+		if err := json.Unmarshal([]byte(raw), &result); err != nil || result.Count != want {
+			t.Fatalf("archive --completed expected %d, got %s", want, raw)
+		}
+	}
 }
 
 func TestCLISkillAndHelpFlags(t *testing.T) {

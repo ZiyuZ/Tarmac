@@ -98,9 +98,15 @@ Open `http://127.0.0.1:7700` to manage nodes, monitor queues, and view metrics. 
 
 Under **Settings → Scheduling & Execution → External GPU Busy Threshold**, choose a percentage or a fixed MiB limit. By default, a 24 GiB GPU remains eligible at 12 GiB used and is skipped above that point. Raise the percentage to 70% to allow more shared usage, or set the fixed MiB limit to 0 to disable this check.
 
-The controller uses total reported usage on each unassigned GPU as a proxy for external usage. If capacity is unknown, it uses the fixed limit (initially 1024 MiB). Updates apply to subsequent dispatches, including queued jobs. Assigned or reserved GPUs remain unavailable and jobs still require `min_vram_mb` free. Upgrades preserve previously saved fixed limits.
+The controller uses total reported usage on each unassigned GPU as a proxy for external usage. If capacity is unknown, it uses the fixed limit (initially 1024 MiB). Updates apply to subsequent dispatches, including queued jobs. Assigned or reserved GPUs remain unavailable and jobs still require `min_vram_mb` free. The legacy default of 1024 MiB migrates to 50% unless fixed mode was explicitly saved. The **Nodes** page shows the global threshold and links to the setting.
 
 The worker samples GPUs in the background. If a probe fails or exceeds five seconds, the worker keeps serving the last snapshot with `gpu_sampled_at` and `gpu_probe_error`. The controller pauses new GPU assignments to that node until a successful sample. CPU tasks and running jobs can continue. Use `tarmac show -t <job-id>` to check why a job is queued.
+
+### Version and batch management
+
+Run `tarmac version` for the local CLI version. The sidebar and **Controller Status** panel show the connected controller version from `GET /api/version`.
+
+**Archive all completed** applies to all active batches, including those hidden by filters. Confirm the count in the UI, or use `tarmac archive --completed` for immediate execution. Only nonempty batches whose jobs have all succeeded, failed, been cancelled or been blocked qualify. Restore an individual batch with `tarmac unarchive <batch_id>`.
 
 ### CLI Examples
 

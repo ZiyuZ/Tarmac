@@ -27,6 +27,10 @@ import (
 
 func (c *Controller) routes() *http.ServeMux {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/version", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, map[string]string{"version": c.cfg.Version})
+	})
 
 	// Nodes
 	mux.HandleFunc("GET /api/ssh/hosts", c.handleListSSHHosts)
@@ -46,6 +50,7 @@ func (c *Controller) routes() *http.ServeMux {
 	mux.HandleFunc("GET /api/batches", c.handleListBatches)
 	mux.HandleFunc("GET /api/batches/{id}", c.handleGetBatch)
 	mux.HandleFunc("GET /api/batches/{id}/metrics-summary", c.handleBatchMetricsSummary)
+	mux.HandleFunc("POST /api/batches/archive-completed", c.handleArchiveCompletedBatches)
 	mux.HandleFunc("POST /api/batches/{id}/archive", c.handleArchiveBatch)
 	mux.HandleFunc("POST /api/batches/{id}/unarchive", c.handleUnarchiveBatch)
 	mux.HandleFunc("POST /api/batches/submit", c.handleSubmitBatch)
@@ -673,6 +678,26 @@ func (c *Controller) handleGetBatch(w http.ResponseWriter, r *http.Request) {
 		"batch": batch,
 		"jobs":  jobs,
 	})
+}
+
+func (c *Controller) handleArchiveCompletedBatches(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		All      bool     `json:"all"`
+		BatchIDs []string `json:"batch_ids"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.All == (req.BatchIDs != nil) {
+		writeJSONError(w, http.StatusBadRequest, "provide either all=true or batch_ids")
+		return
+	}
+	ids, err := c.store.ArchiveCompletedBatches(r.Context(), req.BatchIDs)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if len(ids) > 0 {
+		c.events.Publish("batches_archived", ids)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"archived": ids, "count": len(ids)})
 }
 
 func (c *Controller) handleArchiveBatch(w http.ResponseWriter, r *http.Request) {

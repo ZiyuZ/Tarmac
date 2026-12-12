@@ -88,3 +88,19 @@ func TestLegacyGPUThreshold(t *testing.T) {
 		t.Fatalf("legacy limit changed: %+v", got)
 	}
 }
+
+func TestLegacyDefaultThreshold(t *testing.T) {
+	env := setupTestController(t)
+	if err := env.store.SetSettings(t.Context(), map[string]string{"external_gpu_busy_mb": "1024"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadSettings(env.store); got.ExternalGPUBusyPercent != 50 {
+		t.Fatalf("expected percent default: %+v", got)
+	}
+	if err := env.store.SetSettings(t.Context(), map[string]string{"external_gpu_busy_percent": "0"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadSettings(env.store); got.ExternalGPUBusyPercent != 0 || got.ExternalGPUBusyMB != 1024 {
+		t.Fatalf("explicit fixed mode lost: %+v", got)
+	}
+}

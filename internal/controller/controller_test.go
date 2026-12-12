@@ -931,3 +931,56 @@ func TestArchiveActiveBatchConflictAndUnarchive(t *testing.T) {
 		t.Fatalf("expected batch to be unarchived, got %+v err=%v", b, err)
 	}
 }
+
+func TestArchiveCompletedBatches(t *testing.T) {
+	env := setupTestController(t)
+	ctx := t.Context()
+	groups := map[string][]model.JobStatus{
+		"done":       {model.JobStatusSucceeded},
+		"mixed":      {model.JobStatusFailed, model.JobStatusBlocked, model.JobStatusCancelled},
+		"empty":      {},
+		"already":    {model.JobStatusSucceeded},
+		"active":     {model.JobStatusSucceeded, model.JobStatusRunning},
+		"waiting":    {model.JobStatusQueued},
+		"syncing":    {model.JobStatusSyncing},
+		"collecting": {model.JobStatusCollecting},
+	}
+	for id, statuses := range groups {
+		if err := env.store.CreateBatch(ctx, &model.Batch{ID: id, Archived: id == "already"}); err != nil {
+			t.Fatal(err)
+		}
+		for _, status := range statuses {
+			name := id + "-" + string(status)
+			if err := env.store.CreateJob(ctx, &model.Job{ID: name, BatchID: id, Name: name, Command: []string{"true"}, Status: status}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	endpoint := env.baseURL + "/api/batches/archive-completed"
+	for _, invalid := range []map[string]any{{}, {"all": false}, {"all": true, "batch_ids": []string{"active"}}} {
+		if code, _ := doJSONReq(t, "POST", endpoint, invalid); code != http.StatusBadRequest {
+			t.Fatalf("accepted ambiguous request: %v", invalid)
+		}
+	}
+	check := func(req map[string]any, want string) {
+		t.Helper()
+		code, data := doJSONReq(t, "POST", endpoint, req)
+		var got struct {
+			Count    int      `json:"count"`
+			Archived []string `json:"archived"`
+		}
+		if code != 200 || json.Unmarshal(data, &got) != nil || got.Archived == nil || got.Count != len(got.Archived) || strings.Join(got.Archived, ",") != want {
+			t.Fatalf("archive %v: %d %s", req, code, data)
+		}
+	}
+	check(map[string]any{"batch_ids": []string{}}, "")
+	check(map[string]any{"batch_ids": []string{"done", "active", "already", "unknown", "done"}}, "done")
+	check(map[string]any{"all": true}, "mixed")
+	check(map[string]any{"all": true}, "")
+	for id := range groups {
+		b, err := env.store.GetBatch(ctx, id)
+		if err != nil || b.Archived != (id == "done" || id == "mixed" || id == "already") {
+			t.Fatalf("unexpected %s: %+v %v", id, b, err)
+		}
+	}
+}

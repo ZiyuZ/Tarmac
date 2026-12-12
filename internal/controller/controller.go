@@ -30,6 +30,7 @@ const (
 
 // Config configures the Tarmac Controller.
 type Config struct {
+	Version            string
 	ListenAddr         string
 	DataDir            string
 	PollInterval       time.Duration
@@ -64,6 +65,9 @@ type Controller struct {
 
 // New creates a new Controller.
 func New(cfg Config, st *store.Store, tm *transport.Manager, sy *syncer.Syncer, ne *notify.Engine) *Controller {
+	if cfg.Version == "" {
+		cfg.Version = "dev"
+	}
 	if cfg.ListenAddr == "" {
 		cfg.ListenAddr = defaultListenAddr
 	}

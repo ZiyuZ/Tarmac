@@ -111,6 +111,8 @@ For `tarmac submit`, set top-level `notifier_ref: "paseo:<actual-agent-id>"` and
 
 ## 4. Queue, Node & Service Control
 
+Check the local CLI with `tarmac version` and the connected controller with `GET /api/version`. For an explicit request to archive all finished batches, use `tarmac archive --completed`. This immediately archives every nonempty batch with only terminal jobs (including failures, cancellations and blocked jobs). Use `tarmac archive <batch_id>` for a specific batch.
+
 ```bash
 tarmac cancel <job_id>
 tarmac retry <job_id>                    # terminal jobs only
