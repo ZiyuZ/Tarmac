@@ -292,7 +292,7 @@ export function App() {
         {/* Brand */}
         <div className="hidden h-12 shrink-0 items-center justify-between sm:flex border-b border-[var(--border-hairline)] px-3">
           <div className="flex min-w-0 items-center gap-2.5">
-            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--text-primary)] text-[var(--bg-surface)]">
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--action-bg)] text-[var(--action-text)]">
               <svg viewBox="0 0 64 64" fill="none" className="h-5 w-5" aria-hidden="true">
                 <rect x="10" y="12" width="44" height="8" rx="3" fill="currentColor" />
                 <rect x="28" y="25" width="8" height="11" rx="2.5" fill="currentColor" />
@@ -349,7 +349,7 @@ export function App() {
                       </span>
                     </span>
                     {!sidebarCollapsed && item.badge !== undefined && (
-                      <span className="hidden rounded-full bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-blue-700 sm:@min-[9.5rem]/rail:block dark:text-blue-300">
+                      <span className="hidden rounded-full bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[var(--accent)] sm:@min-[9.5rem]/rail:block">
                         {item.badge}
                       </span>
                     )}
@@ -756,7 +756,7 @@ export function App() {
                   )}
 
                   {nav === 'nodes' && (
-                    <NodesView nodes={nodes} theme={theme} onRefresh={refreshAll} />
+                    <NodesView nodes={nodes} onRefresh={refreshAll} />
                   )}
 
                   {nav === 'notifiers' && (

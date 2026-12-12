@@ -1,6 +1,5 @@
 import { lazy, Suspense, useState } from 'react';
 import { Activity, ChevronDown, ChevronRight } from 'lucide-react';
-import type { Theme } from '../../hooks/useTheme';
 import { useI18n } from '../../i18n';
 import type { Node } from '../../types';
 import { Card } from '../ui/card';
@@ -11,7 +10,7 @@ const NodeUsagePlot = lazy(() =>
   import('../NodeUsagePlot').then((m) => ({ default: m.NodeUsagePlot })),
 );
 
-export function ClusterOverview({ nodes, theme }: { nodes: Node[]; theme: Theme }) {
+export function ClusterOverview({ nodes }: { nodes: Node[] }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const stats = summarizeCluster(nodes);
@@ -60,7 +59,7 @@ export function ClusterOverview({ nodes, theme }: { nodes: Node[]; theme: Theme 
         <Suspense
           fallback={<LoadingState variant="chart" label={t.nodes.usageLoading} className="h-64" />}
         >
-          <NodeUsagePlot clusterIds={nodes.map((n) => n.id)} theme={theme} />
+          <NodeUsagePlot clusterIds={nodes.map((n) => n.id)} />
           <p className="text-[11px] text-[var(--text-muted)]">{t.analytics.trendHint}</p>
         </Suspense>
       )}

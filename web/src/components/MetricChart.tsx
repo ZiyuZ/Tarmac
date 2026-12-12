@@ -3,21 +3,7 @@ import { useI18n } from '../i18n';
 import { formatMetric } from '../utils';
 import * as Plot from '@observablehq/plot';
 
-export const palette = [
-  '#3784df',
-  '#dd7534',
-  '#14a083',
-  '#9b72e5',
-  '#df568d',
-  '#0798af',
-  '#ba9515',
-  '#d05b54',
-  '#779e36',
-  '#6682b7',
-  '#b66db9',
-  '#bd7953',
-  '#579b9a',
-];
+export const palette = Array.from({ length: 13 }, (_, i) => `var(--series-${i + 1})`);
 
 export interface MetricSeries {
   name: string;

@@ -7,20 +7,15 @@ import { api } from '../api';
 import { useI18n } from '../i18n';
 import type { NodeUsagePoint } from '../types';
 import { useChartPrefs } from '../hooks/useChartPrefs';
-import type { Theme } from '../hooks/useTheme';
 import { computeEMA } from '../utils';
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
 import { SeriesLegend } from './SeriesLegend';
 
-const SERIES_PALETTE = [
-  '#0072B2', // CPU %
-  '#009E73', // RAM %
-  '#D55E00', // GPU Util %
-  '#CC79A7', // VRAM %
-];
+// CPU, RAM, GPU and VRAM keep their series colors across theme changes.
+const SERIES_PALETTE = ['var(--series-1)', 'var(--series-3)', 'var(--series-2)', 'var(--series-5)'];
 const TIP_WIDTH = 168;
 
-type NodeUsagePlotProps = { theme: Theme } & (
+type NodeUsagePlotProps = (
   { nodeId: string; clusterIds?: never } | { nodeId?: never; clusterIds: string[] }
 );
 
@@ -35,7 +30,7 @@ interface UsageTip {
   rows: { name: string; color: string; value?: number }[];
 }
 
-export function NodeUsagePlot({ nodeId, clusterIds, theme }: NodeUsagePlotProps) {
+export function NodeUsagePlot({ nodeId, clusterIds }: NodeUsagePlotProps) {
   const { t } = useI18n();
   const { prefs } = useChartPrefs();
   const { emaEnabled, emaAlpha } = prefs;
@@ -143,14 +138,11 @@ export function NodeUsagePlot({ nodeId, clusterIds, theme }: NodeUsagePlotProps)
     const el = containerRef.current;
     if (!el || !width || !series.length || sampledAt === undefined) return;
 
-    const isDark = theme === 'dark';
-    const fg = isDark ? '#d1d5db' : '#374151';
-    const gridColor = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.07)';
     const domainStart = new Date((sampledAt - range * 3600) * 1000);
     const domainEnd = new Date(sampledAt * 1000);
     const marks: Plot.Markish[] = [
-      Plot.gridY({ stroke: gridColor, strokeDasharray: '2,3' }),
-      Plot.gridX({ stroke: gridColor, strokeDasharray: '2,3' }),
+      Plot.gridY({ stroke: 'currentColor', strokeOpacity: 0.13, strokeDasharray: '2,3' }),
+      Plot.gridX({ stroke: 'currentColor', strokeOpacity: 0.13, strokeDasharray: '2,3' }),
     ];
 
     for (const { data, index, color } of series) {
@@ -178,7 +170,8 @@ export function NodeUsagePlot({ nodeId, clusterIds, theme }: NodeUsagePlotProps)
         samples,
         Plot.pointerX({
           x: 'time',
-          stroke: isDark ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.18)',
+          stroke: 'currentColor',
+          strokeOpacity: 0.35,
           strokeDasharray: '2,2',
         }),
       ),
@@ -197,7 +190,7 @@ export function NodeUsagePlot({ nodeId, clusterIds, theme }: NodeUsagePlotProps)
         fontSize: '11px',
         background: 'transparent',
         overflow: 'visible',
-        color: fg,
+        color: 'var(--text-secondary)',
       },
       x: {
         type: 'time',
@@ -266,7 +259,6 @@ export function NodeUsagePlot({ nodeId, clusterIds, theme }: NodeUsagePlotProps)
     sampledAt,
     emaEnabled,
     range,
-    theme,
     width,
     t.nodes.percentAxis,
     chartLabel,

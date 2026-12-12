@@ -10,8 +10,8 @@ const badgeVariants = cva(
         default:
           'border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-secondary)]',
         success:
-          'border-emerald-500/25 bg-emerald-500/10 text-[var(--success-text)]',
-        info: 'border-blue-500/25 bg-blue-500/10 text-blue-700 dark:text-blue-300',
+          'border-[var(--success-border)] bg-[var(--success-soft)] text-[var(--success-text)]',
+        info: 'border-[var(--accent)]/30 bg-[var(--accent-soft)] text-[var(--accent)]',
         sky: 'border-sky-500/25 bg-sky-500/10 text-sky-700 dark:text-sky-300',
         indigo:
           'border-indigo-500/25 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300',
@@ -20,7 +20,7 @@ const badgeVariants = cva(
         destructive:
           'border-[var(--danger-border)] bg-[var(--danger-soft)] text-[var(--danger-text)]',
         muted:
-          'border-zinc-500/25 bg-zinc-500/10 text-zinc-600 dark:text-zinc-400',
+          'border-zinc-500/25 bg-zinc-500/10 text-[var(--text-muted)]',
       },
     },
     defaultVariants: {

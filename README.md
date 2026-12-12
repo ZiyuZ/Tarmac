@@ -23,7 +23,7 @@
 Tarmac queues, dispatches, and monitors shell commands across local and remote Linux/WSL2 machines from a single binary. It is built for workflows where coding agents or developers iterate on code locally and offload builds, evaluations, batch pipelines, or GPU workloads to remote hosts without the overhead of Slurm or Kubernetes.
 
 <p align="center">
-  <img src="docs/assets/screenshot.webp" alt="Tarmac Web UI" width="100%" />
+  <img src="docs/assets/screenshot.webp" alt="Tarmac dashboard showing the job queue, training progress and structured logs in dark mode" width="100%" />
 </p>
 
 ## Agent-First Workflow
@@ -98,7 +98,7 @@ Open `http://127.0.0.1:7700` to manage nodes, monitor queues, and view metrics. 
 
 Open the dashboard over HTTPS or a loopback address. Use your browser’s install menu or choose **Install Tarmac** in the command palette when the browser offers installation. Live data requires a controller connection.
 
-The controller saves appearance, language, chart preferences, table sorting and saved filters in SQLite. All devices on this controller share those choices. The sidebar width is device-specific. Notification history supports archiving and restoring individual receipts or the currently loaded rows. Archived receipts still count for delivery deduplication.
+The controller saves appearance, language, chart preferences, table orientation, sorting and saved filters in SQLite. All devices on this controller share those choices. The sidebar width is device-specific. Notification history supports archiving and restoring individual receipts or the currently loaded rows. Archived receipts still count for delivery deduplication.
 
 Before upgrading, let active jobs finish and back up the database. The controller migrates to schema version 3 on first start. Use the same release on the controller and workers.
 
@@ -254,7 +254,9 @@ if job.enabled and not job.flush(timeout=5):
 - `job.track(items)` reports percent after each loop body completes, using `len(items)` or an explicit `total`. A break or exception skips the final 100%. Set `unit="epoch"` or `unit="step"` to also count completed items from one. `min_interval` defaults to one second. Use `job.progress(45)` for manual progress.
 - `job.save_json(name, value)`, `job.save_text(name, text)` and `job.save_artifact(source, name=None)` write JSON, write text or copy a file into the artifacts directory and return its `Path`. For custom file formats, `job.artifact(name)` creates parent folders and returns the destination path.
 
-For updates within an epoch use `job.metrics(step=global_step, loss=loss)`. The UI chooses the axis automatically. Star metrics per project, choose a primary metric, and pin an observation across linked charts. The table highlights column extrema and the primary metric’s best row. Integers stay whole. Decimal precision is adjustable from 1–6 places and defaults to 4.
+The job chooses one progress unit. Use `job.progress(epoch=3, total=10)` for training passes, `job.progress(step=3, total=10)` for optimizer updates or general work units, or `job.progress(30)` for percentage alone.
+
+The UI chooses the axis automatically. Star metrics per project, choose a primary metric, and pin an observation across linked charts. Use **Transpose table** beside **Primary metric** to put metrics down the left and observations across the top. Both orientations highlight individual extrema and the primary metric’s best observation. Integers stay whole. Decimal precision is adjustable from 1–6 places and defaults to 4.
 
 The queue shows heartbeats, log activity and elapsed time since actual progress separately. Repeated reports at the same progress do not reset the timer. A warning never cancels a job.
 
@@ -281,7 +283,7 @@ curl -fsS --max-time 3 --noproxy '*' "$TARMAC_REPORT_URL" -H 'Content-Type: appl
 
 ### Structured logs
 
-After a retry, use the selector on the Logs tab to inspect a previous exit code, failure reason and log. Older archives may contain only the log. Formatted logs hide blank lines. **Raw** shows them again.
+After a retry, use the selector on the Logs tab to inspect a previous exit code, failure reason and log. Older archives may contain only the log. Hover or tap a record’s time or module for the full timestamp and source. The viewer highlights assignments, numbers and literals in plain and structured messages. **Raw** shows the original text and blank lines.
 
 The Logs tab wraps each stdout or stderr record to the panel width. Tagged JSON and timestamped Loguru lines with a call site show the level and source separately. Search, filter by level or logger, or switch to the original text. SDK fields appear alongside the message. Logging goes to stdout without an HTTP request.
 

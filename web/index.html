@@ -17,7 +17,7 @@
         } catch {}
         root.lang = language.startsWith('zh') ? 'zh-CN' : 'en'
         const color = document.querySelector('meta[name="theme-color"]')
-        const syncTheme = () => color.content = root.classList.contains('dark') ? '#0c0d0f' : '#fafaf9'
+        const syncTheme = () => color.content = root.classList.contains('dark') ? '#181e28' : '#fafaf9'
         syncTheme()
         new MutationObserver(syncTheme).observe(root, { attributeFilter: ['class'] })
 
@@ -36,7 +36,7 @@
     </script>
     <style>
       html { background: #fafaf9 }
-      html.dark { background: #0c0d0f; color-scheme: dark }
+      html.dark { background: #181e28; color-scheme: dark }
       #launch { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 1rem; font: 14px system-ui; text-align: center; padding: 1rem; color: #575753 }
       .dark #launch { color: #c9cdd3 }
       #launch a { display: block; margin: 1rem auto 0; width: fit-content; padding: .5rem 1rem; border-radius: .5rem; background: #2563eb; color: white; text-decoration: none }

@@ -199,7 +199,7 @@ tarmac service start|stop|restart server|worker
 tarmac service logs server|worker [-f] [-n 100]   # Linux (journalctl)
 ```
 
-`GET /api/settings` includes `ui`. Send only changed fields to `PUT /api/settings`. For example, `{"ui":{"metricsView":"table","sort":{"key":"","ascending":true}}}` sorts the coordinate column ascending. The controller shares theme, language, chart layout, precision, sorting, project metrics and saved filters across browsers. Change these only when requested. Keep secrets out of saved filters.
+`GET /api/settings` includes `ui`. Send only changed fields to `PUT /api/settings`. For example, `{"ui":{"metricsView":"table","sort":{"key":"","ascending":true}}}` sorts the coordinate column ascending. The controller shares theme, language, chart layout, precision, table orientation (`metricsTransposed`), sorting, project metrics and saved filters across browsers. Change these only when requested. Keep secrets out of saved filters.
 
 ## 5. In-Job Environment & Reporting Contract
 
@@ -267,6 +267,8 @@ For a single GPU add `-g 1` before `--`. The equivalent batch job uses `command:
 
 ### Choose the reporting frequency
 
+Choose the progress unit in the reporting script. The queue and job header have one position label. Use Epoch when counting training passes, Step when counting optimizer updates or general work units, or percent alone when no count is useful. Keep that choice consistent across phases. For per-epoch training, do not send the epoch number as `step`. Tarmac does not infer a unit from logs or the task name.
+
 Use the smallest coordinate set that describes the measurement. Send numeric values at full precision, once from rank zero. Throttle frequent updates.
 
 | Training loop | Python call | What the user sees |
@@ -275,15 +277,18 @@ Use the smallest coordinate set that describes the measurement. Send numeric val
 | Per optimizer update | `job.metrics(step=global_step, loss=loss)` | Step |
 | Updates numbered within each epoch | `job.metrics(epoch=epoch, step=batch, loss=loss)` | Observation order if steps reset, with both original counters |
 | No explicit counter | `job.metrics(loss=loss)` | Observation order |
-| Progress only | `job.progress(45)` or `job.progress(step=done, total=count)` | Queue progress |
+| Progress only | `job.progress(epoch=3, total=10)` or `job.progress(step=3, total=10)` | Epoch 3 or Step 3 with 30% |
+| Percentage only | `job.progress(45)` | 45%, preserving the last position if any |
 | Several fields in one POST | `job.report(percent=45, metrics={"epoch": 9, "loss": 0.62})` | Progress and a curve point |
+
+Choose one count for `progress()`. When measuring multiple steps within a training pass, `metrics(epoch=epoch, step=step, loss=loss)` can supply both. The progress label shows the epoch. Charts use the first coordinate that increases within each phase (epoch, then step), otherwise observation order. With HTTP use `{"metrics":{"epoch":3},"percent":30}` or `{"step":3,"percent":30}`.
 
 ### Interpret metrics and outputs
 
 - Use the same metric key for comparable measurements, e.g. `loss` with `phase="train"` and `phase="val"`. The phase identifies the series. Use `phase="test"` for held-out evaluation and `job.summary(...)` for final run-level values. The two appear separately. Use validation results to select a checkpoint. Report its actual path only when the script saved one.
 - A numbered observation is identified by execution, phase, epoch and step. Split payloads at the same coordinate merge for display, with the last value winning for each key. Never send the same measurement both as `loss` and `train/loss`. Use a group prefix for related measurements or a family such as `AP@1s`, `AP@2s`.
 - In combined charts, hover a legend label to preview one line, tap to lock it and tap again to reset. Use the picker to choose which jobs or metrics to compare.
-- Users can star metrics, select a primary metric and its direction per project, pin a point, compare linked panels, or switch to the table. The highlighted row gives the values from one observation. Column extrema may come from different rows. Display precision is configurable from 1–6 places, default 4. Ranking and CSV use raw values.
+- Users can star metrics, select a primary metric and its direction per project, pin a point, compare linked panels, or switch to the table. In table view, **Transpose table** beside the primary metric puts metrics down the left. Sorting and pinning still apply to observations. The highlighted observation shows values measured together. Individual metric extrema can come from different observations. Display precision is configurable from 1–6 places, default 4. Ranking and CSV use raw values.
 - Query `GET /api/jobs/{id}/metrics?attempt=current` for the dashboard's execution. Add `&include_messages=1` or `&after_id=N` as needed. The default is the current attempt. Use `attempt=all` for all recorded attempts. Retried jobs also have a history download in the Results tab. Keep records with unknown execution IDs out of current-run analysis. Batch comparison reads `GET /api/batches/{id}/metrics-summary` and returns `rows[].phase_metrics[phase][key]` with `value` and the reported coordinates.
 - Include `&include_messages=1` to get standalone configuration snapshots, messages and conclusions. Reports are in ascending ID order. Read the last occurrence of each field in the selected execution.
 - Read `job.job_id`, `job.job_name`, `job.batch_id`, `job.output_dir` and `job.artifacts_dir`. Both directories are pathlib paths. Save lightweight deliverables with `job.save_json("results/score.json", scores)`, `job.save_text("notes.txt", text)` or `job.save_artifact(source, name="plots/loss.png")`. Omit `name` to keep the source filename. These helpers return a path inside the artifacts directory. For custom writers, `job.artifact("plots/loss.png")` creates parent folders and returns the destination. Keep large checkpoints in durable storage.
@@ -319,7 +324,7 @@ Any language can emit the same record directly to stdout.
 
 Use the number `1` for `tarmac_log`. Supply `time` as an RFC 3339 string with a time zone (`Z` or an offset such as `+08:00`). `level`, `logger` and `message` are required strings. `fields` is an optional object. Use a JSON library to escape quotes, backslashes and embedded newlines. Disable pretty-printing and log prefixes so each line starts with `{`.
 
-The Logs tab wraps long records, including plain stdout and stderr. Formatted rows skip blank lines. Switch to raw text to see them. You can search across fields. Timestamped Loguru lines of the form `2026-04-20 09:10:00.000 +08:00 | INFO | train.module:fit:12 - started` also support level and logger filters. The logger is `train.module` here. Use tagged JSON for explicit fields or multiline messages. Each JSON record occupies one physical line on stdout. Do not manually wrap long records.
+The Logs tab wraps long records, including plain stdout and stderr. Hover or tap the time or module to see the full timestamp and source. The viewer colors assignments, numbers, booleans and quoted strings in messages and skips blank lines. This styling is visual only. Use the raw view for the original text and blank lines. You can search across fields. Timestamped Loguru lines of the form `2026-04-20 09:10:00.000 +08:00 | INFO | train.module:fit:12 - started` also support level and logger filters. The logger is `train.module` here. Use tagged JSON for explicit fields or multiline messages. Each JSON record occupies one physical line on stdout. Do not manually wrap long records.
 
 ### HTTP reporting for any language
 

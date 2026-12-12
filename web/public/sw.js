@@ -21,6 +21,7 @@ function connectionLost() {
     <title>Tarmac</title>
     <style>
       body { display:grid; min-height:100dvh; margin:0; place-items:center; font:14px system-ui; text-align:center }
+      @media (prefers-color-scheme: dark) { body { background:#181e28; color:#e5ebf4 } }
       a { display:inline-block; background:#2563eb; border-radius:8px; color:white; padding:8px 16px; text-decoration:none }
     </style>
     <main>

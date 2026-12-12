@@ -102,7 +102,7 @@ export function MetricFocus({ columns, focus, save, canEdit }: Props) {
                         aria-pressed={chosen && focus.primary?.goal === goal}
                         aria-label={label}
                         className={cn(
-                          'cursor-pointer rounded p-1.5 hover:bg-[var(--bg-subtle)] aria-pressed:bg-[var(--text-primary)] aria-pressed:text-[var(--bg-surface)]',
+                          'cursor-pointer rounded p-1.5 hover:bg-[var(--bg-subtle)] aria-pressed:bg-[var(--accent-soft)] aria-pressed:text-[var(--accent)]',
                           c.goal !== goal && 'text-[var(--text-muted)]',
                         )}
                         onClick={() => save({ ...focus, primary: { id: c.id, goal } })}

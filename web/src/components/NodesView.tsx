@@ -15,7 +15,6 @@ import {
 import { api } from '../api';
 import { interpolate, useI18n } from '../i18n';
 import type { Node } from '../types';
-import type { Theme } from '../hooks/useTheme';
 import { formatRelativeTime } from '../utils';
 import { ClusterOverview } from './analytics/ClusterOverview';
 import { NodeGPU } from './NodeGPU';
@@ -38,7 +37,7 @@ function ResourceMeter({ label, value, percent }: { label: string; value: string
       {percent !== undefined && (
         <div className="h-1.5 min-w-6 flex-1 overflow-hidden rounded-full bg-[var(--border-hairline)] @min-[540px]:order-last @min-[540px]:basis-full">
           <div
-            className="h-full rounded-full bg-zinc-700 transition-[width] dark:bg-zinc-300"
+            className="h-full rounded-full bg-[var(--meter)] transition-[width]"
             style={{ width: `${Math.min(100, Math.max(0, percent))}%` }}
           />
         </div>
@@ -83,11 +82,10 @@ function NodeResources({ node }: { node: Node }) {
 
 interface NodesViewProps {
   nodes: Node[];
-  theme: Theme;
   onRefresh: () => void;
 }
 
-export function NodesView({ nodes, theme, onRefresh }: NodesViewProps) {
+export function NodesView({ nodes, onRefresh }: NodesViewProps) {
   const { t, lang } = useI18n();
   const feedback = useFeedback();
   const [modalOpen, setModalOpen] = useState(false);
@@ -131,7 +129,7 @@ export function NodesView({ nodes, theme, onRefresh }: NodesViewProps) {
       )}
 
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {nodes.length > 0 && <ClusterOverview nodes={nodes} theme={theme} />}
+        {nodes.length > 0 && <ClusterOverview nodes={nodes} />}
         {nodes.length === 0 ? (
           <Card className="border-dashed px-6 py-12 text-center">
             <p className="text-sm font-medium text-[var(--text-secondary)]">{t.nodes.emptyTitle}</p>
@@ -358,7 +356,7 @@ export function NodesView({ nodes, theme, onRefresh }: NodesViewProps) {
                           <Suspense
                             fallback={<LoadingState variant="chart" label={t.nodes.usageLoading} className="mt-2 h-64" />}
                           >
-                            <NodeUsagePlot nodeId={node.id} theme={theme} />
+                            <NodeUsagePlot nodeId={node.id} />
                           </Suspense>
                         )}
                       </div>

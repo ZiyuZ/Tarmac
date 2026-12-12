@@ -1,6 +1,7 @@
 export interface StructuredLine {
   raw: string;
   time: string;
+  timestamp: string;
   level: string;
   logger: string;
   location?: string;
@@ -15,15 +16,24 @@ const singleLine = (s: string) => s.replace(/\r/g, '\\r').replace(/\n/g, '\\n');
 // Loguru's timestamp, severity and call site form a reliable header. Keep
 // its original clock and source line available even when displaying a short row.
 const loguru =
-  /^\d{4}-\d\d-\d\d (\d\d:\d\d:\d\d(?:\.\d+)?)(?: ?(?:Z|[+-]\d\d:?\d\d))?\s+\|\s+(TRACE|DEBUG|INFO|SUCCESS|WARN|WARNING|ERROR|CRITICAL|FATAL)\s+\|\s+([^\s:|]+):([^\s:|]+):(\d+) - (.*)$/u;
+  /^(\d{4}-\d\d-\d\d (\d\d:\d\d:\d\d(?:\.\d+)?)(?: ?(?:Z|[+-]\d\d:?\d\d))?)\s+\|\s+(TRACE|DEBUG|INFO|SUCCESS|WARN|WARNING|ERROR|CRITICAL|FATAL)\s+\|\s+([^\s:|]+):([^\s:|]+):(\d+) - (.*)$/u;
 
 export function parseLogLine(raw: string): LogLine {
   const text = raw.trimStart();
   if (!text.startsWith('{') || !text.includes('"tarmac_log"')) {
     const match = loguru.exec(text);
     if (!match) return raw;
-    const [, time, level, logger, fn, number, message] = match;
-    return { raw, time, level, logger, location: fn + ':' + number, message, fields: [] };
+    const [, timestamp, time, level, logger, fn, number, message] = match;
+    return {
+      raw,
+      timestamp,
+      time,
+      level,
+      logger,
+      location: fn + ':' + number,
+      message,
+      fields: [],
+    };
   }
   try {
     const v = JSON.parse(raw);
@@ -40,14 +50,15 @@ export function parseLogLine(raw: string): LogLine {
         (!v.fields || typeof v.fields !== 'object' || Array.isArray(v.fields)))
     )
       return raw;
-    const time = new Date(v.time).toISOString().slice(11);
+    const timestamp = new Date(v.time).toISOString();
     const fields = Object.entries(v.fields ?? {}).map(([key, value]): [string, string] => [
       singleLine(key),
       JSON.stringify(value),
     ]);
     return {
       raw,
-      time,
+      timestamp,
+      time: timestamp.slice(11),
       level: singleLine(v.level.trim().toUpperCase()),
       logger: singleLine(v.logger),
       message: v.message,

@@ -76,5 +76,9 @@ test('launch sets the saved theme before loading the dashboard stylesheet', () =
   });
   assert.equal(root.lang, 'zh-CN');
   assert.equal(classes.has('dark'), true);
-  assert.equal(meta.content, '#0c0d0f');
+  const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
+  const canvas = css.match(/\.dark\s*\{[^}]*--bg-canvas:\s*(#[a-f0-9]+);/i)?.[1];
+  assert.ok(canvas);
+  assert.equal(meta.content, canvas);
+  assert.ok(html.includes('html.dark { background: ' + canvas));
 });

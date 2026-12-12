@@ -107,7 +107,7 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
             className={cn(
               'tarmac-toast pointer-events-auto flex items-start gap-2 rounded-lg border px-3 py-2 text-xs shadow-lg backdrop-blur',
               item.kind === 'error' ? toneClasses.danger : toneClasses.success,
-              'bg-[var(--bg-surface)]',
+              'bg-[var(--bg-raised)]',
             )}
           >
             {item.kind === 'error' ? (

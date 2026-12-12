@@ -164,3 +164,38 @@ test('formatted logs hide whitespace blocks without losing raw lines or indentat
   assert.deepEqual(filterLogs(lines, allLogs), ['one', '  two']);
   assert.deepEqual(filterLogs(lines, allLogs, true), lines);
 });
+
+test('expanded log timestamps include a date and retain the displayed clock', () => {
+  const local = parseLogLine('2026-01-01 00:15:07.100 +08:00 | INFO | metrics:train:9 - ok');
+  assert.equal(local.time, '00:15:07.100');
+  assert.equal(local.timestamp, '2026-01-01 00:15:07.100 +08:00');
+  const sdk = parseLogLine(JSON.stringify({
+    tarmac_log: 1, time: '2026-01-01T00:15:07.100+08:00', logger: 'train', level: 'INFO', message: 'ok',
+  }));
+  assert.equal(sdk.time, '16:15:07.100Z');
+  assert.equal(sdk.timestamp, '2025-12-31T16:15:07.100Z');
+});
+
+test('inline log coloring keeps text intact and separates names, values and quoted text', async () => {
+  const { highlightMessage } = await import('../src/logHighlight.ts');
+  const text = 'train/loss = -0.25 lr=1e-5 step=32 (+7.2%) best=True scale=.4 note="x=3" a=None';
+  const parts = highlightMessage(text);
+  assert.equal(parts.map(part => part.text).join(''), text);
+  assert.deepEqual(parts.filter(p => p.tone).map(p => [p.tone, p.text]), [
+    ['key', 'train/loss'], ['number', '-0.25'], ['key', 'lr'], ['number', '1e-5'],
+    ['key', 'step'], ['number', '32'], ['number', '+7.2%'], ['key', 'best'],
+    ['literal', 'True'], ['key', 'scale'], ['number', '.4'], ['key', 'note'],
+    ['string', '"x=3"'], ['key', 'a'], ['literal', 'None'],
+  ]);
+  const plain = 'v1.2.3  2026-04-21 03:12:18 job-5730  x==y a=>b GPU0 训练';
+  assert.deepEqual(highlightMessage(plain), [{ text: plain }]);
+  assert.equal(indexMatches([text], 'lr=1e-5').total, 1);
+});
+
+test('large value dumps limit styled fragments without clipping the remaining log', async () => {
+  const { highlightMessage } = await import('../src/logHighlight.ts');
+  const text = 'm=1 '.repeat(20000) + '最后一条';
+  const parts = highlightMessage(text);
+  assert.ok(parts.length < 300);
+  assert.equal(parts.map(part => part.text).join(''), text);
+});
