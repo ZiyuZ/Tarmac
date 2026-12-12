@@ -214,7 +214,7 @@ export function ComparisonCurves({ summary, columns, prefs, onSelectJob }: Props
           {t.analytics.failed} {failed.join(', ')}
         </p>
       )}
-      {loading ? (
+      {loading && !points.length ? (
         <LoadingState variant="chart" label={t.batches.compareLoading} className="h-64" />
       ) : !jobs.length ? null : !points.length ? (
         <p>{t.batches.compareEmpty}</p>

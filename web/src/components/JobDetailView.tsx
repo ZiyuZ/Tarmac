@@ -69,7 +69,7 @@ export function JobDetailView({ job, node, connected, onClose, onRefresh }: JobD
   useEffect(() => setLogFilter(allLogs), [job.execution_id]);
 
   // Metrics state
-  const { curveMetrics, summaries, messageEntries, metricsLoading, metricsError } = useJobMetrics(job);
+  const { metadata, curveMetrics, summaries, messageEntries, metricsLoading, metricsError } = useJobMetrics(job);
   const { prefs, updatePrefs } = useChartPrefs();
 
   // Live duration tick
@@ -334,7 +334,7 @@ export function JobDetailView({ job, node, connected, onClose, onRefresh }: JobD
 
           {/* Contextual right-side tab action bar */}
           <div className="flex items-center gap-1 empty:hidden">
-            {tab === 'metrics' && (
+            {tab === 'metrics' && curveMetrics.length > 0 && (
               <div className="flex items-center gap-1">
                 {(['chart', 'table'] as const).map((mode) => {
                   const label = mode === 'chart' ? t.jobDetail.viewChart : t.jobDetail.viewTable;
@@ -385,6 +385,7 @@ export function JobDetailView({ job, node, connected, onClose, onRefresh }: JobD
           <MetricsPanel
             loading={metricsLoading}
             error={metricsError}
+            metadata={metadata}
             curveMetrics={curveMetrics}
             job={job}
             summaries={summaries}

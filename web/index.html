@@ -3,11 +3,60 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#fafaf9" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Tarmac" />
+    <script>
+      // Match useTheme and useI18n before the first stylesheet or module loads.
+      (() => {
+        const root = document.documentElement
+        let language = navigator.language
+        try {
+          root.classList.toggle('dark', localStorage.getItem('tarmac-theme') === 'dark')
+          language = localStorage.getItem('tarmac-lang') || language
+        } catch {}
+        root.lang = language.startsWith('zh') ? 'zh-CN' : 'en'
+        const color = document.querySelector('meta[name="theme-color"]')
+        const syncTheme = () => color.content = root.classList.contains('dark') ? '#0c0d0f' : '#fafaf9'
+        syncTheme()
+        new MutationObserver(syncTheme).observe(root, { attributeFilter: ['class'] })
+
+        const failed = () => root.setAttribute('data-launch-error', '')
+        const onError = event => {
+          const style = event.target instanceof HTMLLinkElement && event.target.rel === 'stylesheet'
+          if (style) root.setAttribute('data-style-error', '')
+          if (style || event instanceof ErrorEvent || event.target instanceof HTMLScriptElement) failed()
+        }
+        window.addEventListener('error', onError, true)
+        window.addEventListener('load', () => window.removeEventListener('error', onError, true), { once: true })
+        setTimeout(() => {
+          if (document.getElementById('launch')) failed()
+        }, 15000)
+      })()
+    </script>
+    <style>
+      html { background: #fafaf9 }
+      html.dark { background: #0c0d0f; color-scheme: dark }
+      #launch { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 1rem; font: 14px system-ui; text-align: center; padding: 1rem; color: #575753 }
+      .dark #launch { color: #c9cdd3 }
+      #launch a { display: block; margin: 1rem auto 0; width: fit-content; padding: .5rem 1rem; border-radius: .5rem; background: #2563eb; color: white; text-decoration: none }
+      #launch [lang] { display: none }
+      [data-launch-error]:lang(zh) #launch [lang="zh-CN"], [data-launch-error]:lang(en) #launch [lang="en"] { display: block }
+    </style>
+    <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <title>Tarmac</title>
   </head>
   <body class="bg-[var(--bg-canvas)] text-[var(--text-primary)] antialiased selection:bg-blue-500/20">
-    <div id="root"></div>
+    <div id="root">
+      <div id="launch">
+        <img src="/favicon.svg" width="44" height="44" alt="Tarmac" />
+        <div lang="zh-CN" role="alert">暂时无法打开 Tarmac，请检查连接。<a href="/">重新加载</a></div>
+        <div lang="en" role="alert">Tarmac could not load. Check your connection.<a href="/">Reload</a></div>
+        <noscript>Tarmac requires JavaScript.</noscript>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

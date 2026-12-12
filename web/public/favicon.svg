@@ -1,8 +1,22 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <rect width="64" height="64" rx="14" fill="#18181B"/>
-  <rect x="13" y="15" width="38" height="7" rx="2.5" fill="#FAFAFA"/>
-  <rect x="28.5" y="26" width="7" height="9" rx="2" fill="#FAFAFA"/>
-  <rect x="28.5" y="38.5" width="7" height="11" rx="2" fill="#FAFAFA"/>
-  <rect x="15" y="26" width="3.5" height="23.5" rx="1.75" fill="#52525B"/>
-  <rect x="45.5" y="26" width="3.5" height="23.5" rx="1.75" fill="#52525B"/>
+  <defs>
+    <linearGradient id="surface" x1="0" y1="0" x2=".3" y2="1">
+      <stop stop-color="#31343a"/>
+      <stop offset="1" stop-color="#101115"/>
+    </linearGradient>
+    <linearGradient id="edges" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#6b7280"/>
+      <stop offset="1" stop-color="#484d57"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#surface)"/>
+  <g fill="#fafaf9">
+    <rect x="13" y="15" width="38" height="7" rx="2.5"/>
+    <rect x="28.5" y="26" width="7" height="9" rx="2"/>
+    <rect x="28.5" y="38.5" width="7" height="11" rx="2"/>
+  </g>
+  <g fill="url(#edges)">
+    <rect x="15" y="26" width="3.5" height="23.5" rx="1.75"/>
+    <rect x="45.5" y="26" width="3.5" height="23.5" rx="1.75"/>
+  </g>
 </svg>

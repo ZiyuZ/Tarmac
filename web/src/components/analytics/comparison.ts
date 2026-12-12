@@ -19,6 +19,7 @@ export function comparisonColumns(summary: BatchMetricsSummary, mode: 'latest' |
     let best: number | undefined;
     if (goal) {
       for (const row of summary.rows) {
+        if (row.status !== 'succeeded') continue;
         const value = sample(row)?.value;
         if (value === undefined || !Number.isFinite(value)) continue;
         if (best === undefined || (goal === 'min' ? value < best : value > best)) best = value;
@@ -36,4 +37,43 @@ export function sampleTitle(sample: MetricSample) {
   ]
     .filter(Boolean)
     .join(' · ');
+}
+
+interface ConfigColumn {
+  name: string;
+  label?: 'elapsed' | 'conclusion';
+  value: (row: BatchMetricsSummaryRow) => number | string | undefined;
+}
+
+// Preserve the distinction between missing, null and string values. Sort
+// nested object keys to avoid showing differences caused by insertion order.
+function configValue(row: BatchMetricsSummaryRow, key: string) {
+  if (!row.config || !Object.hasOwn(row.config, key)) return undefined;
+  return JSON.stringify(row.config[key], (_, value) =>
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(
+          Object.keys(value)
+            .sort()
+            .map((k) => [k, value[k]]),
+        )
+      : value,
+  );
+}
+
+export function configColumns(rows: BatchMetricsSummaryRow[]) {
+  const columns: ConfigColumn[] = [];
+  if (rows.some((row) => row.duration_sec !== undefined)) {
+    columns.push({ name: 'duration_sec', label: 'elapsed', value: (row) => row.duration_sec });
+  }
+  if (rows.some((row) => row.conclusion)) {
+    columns.push({ name: 'conclusion', label: 'conclusion', value: (row) => row.conclusion });
+  }
+  const keys = new Set(rows.flatMap((row) => Object.keys(row.config ?? {})));
+  const common: ConfigColumn[] = [];
+  for (const key of [...keys].sort()) {
+    const value = (row: BatchMetricsSummaryRow) => configValue(row, key);
+    const values = new Set(rows.map(value));
+    (values.size > 1 ? columns : common).push({ name: 'config.' + key, value });
+  }
+  return columns.concat(common);
 }

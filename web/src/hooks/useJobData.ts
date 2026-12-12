@@ -3,7 +3,7 @@ import { finalPhase } from '../components/analytics/metrics';
 import { mergeMetricSteps } from '../components/analytics/curves';
 import { emptyLogs, LogBuffer, type LogSnapshot } from '../logViewer';
 import { api } from '../api';
-import type { Job, JobMetric, WorkerLogsResponse } from '../types';
+import type { Job, JobMetric, ReportMetadata, WorkerLogsResponse } from '../types';
 import { isTerminalStatus } from '../utils';
 
 /** Keep the byte cursor when switching tabs or fetching the final page on exit. */
@@ -144,21 +144,25 @@ export function useJobMetrics(job: Job) {
     [metrics],
   );
 
-  const { curveMetrics, summaries } = useMemo(() => {
+  const { curveMetrics, summaries, metadata } = useMemo(() => {
+    const metadata: ReportMetadata = {};
     const curve: JobMetric[] = [];
     const finals = { test: new Map<string, number>(), summary: new Map<string, number>() };
     for (const row of metrics) {
-      if (!row.metrics || !Object.keys(row.metrics).length) continue;
+      if (row.config) metadata.config = row.config;
+      if (row.conclusion) metadata.conclusion = row.conclusion;
+      if (!row.metrics || !Object.keys(row.metrics).some((key) => key !== 'epoch')) continue;
       const phase = row.phase;
       if (finalPhase(phase)) {
         for (const [key, value] of Object.entries(row.metrics)) {
-          if (Number.isFinite(value)) finals[phase].set(key, value);
+          if (key !== 'epoch' && Number.isFinite(value)) finals[phase].set(key, value);
         }
       } else {
         curve.push(row);
       }
     }
     return {
+      metadata,
       curveMetrics: mergeMetricSteps(curve),
       summaries: (['test', 'summary'] as const)
         .filter((phase) => finals[phase].size)
@@ -166,5 +170,5 @@ export function useJobMetrics(job: Job) {
     };
   }, [metrics]);
 
-  return { curveMetrics, summaries, messageEntries, metricsLoading, metricsError };
+  return { metadata, curveMetrics, summaries, messageEntries, metricsLoading, metricsError };
 }

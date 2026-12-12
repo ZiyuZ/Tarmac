@@ -1,3 +1,4 @@
+import goals from '../../../../internal/results/goals.json' with { type: 'json' };
 import type { JobMetric } from '../../types';
 
 export function finalPhase(phase: string): phase is 'test' | 'summary' {
@@ -10,20 +11,13 @@ export function isCoordinate(key: string) {
   return key === 'epoch';
 }
 
-// Never award a best score to counters, hyperparameters, or an unfamiliar unit.
+// The CLI and dashboard use the same direction rules for named measurements.
+const minimize = new RegExp(goals.min, 'i');
+const maximize = new RegExp(goals.max, 'i');
+
 export function metricGoal(key: string): Goal | null {
-  if (
-    /(?:loss|error)|(?:^|[^a-z])(?:err|[nr]?mse|mae|mape|perplexity|ppl|wer|cer|fpr|fnr|latency|duration|elapsed|time)(?:$|[^a-z])/i.test(
-      key,
-    )
-  )
-    return 'min';
-  if (
-    /(?:^|[^a-z])(?:acc(?:uracy)?|m?ap|p?auc|auroc|auprc|precision|recall|f1|dice|[m]?iou|bleu|rouge|psnr|ssim|throughput)(?:$|[^a-z])/i.test(
-      key,
-    )
-  )
-    return 'max';
+  if (minimize.test(key)) return 'min';
+  if (maximize.test(key)) return 'max';
   return null;
 }
 

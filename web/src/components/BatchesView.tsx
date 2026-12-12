@@ -426,7 +426,7 @@ export function BatchesView({
 
                   {/* Collapsible Batch Configuration Strip */}
                   {infoOpenBatches[batch.id] && (
-                    <div className="tarmac-view-enter flex flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 py-2 text-[11px] text-[var(--text-muted)] [overflow-wrap:anywhere]">
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 py-2 text-[11px] text-[var(--text-muted)] [overflow-wrap:anywhere]">
                       <span>
                         {t.batches.configOnFailure}:{' '}
                         <span className="font-mono text-[var(--text-primary)]">
@@ -466,7 +466,7 @@ export function BatchesView({
 
                   {/* Jobs List */}
                   {!collapsed && (
-                    <div className="tarmac-view-enter divide-y divide-[var(--border-hairline)]">
+                    <div className="divide-y divide-[var(--border-hairline)]">
                       {visibleJobs.length === 0 ? (
                         <div className="px-4 py-4 text-xs text-[var(--text-muted)]">
                           {t.batches.noJobs}

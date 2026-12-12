@@ -1,12 +1,17 @@
 import { curveAxis } from '../src/components/analytics/metrics.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { comparisonColumns, sampleTitle } from '../src/components/analytics/comparison.ts';
+import {
+  comparisonColumns,
+  configColumns,
+  sampleTitle,
+} from '../src/components/analytics/comparison.ts';
 import { curvePoints } from '../src/components/analytics/curves.ts';
 
 test('winners are scoped to their metric and phase, keeping raw precision and coordinates', () => {
   const rows = [
     {
+      status: 'succeeded',
       phase_metrics: {
         val: { loss: { value: 0.5 }, epoch: { value: 1 }, lr: { value: 0.0001 } },
         train: { loss: { value: 0.01 } },
@@ -15,6 +20,7 @@ test('winners are scoped to their metric and phase, keeping raw precision and co
       },
     },
     {
+      status: 'succeeded',
       phase_metrics: {
         train: { loss: { value: 0.1 } },
         val: { loss: { value: 0.3, epoch: 3, step: 42 } },
@@ -82,4 +88,27 @@ test('each named phase in the training view can also be compared across runs', (
       .length,
     1,
   );
+});
+
+test('exclude failed runs from ranking and put differing fields first', () => {
+  const rows = [
+    {
+      status: 'failed',
+      config: { a: { x: 1, y: [0] }, b: null },
+      phase_metrics: { val: { loss: { value: 0.1 } } },
+    },
+    {
+      status: 'succeeded',
+      config: { a: { y: [0], x: 1 } },
+      phase_metrics: { val: { loss: { value: 0.2 } } },
+    },
+  ];
+  assert.equal(comparisonColumns({ rows }, 'latest')[0].best, 0.2);
+  const cols = configColumns(rows);
+  assert.deepEqual(
+    cols.map((c) => c.name),
+    ['config.b', 'config.a'],
+  );
+  assert.equal(cols[0].value(rows[0]), 'null');
+  assert.equal(cols[0].value(rows[1]), undefined);
 });

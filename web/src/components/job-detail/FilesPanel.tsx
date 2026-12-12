@@ -1,5 +1,13 @@
 import { useEffect, useState } from 'react';
-import { ChevronDown, ChevronRight, Download, FileText, Folder, FolderSync } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronRight,
+  Download,
+  FileText,
+  Folder,
+  FolderSync,
+  LoaderCircle,
+} from 'lucide-react';
 import { api } from '../../api';
 import { interpolate, useI18n } from '../../i18n';
 import type { Job, WorkerFileEntry } from '../../types';
@@ -32,17 +40,19 @@ export function FilesPanel({
   onToggleSync,
 }: FilesPanelProps) {
   const { t } = useI18n();
-  const [fileEntries, setFileEntries] = useState<WorkerFileEntry[] | null>(null);
+  const [listing, setListing] = useState<{ path: string; entries: WorkerFileEntry[] }>();
+  const fileEntries = listing?.entries;
+  const shownPath = listing?.path ?? currentPath;
+  const [revision, retry] = useState(0);
   const [filesError, setFilesError] = useState('');
 
   useEffect(() => {
     let active = true;
     setFilesError('');
-    setFileEntries(null);
     api
       .listJobFiles(job.id, currentPath)
       .then((res) => {
-        if (active) setFileEntries(res.entries ?? []);
+        if (active) setListing({ path: currentPath, entries: res.entries ?? [] });
       })
       .catch((err) => {
         if (active)
@@ -51,7 +61,7 @@ export function FilesPanel({
     return () => {
       active = false;
     };
-  }, [currentPath, job.id]);
+  }, [currentPath, job.id, revision]);
 
   return (
     <div className="min-h-0 flex-1 space-y-4 overflow-y-auto [overflow-wrap:anywhere]">
@@ -146,7 +156,10 @@ export function FilesPanel({
           </h3>
           <div className="divide-y divide-[var(--border-hairline)] rounded-lg border border-[var(--border-hairline)]">
             {job.artifacts.map((art) => (
-              <div key={art.path} className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
+              <div
+                key={art.path}
+                className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
+              >
                 <span className="flex items-center gap-2 font-mono text-[var(--text-primary)]">
                   <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
                   {art.path}
@@ -178,18 +191,25 @@ export function FilesPanel({
         <div className="mb-2 flex items-center justify-between">
           <h3 className="text-xs font-semibold text-[var(--text-secondary)]">
             {t.jobDetail.remoteOutputDir}
-            {currentPath && (
+            {shownPath && (
               <span className="ml-2 font-mono font-normal text-[var(--text-muted)]">
-                /{currentPath}
+                /{shownPath}
               </span>
             )}
           </h3>
-          {currentPath && (
+          {listing && shownPath !== currentPath && !filesError && (
+            <LoaderCircle
+              className="ml-auto size-4 motion-safe:animate-spin"
+              aria-label={t.app.loading}
+              role="status"
+            />
+          )}
+          {shownPath && (
             <Button
               variant="ghost"
               size="xs"
               onClick={() => {
-                const parts = currentPath.split('/').filter(Boolean);
+                const parts = shownPath.split('/').filter(Boolean);
                 parts.pop();
                 setCurrentPath(parts.join('/'));
               }}
@@ -199,12 +219,16 @@ export function FilesPanel({
           )}
         </div>
 
-        {filesError ? (
+        {filesError && (
           <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/50 px-4 py-6 text-center text-xs text-[var(--text-muted)]">
             {filesError}
+            <Button variant="outline" size="xs" className="ml-2" onClick={() => retry((n) => n + 1)}>
+              {t.app.refresh}
+            </Button>
           </div>
-        ) : fileEntries === null ? (
-          <LoadingState />
+        )}
+        {!fileEntries ? (
+          !filesError && <LoadingState />
         ) : fileEntries.length === 0 ? (
           <div className="rounded-lg border border-dashed border-[var(--border-hairline)] px-4 py-6 text-center text-xs text-[var(--text-muted)]">
             {t.jobDetail.noFiles}

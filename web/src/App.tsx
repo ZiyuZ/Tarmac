@@ -1,9 +1,21 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Component,
+  type ReactNode,
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useTransition,
+} from 'react';
 import {
   Bell,
   Cpu,
   Globe,
   Layers,
+  LoaderCircle,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -26,21 +38,47 @@ import { Tooltip, TooltipContent, TooltipTrigger } from './components/ui/tooltip
 import { Alert } from './components/ui/alert';
 import { LoadingState } from './components/ui/loading-state';
 
-const SettingsView = lazy(() => import('./components/SettingsView').then((m) => ({ default: m.SettingsView })));
+const SettingsView = lazy(() =>
+  import('./components/SettingsView').then((m) => ({ default: m.SettingsView })),
+);
 
-const NotifiersView = lazy(() => import('./components/NotifiersView').then((m) => ({ default: m.NotifiersView })));
+const NotifiersView = lazy(() =>
+  import('./components/NotifiersView').then((m) => ({ default: m.NotifiersView })),
+);
 
-const NodesView = lazy(() => import('./components/NodesView').then((m) => ({ default: m.NodesView })));
+const NodesView = lazy(() =>
+  import('./components/NodesView').then((m) => ({ default: m.NodesView })),
+);
 
-const JobDetailView = lazy(() => import('./components/JobDetailView').then((m) => ({ default: m.JobDetailView })));
+const JobDetailView = lazy(() =>
+  import('./components/JobDetailView').then((m) => ({ default: m.JobDetailView })),
+);
 
 type NavTab = 'batches' | 'nodes' | 'notifiers' | 'settings';
 const SIDEBAR_KEY = 'tarmac-sidebar-collapsed';
 
+class ViewBoundary extends Component<{ route: NavTab; children: ReactNode; fallback: ReactNode }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidUpdate(previous: Readonly<{ route: NavTab }>) {
+    if (this.state.failed && previous.route !== this.props.route) this.setState({ failed: false });
+  }
+
+  render() {
+    return this.state.failed ? this.props.fallback : this.props.children;
+  }
+}
+
 export function App() {
   const { theme, setTheme, toggle: toggleTheme } = useTheme();
   const { lang, toggleLang, t } = useI18n();
-  const [nav, setNav] = useState<NavTab>('batches');
+  const [pending, transition] = useTransition();
+  const [nav, navigate] = useState<NavTab>('batches');
+  const setNav = (next: NavTab) => transition(() => navigate(next));
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem(SIDEBAR_KEY);
@@ -64,10 +102,18 @@ export function App() {
   const [jobs, setJobs] = useState<Job[]>([]);
   const [nodes, setNodes] = useState<Node[]>([]);
   const [notifiers, setNotifiers] = useState<Notifier[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [ready, setReady] = useState({
+    batches: false,
+    nodes: false,
+    notifiers: false,
+    settings: true,
+  });
+  const refreshId = useRef(0);
+  const [failures, setFailures] = useState<Partial<Record<NavTab, string>>>({});
+  const error = failures[nav];
 
-  const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
+  const [selectedJobId, selectJob] = useState<string | null>(null);
+  const setSelectedJobId = (id: string | null) => transition(() => selectJob(id));
   const [source, setSource] = useState<Job>();
   const [searchRequest, setSearchRequest] = useState(0);
   const [newJobOpen, setNewJobOpen] = useState(false);
@@ -81,25 +127,38 @@ export function App() {
   };
 
   const refreshAll = useCallback(async () => {
-    try {
-      const [b, j, n, nf, info] = await Promise.all([
-        api.listBatches(),
-        api.listJobs(),
-        api.listNodes(),
-        api.listNotifiers(),
-        api.getVersion().catch(() => null),
-      ]);
-      setVersion(info?.version ?? '');
-      setBatches(b);
-      setJobs(j);
-      setNodes(n);
-      setNotifiers(nf);
-      setError('');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t.app.connectError);
-    } finally {
-      setLoading(false);
+    const id = ++refreshId.current;
+    setFailures({});
+    // A slow optional endpoint must not block the queue or clear a working view.
+    async function load<T>(section: NavTab, request: Promise<T>, apply: (value: T) => void) {
+      try {
+        const data = await request;
+        if (id !== refreshId.current) return;
+        apply(data);
+        setReady((prev) => (prev[section] ? prev : { ...prev, [section]: true }));
+      } catch (err) {
+        if (id === refreshId.current) {
+          setFailures((prev) => ({
+            ...prev,
+            [section]: err instanceof Error ? err.message : t.app.connectError,
+          }));
+        }
+      }
     }
+    await Promise.all([
+      load('batches', Promise.all([api.listBatches(), api.listJobs()]), ([b, j]) => {
+        setBatches(b);
+        setJobs(j);
+      }),
+      load('nodes', api.listNodes(), setNodes),
+      load('notifiers', api.listNotifiers(), setNotifiers),
+      api
+        .getVersion()
+        .then((info) => {
+          if (id === refreshId.current) setVersion(info.version);
+        })
+        .catch(() => {}),
+    ]);
   }, [t.app.connectError]);
 
   useEffect(() => {
@@ -136,7 +195,10 @@ export function App() {
     });
     setBatches((prev) => {
       if (prev.some((b) => b.id === job.batch_id)) return prev;
-      api.listBatches().then(setBatches).catch(() => {});
+      api
+        .listBatches()
+        .then(setBatches)
+        .catch(() => {});
       return prev;
     });
   }, []);
@@ -156,7 +218,7 @@ export function App() {
     onBatchUpdated: handleBatchUpdated,
     onBatchesArchived: (ids) => {
       const archived = new Set(ids);
-      setBatches((prev) => prev.map((b) => archived.has(b.id) ? { ...b, archived: true } : b));
+      setBatches((prev) => prev.map((b) => (archived.has(b.id) ? { ...b, archived: true } : b)));
     },
     onJobUpdated: handleJobUpdated,
     onJobProgress: handleJobProgress,
@@ -175,10 +237,7 @@ export function App() {
       ).length,
     [jobs],
   );
-  const onlineNodes = useMemo(
-    () => nodes.filter((n) => n.status === 'online').length,
-    [nodes],
-  );
+  const onlineNodes = useMemo(() => nodes.filter((n) => n.status === 'online').length, [nodes]);
 
   const navItems: {
     id: NavTab;
@@ -227,8 +286,24 @@ export function App() {
                 <rect x="10" y="12" width="44" height="8" rx="3" fill="currentColor" />
                 <rect x="28" y="25" width="8" height="11" rx="2.5" fill="currentColor" />
                 <rect x="28" y="40" width="8" height="12" rx="2.5" fill="currentColor" />
-                <rect x="12" y="25" width="4" height="27" rx="2" fill="currentColor" opacity="0.35" />
-                <rect x="48" y="25" width="4" height="27" rx="2" fill="currentColor" opacity="0.35" />
+                <rect
+                  x="12"
+                  y="25"
+                  width="4"
+                  height="27"
+                  rx="2"
+                  fill="currentColor"
+                  opacity="0.35"
+                />
+                <rect
+                  x="48"
+                  y="25"
+                  width="4"
+                  height="27"
+                  rx="2"
+                  fill="currentColor"
+                  opacity="0.35"
+                />
               </svg>
             </div>
             <span className="hidden truncate text-sm font-semibold tracking-tight @min-[9.5rem]/rail:block">
@@ -269,9 +344,7 @@ export function App() {
                     )}
                   </button>
                 </TooltipTrigger>
-                {sidebarCollapsed && (
-                  <TooltipContent side="right">{item.label}</TooltipContent>
-                )}
+                {sidebarCollapsed && <TooltipContent side="right">{item.label}</TooltipContent>}
               </Tooltip>
             );
           })}
@@ -298,7 +371,11 @@ export function App() {
                 </span>
               </button>
             </PopoverTrigger>
-            <PopoverContent side="right" align="end" className="w-72 max-w-[min(18rem,calc(100vw-3.5rem))] p-0">
+            <PopoverContent
+              side="right"
+              align="end"
+              className="w-72 max-w-[min(18rem,calc(100vw-3.5rem))] p-0"
+            >
               <div className="border-b border-[var(--border-hairline)] px-3.5 py-2.5">
                 <div className="text-xs font-semibold text-[var(--text-primary)]">
                   {t.settings.controllerTitle}
@@ -318,7 +395,9 @@ export function App() {
                     {t.settings.endpoint}
                   </span>
                   <code className="text-right font-mono text-[11px] text-[var(--text-primary)] [overflow-wrap:anywhere]">
-                    {typeof window !== 'undefined' ? window.location.origin : 'http://127.0.0.1:7700'}
+                    {typeof window !== 'undefined'
+                      ? window.location.origin
+                      : 'http://127.0.0.1:7700'}
                   </code>
                 </div>
                 <div className="flex items-center justify-between gap-2">
@@ -385,33 +464,53 @@ export function App() {
           </h1>
 
           <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
-            <CommandPalette jobs={jobs}
+            <CommandPalette
+              jobs={jobs}
               create={() => create()}
               search={() => {
                 setNav('batches');
                 setSelectedJobId(null);
-                setSearchRequest(n => n + 1);
+                setSearchRequest((n) => n + 1);
               }}
-              openJob={(id) => { setNav('batches'); setSelectedJobId(id); }}
+              openJob={(id) => {
+                setNav('batches');
+                setSelectedJobId(id);
+              }}
               actions={[
-                ...navItems.map(item => ({ label: item.label, run: () => {
-                  setNav(item.id);
-                  if (item.id === 'batches') setSelectedJobId(null);
-                } })),
+                ...navItems.map((item) => ({
+                  label: item.label,
+                  run: () => {
+                    setNav(item.id);
+                    if (item.id === 'batches') setSelectedJobId(null);
+                  },
+                })),
                 { label: t.app.refresh, run: refreshAll },
-                { label: theme === 'light' ? t.app.switchToDark : t.app.switchToLight, run: toggleTheme },
-                ...(selectedJob && nav === 'batches' ? [{ label: t.jobActions.copy, run: () => create('', selectedJob) }] : []),
-              ]} />
+                {
+                  label: theme === 'light' ? t.app.switchToDark : t.app.switchToLight,
+                  run: toggleTheme,
+                },
+                ...(selectedJob && nav === 'batches'
+                  ? [{ label: t.jobActions.copy, run: () => create('', selectedJob) }]
+                  : []),
+              ]}
+            />
             {/* Nodes Online Summary Popover */}
             <Popover open={nodesPopoverOpen} onOpenChange={setNodesPopoverOpen}>
               <PopoverTrigger asChild>
-                <Button variant="ghost" aria-label={t.app.clusterOverview} size="default" className="px-2">
+                <Button
+                  variant="ghost"
+                  aria-label={t.app.clusterOverview}
+                  size="default"
+                  className="px-2"
+                >
                   <span
                     className={`h-2 w-2 rounded-full ${
                       onlineNodes > 0 ? 'bg-emerald-500' : 'bg-zinc-400'
                     }`}
                   />
-                  <span className="text-xs tabular-nums sm:hidden">{onlineNodes}/{nodes.length}</span>
+                  <span className="text-xs tabular-nums sm:hidden">
+                    {onlineNodes}/{nodes.length}
+                  </span>
                   <span className="hidden sm:inline tabular-nums text-[11px]">
                     {interpolate(t.app.nodesOnline, {
                       online: onlineNodes,
@@ -455,10 +554,8 @@ export function App() {
                       const avgUtil =
                         gpuCount > 0
                           ? Math.round(
-                              (node.gpu_snapshot ?? []).reduce(
-                                (s, g) => s + g.utilization,
-                                0,
-                              ) / gpuCount,
+                              (node.gpu_snapshot ?? []).reduce((s, g) => s + g.utilization, 0) /
+                                gpuCount,
                             )
                           : 0;
 
@@ -498,14 +595,17 @@ export function App() {
                             )}
                             {node.mem_total_mb ? (
                               <span>
-                                {t.nodes.ram} {(node.mem_used_mb ?? 0) > 0 ? ((node.mem_used_mb ?? 0) / 1024).toFixed(1) : '0.0'}/
-                                {(node.mem_total_mb / 1024).toFixed(1)}G
+                                {t.nodes.ram}{' '}
+                                {(node.mem_used_mb ?? 0) > 0
+                                  ? ((node.mem_used_mb ?? 0) / 1024).toFixed(1)
+                                  : '0.0'}
+                                /{(node.mem_total_mb / 1024).toFixed(1)}G
                               </span>
                             ) : null}
                             {gpuCount > 0 && (
                               <span>
-                                GPU {(vramUsed / 1024).toFixed(1)}/{(vramTotal / 1024).toFixed(1)}G ·{' '}
-                                {avgUtil}%
+                                GPU {(vramUsed / 1024).toFixed(1)}/{(vramTotal / 1024).toFixed(1)}G
+                                · {avgUtil}%
                               </span>
                             )}
                           </div>
@@ -556,45 +656,68 @@ export function App() {
           </div>
         </header>
 
-        <main className="flex min-h-0 flex-1 flex-col overflow-hidden p-2.5 sm:p-5">
+        <main
+          aria-busy={pending || (!ready[nav] && !error)}
+          className="relative flex min-h-0 flex-1 flex-col overflow-hidden p-2.5 sm:p-5"
+        >
+          {pending && (
+            <LoaderCircle
+              aria-label={t.app.loading}
+              role="status"
+              className="absolute right-3 top-2 z-10 size-4 text-[var(--accent)] motion-safe:animate-spin"
+            />
+          )}
           {error && (
-            <Alert tone="danger" className="mb-3 shrink-0">
-              {error}
+            <Alert tone="danger" className="mb-3 flex shrink-0 items-center justify-between gap-3">
+              <span>{error}</span>
+              <Button variant="outline" size="sm" onClick={refreshAll}>
+                {t.app.refresh}
+              </Button>
             </Alert>
           )}
 
-          {loading ? (
-            <LoadingState />
+          {!ready[nav] ? (
+            !error && <LoadingState />
           ) : (
-            <Suspense fallback={<LoadingState />}>
-              <div key={nav} className="tarmac-view-enter min-h-0 flex-1 overflow-hidden">
-                {nav === 'batches' && (
-                  <div
-                    className={`grid h-full min-h-0 gap-4 ${
-                      selectedJob ? 'grid-cols-1 xl:grid-cols-12' : 'grid-cols-1'
-                    }`}
-                  >
+            <ViewBoundary
+              route={nav}
+              fallback={
+                <Alert tone="danger" className="flex items-center justify-between gap-3">
+                  {t.app.viewError}
+                  <Button size="sm" onClick={() => window.location.reload()}>
+                    {t.settings.reload}
+                  </Button>
+                </Alert>
+              }
+            >
+              <Suspense fallback={<LoadingState />}>
+                <div className="min-h-0 flex-1 overflow-hidden">
+                  {nav === 'batches' && (
                     <div
-                      className={`min-h-0 overflow-hidden ${
-                        selectedJob ? 'hidden xl:col-span-5 xl:block' : ''
+                      className={`grid h-full min-h-0 gap-4 ${
+                        selectedJob ? 'grid-cols-1 xl:grid-cols-12' : 'grid-cols-1'
                       }`}
                     >
-                      <BatchesView
-                        batches={batches}
-                        jobs={jobs}
-                        nodes={nodes}
-                        connected={connected}
-                        selectedJobId={selectedJobId}
-                        onSelectJob={(id) => setSelectedJobId(id)}
-                        onOpenNewJob={create}
-                        searchRequest={searchRequest}
-                        onSearchFocused={() => setSearchRequest(0)}
-                        onRefresh={refreshAll}
-                      />
-                    </div>
-                    {selectedJob && (
-                      <div key={selectedJob.id} className="tarmac-view-enter min-h-0 overflow-hidden xl:col-span-7">
-                        <Suspense fallback={<LoadingState />}>
+                      <div
+                        className={`min-h-0 overflow-hidden ${
+                          selectedJob ? 'hidden xl:col-span-5 xl:block' : ''
+                        }`}
+                      >
+                        <BatchesView
+                          batches={batches}
+                          jobs={jobs}
+                          nodes={nodes}
+                          connected={connected}
+                          selectedJobId={selectedJobId}
+                          onSelectJob={(id) => setSelectedJobId(id)}
+                          onOpenNewJob={create}
+                          searchRequest={searchRequest}
+                          onSearchFocused={() => setSearchRequest(0)}
+                          onRefresh={refreshAll}
+                        />
+                      </div>
+                      {selectedJob && (
+                        <div key={selectedJob.id} className="min-h-0 overflow-hidden xl:col-span-7">
                           <JobDetailView
                             job={selectedJob}
                             node={nodes.find((n) => n.id === selectedJob.assigned_node)}
@@ -602,25 +725,25 @@ export function App() {
                             onClose={() => setSelectedJobId(null)}
                             onRefresh={refreshAll}
                           />
-                        </Suspense>
-                      </div>
-                    )}
-                  </div>
-                )}
+                        </div>
+                      )}
+                    </div>
+                  )}
 
-                {nav === 'nodes' && (
-                  <NodesView nodes={nodes} theme={theme} onRefresh={refreshAll} />
-                )}
+                  {nav === 'nodes' && (
+                    <NodesView nodes={nodes} theme={theme} onRefresh={refreshAll} />
+                  )}
 
-                {nav === 'notifiers' && (
-                  <NotifiersView notifiers={notifiers} onRefresh={refreshAll} />
-                )}
+                  {nav === 'notifiers' && (
+                    <NotifiersView notifiers={notifiers} onRefresh={refreshAll} />
+                  )}
 
-                {nav === 'settings' && (
-                  <SettingsView theme={theme} onSetTheme={setTheme} connected={connected} />
-                )}
-              </div>
-            </Suspense>
+                  {nav === 'settings' && (
+                    <SettingsView theme={theme} onSetTheme={setTheme} connected={connected} />
+                  )}
+                </div>
+              </Suspense>
+            </ViewBoundary>
           )}
         </main>
       </div>
@@ -629,7 +752,10 @@ export function App() {
         key={source?.id ?? 'blank'}
         source={source}
         open={newJobOpen}
-        onClose={() => { setNewJobOpen(false); setSource(undefined); }}
+        onClose={() => {
+          setNewJobOpen(false);
+          setSource(undefined);
+        }}
         nodes={nodes}
         notifiers={notifiers}
         defaultBatchId={newJobBatchId}

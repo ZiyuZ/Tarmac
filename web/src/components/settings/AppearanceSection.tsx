@@ -5,6 +5,7 @@ import type { Theme } from '../../hooks/useTheme';
 import { Card } from '../ui/card';
 import { Switch } from '../ui/switch';
 import { Tabs, TabsList, TabsTrigger } from '../ui/tabs';
+import { InstallApp } from './InstallApp';
 import { SectionHeader, SettingRow } from './shared';
 
 export function AppearanceSection({
@@ -47,6 +48,8 @@ export function AppearanceSection({
           </TabsList>
         </Tabs>
       </SettingRow>
+
+      <InstallApp />
 
       <SettingRow label={t.settings.metricDecimals} desc={t.settings.metricDecimalsDesc}>
         <Tabs

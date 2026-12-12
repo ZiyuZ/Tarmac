@@ -4,7 +4,7 @@ import { Button } from './ui/button';
 import { exportCsv } from './analytics/csv';
 import { useChartPrefs } from '../hooks/useChartPrefs';
 import type { Goal } from './analytics/metrics';
-import { comparisonColumns, sampleTitle } from './analytics/comparison';
+import { comparisonColumns, configColumns, sampleTitle } from './analytics/comparison';
 import { formatMetric } from '../utils';
 import { api } from '../api';
 import { interpolate, useI18n } from '../i18n';
@@ -26,7 +26,7 @@ import { LoadingState } from './ui/loading-state';
 const ComparisonCurves = lazy(() =>
   import('./analytics/ComparisonCurves').then((m) => ({ default: m.ComparisonCurves })),
 );
-type ComparisonMode = 'test' | 'latest' | 'curves';
+type ComparisonMode = 'test' | 'latest' | 'curves' | 'config';
 
 interface BatchCompareModalProps {
   batchId: string | null;
@@ -39,7 +39,7 @@ export function BatchCompareModal({ batchId, onClose, onSelectJob }: BatchCompar
   const { prefs } = useChartPrefs();
   const [summary, setSummary] = useState<BatchMetricsSummary | null>(null);
   const [error, setError] = useState('');
-  const [mode, setMode] = useState<ComparisonMode>('test');
+  const [selection, setMode] = useState<ComparisonMode | null>(null);
   const [sortCol, setSortCol] = useState<string>('job_name');
   const [sortAsc, setSortAsc] = useState(true);
 
@@ -53,7 +53,7 @@ export function BatchCompareModal({ batchId, onClose, onSelectJob }: BatchCompar
       .then((res) => {
         if (cancelled) return;
         setSummary(res);
-        setMode(comparisonColumns(res, 'test').length ? 'test' : 'latest');
+        setMode(null);
         setSortCol('job_name');
         setSortAsc(true);
       })
@@ -70,7 +70,10 @@ export function BatchCompareModal({ batchId, onClose, onSelectJob }: BatchCompar
 
   const final = useMemo(() => (summary ? comparisonColumns(summary, 'test') : []), [summary]);
   const latest = useMemo(() => (summary ? comparisonColumns(summary, 'latest') : []), [summary]);
+  const config = useMemo(() => configColumns(summary?.rows ?? []), [summary]);
+  const mode = selection ?? (final.length ? 'test' : latest.length ? 'latest' : 'config');
   const columns = mode === 'test' ? final : latest;
+  const showConfig = mode === 'config';
 
   const sortedRows = useMemo(() => {
     const rows = [...(summary?.rows ?? [])];
@@ -109,13 +112,21 @@ export function BatchCompareModal({ batchId, onClose, onSelectJob }: BatchCompar
 
   const download = () => {
     exportCsv(batchId + '-' + mode, [
-      ['job_id', 'job_name', 'status', 'node', ...columns.map((col) => col.name)],
+      [
+        'job_id',
+        'job_name',
+        'status',
+        'node',
+        ...(showConfig ? config.map((col) => col.name) : columns.map((col) => col.name)),
+      ],
       ...sortedRows.map((row) => [
         row.job_id,
         row.job_name,
         row.status,
         row.node,
-        ...columns.map((col) => col.sample(row)?.value),
+        ...(showConfig
+          ? config.map((col) => col.value(row))
+          : columns.map((col) => col.sample(row)?.value)),
       ]),
     ]);
   };
@@ -132,26 +143,31 @@ export function BatchCompareModal({ batchId, onClose, onSelectJob }: BatchCompar
                 {interpolate(t.batches.compareSubtitle, { id: batchId ?? '' })}
               </DialogDescription>
             </div>
-            <Tabs
-              value={mode}
-              onValueChange={(v) => {
-                setSortCol('job_name');
-                setSortAsc(true);
-                setMode(v as ComparisonMode);
-              }}
-            >
-              <TabsList className="h-auto flex-wrap [&>button]:px-2 [&>button]:py-1">
-                <TabsTrigger value="test" disabled={!final.length}>
-                  {t.batches.tabTestFinal}
-                </TabsTrigger>
-                <TabsTrigger value="latest" disabled={!latest.length}>
-                  {t.batches.tabLatest}
-                </TabsTrigger>
-                <TabsTrigger value="curves" disabled={!latest.length}>
-                  {t.analytics.curves}
-                </TabsTrigger>
-              </TabsList>
-            </Tabs>
+            {(final.length > 0 || latest.length > 0) && (
+              <Tabs
+                value={mode}
+                onValueChange={(v) => {
+                  setSortCol('job_name');
+                  setSortAsc(true);
+                  setMode(v as ComparisonMode);
+                }}
+              >
+                <TabsList className="h-auto flex-wrap [&>button]:px-2 [&>button]:py-1">
+                  <TabsTrigger value="test" disabled={!final.length}>
+                    {t.batches.tabTestFinal}
+                  </TabsTrigger>
+                  <TabsTrigger value="latest" disabled={!latest.length}>
+                    {t.batches.tabLatest}
+                  </TabsTrigger>
+                  <TabsTrigger value="curves" disabled={!latest.length}>
+                    {t.analytics.curves}
+                  </TabsTrigger>
+                  {config.length > 0 && (
+                    <TabsTrigger value="config">{t.metrics.details}</TabsTrigger>
+                  )}
+                </TabsList>
+              </Tabs>
+            )}
           </div>
         </DialogHeader>
         <DialogBody className="flex flex-col">
@@ -161,13 +177,15 @@ export function BatchCompareModal({ batchId, onClose, onSelectJob }: BatchCompar
             </Alert>
           ) : !summary ? (
             <LoadingState label={t.batches.compareLoading} />
-          ) : summary.rows.length === 0 || columns.length === 0 ? (
+          ) : summary.rows.length === 0 || (showConfig ? !config.length : !columns.length) ? (
             <div className="rounded-lg border border-dashed border-[var(--border-hairline)] py-12 text-center text-xs text-[var(--text-muted)]">
               {t.batches.compareEmpty}
             </div>
           ) : mode === 'curves' ? (
             <Suspense
-              fallback={<LoadingState variant="chart" label={t.batches.compareLoading} className="h-64" />}
+              fallback={
+                <LoadingState variant="chart" label={t.batches.compareLoading} className="h-64" />
+              }
             >
               <ComparisonCurves
                 prefs={prefs}
@@ -209,22 +227,28 @@ export function BatchCompareModal({ batchId, onClose, onSelectJob }: BatchCompar
                       >
                         {t.batches.colNode} {sortCol === 'node' ? (sortAsc ? '↑' : '↓') : ''}
                       </TableHead>
-                      {columns.map((col) => (
-                        <TableHead
-                          key={col.id}
-                          title={
-                            col.goal
-                              ? col.goal === 'min'
-                                ? t.metrics.lower
-                                : t.metrics.higher
-                              : undefined
-                          }
-                          onClick={() => handleSort(col.id, col.goal)}
-                          className="cursor-pointer whitespace-nowrap text-right hover:text-[var(--text-primary)]"
-                        >
-                          {col.name} {sortCol === col.id ? (sortAsc ? '↑' : '↓') : ''}
-                        </TableHead>
-                      ))}
+                      {showConfig
+                        ? config.map((col) => (
+                            <TableHead key={col.name} className="max-w-64 [overflow-wrap:anywhere]">
+                              {col.label ? t.metrics[col.label] : col.name}
+                            </TableHead>
+                          ))
+                        : columns.map((col) => (
+                            <TableHead
+                              key={col.id}
+                              title={
+                                col.goal
+                                  ? col.goal === 'min'
+                                    ? t.metrics.lower
+                                    : t.metrics.higher
+                                  : undefined
+                              }
+                              onClick={() => handleSort(col.id, col.goal)}
+                              className="cursor-pointer whitespace-nowrap text-right hover:text-[var(--text-primary)]"
+                            >
+                              {col.name} {sortCol === col.id ? (sortAsc ? '↑' : '↓') : ''}
+                            </TableHead>
+                          ))}
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -249,26 +273,35 @@ export function BatchCompareModal({ batchId, onClose, onSelectJob }: BatchCompar
                         <TableCell className="whitespace-nowrap font-mono text-[11px] text-[var(--text-muted)]">
                           {row.node || '—'}
                         </TableCell>
-                        {columns.map((col) => {
-                          const sample = col.sample(row);
-                          const val = sample?.value;
-                          const isBest = val !== undefined && val === col.best;
-                          return (
-                            <TableCell
-                              key={col.id}
-                              title={sample ? sampleTitle(sample) : undefined}
-                              className={`whitespace-nowrap text-right tabular-nums ${
-                                isBest
-                                  ? 'font-bold text-[var(--success-text)]'
-                                  : 'text-[var(--text-secondary)]'
-                              }`}
-                            >
-                              {typeof val === 'number'
-                                ? formatMetric(val, prefs.metricDecimals)
-                                : '—'}
-                            </TableCell>
-                          );
-                        })}
+                        {showConfig
+                          ? config.map((col) => (
+                              <TableCell key={col.name}>
+                                <div className="max-h-36 min-w-20 max-w-72 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere]">
+                                  {col.value(row) ?? '—'}
+                                </div>
+                              </TableCell>
+                            ))
+                          : columns.map((col) => {
+                              const sample = col.sample(row);
+                              const val = sample?.value;
+                              const isBest =
+                                row.status === 'succeeded' && val !== undefined && val === col.best;
+                              return (
+                                <TableCell
+                                  key={col.id}
+                                  title={sample ? sampleTitle(sample) : undefined}
+                                  className={`whitespace-nowrap text-right tabular-nums ${
+                                    isBest
+                                      ? 'font-bold text-[var(--success-text)]'
+                                      : 'text-[var(--text-secondary)]'
+                                  }`}
+                                >
+                                  {typeof val === 'number'
+                                    ? formatMetric(val, prefs.metricDecimals)
+                                    : '—'}
+                                </TableCell>
+                              );
+                            })}
                       </TableRow>
                     ))}
                   </TableBody>

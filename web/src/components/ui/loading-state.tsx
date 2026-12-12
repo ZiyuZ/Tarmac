@@ -8,8 +8,6 @@ interface LoadingStateProps {
   className?: string;
 }
 
-// Delay the visual placeholder for cached routes. Keep the loading status
-// available to screen readers immediately, without announcing skeleton rows.
 export function LoadingState({ variant = 'rows', label, className }: LoadingStateProps) {
   const { t } = useI18n();
   return (
@@ -17,12 +15,15 @@ export function LoadingState({ variant = 'rows', label, className }: LoadingStat
       role="status"
       aria-label={label ?? t.app.loading}
       className={cn(
-        'min-h-0 w-full overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] motion-safe:animate-[tarmac-fade-in_120ms_ease-out_100ms_both]',
+        'min-h-0 w-full overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]',
         className,
       )}
     >
       {variant === 'chart' ? (
-        <div aria-hidden="true" className="relative flex h-full min-h-40 items-center justify-center">
+        <div
+          aria-hidden="true"
+          className="relative flex h-full min-h-40 items-center justify-center"
+        >
           <div className="absolute inset-5 grid grid-rows-4">
             {[0, 1, 2, 3].map((i) => (
               <div key={i} className="border-b border-dashed border-[var(--border-hairline)]" />
@@ -33,7 +34,7 @@ export function LoadingState({ variant = 'rows', label, className }: LoadingStat
           </div>
         </div>
       ) : (
-        <div aria-hidden="true" className="divide-y divide-[var(--border-hairline)] motion-safe:animate-pulse">
+        <div aria-hidden="true" className="divide-y divide-[var(--border-hairline)]">
           <div className="flex h-12 items-center justify-between gap-4 px-4">
             <div className="h-3 w-28 rounded bg-[var(--border-hairline)]" />
             <div className="h-6 w-16 rounded-md bg-[var(--bg-subtle)]" />

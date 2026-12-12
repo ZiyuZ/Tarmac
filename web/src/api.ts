@@ -27,6 +27,8 @@ class ApiError extends Error {
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
+    // Bound the initial read so an unresponsive controller exposes the retry action.
+    signal: !init?.method || init.method === 'GET' ? AbortSignal.timeout(30000) : undefined,
     headers: {
       'Content-Type': 'application/json',
       ...(init?.headers ?? {}),
@@ -40,6 +42,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     try {
       data = JSON.parse(text);
     } catch {
+      if (res.ok) throw new ApiError(res.status, 'Invalid JSON response from Tarmac');
       data = text;
     }
   }
@@ -98,7 +101,8 @@ export const api = {
     request<BatchMetricsSummary>(`/api/batches/${encodeURIComponent(id)}/metrics-summary`),
   archiveCompleted: (ids: string[]) =>
     request<{ archived: string[]; count: number }>('/api/batches/archive-completed', {
-      method: 'POST', body: JSON.stringify({ batch_ids: ids }),
+      method: 'POST',
+      body: JSON.stringify({ batch_ids: ids }),
     }),
   archiveBatch: (id: string) =>
     request<Batch>(`/api/batches/${encodeURIComponent(id)}/archive`, { method: 'POST' }),
@@ -134,9 +138,7 @@ export const api = {
       body: JSON.stringify({ priority }),
     }),
   getJobLogs: (id: string, offset = 0) =>
-    request<WorkerLogsResponse>(
-      `/api/jobs/${encodeURIComponent(id)}/logs?offset=${offset}`,
-    ),
+    request<WorkerLogsResponse>(`/api/jobs/${encodeURIComponent(id)}/logs?offset=${offset}`),
   jobMetricHistoryUrl: (id: string) =>
     `/api/jobs/${encodeURIComponent(id)}/metrics?attempt=all&include_messages=1`,
   getJobMetrics: (id: string, afterId = 0, includeMessages = false) =>

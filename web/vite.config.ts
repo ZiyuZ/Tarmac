@@ -3,7 +3,22 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    {
+      name: 'tarmac-launch',
+      apply: 'build',
+      // Fetch only the entry stylesheets in parallel with the launch screen.
+      // main.tsx enables them before mounting React. Lazy chunks are untouched.
+      transformIndexHtml(html) {
+        return html.replaceAll(
+          '<link rel="stylesheet" crossorigin',
+          '<link rel="stylesheet" crossorigin data-launch-style media="not all" fetchpriority="high"',
+        );
+      },
+    },
+  ],
   build: {
     outDir: 'dist',
     emptyOutDir: true,

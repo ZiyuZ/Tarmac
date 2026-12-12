@@ -215,7 +215,12 @@ export interface SubmitBatchRequest {
   jobs: CreateJobRequest[];
 }
 
-export interface JobMetric {
+export interface ReportMetadata {
+  config?: Record<string, unknown>;
+  conclusion?: string;
+}
+
+export interface JobMetric extends ReportMetadata {
   execution_id?: string;
   id: number;
   job_id: string;
@@ -233,7 +238,8 @@ export interface MetricSample {
   step?: number;
 }
 
-export interface BatchMetricsSummaryRow {
+export interface BatchMetricsSummaryRow extends ReportMetadata {
+  duration_sec?: number;
   job_id: string;
   job_name: string;
   status: JobStatus;

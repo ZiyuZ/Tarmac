@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import * as Plot from '@observablehq/plot';
 import { controllerNow } from '../clock';
 import { LoadingState } from './ui/loading-state';
@@ -33,10 +33,11 @@ export function NodeUsagePlot({ nodeId, clusterIds, theme }: NodeUsagePlotProps)
   const { prefs } = useChartPrefs();
   const { emaEnabled, emaAlpha } = prefs;
   const [hours, setHours] = useState<'1' | '6' | '24'>('1');
-  const [{ points, sampledAt }, setHistory] = useState<{
+  const [{ points, sampledAt, range }, setHistory] = useState<{
     points: NodeUsagePoint[];
     sampledAt?: number;
-  }>({ points: [] });
+    range: number;
+  }>({ points: [], range: 1 });
   const [loading, setLoading] = useState(true);
   const [failures, setFailures] = useState(0);
   const idsKey = JSON.stringify(clusterIds?.slice().sort() ?? [nodeId]);
@@ -44,9 +45,10 @@ export function NodeUsagePlot({ nodeId, clusterIds, theme }: NodeUsagePlotProps)
   const containerRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = containerRef.current;
     if (!el) return;
+    setWidth(el.clientWidth);
     const ro = new ResizeObserver((entries) => {
       const w = Math.floor(entries[0].contentRect.width);
       setWidth((prev) => (Math.abs(prev - w) > 1 ? w : prev));
@@ -75,10 +77,12 @@ export function NodeUsagePlot({ nodeId, clusterIds, theme }: NodeUsagePlotProps)
         }
       }
       setFailures(failed);
-      setHistory({
-        points: isCluster ? aggregateUsage(data, Number(hours)) : data,
-        sampledAt: controllerNow(),
-      });
+      if (failed < ids.length || !ids.length)
+        setHistory({
+          range: Number(hours),
+          points: isCluster ? aggregateUsage(data, Number(hours)) : data,
+          sampledAt: controllerNow(),
+        });
       setLoading(false);
       timer = window.setTimeout(load, 60000);
     };
@@ -135,14 +139,14 @@ export function NodeUsagePlot({ nodeId, clusterIds, theme }: NodeUsagePlotProps)
     return out;
   }, [plotData, emaEnabled, emaAlpha]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = containerRef.current;
     if (!el || plotData.length === 0 || sampledAt === undefined) return;
 
     const isDark = theme === 'dark';
     const fg = isDark ? '#d1d5db' : '#374151';
     const gridColor = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.07)';
-    const domainStart = new Date((sampledAt - Number(hours) * 3600) * 1000);
+    const domainStart = new Date((sampledAt - range * 3600) * 1000);
     const domainEnd = new Date(sampledAt * 1000);
 
     const activeData = emaEnabled ? smoothedData : plotData;
@@ -276,7 +280,7 @@ export function NodeUsagePlot({ nodeId, clusterIds, theme }: NodeUsagePlotProps)
     sampledAt,
     emaEnabled,
     points.length,
-    hours,
+    range,
     seriesNames,
     theme,
     width,
@@ -284,15 +288,19 @@ export function NodeUsagePlot({ nodeId, clusterIds, theme }: NodeUsagePlotProps)
   ]);
 
   return (
-    <div className="space-y-2.5 pt-2">
+    <div aria-busy={loading} className="space-y-2.5 pt-2">
       <div className="flex items-center justify-between gap-2">
         <span className="text-[11px] font-medium text-[var(--text-secondary)]">
-          {!loading &&
-            points.length > 0 &&
+          {points.length > 0 &&
             t.nodes.lastSample +
               ' ' +
               new Date(points.at(-1)!.created_at * 1000).toLocaleTimeString([], { hour12: false })}
         </span>
+        {(loading || failures > 0) && points.length > 0 && range !== Number(hours) && (
+          <span className="ml-auto text-[11px] text-[var(--text-muted)]">
+            {t.nodes.shownRange} {range}h
+          </span>
+        )}
         <Tabs value={hours} onValueChange={(v) => setHours(v as '1' | '6' | '24')}>
           <TabsList className="h-7">
             <TabsTrigger value="1" className="px-2 text-[10px]">
@@ -313,7 +321,7 @@ export function NodeUsagePlot({ nodeId, clusterIds, theme }: NodeUsagePlotProps)
           {t.analytics.partialUsage} {failures}
         </p>
       )}
-      {loading ? (
+      {loading && !points.length ? (
         <LoadingState variant="chart" label={t.nodes.usageLoading} className="h-64" />
       ) : plotData.length === 0 && failures > 0 ? null : plotData.length === 0 ||
         sampledAt === undefined ? (

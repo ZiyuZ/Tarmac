@@ -218,7 +218,6 @@ export function MetricChart({
     observer.observe(host);
     return () => {
       observer.disconnect();
-      host.replaceChildren();
     };
   }, [series, compact, smooth, domain, onCursor, axis]);
 

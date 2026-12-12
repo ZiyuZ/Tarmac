@@ -1,7 +1,7 @@
 import { lazy, Suspense } from 'react';
 import { useI18n } from '../../i18n';
 import { api } from '../../api';
-import type { Job, JobMetric } from '../../types';
+import type { Job, JobMetric, ReportMetadata } from '../../types';
 import type { ChartPrefs } from '../../hooks/useChartPrefs';
 import { formatMetric } from '../../utils';
 import { Alert } from '../ui/alert';
@@ -12,6 +12,7 @@ const MetricsPlot = lazy(() => import('../MetricsPlot').then((m) => ({ default: 
 interface MetricsPanelProps {
   loading: boolean;
   error: string;
+  metadata: ReportMetadata;
   curveMetrics: JobMetric[];
   job: Job;
   summaries: { phase: 'test' | 'summary'; entries: [string, number][] }[];
@@ -22,6 +23,7 @@ interface MetricsPanelProps {
 export function MetricsPanel({
   loading,
   error,
+  metadata: { config, conclusion },
   curveMetrics,
   summaries,
   job,
@@ -30,7 +32,8 @@ export function MetricsPanel({
 }: MetricsPanelProps) {
   const { t } = useI18n();
   const project = job.work_dir || job.batch_id;
-  const showPlot = curveMetrics.length > 0 || (!summaries.length && !error);
+  const showPlot =
+    curveMetrics.length > 0 || (!summaries.length && !error && !config && !conclusion);
   const placeholder = (
     <LoadingState variant={prefs.metricsView === 'table' ? 'rows' : 'chart'} className="h-64" />
   );
@@ -50,6 +53,26 @@ export function MetricsPanel({
             {t.metrics.downloadHistory}
           </a>
         </div>
+      )}
+      {conclusion && (
+        <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 px-4 py-3">
+          <h4 className="text-[11px] font-medium text-[var(--text-muted)]">
+            {t.metrics.conclusion}
+          </h4>
+          <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed [overflow-wrap:anywhere]">
+            {conclusion}
+          </p>
+        </section>
+      )}
+      {config && (
+        <details className="rounded-xl border border-[var(--border-hairline)] px-4 py-2.5 text-xs">
+          <summary className="cursor-pointer font-medium">
+            {t.metrics.config} · {Object.keys(config).length}
+          </summary>
+          <pre className="mt-2 max-h-64 overflow-auto text-[var(--text-secondary)]">
+            {JSON.stringify(config, null, 2)}
+          </pre>
+        </details>
       )}
       {summaries.map(({ phase, entries }) => (
         <div
@@ -74,17 +97,19 @@ export function MetricsPanel({
           </div>
         </div>
       ))}
-      {loading ? placeholder : showPlot && (
-        <Suspense fallback={placeholder}>
-          <MetricsPlot
-            key={project}
-            project={project}
-            metrics={curveMetrics}
-            updatePrefs={updatePrefs}
-            prefs={prefs}
-          />
-        </Suspense>
-      )}
+      {loading
+        ? placeholder
+        : showPlot && (
+            <Suspense fallback={placeholder}>
+              <MetricsPlot
+                key={project}
+                project={project}
+                metrics={curveMetrics}
+                updatePrefs={updatePrefs}
+                prefs={prefs}
+              />
+            </Suspense>
+          )}
     </div>
   );
 }
