@@ -13,9 +13,10 @@ interface SettingsViewProps {
   theme: Theme;
   onSetTheme: (theme: Theme) => void;
   connected: boolean;
+  showLimit: boolean;
 }
 
-export function SettingsView({ theme, onSetTheme, connected }: SettingsViewProps) {
+export function SettingsView({ theme, onSetTheme, connected, showLimit }: SettingsViewProps) {
   const { t } = useI18n();
   const { settings, savedSection, error, saving, backendDisabled, updateSetting } =
     useSystemSettings(connected);
@@ -49,7 +50,7 @@ export function SettingsView({ theme, onSetTheme, connected }: SettingsViewProps
               )}
               aria-disabled={backendDisabled}
             >
-              <SchedulingSection {...sectionProps} />
+              <SchedulingSection showLimit={showLimit} {...sectionProps} />
               <MonitoringSection {...sectionProps} />
               <NotificationsSection {...sectionProps} />
             </div>

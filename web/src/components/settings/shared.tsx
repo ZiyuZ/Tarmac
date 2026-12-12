@@ -78,7 +78,7 @@ export function SettingRow({
 }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
-      <div className={grow ? 'min-w-0 flex-1' : undefined}>
+      <div className={grow ? 'min-w-0 flex-auto basis-48' : 'min-w-0 flex-auto basis-72'}>
         {tip ? (
           <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-primary)]">
             <span>{label}</span>

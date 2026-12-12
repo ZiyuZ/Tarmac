@@ -38,6 +38,7 @@ const SIDEBAR_KEY = 'tarmac-sidebar-collapsed';
 export function App() {
   const { theme, setTheme, toggle: toggleTheme } = useTheme();
   const { lang, toggleLang, t } = useI18n();
+  const [showLimit, setShowLimit] = useState(false);
   const [nav, setNav] = useState<NavTab>('batches');
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     try {
@@ -195,15 +196,15 @@ export function App() {
   const activeTitle = navItems.find((item) => item.id === nav)?.label ?? t.app.title;
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+    <div className="flex h-dvh w-screen flex-col-reverse overflow-hidden sm:flex-row bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       {/* Collapsible Left Sidebar */}
       <aside
-        className={`flex shrink-0 flex-col border-r border-[var(--border-hairline)] bg-[var(--bg-surface)] transition-[width] duration-200 ${
-          sidebarCollapsed ? 'w-14' : 'w-40'
+        className={`flex shrink-0 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] pb-[env(safe-area-inset-bottom)] transition-[width] duration-200 sm:flex-col sm:border-r sm:border-t-0 ${
+          sidebarCollapsed ? 'sm:w-14' : 'sm:w-40'
         }`}
       >
         {/* Brand */}
-        <div className="flex h-12 shrink-0 items-center justify-between border-b border-[var(--border-hairline)] px-3">
+        <div className="hidden h-12 shrink-0 items-center justify-between sm:flex border-b border-[var(--border-hairline)] px-3">
           <div className="flex min-w-0 items-center gap-2.5">
             <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--text-primary)] text-[var(--bg-surface)]">
               <svg viewBox="0 0 64 64" fill="none" className="h-5 w-5" aria-hidden="true">
@@ -225,7 +226,7 @@ export function App() {
         </div>
 
         {/* Nav Items */}
-        <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2">
+        <nav className="flex min-h-0 flex-1 gap-1 p-1 sm:flex-col sm:overflow-y-auto sm:p-2">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = nav === item.id;
@@ -234,8 +235,10 @@ export function App() {
                 <TooltipTrigger asChild>
                   <button
                     type="button"
-                    onClick={() => setNav(item.id)}
-                    className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium transition-colors cursor-pointer ${
+                    aria-label={item.label}
+                    aria-current={active ? 'page' : undefined}
+                    onClick={() => { setShowLimit(false); setNav(item.id); }}
+                    className={`flex min-w-0 flex-1 items-center gap-2.5 rounded-lg py-1.5 text-xs max-sm:justify-center sm:w-full sm:flex-none sm:px-2.5 sm:py-2 font-medium transition-colors cursor-pointer ${
                       sidebarCollapsed ? 'justify-center' : 'justify-between'
                     } ${
                       active
@@ -243,13 +246,13 @@ export function App() {
                         : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
                     }`}
                   >
-                    <span className="flex min-w-0 items-center gap-2.5">
+                    <span className="flex min-w-0 flex-col items-center gap-1 sm:flex-row sm:gap-2.5">
                       <Icon className="h-4 w-4 shrink-0" />
-                      {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                      <span className={`max-w-full truncate text-[11px] sm:text-xs ${sidebarCollapsed ? 'sm:hidden' : ''}`}>{item.label}</span>
                     </span>
                     {!sidebarCollapsed && item.badge !== undefined && (
                       <span
-                        className={`rounded-full px-1.5 py-0.5 tabular-nums text-[10px] font-semibold ${
+                        className={`hidden sm:block rounded-full px-1.5 py-0.5 tabular-nums text-[10px] font-semibold ${
                           item.badgeTone === 'blue'
                             ? 'bg-blue-500/15 text-blue-600 dark:text-blue-400'
                             : 'text-[var(--text-muted)]'
@@ -269,13 +272,13 @@ export function App() {
         </nav>
 
         {/* Sidebar Footer: Controller Status + Collapse Toggle */}
-        <div className="shrink-0 space-y-1 border-t border-[var(--border-hairline)] p-2">
+        <div className="flex shrink-0 items-center sm:block sm:space-y-1 sm:border-t sm:border-[var(--border-hairline)] sm:p-2">
           <Popover>
             <PopoverTrigger asChild>
               <button
                 type="button"
                 className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer ${
-                  sidebarCollapsed ? 'justify-center px-0' : 'justify-between'
+                  sidebarCollapsed ? 'justify-center sm:px-0' : 'justify-between'
                 }`}
                 aria-label={t.settings.controllerTitle}
               >
@@ -285,7 +288,7 @@ export function App() {
                       connected ? 'bg-emerald-500' : 'bg-amber-500 animate-pulse'
                     }`}
                   />
-                  {!sidebarCollapsed && <span>{t.settings.controllerTrigger}</span>}
+                  {!sidebarCollapsed && <span className="hidden sm:inline">{t.settings.controllerTrigger}</span>}
                 </span>
               </button>
             </PopoverTrigger>
@@ -343,7 +346,8 @@ export function App() {
                 variant="ghost"
                 size="sm"
                 onClick={() => setSidebarCollapsed((c) => !c)}
-                className={`w-full ${sidebarCollapsed ? 'justify-center px-0' : 'justify-start'}`}
+                aria-label={sidebarCollapsed ? t.app.expandSidebar : t.app.collapseSidebar}
+                className={`hidden sm:inline-flex w-full ${sidebarCollapsed ? 'justify-center px-0' : 'justify-start'}`}
               >
                 {sidebarCollapsed ? (
                   <PanelLeftOpen className="h-4 w-4" />
@@ -373,13 +377,14 @@ export function App() {
             {/* Nodes Online Summary Popover */}
             <Popover open={nodesPopoverOpen} onOpenChange={setNodesPopoverOpen}>
               <PopoverTrigger asChild>
-                <Button variant="outline" size="default" className="h-8 gap-2 px-2.5">
+                <Button variant="outline" aria-label={t.app.clusterOverview} size="default" className="h-8 gap-2 px-2.5">
+                  <span className="text-xs tabular-nums sm:hidden">{onlineNodes}/{nodes.length}</span>
                   <span
                     className={`h-2 w-2 rounded-full ${
                       onlineNodes > 0 ? 'bg-emerald-500' : 'bg-zinc-400'
                     }`}
                   />
-                  <span className="tabular-nums text-[11px]">
+                  <span className="hidden sm:inline tabular-nums text-[11px]">
                     {interpolate(t.app.nodesOnline, {
                       online: onlineNodes,
                       total: nodes.length,
@@ -489,6 +494,7 @@ export function App() {
                 <Button
                   variant="outline"
                   size="default"
+                  aria-label={t.app.switchLang}
                   onClick={toggleLang}
                   className="h-8 gap-1.5 px-2.5"
                 >
@@ -506,7 +512,7 @@ export function App() {
                   size="icon"
                   onClick={toggleTheme}
                   className="h-8 w-8"
-                  aria-label="Toggle theme"
+                  aria-label={theme === 'light' ? t.app.switchToDark : t.app.switchToLight}
                 >
                   {theme === 'light' ? (
                     <Moon className="h-3.5 w-3.5" />
@@ -522,7 +528,7 @@ export function App() {
           </div>
         </header>
 
-        <main className="flex min-h-0 flex-1 flex-col overflow-hidden p-4 sm:p-5">
+        <main className="flex min-h-0 flex-1 flex-col overflow-hidden p-2.5 sm:p-5">
           {error && (
             <Alert tone="danger" className="mb-3 shrink-0">
               {error}
@@ -573,7 +579,8 @@ export function App() {
                 )}
 
                 {nav === 'nodes' && (
-                  <NodesView nodes={nodes} theme={theme} onRefresh={refreshAll} />
+                  <NodesView nodes={nodes} theme={theme} onRefresh={refreshAll}
+                    onOpenLimit={() => { setShowLimit(true); setNav('settings'); }} />
                 )}
 
                 {nav === 'notifiers' && (
@@ -581,7 +588,7 @@ export function App() {
                 )}
 
                 {nav === 'settings' && (
-                  <SettingsView theme={theme} onSetTheme={setTheme} connected={connected} />
+                  <SettingsView showLimit={showLimit} theme={theme} onSetTheme={setTheme} connected={connected} />
                 )}
               </div>
             </Suspense>

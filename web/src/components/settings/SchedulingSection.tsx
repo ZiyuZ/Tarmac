@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { Cpu } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import type { BatchFailurePolicy, SystemSettings } from '../../types';
@@ -9,13 +10,21 @@ import { SavedPill, SectionHeader, SettingRow } from './shared';
 
 interface Props {
   settings: SystemSettings;
+  showLimit: boolean;
   disabled: boolean;
   saved: SectionKey | null;
   update: UpdateSetting;
 }
 
-export function SchedulingSection({ settings, disabled, saved, update }: Props) {
+export function SchedulingSection({ settings, disabled, saved, update, showLimit }: Props) {
   const { t } = useI18n();
+  const limit = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (showLimit) {
+      limit.current?.focus({ preventScroll: true });
+      limit.current?.scrollIntoView({ block: 'center' });
+    }
+  }, [showLimit]);
   const percent = settings.external_gpu_busy_percent > 0;
   const onFailureDescription =
     settings.default_on_failure === 'stop_batch'
@@ -75,45 +84,53 @@ export function SchedulingSection({ settings, disabled, saved, update }: Props) 
         />
       </SettingRow>
 
-      <SettingRow
-        label={t.settings.externalBusyLabel}
-        tip={t.settings.externalBusyTip}
-        desc={t.settings.externalBusyDesc}
+      <div
+        ref={limit}
+        tabIndex={-1}
+        role="group"
+        aria-label={t.settings.externalBusyLabel}
+        className="focus:bg-[var(--accent-soft)] focus:outline-none"
       >
-        <div className="flex flex-wrap items-center gap-2">
-          <Tabs
-            value={percent ? 'percent' : 'fixed'}
-            onValueChange={(mode) =>
-              update('scheduling', 'external_gpu_busy_percent', mode === 'percent' ? 50 : 0)
-            }
-          >
-            <TabsList aria-label={t.settings.externalBusyLabel}>
-              <TabsTrigger value="percent" disabled={disabled}>
-                %
-              </TabsTrigger>
-              <TabsTrigger value="fixed" disabled={disabled}>
-                MiB
-              </TabsTrigger>
-            </TabsList>
-          </Tabs>
-          <UnitNumberInput
-            key={percent ? 'percent' : 'fixed'}
-            label={t.settings.externalBusyLabel}
-            value={percent ? settings.external_gpu_busy_percent : settings.external_gpu_busy_mb}
-            min={percent ? 1 : 0}
-            max={percent ? 100 : 65536}
-            unit={percent ? '%' : 'MiB'}
-            disabled={disabled}
-            onCommit={(v) =>
-              update(
-                'scheduling',
-                percent ? 'external_gpu_busy_percent' : 'external_gpu_busy_mb',
-                v,
-              )
-            }
-          />
-        </div>
-      </SettingRow>
+        <SettingRow
+          label={t.settings.externalBusyLabel}
+          tip={t.settings.externalBusyTip}
+          desc={t.settings.externalBusyDesc}
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <Tabs
+              value={percent ? 'percent' : 'fixed'}
+              onValueChange={(mode) =>
+                update('scheduling', 'external_gpu_busy_percent', mode === 'percent' ? 50 : 0)
+              }
+            >
+              <TabsList aria-label={t.settings.externalBusyLabel}>
+                <TabsTrigger value="percent" disabled={disabled}>
+                  %
+                </TabsTrigger>
+                <TabsTrigger value="fixed" disabled={disabled}>
+                  MiB
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
+            <UnitNumberInput
+              key={percent ? 'percent' : 'fixed'}
+              label={t.settings.externalBusyLabel}
+              value={percent ? settings.external_gpu_busy_percent : settings.external_gpu_busy_mb}
+              min={percent ? 1 : 0}
+              max={percent ? 100 : 65536}
+              unit={percent ? '%' : 'MiB'}
+              disabled={disabled}
+              onCommit={(v) =>
+                update(
+                  'scheduling',
+                  percent ? 'external_gpu_busy_percent' : 'external_gpu_busy_mb',
+                  v,
+                )
+              }
+            />
+          </div>
+        </SettingRow>
+      </div>
     </Card>
   );
 }

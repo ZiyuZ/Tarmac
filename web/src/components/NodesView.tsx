@@ -17,6 +17,7 @@ import { interpolate, useI18n } from '../i18n';
 import type { Node } from '../types';
 import type { Theme } from '../hooks/useTheme';
 import { formatRelativeTime } from '../utils';
+import { NodeGPU } from './NodeGPU';
 import { NodeModal } from './NodeModal';
 import { NodeStatusBadge } from './StatusBadge';
 import { Badge } from './ui/badge';
@@ -32,10 +33,11 @@ interface NodesViewProps {
   nodes: Node[];
   theme: Theme;
   onRefresh: () => void;
+  onOpenLimit: () => void;
 }
 
-export function NodesView({ nodes, theme, onRefresh }: NodesViewProps) {
-  const { t } = useI18n();
+export function NodesView({ nodes, theme, onRefresh, onOpenLimit }: NodesViewProps) {
+  const { t, lang } = useI18n();
   const feedback = useFeedback();
   const [modalOpen, setModalOpen] = useState(false);
   const [editingNode, setEditingNode] = useState<Node | null>(null);
@@ -93,7 +95,7 @@ export function NodesView({ nodes, theme, onRefresh }: NodesViewProps) {
                 <Card key={node.id} className="flex flex-col justify-between p-4">
                   <div>
                     <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div className="space-y-1">
+                      <div className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
                         <div className="flex flex-wrap items-center gap-2">
                           <Server className="h-4 w-4 text-[var(--text-muted)]" />
                           <span className="font-mono text-sm font-semibold text-[var(--text-primary)]">
@@ -128,7 +130,7 @@ export function NodesView({ nodes, theme, onRefresh }: NodesViewProps) {
                             <span>
                               · {t.nodes.seen}{' '}
                               <span className="tabular-nums font-mono">
-                                {formatRelativeTime(node.last_seen_at)}
+                                {formatRelativeTime(node.last_seen_at, lang)}
                               </span>
                             </span>
                           ) : null}
@@ -368,65 +370,9 @@ export function NodesView({ nodes, theme, onRefresh }: NodesViewProps) {
                           {isOnline ? t.nodes.noGpus : t.nodes.startToViewGpus}
                         </div>
                       ) : (
-                        node.gpu_snapshot.map((gpu) => {
-                          const vramPct =
-                            gpu.memory_total_mb > 0
-                              ? Math.min(100, (gpu.memory_used_mb / gpu.memory_total_mb) * 100)
-                              : 0;
-                          const usedGB = (gpu.memory_used_mb / 1024).toFixed(1);
-                          const totalGB = (gpu.memory_total_mb / 1024).toFixed(1);
-
-                          return (
-                            <Tooltip key={gpu.uuid || gpu.index}>
-                              <TooltipTrigger asChild>
-                                <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2">
-                                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                                    <div className="flex flex-wrap items-center gap-2">
-                                      <span className="font-mono text-[11px] font-semibold text-[var(--text-muted)]">
-                                        GPU {gpu.index}
-                                      </span>
-                                      <span className="font-medium text-[var(--text-primary)]">
-                                        {gpu.name}
-                                      </span>
-                                      {gpu.assigned_job_id && (
-                                        <Badge
-                                          variant="info"
-                                          className="rounded px-1.5 py-0 font-mono text-[10px]"
-                                        >
-                                          {gpu.assigned_job_id}
-                                        </Badge>
-                                      )}
-                                    </div>
-                                    <div className="flex items-center gap-1.5 tabular-nums text-[11px] text-[var(--text-secondary)]">
-                                      {gpu.external_busy && (
-                                        <span className="font-medium text-[var(--warning-text)]">{t.nodes.externalBusy}</span>
-                                      )}
-                                      <span className="font-mono">
-                                        {usedGB} / {totalGB} GB · {gpu.utilization}%
-                                      </span>
-                                      <span>{t.nodes.util}</span>
-                                    </div>
-                                  </div>
-                                  <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
-                                    <div
-                                      className={`h-full rounded-full transition-all ${
-                                        gpu.external_busy
-                                          ? 'bg-zinc-500/70 dark:bg-zinc-600'
-                                          : 'bg-amber-500/80 dark:bg-amber-400/80'
-                                      }`}
-                                      style={{ width: `${vramPct}%` }}
-                                    />
-                                  </div>
-                                </div>
-                              </TooltipTrigger>
-                              <TooltipContent>
-                                {gpu.external_busy
-                                  ? t.nodes.externalVramTip
-                                  : t.nodes.tarmacVramTip}
-                              </TooltipContent>
-                            </Tooltip>
-                          );
-                        })
+                        node.gpu_snapshot.map((gpu) => (
+                          <NodeGPU key={gpu.uuid || gpu.index} gpu={gpu} onOpenLimit={onOpenLimit} />
+                        ))
                       )}
 
                       {/* Expandable Usage History Chart */}

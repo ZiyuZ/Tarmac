@@ -22,9 +22,16 @@ export function formatDuration(startedAt?: number, finishedAt?: number, nowSec?:
   return `${h}h ${remM}m`;
 }
 
-export function formatRelativeTime(unixSec?: number): string {
+export function formatRelativeTime(unixSec?: number, lang = 'en'): string {
   if (!unixSec) return '—';
   const diff = Math.max(0, Math.floor(Date.now() / 1000) - unixSec);
+  if (lang === 'zh-CN') {
+    if (diff < 10) return '刚刚';
+    if (diff < 60) return `${diff} 秒前`;
+    if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`;
+    if (diff < 86400) return `${Math.floor(diff / 3600)} 小时前`;
+    return `${Math.floor(diff / 86400)} 天前`;
+  }
   if (diff < 10) return 'just now';
   if (diff < 60) return `${diff}s ago`;
   if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
