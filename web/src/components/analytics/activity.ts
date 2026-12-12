@@ -2,12 +2,13 @@ import type { Job, Node } from '../../types';
 
 const staleSeconds = 15; // Three missed node updates.
 const quietSeconds = 120;
+const recentReportSeconds = 60;
 
-function age(now: number, timestamp?: number) {
-  return timestamp ? Math.max(0, now - timestamp) : undefined;
+function age(now: number | undefined, timestamp?: number) {
+  return now !== undefined && timestamp ? Math.max(0, now - timestamp) : undefined;
 }
 
-export function jobActivity(job: Job, node: Node | undefined, connected: boolean, now: number) {
+export function jobActivity(job: Job, node: Node | undefined, connected: boolean, now: number | undefined) {
   const heartbeat = age(now, node?.last_seen_at);
   const sample = job.execution_id ? node?.execution_activity?.[job.execution_id] : undefined;
   const sampled = age(now, sample?.sampled_at);
@@ -39,13 +40,15 @@ export function jobActivity(job: Job, node: Node | undefined, connected: boolean
   function signal() {
     if (!connected) return 'disconnected';
     if (!node || node.status !== 'online') return 'offline';
+    if (now === undefined) return 'unknown';
     if (heartbeat === undefined || heartbeat >= staleSeconds) return 'stale';
     if (sampled !== undefined && sampled >= staleSeconds) return 'staleSample';
     if (sample?.stopped) return 'stopped';
     if (blocked !== undefined && blocked >= 30) return 'blocked';
     if (progress !== undefined && progress >= warnAfter) return 'unchanged';
+    // Prefer the job's own report to incidental CPU/log samples between updates.
+    if (report !== undefined && report < recentReportSeconds) return 'report';
     if (latest < staleSeconds) {
-      if (report === latest) return 'report';
       if (log === latest) return 'log';
       return 'cpu';
     }
@@ -59,6 +62,7 @@ export function jobActivity(job: Job, node: Node | undefined, connected: boolean
     cpu,
     log,
     report,
+    olderReport: report !== undefined && report >= recentReportSeconds ? report : undefined,
     progress,
     interval,
     warnAfter,

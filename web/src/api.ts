@@ -1,3 +1,4 @@
+import { controllerClock } from './clock';
 import type {
   Batch,
   BatchMetricsSummary,
@@ -32,6 +33,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     },
     ...init,
   });
+  controllerClock.observe(res.headers.get('Tarmac-Time'));
   const text = await res.text();
   let data: unknown = null;
   if (text) {

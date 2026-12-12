@@ -29,6 +29,10 @@ func (s *Store) SubmitJobs(ctx context.Context, batch *model.Batch, jobs []*mode
 	if err := insertBatch(ctx, tx, batch, true); err != nil {
 		return err
 	}
+	if err := validateBatchNotifier(ctx, tx, batch); err != nil {
+		return err
+	}
+
 	// Insert every name before resolving references, including forward references.
 	for _, job := range jobs {
 		if job == nil || job.BatchID != batch.ID {
@@ -69,4 +73,35 @@ func (s *Store) SubmitJobs(ctx context.Context, batch *model.Batch, jobs []*mode
 		job.DependsOn = deps
 	}
 	return tx.Commit()
+}
+
+// Existing batches retain their policy. Check the stored destination in the
+// same transaction as submission so an append cannot silently switch agents.
+func validateBatchNotifier(ctx context.Context, tx *sql.Tx, requested *model.Batch) error {
+	var policy model.NotifyPolicy
+	var ref string
+	if err := tx.QueryRowContext(ctx, "SELECT notify_on, notifier_ref FROM batches WHERE id = ?", requested.ID).Scan(&policy, &ref); err != nil {
+		return err
+	}
+	name, target := model.ParseNotifierRef(ref)
+	if requested.NotifierRef != "" && requested.NotifierRef != ref {
+		wantName, wantTarget := model.ParseNotifierRef(requested.NotifierRef)
+		if wantName != name || wantTarget != target {
+			return fmt.Errorf("%w: this batch has a different notifier_ref. Create a new batch for this destination", model.ErrConflict)
+		}
+	}
+	if policy == model.NotifyNone || ref == "" {
+		return nil
+	}
+	if name == "" {
+		return fmt.Errorf("%w: notifier_ref requires a notifier name", model.ErrInvalidInput)
+	}
+	notifier, err := getNotifier(ctx, tx, name)
+	if errors.Is(err, model.ErrNotFound) {
+		return fmt.Errorf("%w: notifier %q is not registered", model.ErrInvalidInput, name)
+	}
+	if err != nil {
+		return err
+	}
+	return notifier.ValidateTarget(target)
 }

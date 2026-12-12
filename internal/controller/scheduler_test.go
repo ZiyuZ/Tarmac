@@ -39,6 +39,42 @@ func TestQueueReasons(t *testing.T) {
 	}
 }
 
+func TestQueueVRAMCapacityAndAvailability(t *testing.T) {
+	small := model.GPUInfo{UUID: "small", MemoryTotalMB: 4096, MemoryFreeMB: 4096}
+	large := model.GPUInfo{UUID: "large", MemoryTotalMB: 8192, MemoryFreeMB: 8192}
+	busy := large
+	busy.AssignedJobID = "running"
+	lowFree := large
+	lowFree.MemoryFreeMB--
+	unknown := model.GPUInfo{UUID: "unknown"}
+	for _, tc := range []struct {
+		name    string
+		gpus    int
+		devices []model.GPUInfo
+		want    string
+	}{
+		{"one undersized GPU", 1, []model.GPUInfo{small}, "vram_limit"},
+		{"per-card requirement", 2, []model.GPUInfo{large, small}, "vram_limit"},
+		{"one unknown cannot satisfy two", 2, []model.GPUInfo{small, unknown}, "vram_limit"},
+		{"missing sample may qualify", 1, []model.GPUInfo{small, unknown}, "vram_capacity"},
+		{"missing sample needed", 2, []model.GPUInfo{unknown, lowFree}, "vram_capacity"},
+		{"missing sample optional", 1, []model.GPUInfo{lowFree, unknown}, "vram"},
+		{"busy card alone sufficient", 1, []model.GPUInfo{busy, unknown}, "gpu_busy"},
+		{"busy GPU may qualify", 1, []model.GPUInfo{busy, small}, "gpu_busy"},
+		{"low free memory is temporary", 1, []model.GPUInfo{lowFree, small}, "vram"},
+		{"exact fit", 1, []model.GPUInfo{small, large}, ""},
+		{"too few GPUs", 2, []model.GPUInfo{small}, "gpu_count"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			job := &model.Job{GPUs: tc.gpus, MinVRAMMB: 8192}
+			ids, why := selectGPUs(job, tc.devices, nil, defaultSettings())
+			if why.Code != tc.want || (tc.want == "") != (len(ids) == tc.gpus) {
+				t.Fatalf("wanted %q, got %+v, ids %v", tc.want, why, ids)
+			}
+		})
+	}
+}
+
 func TestUnhealthyGPUSampleDoesNotBlockCPUJobs(t *testing.T) {
 	env := setupTestController(t)
 	registerAndStartLocalNode(t, env)

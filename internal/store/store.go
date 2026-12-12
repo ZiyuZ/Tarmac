@@ -639,10 +639,10 @@ func (s *Store) UpdateBatch(ctx context.Context, b *model.Batch) error {
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE batches SET
 			project_dir = ?, on_failure = ?, notify_on = ?, notifier_ref = ?,
-			notify_debounce_sec = ?, summary_cursor_at = ?, archived = ?, updated_at = ?
+			notify_debounce_sec = ?, archived = ?, updated_at = ?
 		WHERE id = ?`,
 		b.ProjectDir, string(b.OnFailure), string(b.NotifyOn), b.NotifierRef,
-		b.NotifyDebounceSec, b.SummaryCursorAt, boolToInt(b.Archived), b.UpdatedAt, b.ID,
+		b.NotifyDebounceSec, boolToInt(b.Archived), b.UpdatedAt, b.ID,
 	)
 	if err != nil {
 		return err
@@ -1219,18 +1219,12 @@ func (s *Store) UpsertNotifier(ctx context.Context, n *model.Notifier) error {
 	}
 	n.UpdatedAt = now
 
-	cfgStr := "{}"
-	if len(n.RawConfig) > 0 {
-		cfgStr = string(n.RawConfig)
-	} else {
-		var err error
-		cfgStr, err = marshalJSONOrDefault(n.Config, "{}")
-		if err != nil {
-			return err
-		}
+	cfgStr, err := json.Marshal(n.Config)
+	if err != nil {
+		return err
 	}
 
-	_, err := s.db.ExecContext(ctx, `
+	_, err = s.db.ExecContext(ctx, `
 		INSERT INTO notifiers (name, kind, config_json, enabled, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?)
 		ON CONFLICT(name) DO UPDATE SET
@@ -1238,14 +1232,22 @@ func (s *Store) UpsertNotifier(ctx context.Context, n *model.Notifier) error {
 			config_json = excluded.config_json,
 			enabled = excluded.enabled,
 			updated_at = excluded.updated_at`,
-		n.Name, string(n.Kind), cfgStr, boolToInt(n.Enabled), n.CreatedAt, n.UpdatedAt,
+		n.Name, string(n.Kind), string(cfgStr), boolToInt(n.Enabled), n.CreatedAt, n.UpdatedAt,
 	)
 	return err
 }
 
 // GetNotifier fetches a notifier by name.
 func (s *Store) GetNotifier(ctx context.Context, name string) (*model.Notifier, error) {
-	row := s.db.QueryRowContext(ctx, `
+	return getNotifier(ctx, s.db, name)
+}
+
+type rowQuerier interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func getNotifier(ctx context.Context, db rowQuerier, name string) (*model.Notifier, error) {
+	row := db.QueryRowContext(ctx, `
 		SELECT name, kind, config_json, enabled, created_at, updated_at
 		FROM notifiers WHERE name = ?`, name)
 	n, err := scanNotifier(row)
@@ -1301,12 +1303,40 @@ func scanNotifier(row scanner) (*model.Notifier, error) {
 	}
 	n.Kind = model.NotifierKind(kind)
 	n.Enabled = enabled != 0
-	n.RawConfig = json.RawMessage(cfgJSON)
-	_ = json.Unmarshal([]byte(cfgJSON), &n.Config)
+	if err := json.Unmarshal([]byte(cfgJSON), &n.Config); err != nil {
+		return nil, fmt.Errorf("decode notifier %q: %w", n.Name, err)
+	}
 	return &n, nil
 }
 
 // --- Notification Logs CRUD ---
+
+// SummarizedJobs returns current attempts already delivered in a successful
+// summary. Timestamp order cannot identify a retry or a same-second append.
+func (s *Store) SummarizedJobs(ctx context.Context, batchID string) (map[string]bool, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT j.id
+		FROM notification_logs AS l
+		CROSS JOIN json_each(l.payload, '$.jobs') AS item
+		JOIN jobs AS j ON j.id = (item.value ->> 'id') AND j.batch_id = l.batch_id
+		WHERE l.batch_id = ? AND l.event_type = 'batch_summary' AND l.status = 'sent'
+			AND j.attempt = (item.value ->> 'attempt')
+			AND j.execution_id = COALESCE(item.value ->> 'execution_id', '')
+			AND j.status = (item.value ->> 'status')`, batchID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	sent := make(map[string]bool)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		sent[id] = true
+	}
+	return sent, rows.Err()
+}
 
 // InsertNotificationLog records a notification delivery attempt.
 func (s *Store) InsertNotificationLog(ctx context.Context, l *model.NotificationLog) error {
@@ -1316,7 +1346,12 @@ func (s *Store) InsertNotificationLog(ctx context.Context, l *model.Notification
 	if l.CreatedAt == 0 {
 		l.CreatedAt = model.NowUnix()
 	}
-	res, err := s.db.ExecContext(ctx, `
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, `
 		INSERT INTO notification_logs (batch_id, job_id, notifier_name, event_type, status, payload, error, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 		l.BatchID, l.JobID, l.NotifierName, l.EventType, l.Status, l.Payload, l.Error, l.CreatedAt,
@@ -1324,10 +1359,21 @@ func (s *Store) InsertNotificationLog(ctx context.Context, l *model.Notification
 	if err != nil {
 		return err
 	}
-	id, err := res.LastInsertId()
-	if err == nil {
-		l.ID = id
+	// This timestamp is informational. Only the per-attempt receipts above
+	// determine what to include in the next summary.
+	if l.EventType == "batch_summary" && l.Status == "sent" {
+		if _, err := tx.ExecContext(ctx, `UPDATE batches SET summary_cursor_at = ? WHERE id = ?`, l.CreatedAt, l.BatchID); err != nil {
+			return err
+		}
 	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	l.ID = id
 	return nil
 }
 

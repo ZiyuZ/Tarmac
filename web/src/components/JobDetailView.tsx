@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { controllerNow } from '../clock';
 import {
   AlertTriangle,
   Check,
@@ -28,7 +29,8 @@ import {
 } from '../utils';
 import { useJobLogs, useJobMetrics } from '../hooks/useJobData';
 import { FilesPanel } from './job-detail/FilesPanel';
-import { LogsPanel, type LogLevelFilter } from './job-detail/LogsPanel';
+import { allLogs } from '../logViewer';
+import { LogsPanel } from './job-detail/LogsPanel';
 import { MessagesPanel } from './job-detail/MessagesPanel';
 import { MetricsPanel } from './job-detail/MetricsPanel';
 import { JobStatusBadge } from './StatusBadge';
@@ -61,24 +63,25 @@ export function JobDetailView({ job, node, connected, onClose, onRefresh }: JobD
   const [copiedCmd, setCopiedCmd] = useState(false);
 
   // Logs state
-  const { logLines, logError } = useJobLogs(job, tab === 'logs');
+  const { logs, logError, logsLoading } = useJobLogs(job, tab === 'logs');
 
-  const [logLevelFilter, setLogLevelFilter] = useState<LogLevelFilter>('all');
+  const [logFilter, setLogFilter] = useState(allLogs);
+  useEffect(() => setLogFilter(allLogs), [job.execution_id]);
 
   // Metrics state
-  const { curveMetrics, summaries, messageEntries } = useJobMetrics(job);
+  const { curveMetrics, summaries, messageEntries, metricsLoading, metricsError } = useJobMetrics(job);
   const { prefs, updatePrefs } = useChartPrefs();
 
   // Live duration tick
-  const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
+  const [nowSec, setNowSec] = useState(controllerNow);
   useEffect(() => {
     if (job.finished_at || isTerminalStatus(job.status)) return;
-    const timer = window.setInterval(() => setNowSec(Math.floor(Date.now() / 1000)), 1000);
+    const timer = window.setInterval(() => setNowSec(controllerNow()), 1000);
     return () => window.clearInterval(timer);
   }, [job.status, job.finished_at]);
 
   const command = job.command.join(' ');
-  const oom = job.status === 'failed' && isOOMOrSigkill(job);
+  const oom = isOOMOrSigkill(job);
 
   useEffect(() => {
     if (tab === 'messages' && messageEntries.length === 0) {
@@ -207,7 +210,7 @@ export function JobDetailView({ job, node, connected, onClose, onRefresh }: JobD
               percent={job.progress.percent}
               step={job.progress.epoch ?? job.progress.step}
               message={job.progress.message}
-              stepLabel={job.progress.epoch !== undefined ? 'Epoch' : t.batches.step}
+              stepLabel={job.progress.epoch !== undefined ? t.batches.epoch : t.batches.step}
               className="pt-1.5"
             />
           )}
@@ -264,7 +267,7 @@ export function JobDetailView({ job, node, connected, onClose, onRefresh }: JobD
               </span>
             )}
             <span className="font-mono break-all">
-              {job.failure_reason || `${t.jobDetail.exitCode} ${job.exit_code}`}
+              {oom ? `${t.jobDetail.exitCode} ${job.exit_code}` : job.failure_reason}
             </span>
           </div>
         </div>
@@ -331,25 +334,6 @@ export function JobDetailView({ job, node, connected, onClose, onRefresh }: JobD
 
           {/* Contextual right-side tab action bar */}
           <div className="flex items-center gap-1 empty:hidden">
-            {tab === 'logs' && (
-              <Tabs
-                value={logLevelFilter}
-                onValueChange={(v) => setLogLevelFilter(v as 'all' | 'warn' | 'error')}
-              >
-                <TabsList className="h-7">
-                  <TabsTrigger value="all" className="px-2 text-[11px]">
-                    {t.jobDetail.logLevelAll}
-                  </TabsTrigger>
-                  <TabsTrigger value="warn" className="px-2 text-[11px]">
-                    {t.jobDetail.logLevelWarn}
-                  </TabsTrigger>
-                  <TabsTrigger value="error" className="px-2 text-[11px]">
-                    {t.jobDetail.logLevelError}
-                  </TabsTrigger>
-                </TabsList>
-              </Tabs>
-            )}
-
             {tab === 'metrics' && (
               <div className="flex items-center gap-1">
                 {(['chart', 'table'] as const).map((mode) => {
@@ -383,7 +367,14 @@ export function JobDetailView({ job, node, connected, onClose, onRefresh }: JobD
       {/* Tab Body (internal scroll container) */}
       <div className="relative flex min-h-[min(16rem,55dvh)] flex-1 flex-col overflow-hidden p-2.5 @min-[520px]:p-4">
         {tab === 'logs' && (
-          <LogsPanel job={job} logLines={logLines} logError={logError} levelFilter={logLevelFilter} />
+          <LogsPanel
+            job={job}
+            loading={logsLoading}
+            logs={logs}
+            logError={logError}
+            filter={logFilter}
+            onFilter={setLogFilter}
+          />
         )}
 
         {tab === 'messages' && messageEntries.length > 0 && (
@@ -392,6 +383,8 @@ export function JobDetailView({ job, node, connected, onClose, onRefresh }: JobD
 
         {tab === 'metrics' && (
           <MetricsPanel
+            loading={metricsLoading}
+            error={metricsError}
             curveMetrics={curveMetrics}
             job={job}
             summaries={summaries}

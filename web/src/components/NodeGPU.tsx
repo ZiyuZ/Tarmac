@@ -1,14 +1,8 @@
-import { ArrowUpRight } from 'lucide-react';
 import { interpolate, useI18n } from '../i18n';
 import type { GPUInfo } from '../types';
 import { Badge } from './ui/badge';
 
-interface NodeGPUProps {
-  gpu: GPUInfo;
-  onOpenLimit: () => void;
-}
-
-export function NodeGPU({ gpu, onOpenLimit }: NodeGPUProps) {
+export function NodeGPU({ gpu }: { gpu: GPUInfo }) {
   const { t } = useI18n();
   const percent =
     gpu.memory_total_mb > 0
@@ -49,16 +43,8 @@ export function NodeGPU({ gpu, onOpenLimit }: NodeGPUProps) {
         </div>
       )}
       {(gpu.vram_capacity_pending || gpu.external_busy) && (
-        <div className="flex flex-wrap items-center justify-between gap-1 text-[var(--warning-text)]">
-          <span>{gpu.vram_capacity_pending ? t.waiting.vram_capacity : t.nodes.externalVramTip}</span>
-          <button
-            type="button"
-            onClick={onOpenLimit}
-            className="inline-flex cursor-pointer items-center gap-0.5 font-medium underline-offset-2 hover:underline"
-          >
-            {t.nodes.adjustLimit}
-            <ArrowUpRight className="h-3.5 w-3.5" />
-          </button>
+        <div className="text-[var(--warning-text)]">
+          {gpu.vram_capacity_pending ? t.waiting.vram_capacity : t.nodes.externalVramTip}
         </div>
       )}
     </div>

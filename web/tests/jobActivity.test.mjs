@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { formatDuration } from '../src/utils.ts';
+import { formatAge, formatDuration, isOOMOrSigkill } from '../src/utils.ts';
 import { jobActivity } from '../src/components/analytics/activity.ts';
 
 const job = { id: 'j1', execution_id: 'e1', started_at: 100 };
@@ -111,4 +111,27 @@ test('invalid clock order cannot be displayed as a zero-second job', () => {
   assert.equal(formatDuration(30000, 2000), '—');
   assert.equal(formatDuration(30000, 30000), '0s');
   assert.equal(formatDuration(30000, 30080), '1m 20s');
+});
+
+test('recent reports take priority over incidental CPU and log samples for one minute', () => {
+  for (const seconds of [0, 3, 15, 59]) {
+    const a = check({ report_at: 502 - seconds, cpu_at: 502, log_at: 501 });
+    assert.equal(a.state, 'report');
+    assert.equal(a.olderReport, undefined);
+  }
+  const a = check({ report_at: 442, cpu_at: 502 });
+  assert.equal(a.state, 'cpu');
+  assert.equal(a.olderReport, 60);
+  assert.equal(formatAge(a.olderReport, 'zh-CN'), '1 分钟前');
+  assert.equal(formatAge(0, 'zh-CN'), '刚刚');
+  assert.equal(formatAge(9, 'en'), 'just now');
+  assert.equal(formatAge(undefined), '—');
+  assert.equal(check({ report_at: 502, stopped: true }).state, 'stopped');
+  assert.equal(check({ report_at: 502 }, { last_seen_at: 400 }).state, 'stale');
+});
+
+test('failure labels use the actual exit code and exclude manual cancellations', () => {
+  assert.equal(isOOMOrSigkill({ status: 'failed', exit_code: 137 }), true);
+  assert.equal(isOOMOrSigkill({ status: 'cancelled', exit_code: 137 }), false);
+  assert.equal(isOOMOrSigkill({ status: 'failed', exit_code: 1, failure_reason: 'room 137' }), false);
 });

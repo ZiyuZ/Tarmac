@@ -279,7 +279,7 @@ export interface NotifierConfig {
   command_template?: string;
   url?: string;
   headers?: Record<string, string>;
-  node_id?: string;
+  require_target?: boolean;
 }
 
 export interface Notifier {

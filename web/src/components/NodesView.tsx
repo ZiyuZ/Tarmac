@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import {
   Activity,
   ChevronDown,
@@ -9,13 +9,12 @@ import {
   Plus,
   PowerOff,
   Server,
-  SlidersHorizontal,
   Star,
   Trash2,
 } from 'lucide-react';
 import { api } from '../api';
 import { interpolate, useI18n } from '../i18n';
-import type { Node, SystemSettings } from '../types';
+import type { Node } from '../types';
 import type { Theme } from '../hooks/useTheme';
 import { formatRelativeTime } from '../utils';
 import { ClusterOverview } from './analytics/ClusterOverview';
@@ -24,6 +23,7 @@ import { NodeModal } from './NodeModal';
 import { NodeStatusBadge } from './StatusBadge';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
+import { LoadingState } from './ui/loading-state';
 import { Card } from './ui/card';
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip';
 import { useFeedback } from './ui/feedback';
@@ -72,7 +72,7 @@ function NodeResources({ node }: { node: Node }) {
         <ResourceMeter
           label={t.nodes.disk}
           value={disk > 0
-            ? `${interpolate(t.nodes.diskFree, { free: free.toFixed(0) })} / ${disk.toFixed(0)} GB`
+            ? `${Math.max(0, disk - free).toFixed(1)} / ${disk.toFixed(1)} GB`
             : interpolate(t.nodes.diskFree, { free: free.toFixed(1) })}
           percent={disk > 0 ? ((disk - free) / disk) * 100 : undefined}
         />
@@ -85,10 +85,9 @@ interface NodesViewProps {
   nodes: Node[];
   theme: Theme;
   onRefresh: () => void;
-  onOpenLimit: () => void;
 }
 
-export function NodesView({ nodes, theme, onRefresh, onOpenLimit }: NodesViewProps) {
+export function NodesView({ nodes, theme, onRefresh }: NodesViewProps) {
   const { t, lang } = useI18n();
   const feedback = useFeedback();
   const [modalOpen, setModalOpen] = useState(false);
@@ -96,25 +95,6 @@ export function NodesView({ nodes, theme, onRefresh, onOpenLimit }: NodesViewPro
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState('');
   const [expandedUsage, setExpandedUsage] = useState<Record<string, boolean>>({});
-
-  const [settings, setSettings] = useState<SystemSettings | null>(null);
-  useEffect(() => {
-    let active = true;
-    const load = () => api.getSettings().then((s) => {
-      if (active) setSettings(s);
-    }).catch(() => {});
-    load();
-    window.addEventListener('focus', load);
-    return () => {
-      active = false;
-      window.removeEventListener('focus', load);
-    };
-  }, []);
-  const limit = !settings
-    ? '—'
-    : settings.external_gpu_busy_percent > 0
-      ? `${settings.external_gpu_busy_percent}%`
-      : t.policies.none;
 
   const runAction = async (id: string, fn: () => Promise<unknown>) => {
     setBusyId(id);
@@ -131,12 +111,7 @@ export function NodesView({ nodes, theme, onRefresh, onOpenLimit }: NodesViewPro
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
-        <Button variant="outline" onClick={onOpenLimit} title={t.settings.externalBusyLabel}>
-          <SlidersHorizontal className="h-3.5 w-3.5" />
-          {t.nodes.globalLimit}
-          <span className="font-semibold tabular-nums">{limit}</span>
-        </Button>
+      <div className="flex shrink-0 justify-end">
         <Button
           className="h-8"
           onClick={() => {
@@ -354,7 +329,7 @@ export function NodesView({ nodes, theme, onRefresh, onOpenLimit }: NodesViewPro
                         </div>
                       ) : (
                         node.gpu_snapshot.map((gpu) => (
-                          <NodeGPU key={gpu.uuid || gpu.index} gpu={gpu} onOpenLimit={onOpenLimit} />
+                          <NodeGPU key={gpu.uuid || gpu.index} gpu={gpu} />
                         ))
                       )}
 
@@ -380,7 +355,11 @@ export function NodesView({ nodes, theme, onRefresh, onOpenLimit }: NodesViewPro
                           {t.nodes.usageHistory}
                         </button>
                         {expandedUsage[node.id] && (
-                          <Suspense fallback={<span role="status">{t.app.loading}</span>}><NodeUsagePlot nodeId={node.id} theme={theme} /></Suspense>
+                          <Suspense
+                            fallback={<LoadingState variant="chart" label={t.nodes.usageLoading} className="mt-2 h-64" />}
+                          >
+                            <NodeUsagePlot nodeId={node.id} theme={theme} />
+                          </Suspense>
                         )}
                       </div>
                     </div>

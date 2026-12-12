@@ -7,6 +7,7 @@ import type { BatchMetricsSummary, JobMetric } from '../../types';
 import type { ChartPrefs } from '../../hooks/useChartPrefs';
 import { formatMetric } from '../../utils';
 import { Button } from '../ui/button';
+import { LoadingState } from '../ui/loading-state';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { exportCsv } from './csv';
 import { curvePoints } from './curves';
@@ -214,7 +215,7 @@ export function ComparisonCurves({ summary, columns, prefs, onSelectJob }: Props
         </p>
       )}
       {loading ? (
-        <p role="status">{t.batches.compareLoading}</p>
+        <LoadingState variant="chart" label={t.batches.compareLoading} className="h-64" />
       ) : !jobs.length ? null : !points.length ? (
         <p>{t.batches.compareEmpty}</p>
       ) : (

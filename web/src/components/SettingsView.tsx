@@ -4,6 +4,7 @@ import { cn } from '../lib/utils';
 import { useSystemSettings } from '../hooks/useSystemSettings';
 import type { Theme } from '../hooks/useTheme';
 import { Alert } from './ui/alert';
+import { LoadingState } from './ui/loading-state';
 import { AppearanceSection } from './settings/AppearanceSection';
 import { MonitoringSection } from './settings/MonitoringSection';
 import { NotificationsSection } from './settings/NotificationsSection';
@@ -13,10 +14,9 @@ interface SettingsViewProps {
   theme: Theme;
   onSetTheme: (theme: Theme) => void;
   connected: boolean;
-  showLimit: boolean;
 }
 
-export function SettingsView({ theme, onSetTheme, connected, showLimit }: SettingsViewProps) {
+export function SettingsView({ theme, onSetTheme, connected }: SettingsViewProps) {
   const { t } = useI18n();
   const { settings, savedSection, error, saving, backendDisabled, updateSetting } =
     useSystemSettings(connected);
@@ -42,6 +42,7 @@ export function SettingsView({ theme, onSetTheme, connected, showLimit }: Settin
             </Alert>
           )}
 
+          {!sectionProps && !backendDisabled && <LoadingState />}
           {sectionProps && (
             <div
               className={cn(
@@ -50,7 +51,7 @@ export function SettingsView({ theme, onSetTheme, connected, showLimit }: Settin
               )}
               aria-disabled={backendDisabled}
             >
-              <SchedulingSection showLimit={showLimit} {...sectionProps} />
+              <SchedulingSection {...sectionProps} />
               <MonitoringSection {...sectionProps} />
               <NotificationsSection {...sectionProps} />
             </div>

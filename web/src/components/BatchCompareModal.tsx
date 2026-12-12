@@ -21,6 +21,7 @@ import {
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './ui/table';
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
 import { Alert } from './ui/alert';
+import { LoadingState } from './ui/loading-state';
 
 const ComparisonCurves = lazy(() =>
   import('./analytics/ComparisonCurves').then((m) => ({ default: m.ComparisonCurves })),
@@ -37,7 +38,6 @@ export function BatchCompareModal({ batchId, onClose, onSelectJob }: BatchCompar
   const { t } = useI18n();
   const { prefs } = useChartPrefs();
   const [summary, setSummary] = useState<BatchMetricsSummary | null>(null);
-  const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [mode, setMode] = useState<ComparisonMode>('test');
   const [sortCol, setSortCol] = useState<string>('job_name');
@@ -46,7 +46,6 @@ export function BatchCompareModal({ batchId, onClose, onSelectJob }: BatchCompar
   useEffect(() => {
     if (!batchId) return;
     let cancelled = false;
-    setLoading(true);
     setSummary(null);
     setError('');
     api
@@ -63,9 +62,6 @@ export function BatchCompareModal({ batchId, onClose, onSelectJob }: BatchCompar
           setError(err instanceof Error ? err.message : 'Failed to load batch metrics');
           setSummary(null);
         }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
       });
     return () => {
       cancelled = true;
@@ -159,27 +155,19 @@ export function BatchCompareModal({ batchId, onClose, onSelectJob }: BatchCompar
           </div>
         </DialogHeader>
         <DialogBody className="flex flex-col">
-          {error && (
+          {error ? (
             <Alert tone="danger" className="mb-3">
               {error}
             </Alert>
-          )}
-
-          {loading ? (
-            <div className="py-12 text-center text-xs text-[var(--text-muted)]">
-              {t.batches.compareLoading}
-            </div>
-          ) : !summary || summary.rows.length === 0 || columns.length === 0 ? (
+          ) : !summary ? (
+            <LoadingState label={t.batches.compareLoading} />
+          ) : summary.rows.length === 0 || columns.length === 0 ? (
             <div className="rounded-lg border border-dashed border-[var(--border-hairline)] py-12 text-center text-xs text-[var(--text-muted)]">
               {t.batches.compareEmpty}
             </div>
           ) : mode === 'curves' ? (
             <Suspense
-              fallback={
-                <span role="status" className="text-xs">
-                  {t.batches.compareLoading}
-                </span>
-              }
+              fallback={<LoadingState variant="chart" label={t.batches.compareLoading} className="h-64" />}
             >
               <ComparisonCurves
                 prefs={prefs}

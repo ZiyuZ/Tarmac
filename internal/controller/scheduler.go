@@ -273,14 +273,23 @@ func selectGPUs(job *model.Job, devices []model.GPUInfo, reserved map[string]boo
 	}
 	var available []string
 	reason := model.QueueReason{Code: "gpu_busy"}
+	possible := len(devices)
+	var pending, pendingIndex int
 	for _, g := range devices {
+		// Only a known total below the per-card minimum rules out a GPU
+		// permanently. Busy cards and missing samples can still qualify later.
+		if g.MemoryTotalMB > 0 && g.MemoryTotalMB < job.MinVRAMMB {
+			possible--
+			continue
+		}
 		id := deviceID(g)
 		if g.AssignedJobID != "" || reserved[id] {
 			continue
 		}
 		gpu.ApplyVRAMLimit(&g, settings.ExternalGPUBusyPercent)
 		if g.VRAMCapacityPending {
-			reason = model.QueueReason{Code: "vram_capacity", Detail: fmt.Sprintf("GPU %d", g.Index)}
+			pending++
+			pendingIndex = g.Index
 			continue
 		}
 		if g.ExternalBusy {
@@ -296,6 +305,13 @@ func selectGPUs(job *model.Job, devices []model.GPUInfo, reserved map[string]boo
 		if len(available) == job.GPUs {
 			return available, model.QueueReason{}
 		}
+	}
+	if possible < job.GPUs {
+		return nil, model.QueueReason{Code: "vram_limit", Detail: fmt.Sprintf("%d × %d MiB", job.GPUs, job.MinVRAMMB)}
+	}
+	// An unmeasured card needs attention only when the job needs it.
+	if possible-pending < job.GPUs {
+		return nil, model.QueueReason{Code: "vram_capacity", Detail: fmt.Sprintf("GPU %d", pendingIndex)}
 	}
 	return nil, reason
 }

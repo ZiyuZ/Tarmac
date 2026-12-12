@@ -1,8 +1,8 @@
 package model
 
 import (
-	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 )
@@ -94,6 +94,12 @@ const (
 	NotifierKindCommand NotifierKind = "command"
 	NotifierKindWebhook NotifierKind = "webhook"
 )
+
+// ParseNotifierRef splits a preset name from its optional, opaque target.
+func ParseNotifierRef(ref string) (name, target string) {
+	name, target, _ = strings.Cut(ref, ":")
+	return strings.TrimSpace(name), strings.TrimSpace(target)
+}
 
 // GPUInfo describes a single GPU device reported by nvidia-smi and enriched by worker state.
 type GPUInfo struct {
@@ -324,18 +330,28 @@ type NotifierConfig struct {
 	CommandTemplate string            `json:"command_template,omitempty"`
 	URL             string            `json:"url,omitempty"`
 	Headers         map[string]string `json:"headers,omitempty"`
-	NodeID          string            `json:"node_id,omitempty"`
+	RequireTarget   bool              `json:"require_target,omitempty"`
 }
 
 // Notifier represents a configured notification channel preset.
 type Notifier struct {
-	Name      string          `json:"name"`
-	Kind      NotifierKind    `json:"kind"`
-	Config    NotifierConfig  `json:"config"`
-	RawConfig json.RawMessage `json:"raw_config,omitempty"`
-	Enabled   bool            `json:"enabled"`
-	CreatedAt int64           `json:"created_at"`
-	UpdatedAt int64           `json:"updated_at"`
+	Name      string         `json:"name"`
+	Kind      NotifierKind   `json:"kind"`
+	Config    NotifierConfig `json:"config"`
+	Enabled   bool           `json:"enabled"`
+	CreatedAt int64          `json:"created_at"`
+	UpdatedAt int64          `json:"updated_at"`
+}
+
+// ValidateTarget checks the current delivery requirements at submission and again at send time.
+func (n *Notifier) ValidateTarget(target string) error {
+	if !n.Enabled {
+		return fmt.Errorf("%w: notifier %q is disabled", ErrInvalidInput, n.Name)
+	}
+	if n.Config.RequireTarget && target == "" {
+		return fmt.Errorf("%w: notifier %q requires a target. Use notifier_ref %q", ErrInvalidInput, n.Name, n.Name+":<target>")
+	}
+	return nil
 }
 
 // NotificationLog records a sent or failed notification attempt.

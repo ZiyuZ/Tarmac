@@ -10,6 +10,11 @@ export function JobPolicies({ form, notifiers }: { form: NewJobForm; notifiers: 
     form;
   const inherited = (policy?: NotifyPolicy | BatchFailurePolicy) =>
     policy ? t.newJob.inherit + ' · ' + t.policies[policy] : t.newJob.inherit;
+  const [channel, ...target] = notifierRef.split(':');
+  const missingTarget =
+    notifyOn !== 'none' &&
+    !target.join(':').trim() &&
+    notifiers.some((n) => n.name === channel.trim() && n.config.require_target);
   return (
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
       <div>
@@ -59,10 +64,15 @@ export function JobPolicies({ form, notifiers }: { form: NewJobForm; notifiers: 
           placeholder={t.newJob.notifierPlaceholder}
         />
         <datalist id="tarmac-notifiers-list">
-          {notifiers.map((n) => (
-            <option key={n.name} value={n.name} />
-          ))}
+          {notifiers
+            .filter((n) => n.enabled)
+            .map((n) => (
+              <option key={n.name} value={n.config.require_target ? n.name + ':' : n.name} />
+            ))}
         </datalist>
+        {missingTarget && (
+          <p className="mt-1.5 text-xs text-[var(--warning-text)]">{t.newJob.specifyRecipient}</p>
+        )}
       </div>
       {form.batchId.trim() && (
         <p className="col-span-full text-xs text-[var(--text-muted)]">

@@ -5,6 +5,7 @@ import { interpolate, useI18n } from '../../i18n';
 import type { Job, WorkerFileEntry } from '../../types';
 import { formatBytes } from '../../utils';
 import { Button } from '../ui/button';
+import { LoadingState } from '../ui/loading-state';
 
 function triggerDownload(url: string) {
   const link = document.createElement('a');
@@ -31,13 +32,13 @@ export function FilesPanel({
   onToggleSync,
 }: FilesPanelProps) {
   const { t } = useI18n();
-  const [fileEntries, setFileEntries] = useState<WorkerFileEntry[]>([]);
+  const [fileEntries, setFileEntries] = useState<WorkerFileEntry[] | null>(null);
   const [filesError, setFilesError] = useState('');
 
   useEffect(() => {
     let active = true;
     setFilesError('');
-    setFileEntries([]);
+    setFileEntries(null);
     api
       .listJobFiles(job.id, currentPath)
       .then((res) => {
@@ -202,6 +203,8 @@ export function FilesPanel({
           <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/50 px-4 py-6 text-center text-xs text-[var(--text-muted)]">
             {filesError}
           </div>
+        ) : fileEntries === null ? (
+          <LoadingState />
         ) : fileEntries.length === 0 ? (
           <div className="rounded-lg border border-dashed border-[var(--border-hairline)] px-4 py-6 text-center text-xs text-[var(--text-muted)]">
             {t.jobDetail.noFiles}

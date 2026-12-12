@@ -4,10 +4,14 @@ import { api } from '../../api';
 import type { Job, JobMetric } from '../../types';
 import type { ChartPrefs } from '../../hooks/useChartPrefs';
 import { formatMetric } from '../../utils';
+import { Alert } from '../ui/alert';
+import { LoadingState } from '../ui/loading-state';
 
 const MetricsPlot = lazy(() => import('../MetricsPlot').then((m) => ({ default: m.MetricsPlot })));
 
 interface MetricsPanelProps {
+  loading: boolean;
+  error: string;
   curveMetrics: JobMetric[];
   job: Job;
   summaries: { phase: 'test' | 'summary'; entries: [string, number][] }[];
@@ -16,6 +20,8 @@ interface MetricsPanelProps {
 }
 
 export function MetricsPanel({
+  loading,
+  error,
   curveMetrics,
   summaries,
   job,
@@ -24,8 +30,13 @@ export function MetricsPanel({
 }: MetricsPanelProps) {
   const { t } = useI18n();
   const project = job.work_dir || job.batch_id;
+  const showPlot = curveMetrics.length > 0 || (!summaries.length && !error);
+  const placeholder = (
+    <LoadingState variant={prefs.metricsView === 'table' ? 'rows' : 'chart'} className="h-64" />
+  );
   return (
     <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
+      {error && <Alert tone="danger">{error}</Alert>}
       {job.attempt > 1 && (
         <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-[var(--text-muted)]">
           <span>
@@ -63,8 +74,8 @@ export function MetricsPanel({
           </div>
         </div>
       ))}
-      {(curveMetrics.length > 0 || !summaries.length) && (
-        <Suspense fallback={<span role="status">{t.app.loading}</span>}>
+      {loading ? placeholder : showPlot && (
+        <Suspense fallback={placeholder}>
           <MetricsPlot
             key={project}
             project={project}

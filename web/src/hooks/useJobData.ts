@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { finalPhase } from '../components/analytics/metrics';
 import { mergeMetricSteps } from '../components/analytics/curves';
-import { LogBuffer, type LogLine } from '../logViewer';
+import { emptyLogs, LogBuffer, type LogSnapshot } from '../logViewer';
 import { api } from '../api';
 import type { Job, JobMetric, WorkerLogsResponse } from '../types';
 import { isTerminalStatus } from '../utils';
@@ -9,12 +9,12 @@ import { isTerminalStatus } from '../utils';
 /** Keep the byte cursor when switching tabs or fetching the final page on exit. */
 export function useJobLogs(job: Job, enabled: boolean) {
   const buffer = useMemo(() => new LogBuffer(), [job.id, job.execution_id]);
-  const [logLines, setLogLines] = useState<LogLine[]>([]);
+  const [logs, setLogs] = useState<LogSnapshot | null>(null);
   const [logError, setLogError] = useState('');
   const terminal = isTerminalStatus(job.status);
 
   useEffect(() => {
-    setLogLines(buffer.snapshot());
+    setLogs(null);
     setLogError('');
   }, [buffer]);
 
@@ -40,7 +40,7 @@ export function useJobLogs(job: Job, enabled: boolean) {
         if (cancelled || event.target !== stream) return;
         try {
           const page: WorkerLogsResponse = JSON.parse((event as MessageEvent).data);
-          if (buffer.append(page)) setLogLines(buffer.snapshot());
+          if (buffer.append(page)) setLogs(buffer.snapshot());
         } catch {
           reconnect();
         }
@@ -59,7 +59,7 @@ export function useJobLogs(job: Job, enabled: boolean) {
           if (cancelled) return;
           const advanced = buffer.append(page);
           if (page.eof || !advanced) {
-            setLogLines(buffer.snapshot());
+            setLogs(buffer.snapshot());
             setLogError('');
             if (!terminal) {
               if (page.eof) reconnect();
@@ -68,13 +68,13 @@ export function useJobLogs(job: Job, enabled: boolean) {
             return;
           }
           if (performance.now() - lastPublish > 150) {
-            setLogLines(buffer.snapshot());
+            setLogs(buffer.snapshot());
             lastPublish = performance.now();
           }
         }
       } catch (err) {
         if (cancelled) return;
-        setLogLines(buffer.snapshot());
+        setLogs(buffer.snapshot());
         setLogError(err instanceof Error ? err.message : String(err));
         if (!terminal) reconnect();
       }
@@ -88,13 +88,20 @@ export function useJobLogs(job: Job, enabled: boolean) {
     };
   }, [enabled, buffer, job.id, job.execution_id, job.assigned_node, terminal]);
 
-  return { logLines, logError };
+  const logsLoading = logs === null && !!job.execution_id && !!job.assigned_node;
+  return { logs: logs ?? emptyLogs, logError, logsLoading };
 }
 
 /** Loads job metrics (polling while the job is active) and derives curve/summary/message views. */
 export function useJobMetrics(job: Job) {
   const [metrics, setMetrics] = useState<JobMetric[]>([]);
-  useEffect(() => setMetrics([]), [job.id, job.execution_id]);
+  const [metricsLoading, setMetricsLoading] = useState(true);
+  const [metricsError, setMetricsError] = useState('');
+  useEffect(() => {
+    setMetrics([]);
+    setMetricsLoading(true);
+    setMetricsError('');
+  }, [job.id, job.execution_id]);
 
   useEffect(() => {
     let cancelled = false;
@@ -110,8 +117,11 @@ export function useJobMetrics(job: Job) {
           else if (incoming.length) setMetrics((prev) => prev.concat(incoming));
           after = incoming.at(-1)?.id ?? cursor;
         }
-      } catch {
-        // Keep the last successful sample while the controller is unavailable.
+        if (!cancelled) setMetricsError('');
+      } catch (err) {
+        if (!cancelled) setMetricsError(err instanceof Error ? err.message : String(err));
+      } finally {
+        if (!cancelled) setMetricsLoading(false);
       }
       if (!cancelled && !isTerminalStatus(job.status)) {
         timer = window.setTimeout(loadMetrics, 2500);
@@ -156,5 +166,5 @@ export function useJobMetrics(job: Job) {
     };
   }, [metrics]);
 
-  return { curveMetrics, summaries, messageEntries };
+  return { curveMetrics, summaries, messageEntries, metricsLoading, metricsError };
 }

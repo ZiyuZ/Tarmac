@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as Plot from '@observablehq/plot';
+import { controllerNow } from '../clock';
+import { LoadingState } from './ui/loading-state';
 import { aggregateUsage } from './analytics/cluster';
 import { api } from '../api';
 import { useI18n } from '../i18n';
@@ -31,7 +33,10 @@ export function NodeUsagePlot({ nodeId, clusterIds, theme }: NodeUsagePlotProps)
   const { prefs } = useChartPrefs();
   const { emaEnabled, emaAlpha } = prefs;
   const [hours, setHours] = useState<'1' | '6' | '24'>('1');
-  const [points, setPoints] = useState<NodeUsagePoint[]>([]);
+  const [{ points, sampledAt }, setHistory] = useState<{
+    points: NodeUsagePoint[];
+    sampledAt?: number;
+  }>({ points: [] });
   const [loading, setLoading] = useState(true);
   const [failures, setFailures] = useState(0);
   const idsKey = JSON.stringify(clusterIds?.slice().sort() ?? [nodeId]);
@@ -70,7 +75,10 @@ export function NodeUsagePlot({ nodeId, clusterIds, theme }: NodeUsagePlotProps)
         }
       }
       setFailures(failed);
-      setPoints(isCluster ? aggregateUsage(data, Number(hours)) : data);
+      setHistory({
+        points: isCluster ? aggregateUsage(data, Number(hours)) : data,
+        sampledAt: controllerNow(),
+      });
       setLoading(false);
       timer = window.setTimeout(load, 60000);
     };
@@ -129,14 +137,13 @@ export function NodeUsagePlot({ nodeId, clusterIds, theme }: NodeUsagePlotProps)
 
   useEffect(() => {
     const el = containerRef.current;
-    if (!el || plotData.length === 0) return;
+    if (!el || plotData.length === 0 || sampledAt === undefined) return;
 
     const isDark = theme === 'dark';
     const fg = isDark ? '#d1d5db' : '#374151';
     const gridColor = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.07)';
-    const nowSec = Math.floor(Date.now() / 1000);
-    const domainStart = new Date((nowSec - Number(hours) * 3600) * 1000);
-    const domainEnd = new Date(nowSec * 1000);
+    const domainStart = new Date((sampledAt - Number(hours) * 3600) * 1000);
+    const domainEnd = new Date(sampledAt * 1000);
 
     const activeData = emaEnabled ? smoothedData : plotData;
     const marks: Plot.Markish[] = [
@@ -266,6 +273,7 @@ export function NodeUsagePlot({ nodeId, clusterIds, theme }: NodeUsagePlotProps)
   }, [
     plotData,
     smoothedData,
+    sampledAt,
     emaEnabled,
     points.length,
     hours,
@@ -279,7 +287,11 @@ export function NodeUsagePlot({ nodeId, clusterIds, theme }: NodeUsagePlotProps)
     <div className="space-y-2.5 pt-2">
       <div className="flex items-center justify-between gap-2">
         <span className="text-[11px] font-medium text-[var(--text-secondary)]">
-          {t.nodes.usageHistory}
+          {!loading &&
+            points.length > 0 &&
+            t.nodes.lastSample +
+              ' ' +
+              new Date(points.at(-1)!.created_at * 1000).toLocaleTimeString([], { hour12: false })}
         </span>
         <Tabs value={hours} onValueChange={(v) => setHours(v as '1' | '6' | '24')}>
           <TabsList className="h-7">
@@ -302,12 +314,11 @@ export function NodeUsagePlot({ nodeId, clusterIds, theme }: NodeUsagePlotProps)
         </p>
       )}
       {loading ? (
+        <LoadingState variant="chart" label={t.nodes.usageLoading} className="h-64" />
+      ) : plotData.length === 0 && failures > 0 ? null : plotData.length === 0 ||
+        sampledAt === undefined ? (
         <div className="rounded-lg border border-dashed border-[var(--border-hairline)] py-6 text-center text-[11px] text-[var(--text-muted)]">
-          {t.nodes.usageLoading}
-        </div>
-      ) : plotData.length === 0 && failures > 0 ? null : plotData.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-[var(--border-hairline)] py-6 text-center text-[11px] text-[var(--text-muted)]">
-          {t.nodes.usageEmpty}
+          {plotData.length === 0 ? t.nodes.usageEmpty : t.nodes.usageClockMissing}
         </div>
       ) : (
         <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2.5">

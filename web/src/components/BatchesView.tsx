@@ -18,7 +18,7 @@ import {
   Square,
 } from 'lucide-react';
 import { statuses, useBatchFilter } from '../hooks/useBatchFilter';
-import { QueueReasons } from './QueueReasons';
+import { queueWarnings } from './analytics/queue';
 import { api } from '../api';
 import { interpolate, useI18n } from '../i18n';
 import { JobActivity } from './JobActivity';
@@ -474,10 +474,11 @@ export function BatchesView({
                       ) : (
                         visibleJobs.map((job) => {
                           const isSelected = selectedJobId === job.id;
-                          const oom = job.status === 'failed' && isOOMOrSigkill(job);
+                          const oom = isOOMOrSigkill(job);
                           const gpuCount = job.assigned_gpus?.length ?? 0;
                           const position = job.progress?.epoch ?? job.progress?.step;
-                          const unit = job.progress?.epoch !== undefined ? 'Epoch' : t.batches.step;
+                          const unit = job.progress?.epoch !== undefined ? t.batches.epoch : t.batches.step;
+                          const [queueWarning] = queueWarnings(job, t.waiting);
                           return (
                             <div
                               key={job.id}
@@ -539,8 +540,8 @@ export function BatchesView({
                                       {formatDuration(job.started_at, job.finished_at)}
                                     </span>
                                   )}
-                                  {job.status === 'queued' && job.queue_reasons?.length ? (
-                                    <QueueReasons job={job} compact />
+                                  {queueWarning ? (
+                                    <span className="truncate text-[var(--warning-text)]">{queueWarning}</span>
                                   ) : job.status === 'collecting' && job.exit_code !== undefined ? (
                                     <span>{t.jobDetail.exitCode} {job.exit_code}</span>
                                   ) : job.status === 'running' && (position !== undefined || job.progress?.message) ? (
@@ -551,7 +552,7 @@ export function BatchesView({
                                     </span>
                                   ) : job.status === 'failed' && job.failure_reason ? (
                                     <span className="min-w-0 truncate text-[var(--danger-text)]/90">
-                                      {job.failure_reason}
+                                      {oom ? `${t.jobDetail.exitCode} ${job.exit_code}` : job.failure_reason}
                                     </span>
                                   ) : (
                                     <code className="min-w-0 truncate font-mono text-[var(--text-secondary)]">

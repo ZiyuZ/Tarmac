@@ -1,4 +1,3 @@
-import { useEffect, useRef } from 'react';
 import { Cpu } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import type { BatchFailurePolicy, SystemSettings } from '../../types';
@@ -10,21 +9,13 @@ import { SavedPill, SectionHeader, SettingRow } from './shared';
 
 interface Props {
   settings: SystemSettings;
-  showLimit: boolean;
   disabled: boolean;
   saved: SectionKey | null;
   update: UpdateSetting;
 }
 
-export function SchedulingSection({ settings, disabled, saved, update, showLimit }: Props) {
+export function SchedulingSection({ settings, disabled, saved, update }: Props) {
   const { t } = useI18n();
-  const limit = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (showLimit) {
-      limit.current?.focus({ preventScroll: true });
-      limit.current?.scrollIntoView({ block: 'center' });
-    }
-  }, [showLimit]);
   const onFailureDescription =
     settings.default_on_failure === 'stop_batch'
       ? t.settings.onFailureDesc_stop_batch
@@ -83,29 +74,21 @@ export function SchedulingSection({ settings, disabled, saved, update, showLimit
         />
       </SettingRow>
 
-      <div
-        ref={limit}
-        tabIndex={-1}
-        role="group"
-        aria-label={t.settings.externalBusyLabel}
-        className="focus:bg-[var(--accent-soft)] focus:outline-none"
+      <SettingRow
+        label={t.settings.externalBusyLabel}
+        tip={t.settings.externalBusyTip}
+        desc={t.settings.externalBusyDesc}
       >
-        <SettingRow
+        <UnitNumberInput
           label={t.settings.externalBusyLabel}
-          tip={t.settings.externalBusyTip}
-          desc={t.settings.externalBusyDesc}
-        >
-          <UnitNumberInput
-            label={t.settings.externalBusyLabel}
-            value={settings.external_gpu_busy_percent}
-            min={0}
-            max={100}
-            unit="%"
-            disabled={disabled}
-            onCommit={(v) => update('scheduling', 'external_gpu_busy_percent', v)}
-          />
-        </SettingRow>
-      </div>
+          value={settings.external_gpu_busy_percent}
+          min={0}
+          max={100}
+          unit="%"
+          disabled={disabled}
+          onCommit={(v) => update('scheduling', 'external_gpu_busy_percent', v)}
+        />
+      </SettingRow>
     </Card>
   );
 }

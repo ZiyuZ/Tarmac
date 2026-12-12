@@ -4,6 +4,7 @@ import type { Theme } from '../../hooks/useTheme';
 import { useI18n } from '../../i18n';
 import type { Node } from '../../types';
 import { Card } from '../ui/card';
+import { LoadingState } from '../ui/loading-state';
 import { summarizeCluster } from './cluster';
 
 const NodeUsagePlot = lazy(() =>
@@ -57,11 +58,7 @@ export function ClusterOverview({ nodes, theme }: { nodes: Node[]; theme: Theme 
       <p className="text-[11px] text-[var(--text-muted)]">{t.analytics.availableHint}</p>
       {open && (
         <Suspense
-          fallback={
-            <span role="status" className="text-xs">
-              {t.nodes.usageLoading}
-            </span>
-          }
+          fallback={<LoadingState variant="chart" label={t.nodes.usageLoading} className="h-64" />}
         >
           <NodeUsagePlot clusterIds={nodes.map((n) => n.id)} theme={theme} />
           <p className="text-[11px] text-[var(--text-muted)]">{t.analytics.trendHint}</p>

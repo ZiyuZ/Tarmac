@@ -24,6 +24,7 @@ import { Button } from './components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from './components/ui/popover';
 import { Tooltip, TooltipContent, TooltipTrigger } from './components/ui/tooltip';
 import { Alert } from './components/ui/alert';
+import { LoadingState } from './components/ui/loading-state';
 
 const SettingsView = lazy(() => import('./components/SettingsView').then((m) => ({ default: m.SettingsView })));
 
@@ -39,7 +40,6 @@ const SIDEBAR_KEY = 'tarmac-sidebar-collapsed';
 export function App() {
   const { theme, setTheme, toggle: toggleTheme } = useTheme();
   const { lang, toggleLang, t } = useI18n();
-  const [showLimit, setShowLimit] = useState(false);
   const [nav, setNav] = useState<NavTab>('batches');
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     try {
@@ -215,7 +215,7 @@ export function App() {
     <div className="flex h-dvh w-screen flex-col-reverse overflow-hidden sm:flex-row bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       {/* Collapsible Left Sidebar */}
       <aside
-        className={`flex shrink-0 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] pb-[env(safe-area-inset-bottom)] transition-[width] duration-200 sm:flex-col sm:border-r sm:border-t-0 ${
+        className={`@container/rail flex shrink-0 overflow-hidden border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] pb-[env(safe-area-inset-bottom)] motion-safe:transition-[width] motion-safe:duration-200 sm:flex-col sm:border-r sm:border-t-0 ${
           sidebarCollapsed ? 'sm:w-14' : 'sm:w-40'
         }`}
       >
@@ -231,22 +231,14 @@ export function App() {
                 <rect x="48" y="25" width="4" height="27" rx="2" fill="currentColor" opacity="0.35" />
               </svg>
             </div>
-            {!sidebarCollapsed && (
-              <div className="min-w-0">
-                <div className="truncate text-sm font-semibold leading-none tracking-tight">
-                  {t.app.title}
-                </div>
-                {version && (
-                  <div className="mt-0.5 truncate font-mono text-[10px] leading-3 text-[var(--text-muted)]"
-                    title={`${t.settings.controllerVersion} ${version}`}>{version}</div>
-                )}
-              </div>
-            )}
+            <span className="hidden truncate text-sm font-semibold tracking-tight @min-[9.5rem]/rail:block">
+              {t.app.title}
+            </span>
           </div>
         </div>
 
         {/* Nav Items */}
-        <nav className="flex min-h-0 flex-1 gap-1 p-1 sm:flex-col sm:overflow-y-auto sm:p-2">
+        <nav className="flex min-h-0 flex-1 gap-1 p-1 sm:flex-col sm:overflow-x-hidden sm:overflow-y-auto sm:p-2">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = nav === item.id;
@@ -257,10 +249,8 @@ export function App() {
                     type="button"
                     aria-label={item.label}
                     aria-current={active ? 'page' : undefined}
-                    onClick={() => { setShowLimit(false); setNav(item.id); }}
-                    className={`flex min-w-0 flex-1 items-center gap-2.5 rounded-lg py-1.5 text-xs max-sm:justify-center sm:w-full sm:flex-none sm:px-2.5 sm:py-2 font-medium transition-colors cursor-pointer ${
-                      sidebarCollapsed ? 'justify-center' : 'justify-between'
-                    } ${
+                    onClick={() => setNav(item.id)}
+                    className={`flex min-w-0 flex-1 items-center gap-2.5 overflow-hidden rounded-lg py-1.5 text-xs max-sm:justify-center sm:w-full sm:flex-none sm:justify-between sm:px-2.5 sm:py-2 font-medium transition-colors cursor-pointer ${
                       active
                         ? 'bg-[var(--bg-subtle)] text-[var(--text-primary)] shadow-xs'
                         : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
@@ -268,10 +258,12 @@ export function App() {
                   >
                     <span className="flex min-w-0 flex-col items-center gap-1 sm:flex-row sm:gap-2.5">
                       <Icon className="h-4 w-4 shrink-0" />
-                      <span className={`max-w-full truncate text-[11px] max-[360px]:text-[10px] sm:text-xs ${sidebarCollapsed ? 'sm:hidden' : ''}`}>{item.label}</span>
+                      <span className="max-w-full truncate text-[11px] max-[360px]:text-[10px] sm:text-xs sm:@max-[9.5rem]/rail:hidden">
+                        {item.label}
+                      </span>
                     </span>
                     {!sidebarCollapsed && item.badge !== undefined && (
-                      <span className="hidden rounded-full bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-blue-700 sm:block dark:text-blue-300">
+                      <span className="hidden rounded-full bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-blue-700 sm:@min-[9.5rem]/rail:block dark:text-blue-300">
                         {item.badge}
                       </span>
                     )}
@@ -291,18 +283,18 @@ export function App() {
             <PopoverTrigger asChild>
               <button
                 type="button"
-                className={`flex h-10 w-full items-center gap-2 rounded-lg px-3 py-1.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer sm:h-8 sm:px-2.5 ${
-                  sidebarCollapsed ? 'justify-center sm:px-0' : 'justify-between'
-                }`}
+                className="flex h-10 w-full min-w-0 cursor-pointer items-center justify-center gap-2 overflow-hidden rounded-lg px-3 text-[11px] font-medium whitespace-nowrap text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] sm:h-8 sm:justify-start sm:px-2.5"
                 aria-label={t.settings.controllerTitle}
               >
-                <span className="flex items-center gap-2">
+                <span className="flex size-4 shrink-0 items-center justify-center">
                   <span
-                    className={`h-2 w-2 shrink-0 rounded-full ${
-                      connected ? 'bg-emerald-500' : 'bg-amber-500 animate-pulse'
+                    className={`size-2 rounded-full ${
+                      connected ? 'bg-emerald-500' : 'bg-amber-500 motion-safe:animate-pulse'
                     }`}
                   />
-                  {!sidebarCollapsed && <span className="hidden sm:inline">{t.settings.controllerTrigger}</span>}
+                </span>
+                <span className="hidden min-w-0 truncate sm:@min-[9.5rem]/rail:block">
+                  {t.settings.controllerTrigger}
                 </span>
               </button>
             </PopoverTrigger>
@@ -314,10 +306,12 @@ export function App() {
               </div>
               <div className="space-y-2.5 px-3.5 py-3 text-xs">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] text-[var(--text-muted)]">
+                  <span className="shrink-0 text-[11px] text-[var(--text-muted)]">
                     {t.settings.controllerVersion}
                   </span>
-                  <code className="font-mono text-[11px]">{version || '—'}</code>
+                  <code className="min-w-0 text-right font-mono text-[11px] [overflow-wrap:anywhere]">
+                    {version || '—'}
+                  </code>
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] text-[var(--text-muted)]">
@@ -345,11 +339,6 @@ export function App() {
                     {t.settings.clusterSummary}
                   </span>
                   <span className="text-right text-[11px] tabular-nums text-[var(--text-secondary)]">
-                    {interpolate(t.settings.nodesCount, {
-                      online: onlineNodes,
-                      total: nodes.length,
-                    })}{' '}
-                    ·{' '}
                     {interpolate(t.settings.jobsCount, {
                       running: runningCount,
                       total: jobs.length,
@@ -367,14 +356,16 @@ export function App() {
                 size="sm"
                 onClick={() => setSidebarCollapsed((c) => !c)}
                 aria-label={sidebarCollapsed ? t.app.expandSidebar : t.app.collapseSidebar}
-                className={`hidden sm:inline-flex w-full ${sidebarCollapsed ? 'justify-center px-0' : 'justify-start'}`}
+                className="hidden w-full min-w-0 justify-start overflow-hidden sm:inline-flex"
               >
                 {sidebarCollapsed ? (
-                  <PanelLeftOpen className="h-4 w-4" />
+                  <PanelLeftOpen className="size-4 shrink-0" />
                 ) : (
                   <>
-                    <PanelLeftClose className="h-4 w-4" />
-                    <span>{t.app.collapseSidebar}</span>
+                    <PanelLeftClose className="size-4 shrink-0" />
+                    <span className="hidden min-w-0 truncate @min-[9.5rem]/rail:block">
+                      {t.app.collapseSidebar}
+                    </span>
                   </>
                 )}
               </Button>
@@ -404,7 +395,6 @@ export function App() {
               openJob={(id) => { setNav('batches'); setSelectedJobId(id); }}
               actions={[
                 ...navItems.map(item => ({ label: item.label, run: () => {
-                  setShowLimit(false);
                   setNav(item.id);
                   if (item.id === 'batches') setSelectedJobId(null);
                 } })),
@@ -574,11 +564,9 @@ export function App() {
           )}
 
           {loading ? (
-            <div className="flex flex-1 items-center justify-center text-xs text-[var(--text-muted)]">
-              {t.app.loading}
-            </div>
+            <LoadingState />
           ) : (
-            <Suspense fallback={<span role="status">{t.app.loading}</span>}>
+            <Suspense fallback={<LoadingState />}>
               <div key={nav} className="tarmac-view-enter min-h-0 flex-1 overflow-hidden">
                 {nav === 'batches' && (
                   <div
@@ -606,29 +594,30 @@ export function App() {
                     </div>
                     {selectedJob && (
                       <div key={selectedJob.id} className="tarmac-view-enter min-h-0 overflow-hidden xl:col-span-7">
-                        <JobDetailView
-                          job={selectedJob}
-                          node={nodes.find((n) => n.id === selectedJob.assigned_node)}
-                          connected={connected}
-                          onClose={() => setSelectedJobId(null)}
-                          onRefresh={refreshAll}
-                        />
+                        <Suspense fallback={<LoadingState />}>
+                          <JobDetailView
+                            job={selectedJob}
+                            node={nodes.find((n) => n.id === selectedJob.assigned_node)}
+                            connected={connected}
+                            onClose={() => setSelectedJobId(null)}
+                            onRefresh={refreshAll}
+                          />
+                        </Suspense>
                       </div>
                     )}
                   </div>
                 )}
 
                 {nav === 'nodes' && (
-                  <NodesView nodes={nodes} theme={theme} onRefresh={refreshAll}
-                    onOpenLimit={() => { setShowLimit(true); setNav('settings'); }} />
+                  <NodesView nodes={nodes} theme={theme} onRefresh={refreshAll} />
                 )}
 
                 {nav === 'notifiers' && (
-                  <NotifiersView notifiers={notifiers} nodes={nodes} onRefresh={refreshAll} />
+                  <NotifiersView notifiers={notifiers} onRefresh={refreshAll} />
                 )}
 
                 {nav === 'settings' && (
-                  <SettingsView showLimit={showLimit} theme={theme} onSetTheme={setTheme} connected={connected} />
+                  <SettingsView theme={theme} onSetTheme={setTheme} connected={connected} />
                 )}
               </div>
             </Suspense>

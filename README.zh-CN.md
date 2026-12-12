@@ -217,10 +217,6 @@ job.summary(best_epoch=epoch)
 
 path = job.artifact("predictions.json")                # 位于 $TARMAC_ARTIFACTS_DIR 内
 path.write_text('{"ok": true}')
-
-print("普通 stdout/stderr 会实时进入 Logs 面板")
-job.log("training", level="INFO", epoch=epoch, loss=0.62)
-job.get_logger("train").warning("学习率偏高")
 ```
 
 按参数更新上报时使用 `job.metrics(step=global_step, loss=loss)`。界面自动选择横轴。可按项目收藏指标、选择主指标、联动查看分图并固定观察点。表格标出各列最优值和主指标对应的整行。小数默认显示 4 位，可在设置中调整到 1–6 位，整数直接显示。
@@ -250,7 +246,26 @@ curl -sf -X POST "$TARMAC_REPORT_URL" \
   -d '{"phase": "test", "metrics": {"mAP": 0.874, "loss": 0.19}}'
 ```
 
-任务或批次完成后的 Agent 通知（Paseo 流程）请参见 [skills/tarmac/SKILL.md](skills/tarmac/SKILL.md) 中的 notifier 流程。
+需要在任务结束后通知 Paseo 会话时，先按 [Agent Skill](skills/tarmac/SKILL.md#notify-the-requesting-agent-on-completion) 注册一次共享渠道。之后各 Agent 可在 `tarmac run` 中加上 `--notify "paseo:${PASEO_AGENT_ID:?}" --notify-on batch_only`，不同接收方使用不同批次。
+
+### 结构化日志
+
+普通 stdout/stderr 文本仍会实时显示。结构化日志按级别分色，支持按级别、来源筛选，搜索字段和查看原始 JSON。日志直接写入 stdout，无需调用 HTTP 上报接口。
+
+```python
+import tarmac_job as job
+
+job.log("epoch finished", epoch=7, loss=0.62)
+job.get_logger("train").warning("retry", extra={"fields": {"attempt": 2}})
+```
+
+已有 Python 控制台日志处理器时，调用 `handler.setFormatter(job.LogFormatter())` 即可。其他语言也可以直接向 stdout 输出相同格式的 JSON，每行一个对象。
+
+```json
+{"tarmac_log":1,"time":"2026-04-20T09:10:00Z","level":"WARNING","logger":"train","message":"retry","fields":{"attempt":2}}
+```
+
+`tarmac_log` 固定为数字 `1`，`time` 必须是带时区的 RFC 3339 字符串，`level`、`logger` 和 `message` 均为必填字符串。`fields` 是可选对象。用 JSON 库转义特殊字符和换行符。
 
 ## 文档
 

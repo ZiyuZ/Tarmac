@@ -6,18 +6,18 @@ import {
   Plus,
   RefreshCw,
   Send,
-  Server,
   Terminal,
   Trash2,
   Webhook,
 } from 'lucide-react';
 import { api } from '../api';
 import { interpolate, useI18n } from '../i18n';
-import type { Node, NotificationLog, Notifier, NotifierKind } from '../types';
+import type { NotificationLog, Notifier, NotifierKind } from '../types';
 import { formatTimestamp } from '../utils';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Card } from './ui/card';
+import { LoadingState } from './ui/loading-state';
 import {
   Dialog,
   DialogBody,
@@ -50,18 +50,17 @@ import { Alert } from './ui/alert';
 
 interface NotifiersViewProps {
   notifiers: Notifier[];
-  nodes: Node[];
   onRefresh: () => void;
 }
 
-export function NotifiersView({ notifiers, nodes, onRefresh }: NotifiersViewProps) {
+export function NotifiersView({ notifiers, onRefresh }: NotifiersViewProps) {
   const { t } = useI18n();
   const feedback = useFeedback();
   const [tab, setTab] = useState<'history' | 'channels'>('history');
 
   // History state
   const [history, setHistory] = useState<NotificationLog[]>([]);
-  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(true);
   const [historyError, setHistoryError] = useState('');
   const [expandedRow, setExpandedRow] = useState<number | null>(null);
 
@@ -69,7 +68,7 @@ export function NotifiersView({ notifiers, nodes, onRefresh }: NotifiersViewProp
   const [modalOpen, setModalOpen] = useState(false);
   const [name, setName] = useState('');
   const [kind, setKind] = useState<NotifierKind>('command');
-  const [nodeId, setNodeId] = useState('controller');
+  const [requireTarget, setRequireTarget] = useState(false);
   const [commandTemplate, setCommandTemplate] = useState('');
   const [webhookUrl, setWebhookUrl] = useState('');
   const [headersText, setHeadersText] = useState('');
@@ -103,7 +102,7 @@ export function NotifiersView({ notifiers, nodes, onRefresh }: NotifiersViewProp
   const openCreate = () => {
     setName('');
     setKind('command');
-    setNodeId('controller');
+    setRequireTarget(false);
     setCommandTemplate('');
     setWebhookUrl('');
     setHeadersText('');
@@ -115,7 +114,7 @@ export function NotifiersView({ notifiers, nodes, onRefresh }: NotifiersViewProp
   const openEdit = (n: Notifier) => {
     setName(n.name);
     setKind(n.kind);
-    setNodeId(n.config?.node_id || 'controller');
+    setRequireTarget(!!n.config.require_target);
     setCommandTemplate(n.config?.command_template ?? '');
     setWebhookUrl(n.config?.url ?? '');
     setHeadersText(
@@ -148,25 +147,21 @@ export function NotifiersView({ notifiers, nodes, onRefresh }: NotifiersViewProp
       }
     }
 
-    const selectedNode = nodeId === 'controller' ? undefined : nodeId;
-
     setSubmitting(true);
     try {
       await api.upsertNotifier({
         name: name.trim(),
         kind,
         enabled,
-        config:
-          kind === 'command'
-            ? {
-                command_template: commandTemplate.trim(),
-                node_id: selectedNode,
-              }
+        config: {
+          require_target: requireTarget,
+          ...(kind === 'command'
+            ? { command_template: commandTemplate.trim() }
             : {
                 url: webhookUrl.trim(),
                 headers: Object.keys(headers).length > 0 ? headers : undefined,
-                node_id: selectedNode,
-              },
+              }),
+        },
       });
       onRefresh();
       setModalOpen(false);
@@ -270,9 +265,7 @@ export function NotifiersView({ notifiers, nodes, onRefresh }: NotifiersViewProp
               </Alert>
             )}
 
-            {!history.length && historyLoading && (
-              <p role="status" className="py-12 text-center text-xs text-[var(--text-muted)]">{t.app.loading}</p>
-            )}
+            {!history.length && historyLoading && <LoadingState />}
             {!history.length && !historyLoading && !historyError && (
               <Card className="border-dashed px-6 py-12 text-center">
                 <Bell className="mx-auto h-6 w-6 text-[var(--text-muted)]" />
@@ -402,10 +395,9 @@ export function NotifiersView({ notifiers, nodes, onRefresh }: NotifiersViewProp
                           {n.name}
                         </span>
                         <Badge className="rounded px-1.5 py-0 text-[10px]">{n.kind}</Badge>
-                        {n.config?.node_id && (
-                          <Badge className="max-w-full rounded px-1.5 py-0 font-mono text-[10px] whitespace-normal">
-                            <Server className="h-2.5 w-2.5" />
-                            {n.config.node_id}
+                        {n.config.require_target && (
+                          <Badge variant="muted" className="rounded px-1.5 py-0 text-[10px]">
+                            {t.notifiers.targetRequired}
                           </Badge>
                         )}
                         {!n.enabled && (
@@ -507,23 +499,6 @@ export function NotifiersView({ notifiers, nodes, onRefresh }: NotifiersViewProp
                 </div>
               </div>
 
-              <div>
-                <FieldLabel htmlFor="notifier-execution-node">{t.notifiers.executionNode}</FieldLabel>
-                <Select value={nodeId} onValueChange={setNodeId}>
-                  <SelectTrigger id="notifier-execution-node">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="controller">{t.notifiers.controllerDefault}</SelectItem>
-                    {nodes.map((node) => (
-                      <SelectItem key={node.id} value={node.id}>
-                        {node.id} ({node.kind})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
               {kind === 'command' ? (
                 <div>
                   <FieldLabel htmlFor="notifier-command-template">{t.notifiers.commandTemplate}</FieldLabel>
@@ -563,10 +538,21 @@ export function NotifiersView({ notifiers, nodes, onRefresh }: NotifiersViewProp
                 </>
               )}
 
-              <label className="inline-flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
-                <Switch checked={enabled} onCheckedChange={setEnabled} />
-                <span>{t.notifiers.enabled}</span>
-              </label>
+              <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs text-[var(--text-secondary)]">
+                <label className="inline-flex cursor-pointer items-center gap-2">
+                  <Switch checked={enabled} onCheckedChange={setEnabled} />
+                  {t.notifiers.enabled}
+                </label>
+                <label className="inline-flex cursor-pointer items-center gap-2">
+                  <Switch checked={requireTarget} onCheckedChange={setRequireTarget} />
+                  {t.notifiers.targetRequired}
+                </label>
+              </div>
+              {requireTarget && (
+                <p className="text-xs text-[var(--text-muted)]">
+                  {t.notifiers.targetHint} <code>{name.trim() || 'paseo'}:&lt;target&gt;</code>
+                </p>
+              )}
 
               <div className="flex items-center justify-end gap-2 border-t border-[var(--border-hairline)] pt-3">
                 <Button type="button" variant="outline" onClick={() => setModalOpen(false)}>

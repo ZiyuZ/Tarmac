@@ -217,10 +217,6 @@ job.summary(best_epoch=epoch)
 
 path = job.artifact("predictions.json")                # inside $TARMAC_ARTIFACTS_DIR
 path.write_text('{"ok": true}')
-
-print("plain stdout/stderr is streamed to the Logs tab")
-job.log("training", level="INFO", epoch=epoch, loss=0.62)
-job.get_logger("train").warning("high learning rate")
 ```
 
 For updates within an epoch use `job.metrics(step=global_step, loss=loss)`. The UI chooses the axis automatically. Star metrics per project, choose a primary metric, and pin an observation across linked charts. The table highlights column extrema and the primary metric’s best row. Integers stay whole. Decimal precision is adjustable from 1–6 places and defaults to 4.
@@ -250,7 +246,26 @@ curl -sf -X POST "$TARMAC_REPORT_URL" \
   -d '{"phase": "test", "metrics": {"mAP": 0.874, "loss": 0.19}}'
 ```
 
-Agent completion notifications (Paseo) use the notifier flow in [skills/tarmac/SKILL.md](skills/tarmac/SKILL.md).
+To notify a Paseo session on completion, [register a shared channel once](skills/tarmac/SKILL.md#notify-the-requesting-agent-on-completion). The submitting agent can then add `--notify "paseo:${PASEO_AGENT_ID:?}" --notify-on batch_only` to `tarmac run`. Use a separate batch for each receiver.
+
+### Structured logs
+
+Plain stdout/stderr still streams to the Logs tab. Structured logs add color-coded levels, filters by level and source, field search and a raw JSON view. Logs go directly to stdout without an HTTP request.
+
+```python
+import tarmac_job as job
+
+job.log("epoch finished", epoch=7, loss=0.62)
+job.get_logger("train").warning("retry", extra={"fields": {"attempt": 2}})
+```
+
+For an existing Python console handler, use `handler.setFormatter(job.LogFormatter())`. Any language can emit the same JSON to stdout, one object per line.
+
+```json
+{"tarmac_log":1,"time":"2026-04-20T09:10:00Z","level":"WARNING","logger":"train","message":"retry","fields":{"attempt":2}}
+```
+
+Set `tarmac_log` to the number `1` and `time` to an RFC 3339 string with a time zone. Supply strings for `level`, `logger` and `message`. The `fields` object is optional. Use a JSON library to escape special characters and newlines.
 
 ## Documentation
 

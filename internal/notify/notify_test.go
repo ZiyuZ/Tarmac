@@ -102,7 +102,7 @@ func TestSmartFailureCoalescing(t *testing.T) {
 	}
 }
 
-func TestBatchSummaryCursorOnAppendedJobs(t *testing.T) {
+func TestSummaryFollowsAttemptsAcrossConcurrentCallbacksAndRestart(t *testing.T) {
 	st := openNotifyTestStore(t)
 	ctx := context.Background()
 
@@ -140,15 +140,37 @@ func TestBatchSummaryCursorOnAppendedJobs(t *testing.T) {
 	// Batch finishes with j1.
 	eng.OnJobTerminal(ctx, j1)
 
-	// Append j2 later and finish at FinishedAt=200.
-	j2 := &model.Job{ID: "j2", BatchID: "b-cursor", Name: "j2", Command: []string{"true"}, Status: model.JobStatusSucceeded, FinishedAt: 200}
-	_ = st.CreateJob(ctx, j2)
-	eng.OnJobTerminal(ctx, j2)
+	// A second job finishes in exactly the same second.
+	j2 := &model.Job{ID: "j2", BatchID: "b-cursor", Name: "j2", Command: []string{"true"}, Status: model.JobStatusSucceeded, FinishedAt: 100}
+	if err := st.CreateJob(ctx, j2); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() { eng.OnJobTerminal(ctx, j2) })
+	}
+	wg.Wait()
 
+	// A retry with a different execution and an earlier wall timestamp must
+	// be delivered, while duplicate callbacks remain suppressed across restart.
+	next := NewEngine(st, srv.Client())
+	defer next.Close()
+	next.OnJobTerminal(ctx, j2)
+	j1.Attempt++
+	j1.ExecutionID = "retry"
+	j1.FinishedAt = 99
+	if err := st.UpdateJob(ctx, j1); err != nil {
+		t.Fatal(err)
+	}
+	next.OnJobTerminal(ctx, j1)
+	next.OnJobTerminal(ctx, j1)
 	mu.Lock()
 	defer mu.Unlock()
-	if len(received) != 2 {
-		t.Fatalf("expected 2 batch_summary notifications, got %d", len(received))
+	if len(received) != 3 {
+		t.Fatalf("expected 3 batch_summary notifications, got %d", len(received))
+	}
+	if len(received[2].Jobs) != 1 || received[2].Jobs[0].ExecutionID != "retry" {
+		t.Fatalf("missing retry: %+v", received[2].Jobs)
 	}
 	if len(received[0].Jobs) != 1 || received[0].Jobs[0].ID != "j1" {
 		t.Fatalf("expected first summary to contain only j1, got %+v", received[0].Jobs)

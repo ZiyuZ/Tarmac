@@ -401,7 +401,7 @@ func TestCycleRejectionCancelAndPriority(t *testing.T) {
 	t.Fatalf("expected job cancelled, got %s", job.Status)
 }
 
-func TestNotifiersNodeIDAndNotificationsAPI(t *testing.T) {
+func TestNotifiersRequireTargetAndNotificationsAPI(t *testing.T) {
 	env := setupTestController(t)
 
 	// Empty notifications returns [] (not null).
@@ -410,14 +410,14 @@ func TestNotifiersNodeIDAndNotificationsAPI(t *testing.T) {
 		t.Fatalf("expected 200 [], got %d %s", code, string(data))
 	}
 
-	// Upsert notifier with config.node_id and verify GET /api/notifiers returns it.
+	// A notifier's target requirement survives a round trip through the API.
 	code, data = doJSONReq(t, "POST", env.baseURL+"/api/notifiers", map[string]any{
 		"name":    "local-cmd",
 		"kind":    "command",
 		"enabled": true,
 		"config": map[string]any{
 			"command_template": "echo {{.Message}}",
-			"node_id":          "controller",
+			"require_target":   true,
 		},
 	})
 	if code != http.StatusOK {
@@ -429,7 +429,7 @@ func TestNotifiersNodeIDAndNotificationsAPI(t *testing.T) {
 		t.Fatalf("list notifiers: %d %s", code, string(data))
 	}
 	var notifiers []*model.Notifier
-	if err := json.Unmarshal(data, &notifiers); err != nil || len(notifiers) != 1 || notifiers[0].Config.NodeID != "controller" {
+	if err := json.Unmarshal(data, &notifiers); err != nil || len(notifiers) != 1 || !notifiers[0].Config.RequireTarget {
 		t.Fatalf("unexpected notifiers: %s (err=%v)", string(data), err)
 	}
 

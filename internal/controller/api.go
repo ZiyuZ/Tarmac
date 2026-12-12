@@ -27,7 +27,6 @@ import (
 func (c *Controller) routes() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/version", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, http.StatusOK, map[string]string{"version": c.cfg.Version})
 	})
 
@@ -861,6 +860,9 @@ func (c *Controller) submitJobs(ctx context.Context, opts batchOptions, requests
 	if opts.NotifyOn == "" {
 		opts.NotifyOn = model.NotifyPolicy(settings.DefaultNotifyOn)
 	}
+	if !isValidNotifyOn(string(opts.NotifyOn)) {
+		return nil, fmt.Errorf("%w: notify_on must be smart, batch_only, every_job, failure_only, or none", model.ErrInvalidInput)
+	}
 	if opts.NotifyDebounceSec == 0 {
 		opts.NotifyDebounceSec = settings.DefaultNotifyDebounceSec
 	}
@@ -1458,7 +1460,9 @@ func (c *Controller) handleListNotifiers(w http.ResponseWriter, r *http.Request)
 
 func (c *Controller) handleUpsertNotifier(w http.ResponseWriter, r *http.Request) {
 	var n model.Notifier
-	if err := json.NewDecoder(r.Body).Decode(&n); err != nil {
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&n); err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -1557,6 +1561,9 @@ func writeErr(w http.ResponseWriter, err error) {
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
+	// Stamp JSON responses at the source. A reverse proxy may supply its own Date.
+	w.Header().Set("Tarmac-Time", strconv.FormatInt(time.Now().UnixMilli(), 10))
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)

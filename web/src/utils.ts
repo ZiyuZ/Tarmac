@@ -1,3 +1,4 @@
+import { controllerNow } from './clock.ts';
 import type { Job, JobStatus } from './types';
 
 export function canCancelJob(status: JobStatus): boolean {
@@ -15,8 +16,8 @@ export function isTerminalStatus(status: JobStatus): boolean {
 
 export function formatDuration(startedAt?: number, finishedAt?: number, nowSec?: number): string {
   if (!startedAt) return '—';
-  const end = finishedAt && finishedAt > 0 ? finishedAt : (nowSec ?? Math.floor(Date.now() / 1000));
-  if (end < startedAt) return '—';
+  const end = finishedAt && finishedAt > 0 ? finishedAt : (nowSec ?? controllerNow());
+  if (end === undefined || end < startedAt) return '—';
   const diff = end - startedAt;
   if (diff < 60) return `${diff}s`;
   const m = Math.floor(diff / 60);
@@ -29,15 +30,21 @@ export function formatDuration(startedAt?: number, finishedAt?: number, nowSec?:
 
 export function formatRelativeTime(unixSec?: number, lang = 'en'): string {
   if (!unixSec) return '—';
-  const diff = Math.max(0, Math.floor(Date.now() / 1000) - unixSec);
+  const now = controllerNow();
+  if (now === undefined) return '—';
+  return formatAge(Math.max(0, now - unixSec), lang);
+}
+
+export function formatAge(diff: number | undefined, lang = 'en'): string {
+  if (diff === undefined) return '—';
   if (lang === 'zh-CN') {
-    if (diff < 10) return '刚刚';
+    if (diff < 15) return '刚刚';
     if (diff < 60) return `${diff} 秒前`;
     if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`;
     if (diff < 86400) return `${Math.floor(diff / 3600)} 小时前`;
     return `${Math.floor(diff / 86400)} 天前`;
   }
-  if (diff < 10) return 'just now';
+  if (diff < 15) return 'just now';
   if (diff < 60) return `${diff}s ago`;
   if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
   if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
@@ -65,10 +72,10 @@ export function formatBytes(bytes: number): string {
   return `${(mb / 1024).toFixed(2)} GB`;
 }
 
+// Match the worker's exit status. Text such as a path containing "137" or
+// the word "room" cannot establish the cause of a failure.
 export function isOOMOrSigkill(job: Job): boolean {
-  if (job.exit_code === 137) return true;
-  const reason = (job.failure_reason ?? '').toLowerCase();
-  return reason.includes('oom') || reason.includes('sigkill') || reason.includes('137');
+  return job.status === 'failed' && job.exit_code === 137;
 }
 
 // Strip ANSI escape codes and process carriage returns (\r) cleanly for tqdm/rich progress bars.
