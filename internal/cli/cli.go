@@ -26,6 +26,7 @@ import (
 	"github.com/ZiyuZ/Tarmac/internal/syncer"
 	"github.com/ZiyuZ/Tarmac/internal/transport"
 	"github.com/ZiyuZ/Tarmac/internal/worker"
+	"github.com/ZiyuZ/Tarmac/python"
 	"github.com/ZiyuZ/Tarmac/web"
 	"gopkg.in/yaml.v3"
 )
@@ -68,7 +69,7 @@ parsedGlobal:
 
 	sub := args[0]
 	rest := args[1:]
-	if globalAddr != "" && sub != "server" && sub != "worker" && sub != "service" && sub != "__askpass" && sub != "update" && sub != "skill" && sub != "-h" && sub != "--help" && sub != "help" && sub != "version" && sub != "--version" && sub != "-v" {
+	if globalAddr != "" && sub != "server" && sub != "worker" && sub != "service" && sub != "__askpass" && sub != "update" && sub != "skill" && sub != "python" && sub != "-h" && sub != "--help" && sub != "help" && sub != "version" && sub != "--version" && sub != "-v" {
 		if sub == "node" && len(rest) >= 1 && rest[0] != "-h" && rest[0] != "--help" && rest[0] != "help" {
 			rest = append([]string{rest[0], "--address", globalAddr}, rest[1:]...)
 		} else if sub != "node" {
@@ -112,6 +113,14 @@ parsedGlobal:
 		err = cmdNode(rest, stdout, stderr)
 	case "service":
 		err = cmdService(rest, stdout, stderr)
+	case "python":
+		if len(rest) == 0 {
+			_, err = io.WriteString(stdout, python.Module)
+		} else if len(rest) == 1 && (rest[0] == "-h" || rest[0] == "--help") {
+			fmt.Fprintln(stdout, "Usage: tarmac python > tarmac_job.py  (export the bundled Python reporting module)")
+		} else {
+			err = fmt.Errorf("usage: tarmac python > tarmac_job.py")
+		}
 	case "skill":
 		err = cmdSkill(rest, stdout, stderr)
 	case "update":
@@ -171,6 +180,7 @@ Commands:
   archive    Archive a completed batch
   unarchive  Restore an archived batch
   service    Install, uninstall, restart, or inspect server/worker daemon
+  python     Print the bundled tarmac_job.py reporting module
   skill      Print or install the bundled Agent Skill (SKILL.md)
   update     Check for and install the latest tarmac release
   version    Print tarmac version
@@ -377,23 +387,23 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 	}
 
 	payload := map[string]any{
-		"batch_id":     *batchID,
-		"project_dir":  *workDir,
-		"on_failure":   *onFailure,
-		"notify_on":    *notifyOn,
-		"notifier_ref": *notifyRef,
-		"name":         *name,
-		"command":      cmdArgs,
+		"batch_id":        *batchID,
+		"project_dir":     *workDir,
+		"on_failure":      *onFailure,
+		"notify_on":       *notifyOn,
+		"notifier_ref":    *notifyRef,
+		"name":            *name,
+		"command":         cmdArgs,
 		"work_dir":        *workDir,
 		"clean_workspace": *cleanWS,
 		"node":            *node,
-		"require_tags": []string(requireTags),
-		"gpus":         *gpus,
-		"min_vram_mb":  *minVRAM,
-		"min_disk_gb":  *minDisk,
-		"collect_glob": *collect,
-		"max_retries":  *retries,
-		"depends_on":   []string(after),
+		"require_tags":    []string(requireTags),
+		"gpus":            *gpus,
+		"min_vram_mb":     *minVRAM,
+		"min_disk_gb":     *minDisk,
+		"collect_glob":    *collect,
+		"max_retries":     *retries,
+		"depends_on":      []string(after),
 	}
 
 	client := newAPIClient(*address)
@@ -411,20 +421,20 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 }
 
 type batchSubmitJobDoc struct {
-	Name        string            `json:"name" yaml:"name"`
-	Command     []string          `json:"command" yaml:"command"`
+	Name           string            `json:"name" yaml:"name"`
+	Command        []string          `json:"command" yaml:"command"`
 	WorkDir        string            `json:"work_dir,omitempty" yaml:"work_dir,omitempty"`
 	CleanWorkspace bool              `json:"clean_workspace,omitempty" yaml:"clean_workspace,omitempty"`
 	Node           string            `json:"node,omitempty" yaml:"node,omitempty"`
-	RequireTags []string          `json:"require_tags,omitempty" yaml:"require_tags,omitempty"`
-	GPUs        *int              `json:"gpus,omitempty" yaml:"gpus,omitempty"`
-	MinVRAMMB   int               `json:"min_vram_mb,omitempty" yaml:"min_vram_mb,omitempty"`
-	MinDiskGB   int               `json:"min_disk_gb,omitempty" yaml:"min_disk_gb,omitempty"`
-	CollectGlob string            `json:"collect_glob,omitempty" yaml:"collect_glob,omitempty"`
-	Env         map[string]string `json:"env,omitempty" yaml:"env,omitempty"`
-	Priority    int               `json:"priority,omitempty" yaml:"priority,omitempty"`
-	MaxRetries  *int              `json:"max_retries,omitempty" yaml:"max_retries,omitempty"`
-	DependsOn   []string          `json:"depends_on,omitempty" yaml:"depends_on,omitempty"`
+	RequireTags    []string          `json:"require_tags,omitempty" yaml:"require_tags,omitempty"`
+	GPUs           *int              `json:"gpus,omitempty" yaml:"gpus,omitempty"`
+	MinVRAMMB      int               `json:"min_vram_mb,omitempty" yaml:"min_vram_mb,omitempty"`
+	MinDiskGB      int               `json:"min_disk_gb,omitempty" yaml:"min_disk_gb,omitempty"`
+	CollectGlob    string            `json:"collect_glob,omitempty" yaml:"collect_glob,omitempty"`
+	Env            map[string]string `json:"env,omitempty" yaml:"env,omitempty"`
+	Priority       int               `json:"priority,omitempty" yaml:"priority,omitempty"`
+	MaxRetries     *int              `json:"max_retries,omitempty" yaml:"max_retries,omitempty"`
+	DependsOn      []string          `json:"depends_on,omitempty" yaml:"depends_on,omitempty"`
 }
 
 type batchSubmitDoc struct {
@@ -436,6 +446,7 @@ type batchSubmitDoc struct {
 	NotifyDebounceSec int                 `json:"notify_debounce_sec,omitempty" yaml:"notify_debounce_sec,omitempty"`
 	Jobs              []batchSubmitJobDoc `json:"jobs" yaml:"jobs"`
 }
+
 func parseBatchSubmitDoc(data []byte) (batchSubmitDoc, error) {
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) == 0 {
@@ -650,7 +661,7 @@ func cmdShow(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	if fs.NArg() < 1 {
-		return fmt.Errorf("usage: tarmac show <id> [--text]")
+		return fmt.Errorf("usage: tarmac show [--text] <id>")
 	}
 	id := fs.Arg(0)
 
@@ -673,6 +684,9 @@ func cmdShow(args []string, stdout, stderr io.Writer) error {
 		fmt.Fprintf(stdout, "Job: %s (%s)\nBatch: %s\nStatus: %s\nNode: %s GPUs: %v\nGit: %s (dirty=%v)\nMetrics: %d\nArtifacts: %d\n",
 			job.ID, job.Name, job.BatchID, job.Status, job.AssignedNode, job.AssignedGPUs,
 			job.GitCommit, job.GitDirty, len(metrics), len(job.Artifacts))
+		for _, reason := range job.QueueReasons {
+			fmt.Fprintf(stdout, "Waiting: %s %s %s\n", reason.Node, reason.Code, reason.Detail)
+		}
 		if job.FailureReason != "" {
 			fmt.Fprintf(stdout, "Failure: %s\n", job.FailureReason)
 		}

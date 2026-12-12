@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -20,6 +19,7 @@ import (
 	"time"
 
 	"github.com/ZiyuZ/Tarmac/internal/gpu"
+	"github.com/ZiyuZ/Tarmac/internal/logpage"
 	"github.com/ZiyuZ/Tarmac/internal/model"
 	"github.com/ZiyuZ/Tarmac/internal/store"
 	"github.com/ZiyuZ/Tarmac/internal/transport"
@@ -99,9 +99,8 @@ func (c *Controller) handleListNodes(w http.ResponseWriter, r *http.Request) {
 	if nodes == nil {
 		nodes = []*model.Node{}
 	}
-	settings := c.getSettings()
 	for _, node := range nodes {
-		applyGPUThreshold(node, settings)
+		c.decorateNode(node)
 	}
 	writeJSON(w, http.StatusOK, nodes)
 }
@@ -669,6 +668,7 @@ func (c *Controller) handleGetBatch(w http.ResponseWriter, r *http.Request) {
 	if jobs == nil {
 		jobs = []*model.Job{}
 	}
+	c.attachQueueReasons(jobs...)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"batch": batch,
 		"jobs":  jobs,
@@ -1050,6 +1050,7 @@ func (c *Controller) handleListJobs(w http.ResponseWriter, r *http.Request) {
 	if jobs == nil {
 		jobs = []*model.Job{}
 	}
+	c.attachQueueReasons(jobs...)
 	writeJSON(w, http.StatusOK, jobs)
 }
 
@@ -1060,6 +1061,7 @@ func (c *Controller) handleGetJob(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	c.attachQueueReasons(job)
 	writeJSON(w, http.StatusOK, job)
 }
 
@@ -1326,10 +1328,20 @@ func (c *Controller) handleJobLogs(w http.ResponseWriter, r *http.Request) {
 }
 
 func (c *Controller) emitLocalLogsSSE(w http.ResponseWriter, flusher http.Flusher, job *model.Job, offset int64) {
-	if logs, ok := c.readLocalJobLogs(job, offset, 65536); ok && logs.Data != "" {
+	for {
+		logs, ok := c.readLocalJobLogs(job, offset, 65536)
+		if !ok || logs.NextOffset <= offset {
+			break
+		}
 		b, _ := json.Marshal(logs)
-		_, _ = fmt.Fprintf(w, "event: log\ndata: %s\n\n", b)
+		if _, err := fmt.Fprintf(w, "event: log\ndata: %s\n\n", b); err != nil {
+			return
+		}
 		flusher.Flush()
+		offset = logs.NextOffset
+		if logs.EOF {
+			break
+		}
 	}
 	_, _ = fmt.Fprintf(w, "event: eof\ndata: {}\n\n")
 	flusher.Flush()
@@ -1355,24 +1367,11 @@ func (c *Controller) readLocalJobLogs(job *model.Job, offset, limit int64) (*mod
 			_ = f.Close()
 			continue
 		}
-		size := st.Size()
-		off := offset
-		if off < 0 {
-			off = 0
-		}
-		if off > size {
-			off = size
-		}
-		_, _ = f.Seek(off, io.SeekStart)
-		buf := make([]byte, limit)
-		n, _ := io.ReadFull(f, buf)
+		page, err := logpage.Read(f, offset, limit, st.Size(), job.Status.IsTerminal())
 		_ = f.Close()
-		nextOff := off + int64(n)
-		return &model.WorkerLogsResponse{
-			Data:       string(buf[:n]),
-			NextOffset: nextOff,
-			EOF:        job.Status.IsTerminal() && nextOff >= size,
-		}, true
+		if err == nil {
+			return page, true
+		}
 	}
 	return nil, false
 }
@@ -1380,7 +1379,7 @@ func (c *Controller) readLocalJobLogs(job *model.Job, offset, limit int64) (*mod
 func (c *Controller) handleJobMetrics(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	afterID, _ := strconv.ParseInt(r.URL.Query().Get("after_id"), 10, 64)
-	metrics, err := c.store.ListJobMetrics(r.Context(), id, afterID)
+	metrics, err := c.store.ListJobReports(r.Context(), id, afterID, r.URL.Query().Get("include_messages") == "1")
 	if err != nil {
 		writeErr(w, err)
 		return

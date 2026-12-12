@@ -191,3 +191,19 @@ func TestCommandNotifier(t *testing.T) {
 		t.Fatalf("unexpected command output: %q", string(b))
 	}
 }
+
+func TestCommandNotificationArguments(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("NOTIFY_OUTPUT", filepath.Join(dir, "received"))
+	// Use a local stub instead of contacting a real agent.
+	payload := Payload{EventType: "batch_summary", Target: "agent-42", Message: "Batch $HOME: \"quoted\" \nnext line"}
+	body, _ := json.Marshal(payload)
+	cfg := model.NotifierConfig{CommandTemplate: `printf '%s\n%s\n%s\n' "$TARMAC_NOTIFY_EVENT" "$TARMAC_NOTIFY_TARGET" "$TARMAC_NOTIFY_MESSAGE" > "$NOTIFY_OUTPUT"`}
+	if err := (&Engine{}).deliverCommand(t.Context(), cfg, payload, body); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(dir, "received"))
+	if err != nil || string(got) != "batch_summary\nagent-42\n"+payload.Message+"\n" {
+		t.Fatalf("unexpected callback: %q %v", got, err)
+	}
+}

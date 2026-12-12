@@ -1031,7 +1031,7 @@ func (s *Store) InsertJobMetric(ctx context.Context, m *model.JobMetric) error {
 	if m == nil || m.JobID == "" {
 		return fmt.Errorf("%w: job_id is required", model.ErrInvalidInput)
 	}
-	if len(m.Metrics) == 0 {
+	if len(m.Metrics) == 0 && m.Message == "" {
 		return nil
 	}
 	if m.CreatedAt == 0 {
@@ -1039,6 +1039,9 @@ func (s *Store) InsertJobMetric(ctx context.Context, m *model.JobMetric) error {
 	}
 	if m.Phase == "" {
 		m.Phase = "train"
+	}
+	if m.Metrics == nil {
+		m.Metrics = map[string]float64{}
 	}
 	metricsJSON, err := marshalJSONOrDefault(m.Metrics, "{}")
 	if err != nil {
@@ -1070,11 +1073,16 @@ func (s *Store) InsertJobMetric(ctx context.Context, m *model.JobMetric) error {
 
 // ListJobMetrics returns metric points for a job with id > afterID, ordered by id ASC.
 func (s *Store) ListJobMetrics(ctx context.Context, jobID string, afterID int64) ([]*model.JobMetric, error) {
+	return s.ListJobReports(ctx, jobID, afterID, false)
+}
+
+// ListJobReports optionally includes stage messages without numeric samples.
+func (s *Store) ListJobReports(ctx context.Context, jobID string, afterID int64, includeMessages bool) ([]*model.JobMetric, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, job_id, COALESCE(phase, 'train'), step, percent, COALESCE(message, ''), metrics_json, created_at
 		FROM job_metrics
-		WHERE job_id = ? AND id > ?
-		ORDER BY id ASC`, jobID, afterID)
+		WHERE job_id = ? AND id > ? AND (? OR metrics_json <> '{}')
+		ORDER BY id ASC`, jobID, afterID, includeMessages)
 	if err != nil {
 		return nil, err
 	}

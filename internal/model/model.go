@@ -109,38 +109,40 @@ type GPUInfo struct {
 
 // Node represents a compute node (local or remote SSH).
 type Node struct {
-	ID          string            `json:"id"`
-	Kind        NodeKind          `json:"kind"`
-	WorkerURL   string            `json:"worker_url,omitempty"`
-	SSHHost     string            `json:"ssh_host,omitempty"`
-	SSHUser     string            `json:"ssh_user,omitempty"`
-	SSHPort     int               `json:"ssh_port"`
-	AuthMode    AuthMode          `json:"auth_mode"`
-	PasswordEnc string            `json:"-"`
-	WorkRoot    string            `json:"work_root"`
-	DataDir     string            `json:"data_dir"`
-	NvidiaSMI   string            `json:"nvidia_smi"`
-	Priority    int               `json:"priority"`
-	IsDefault   bool              `json:"is_default"`
-	Enabled     bool              `json:"enabled"`
-	Paused      bool              `json:"paused"`
-	Tags        []string          `json:"tags"`
-	Env         map[string]string `json:"env"`
-	Token       string            `json:"-"`
-	WorkerPort  int               `json:"worker_port"`
-	Status      NodeStatus        `json:"status"`
-	LastError   string            `json:"last_error,omitempty"`
-	LastSeenAt  int64             `json:"last_seen_at,omitempty"`
-	GPUSnapshot []GPUInfo         `json:"gpu_snapshot"`
-	CPUPercent  float64           `json:"cpu_percent"`
-	MemUsedMB   int               `json:"mem_used_mb"`
-	MemTotalMB  int               `json:"mem_total_mb"`
-	DiskFreeGB  float64           `json:"disk_free_gb"`
-	DiskTotalGB float64           `json:"disk_total_gb"`
-	OSInfo      string            `json:"os_info,omitempty"`
-	Hostname    string            `json:"hostname,omitempty"`
-	CreatedAt   int64             `json:"created_at"`
-	UpdatedAt   int64             `json:"updated_at"`
+	ID            string            `json:"id"`
+	Kind          NodeKind          `json:"kind"`
+	WorkerURL     string            `json:"worker_url,omitempty"`
+	SSHHost       string            `json:"ssh_host,omitempty"`
+	SSHUser       string            `json:"ssh_user,omitempty"`
+	SSHPort       int               `json:"ssh_port"`
+	AuthMode      AuthMode          `json:"auth_mode"`
+	PasswordEnc   string            `json:"-"`
+	WorkRoot      string            `json:"work_root"`
+	DataDir       string            `json:"data_dir"`
+	NvidiaSMI     string            `json:"nvidia_smi"`
+	Priority      int               `json:"priority"`
+	IsDefault     bool              `json:"is_default"`
+	Enabled       bool              `json:"enabled"`
+	Paused        bool              `json:"paused"`
+	Tags          []string          `json:"tags"`
+	Env           map[string]string `json:"env"`
+	Token         string            `json:"-"`
+	WorkerPort    int               `json:"worker_port"`
+	Status        NodeStatus        `json:"status"`
+	LastError     string            `json:"last_error,omitempty"`
+	LastSeenAt    int64             `json:"last_seen_at,omitempty"`
+	GPUProbeError string            `json:"gpu_probe_error,omitempty"`
+	GPUSampledAt  int64             `json:"gpu_sampled_at,omitempty"`
+	GPUSnapshot   []GPUInfo         `json:"gpu_snapshot"`
+	CPUPercent    float64           `json:"cpu_percent"`
+	MemUsedMB     int               `json:"mem_used_mb"`
+	MemTotalMB    int               `json:"mem_total_mb"`
+	DiskFreeGB    float64           `json:"disk_free_gb"`
+	DiskTotalGB   float64           `json:"disk_total_gb"`
+	OSInfo        string            `json:"os_info,omitempty"`
+	Hostname      string            `json:"hostname,omitempty"`
+	CreatedAt     int64             `json:"created_at"`
+	UpdatedAt     int64             `json:"updated_at"`
 }
 
 // NodeUsage records a time-series host & GPU resource snapshot for a node.
@@ -206,6 +208,14 @@ type SyncSummary struct {
 	SkippedLocal bool     `json:"skipped_local,omitempty"`
 }
 
+// QueueReason describes a constraint observed in the latest scheduler pass.
+// Reasons are transient and never stored as execution failures.
+type QueueReason struct {
+	Code   string `json:"code"`
+	Node   string `json:"node,omitempty"`
+	Detail string `json:"detail,omitempty"`
+}
+
 // Job represents a single execution task within a batch.
 type Job struct {
 	ID             string            `json:"id"`
@@ -223,6 +233,7 @@ type Job struct {
 	Env            map[string]string `json:"env"`
 	Priority       int               `json:"priority"`
 	Status         JobStatus         `json:"status"`
+	QueueReasons   []QueueReason     `json:"queue_reasons,omitempty"`
 	AssignedNode   string            `json:"assigned_node,omitempty"`
 	AssignedGPUs   []string          `json:"assigned_gpus"`
 	ExecutionID    string            `json:"execution_id,omitempty"`
@@ -367,6 +378,9 @@ type WorkerExecSummary struct {
 
 // WorkerStatusResponse is returned by GET /status.
 type WorkerStatusResponse struct {
+	GPUProbeError string `json:"gpu_probe_error,omitempty"`
+	GPUSampledAt  int64  `json:"gpu_sampled_at,omitempty"`
+
 	GPUs        []GPUInfo           `json:"gpus"`
 	DiskFreeGB  float64             `json:"disk_free_gb"`
 	DiskTotalGB float64             `json:"disk_total_gb"`

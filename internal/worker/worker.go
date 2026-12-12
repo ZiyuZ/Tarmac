@@ -1,7 +1,6 @@
 package worker
 
 import (
-	"bufio"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
@@ -21,7 +20,9 @@ import (
 	"time"
 
 	"github.com/ZiyuZ/Tarmac/internal/gpu"
+	"github.com/ZiyuZ/Tarmac/internal/logpage"
 	"github.com/ZiyuZ/Tarmac/internal/model"
+	"github.com/ZiyuZ/Tarmac/python"
 )
 
 const (
@@ -58,6 +59,7 @@ type execution struct {
 	artifactsDir string
 	logPath      string
 	metricsPath  string
+	metricsStart int64
 	exitPath     string
 	lockFile     *os.File
 	cmd          *exec.Cmd
@@ -78,6 +80,7 @@ type execution struct {
 type Server struct {
 	cfg        Config
 	detector   *gpu.Detector
+	gpuCache   gpuCache
 	cpu        *cpuSampler
 	clients    *clientStore
 	httpServer *http.Server
@@ -85,6 +88,7 @@ type Server struct {
 
 	mu         sync.RWMutex
 	listenAddr string
+	pythonDir  string
 	execs      map[string]*execution
 	queue      []*execution
 	ackedDirs  map[string]ackedRecord
@@ -152,10 +156,29 @@ func (s *Server) Start(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("listen %s: %w", s.cfg.ListenAddr, err)
 	}
+	// Expose the bundled module without installing into a user's Python environment.
+	// An unavailable temporary directory must not prevent non-Python jobs.
+	dir, err := os.MkdirTemp("", "tarmac-python-*")
+	if err == nil {
+		defer os.RemoveAll(dir)
+		if err := os.WriteFile(filepath.Join(dir, "tarmac_job.py"), []byte(python.Module), 0600); err != nil {
+			dir = ""
+		}
+	}
 	s.mu.Lock()
+	s.pythonDir = dir
 	s.listenAddr = ln.Addr().String()
 	s.mu.Unlock()
 
+	probeCtx, stopProbe := context.WithCancel(ctx)
+	defer stopProbe()
+	timeout := s.detector.Timeout
+	if timeout <= 0 {
+		timeout = 5 * time.Second
+	}
+	go s.gpuCache.run(probeCtx, 2*time.Second, timeout, func(ctx context.Context) ([]model.GPUInfo, error) {
+		return s.detector.Detect(ctx, nil)
+	})
 	errCh := make(chan error, 1)
 	go func() {
 		if err := s.httpServer.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -289,16 +312,14 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	sort.Slice(queued, func(i, j int) bool { return queued[i].QueuePosition < queued[j].QueuePosition })
 	sort.Slice(completed, func(i, j int) bool { return completed[i].StartedAt < completed[j].StartedAt })
 
-	gpus, err := s.detector.Detect(r.Context(), activeOwners)
-	if err != nil {
-		gpus = []model.GPUInfo{}
-	}
+	gpus, sampledAt, probeErr := s.gpuCache.snapshot(activeOwners, s.detector.ExternalBusyThresholdMB)
 
 	memUsedMB, memTotalMB := readMemInfoMB()
 	diskFree, diskTotal := readDiskGB(s.cfg.DiskPath)
 	hostname, _ := os.Hostname()
 	writeJSON(w, http.StatusOK, model.WorkerStatusResponse{
-		GPUs:        gpus,
+		GPUs:          gpus,
+		GPUProbeError: probeErr, GPUSampledAt: sampledAt,
 		DiskFreeGB:  diskFree,
 		DiskTotalGB: diskTotal,
 		CPUPercent:  s.cpu.Sample(),
@@ -470,6 +491,11 @@ func (s *Server) startExecutionLocked(ex *execution) (*os.File, error) {
 		return nil, fmt.Errorf("open log file: %w", err)
 	}
 
+	// Retries share the output directory. Keep the JSONL history on disk but
+	// only replay this attempt to the controller.
+	if info, err := os.Stat(ex.metricsPath); err == nil {
+		ex.metricsStart = info.Size()
+	}
 	cmd := buildSubprocessCmd(req.Command)
 	if req.WorkDir != "" {
 		cmd.Dir = req.WorkDir
@@ -557,10 +583,18 @@ func (s *Server) buildEnv(req model.WorkerExecRequest, listenAddr string) []stri
 		}
 	}
 
-	// Default PYTHONUNBUFFERRED=1 (user env can override).
+	// Default PYTHONUNBUFFERED=1 (user env can override).
 	envMap["PYTHONUNBUFFERED"] = "1"
 	for k, v := range req.Env {
 		envMap[k] = v
+	}
+
+	if s.pythonDir != "" {
+		path := envMap["PYTHONPATH"]
+		if path != "" {
+			path += string(os.PathListSeparator)
+		}
+		envMap["PYTHONPATH"] = path + s.pythonDir
 	}
 
 	// Tarmac-managed GPU & protocol variables.
@@ -575,6 +609,16 @@ func (s *Server) buildEnv(req model.WorkerExecRequest, listenAddr string) []stri
 	envMap["TARMAC_BATCH_ID"] = req.BatchID
 	envMap["TARMAC_OUTPUT_DIR"] = req.OutputDir
 	envMap["TARMAC_ARTIFACTS_DIR"] = req.ArtifactsDir
+	// Jobs run on this host. A wildcard bind address is not a portable HTTP destination.
+	if host, port, err := net.SplitHostPort(listenAddr); err == nil {
+		if ip := net.ParseIP(host); ip != nil && ip.IsUnspecified() {
+			host = "::1"
+			if ip.To4() != nil {
+				host = "127.0.0.1"
+			}
+			listenAddr = net.JoinHostPort(host, port)
+		}
+	}
 	envMap["TARMAC_REPORT_URL"] = fmt.Sprintf("http://%s/report/%s", listenAddr, req.ExecutionID)
 
 	out := make([]string, 0, len(envMap))
@@ -825,30 +869,12 @@ func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, fmt.Sprintf("stat log: %v", err))
 		return
 	}
-	size := st.Size()
-	if offset > size {
-		offset = size
-	}
-
-	if _, err := f.Seek(offset, io.SeekStart); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, fmt.Sprintf("seek log: %v", err))
+	page, err := logpage.Read(f, offset, limit, st.Size(), done)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-
-	buf := make([]byte, limit)
-	n, err := io.ReadFull(f, buf)
-	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
-		writeJSONError(w, http.StatusInternalServerError, fmt.Sprintf("read log: %v", err))
-		return
-	}
-
-	nextOffset := offset + int64(n)
-	eof := done && nextOffset >= size
-	writeJSON(w, http.StatusOK, model.WorkerLogsResponse{
-		Data:       string(buf[:n]),
-		NextOffset: nextOffset,
-		EOF:        eof,
-	})
+	writeJSON(w, http.StatusOK, page)
 }
 
 func (s *Server) handleFiles(w http.ResponseWriter, r *http.Request) {
@@ -1028,6 +1054,7 @@ func (s *Server) handleGetMetrics(w http.ResponseWriter, r *http.Request) {
 	}
 	ex.mu.Lock()
 	metricsPath := ex.metricsPath
+	start := ex.metricsStart
 	ex.mu.Unlock()
 
 	f, err := os.Open(metricsPath)
@@ -1041,16 +1068,22 @@ func (s *Server) handleGetMetrics(w http.ResponseWriter, r *http.Request) {
 	}
 	defer f.Close()
 
-	var items []json.RawMessage
-	scanner := bufio.NewScanner(f)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line != "" {
-			items = append(items, json.RawMessage(line))
-		}
+	if _, err := f.Seek(start, io.SeekStart); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
 	}
-	if items == nil {
-		items = []json.RawMessage{}
+	// Reports can exceed the default 64 KiB token limit of bufio.Scanner.
+	items := make([]json.RawMessage, 0)
+	decoder := json.NewDecoder(f)
+	for {
+		var item json.RawMessage
+		if err := decoder.Decode(&item); errors.Is(err, io.EOF) {
+			break
+		} else if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		items = append(items, item)
 	}
 	writeJSON(w, http.StatusOK, items)
 }

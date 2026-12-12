@@ -3,6 +3,7 @@ package controller
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/ZiyuZ/Tarmac/internal/model"
 )
@@ -10,13 +11,24 @@ import (
 func TestGPUThresholdLiveUpdate(t *testing.T) {
 	env := setupTestController(t)
 	registerAndStartLocalNode(t, env)
-	env.ctrl.reconcileNodes(t.Context())
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		code, data := doJSONReq(t, "GET", env.baseURL+"/api/nodes", nil)
+		var nodes []model.Node
+		if code == 200 && json.Unmarshal(data, &nodes) == nil && len(nodes) == 1 && len(nodes[0].GPUSnapshot) == 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("waiting for initial GPU sample: %d %s", code, data)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	// Reuse a snapshot from a legacy worker, even after settings change.
 	node := &model.Node{ID: "local", Enabled: true, Status: model.NodeStatusOnline,
 		GPUSnapshot: []model.GPUInfo{{Index: 2, MemoryTotalMB: 8192, MemoryUsedMB: 768, MemoryFreeMB: 4096, ExternalBusy: true}}}
 	match := func(minFree int, reserved map[string]map[string]bool) bool {
-		_, _, ok := env.ctrl.matchNode(&model.Job{GPUs: 1, MinVRAMMB: minFree}, []*model.Node{node}, nil, reserved)
-		return ok
+		nodeMatch, _, _ := env.ctrl.matchNode(&model.Job{GPUs: 1, MinVRAMMB: minFree}, []*model.Node{node}, nil, reserved)
+		return nodeMatch != nil
 	}
 	if !match(4096, nil) {
 		t.Fatal("legacy busy flag overrode 50% default")

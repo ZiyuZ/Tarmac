@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -51,6 +50,7 @@ type Controller struct {
 	settingsWriteMu sync.Mutex
 	mu              sync.RWMutex
 	listenAddr      string
+	queueReasons    map[string][]model.QueueReason
 	nodeStatuses    map[string]*model.WorkerStatusResponse
 	metricCursors   map[string]int    // execution_id -> number of metrics already persisted
 	lastUsageAt     map[string]int64  // node_id -> unix timestamp of last node_usage sample
@@ -200,6 +200,8 @@ func (c *Controller) reconcileNodes(ctx context.Context) {
 		node.Status = model.NodeStatusOnline
 		node.LastError = ""
 		node.LastSeenAt = now
+		node.GPUProbeError = status.GPUProbeError
+		node.GPUSampledAt = status.GPUSampledAt
 		node.GPUSnapshot = status.GPUs
 		applyGPUThreshold(node, c.getSettings())
 		node.CPUPercent = status.CPUPercent
@@ -211,7 +213,7 @@ func (c *Controller) reconcileNodes(ctx context.Context) {
 		node.Hostname = status.Hostname
 		_ = c.store.UpdateNodeTelemetry(ctx, node)
 
-		stateKey := fmt.Sprintf("%s|%d|%d", node.Status, len(status.Running), len(status.Completed))
+		stateKey := fmt.Sprintf("%s|%d|%d|%s", node.Status, len(status.Running), len(status.Completed), status.GPUProbeError)
 
 		c.mu.Lock()
 		c.nodeStatuses[node.ID] = status
@@ -327,13 +329,18 @@ func (c *Controller) reconcileRunningExec(ctx context.Context, client transport.
 		c.events.Publish("job_updated", job)
 	}
 
-	entries, err := client.Metrics(ctx, exec.ExecutionID)
+	c.mergeReports(ctx, client, job)
+}
+
+func (c *Controller) mergeReports(ctx context.Context, client transport.WorkerClient, job *model.Job) {
+	execID := job.ExecutionID
+	entries, err := client.Metrics(ctx, execID)
 	if err != nil || len(entries) == 0 {
 		return
 	}
 
 	c.mu.Lock()
-	prevCount := c.metricCursors[exec.ExecutionID]
+	prevCount := c.metricCursors[execID]
 	c.mu.Unlock()
 
 	if len(entries) <= prevCount {
@@ -345,7 +352,7 @@ func (c *Controller) reconcileRunningExec(ctx context.Context, client transport.
 		*prog = *job.Progress
 	}
 	for _, entry := range entries[prevCount:] {
-		if len(entry.Metrics) > 0 {
+		if len(entry.Metrics) > 0 || entry.Message != "" {
 			_ = c.store.InsertJobMetric(ctx, &model.JobMetric{
 				JobID:     job.ID,
 				Phase:     entry.Phase,
@@ -376,7 +383,7 @@ func (c *Controller) reconcileRunningExec(ctx context.Context, client transport.
 	_ = c.store.UpdateJob(ctx, job)
 
 	c.mu.Lock()
-	c.metricCursors[exec.ExecutionID] = len(entries)
+	c.metricCursors[execID] = len(entries)
 	c.mu.Unlock()
 
 	c.events.Publish("job_progress", map[string]any{
@@ -398,8 +405,8 @@ func (c *Controller) reconcileCompletedExec(ctx context.Context, client transpor
 		return
 	}
 
-	// Flush any final metrics reported before exit.
-	c.reconcileRunningExec(ctx, client, exec)
+	// Merge into the same object that is subsequently saved as terminal.
+	c.mergeReports(ctx, client, job)
 
 	// Collect lightweight artifacts before acknowledging.
 	job.Status = model.JobStatusCollecting
@@ -614,114 +621,22 @@ func (c *Controller) stopBatchQueuedJobs(ctx context.Context, batchID string) {
 	}
 }
 
-func (c *Controller) scheduleQueuedJobs(ctx context.Context) {
-	queued, err := c.store.ListJobs(ctx, store.JobFilter{Status: model.JobStatusQueued})
-	if err != nil || len(queued) == 0 {
-		return
-	}
-
-	nodes, err := c.store.ListNodes(ctx)
-	if err != nil {
-		return
-	}
-	allJobs, err := c.store.ListJobs(ctx, store.JobFilter{})
-	if err != nil {
-		return
-	}
-
-	jobByID := make(map[string]*model.Job, len(allJobs))
-	// Track active (node, workDir) pairs and reserved GPUs in this scheduling pass.
-	activeProjects := make(map[string]bool)
-	reservedGPUs := make(map[string]map[string]bool)
-	for _, j := range allJobs {
-		jobByID[j.ID] = j
-		if j.Status == model.JobStatusSyncing || j.Status == model.JobStatusRunning || (j.Status == model.JobStatusQueued && j.ExecutionID != "") {
-			if j.AssignedNode != "" && j.WorkDir != "" {
-				activeProjects[j.AssignedNode+"|"+j.WorkDir] = true
-			}
-			if j.AssignedNode != "" {
-				if reservedGPUs[j.AssignedNode] == nil {
-					reservedGPUs[j.AssignedNode] = make(map[string]bool)
-				}
-				for _, g := range j.AssignedGPUs {
-					reservedGPUs[j.AssignedNode][g] = true
-				}
-			}
-		}
-	}
-
-	// Sort candidate nodes: IsDefault DESC, Priority DESC, ID ASC.
-	sort.SliceStable(nodes, func(i, j int) bool {
-		if nodes[i].IsDefault != nodes[j].IsDefault {
-			return nodes[i].IsDefault
-		}
-		if nodes[i].Priority != nodes[j].Priority {
-			return nodes[i].Priority > nodes[j].Priority
-		}
-		return nodes[i].ID < nodes[j].ID
-	})
-
-	for _, job := range queued {
-		if job.ExecutionID != "" {
-			// Already dispatched and queued inside the target Worker.
-			continue
-		}
-		ready, blocked := c.checkDepsReady(job, jobByID)
-		if blocked {
-			job.Status = model.JobStatusBlocked
-			job.FailureReason = "upstream dependency failed"
-			job.FinishedAt = model.NowUnix()
-			_ = c.store.UpdateJob(ctx, job)
-			c.events.Publish("job_updated", job)
-			c.notify.OnJobTerminal(ctx, job)
-			continue
-		}
-		if !ready {
-			continue
-		}
-
-		node, gpus, ok := c.matchNode(job, nodes, activeProjects, reservedGPUs)
-		if !ok {
-			continue
-		}
-
-		if err := c.dispatchJob(ctx, job, node, gpus); err == nil {
-			if job.WorkDir != "" {
-				activeProjects[node.ID+"|"+job.WorkDir] = true
-			}
-			if reservedGPUs[node.ID] == nil {
-				reservedGPUs[node.ID] = make(map[string]bool)
-			}
-			for _, g := range gpus {
-				reservedGPUs[node.ID][g] = true
-			}
-		}
-	}
-}
-
-func (c *Controller) checkDepsReady(job *model.Job, jobByID map[string]*model.Job) (ready bool, blocked bool) {
-	for _, depID := range job.DependsOn {
-		dep, ok := jobByID[depID]
-		if !ok {
-			return false, true
-		}
-		switch dep.Status {
-		case model.JobStatusSucceeded:
-			continue
-		case model.JobStatusFailed, model.JobStatusCancelled, model.JobStatusBlocked:
-			return false, true
-		default:
-			return false, false
-		}
-	}
-	return true, false
-}
-
 func (c *Controller) publishNode(node *model.Node) {
 	snapshot := *node
 	snapshot.GPUSnapshot = append([]model.GPUInfo(nil), node.GPUSnapshot...)
-	applyGPUThreshold(&snapshot, c.getSettings())
+	c.decorateNode(&snapshot)
 	c.events.Publish("node_updated", &snapshot)
+}
+
+// Probe metadata is transient, like the live worker status.
+func (c *Controller) decorateNode(node *model.Node) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if st := c.nodeStatuses[node.ID]; st != nil && node.Status == model.NodeStatusOnline {
+		node.GPUProbeError = st.GPUProbeError
+		node.GPUSampledAt = st.GPUSampledAt
+	}
+	applyGPUThreshold(node, c.settings)
 }
 
 // Workers may report a busy flag computed with a different or older default.
@@ -729,69 +644,6 @@ func applyGPUThreshold(node *model.Node, settings model.Settings) {
 	for i, g := range node.GPUSnapshot {
 		node.GPUSnapshot[i].ExternalBusy = gpu.ExternallyBusy(g, settings.ExternalGPUBusyPercent, settings.ExternalGPUBusyMB)
 	}
-}
-
-func (c *Controller) matchNode(
-	job *model.Job,
-	nodes []*model.Node,
-	activeProjects map[string]bool,
-	reservedGPUs map[string]map[string]bool,
-) (*model.Node, []string, bool) {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-
-	for _, node := range nodes {
-		if !node.Enabled || node.Paused || node.Status != model.NodeStatusOnline {
-			continue
-		}
-		if job.NodeReq != "" && job.NodeReq != "auto" && node.ID != job.NodeReq {
-			continue
-		}
-		if !hasAllTags(node.Tags, job.RequireTags) {
-			continue
-		}
-		if _, ok := c.transport.Client(node.ID); !ok {
-			continue
-		}
-		if job.WorkDir != "" && activeProjects[node.ID+"|"+job.WorkDir] {
-			continue
-		}
-
-		st := c.nodeStatuses[node.ID]
-		diskFree := node.DiskFreeGB
-		if st != nil && st.DiskFreeGB > 0 {
-			diskFree = st.DiskFreeGB
-		}
-		if job.MinDiskGB > 0 && diskFree > 0 && diskFree < float64(job.MinDiskGB) {
-			continue
-		}
-
-		if job.GPUs == 0 {
-			return node, nil, true
-		}
-
-		var available []string
-		for _, g := range node.GPUSnapshot {
-			if g.AssignedJobID != "" || gpu.ExternallyBusy(g, c.settings.ExternalGPUBusyPercent, c.settings.ExternalGPUBusyMB) {
-				continue
-			}
-			id := g.UUID
-			if id == "" {
-				id = fmt.Sprintf("%d", g.Index)
-			}
-			if reservedGPUs[node.ID][id] {
-				continue
-			}
-			if job.MinVRAMMB > 0 && g.MemoryFreeMB < job.MinVRAMMB {
-				continue
-			}
-			available = append(available, id)
-			if len(available) == job.GPUs {
-				return node, available, true
-			}
-		}
-	}
-	return nil, nil, false
 }
 
 func (c *Controller) dispatchJob(ctx context.Context, job *model.Job, node *model.Node, gpus []string) error {

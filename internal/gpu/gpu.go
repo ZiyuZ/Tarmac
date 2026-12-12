@@ -75,11 +75,16 @@ func (d *Detector) Detect(ctx context.Context, activeOwners map[string]string) (
 		"--query-gpu=index,uuid,name,memory.total,memory.free,memory.used,utilization.gpu",
 		"--format=csv,noheader,nounits",
 	)
+	configureProbe(cmd)
+	cmd.WaitDelay = 500 * time.Millisecond
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
 	if err := cmd.Run(); err != nil {
+		if runCtx.Err() != nil {
+			return nil, runCtx.Err()
+		}
 		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
 			return []model.GPUInfo{}, nil
 		}

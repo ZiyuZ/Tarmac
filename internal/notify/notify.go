@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -18,14 +19,14 @@ import (
 
 // Payload is the structured notification payload delivered to webhooks and templates.
 type Payload struct {
-	EventType     string       `json:"event_type"` // "failure_batch" | "batch_summary" | "job_done"
-	BatchID       string       `json:"batch_id"`
-	Target        string       `json:"target,omitempty"`
-	Message       string       `json:"message"`
-	Jobs          []*model.Job `json:"jobs"`
-	FailedCount   int          `json:"failed_count"`
-	SucceededCount int         `json:"succeeded_count"`
-	Timestamp     int64        `json:"timestamp"`
+	EventType      string       `json:"event_type"` // "failure_batch" | "batch_summary" | "job_done"
+	BatchID        string       `json:"batch_id"`
+	Target         string       `json:"target,omitempty"`
+	Message        string       `json:"message"`
+	Jobs           []*model.Job `json:"jobs"`
+	FailedCount    int          `json:"failed_count"`
+	SucceededCount int          `json:"succeeded_count"`
+	Timestamp      int64        `json:"timestamp"`
 }
 
 type batchPending struct {
@@ -362,7 +363,18 @@ func (e *Engine) deliverCommand(ctx context.Context, cfg model.NotifierConfig, p
 		return fmt.Errorf("execute command_template: %w", err)
 	}
 
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
 	cmd := exec.CommandContext(ctx, "bash", "-lc", rendered.String())
+	// Keep user-controlled strings out of the shell source. Existing template
+	// fields remain supported. The complete payload is available on stdin.
+	cmd.Env = append(os.Environ(),
+		"TARMAC_NOTIFY_TARGET="+payload.Target,
+		"TARMAC_NOTIFY_EVENT="+payload.EventType,
+		"TARMAC_NOTIFY_MESSAGE="+payload.Message,
+		"TARMAC_NOTIFY_BATCH_ID="+payload.BatchID,
+	)
+	cmd.WaitDelay = time.Second
 	cmd.Stdin = bytes.NewReader(payloadBytes)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("command failed: %w: %s", err, strings.TrimSpace(string(out)))

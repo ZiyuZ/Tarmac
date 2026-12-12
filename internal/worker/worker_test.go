@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -818,5 +819,20 @@ func TestSyncResetWipesWorkspaceExceptLock(t *testing.T) {
 	}
 	if _, err := os.Stat(lockFile); err != nil {
 		t.Fatalf("expected .tarmac.lock to be preserved on reset: %v", err)
+	}
+}
+
+func TestLocalReportAddress(t *testing.T) {
+	s := &Server{}
+	for bind, dest := range map[string]string{
+		"0.0.0.0:7701":   "127.0.0.1:7701",
+		"[::]:7701":      "[::1]:7701",
+		"192.0.2.1:7701": "192.0.2.1:7701",
+	} {
+		env := s.buildEnv(model.WorkerExecRequest{ExecutionID: "sample"}, bind)
+		want := "TARMAC_REPORT_URL=http://" + dest + "/report/sample"
+		if !slices.Contains(env, want) {
+			t.Errorf("bind %q missing %q", bind, want)
+		}
 	}
 }

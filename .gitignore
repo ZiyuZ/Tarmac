@@ -25,3 +25,10 @@ web/dist/
 *.log
 .DS_Store
 Thumbs.db
+
+# Python job SDK
+__pycache__/
+*.egg-info/
+python/build/
+python/dist/
+python/.venv/
