@@ -96,6 +96,10 @@ tarmac service install worker --listen 0.0.0.0:7701 --password <secret>
 
 打开 `http://127.0.0.1:7700` 即可管理节点、监控队列与查看指标。首次启动会自动注册本机节点；SSH 与直连 Worker 节点均可在 **节点** 页面直接添加、测试连接并一键启动。
 
+要安装到桌面，请通过 HTTPS 或本机回环地址打开控制台，在 **设置 → 外观与语言** 查看安装入口。浏览器也可能在菜单中提供安装选项。应用需要连接控制端才能查看任务，离线时可手动重连。升级后如收到刷新提示，请先保存正在编辑的内容。
+
+升级前请让活跃任务完成并备份数据库。新控制端首次启动会将数据库升级至版本 3。控制端与 Worker 请使用相同版本。
+
 ### GPU 调度
 
 在 **设置 → 调度与执行** 中调整外部显存占用百分比，默认 50%，设为 0 关闭。24 GiB 卡已用 12 GiB 时仍可调度，超过才会跳过。启用检查时，容量未知的卡会等待有效采样。任务还可通过 `--min-vram 16384` 要求每张卡至少有 16 GiB 空闲显存。
@@ -145,6 +149,22 @@ tarmac node pause worker-01
 tarmac node resume worker-01
 tarmac service status
 ```
+
+### Agent 回调与结果分析
+
+按 [Agent Skill](skills/tarmac/SKILL.md#notify-the-requesting-agent-on-completion) 注册共享渠道后，在 `run` 或 `submit` 上使用 `--notify-self`。默认在整批结束后通知一次。它优先读取当前命令的 `TARMAC_NOTIFY_REF=渠道名:目标`，其次使用 `PASEO_AGENT_ID`。也可以用 `--notify 渠道名:目标 --notify-on batch_only` 指定接收方。Codex 等其他客户端需要已能向对应会话投递的渠道。不同接收方使用不同批次。
+
+```bash
+tarmac submit --notify-self batch.yaml
+tarmac result <job_id>
+tarmac result <batch_id>
+tarmac compare --objective val/loss --goal min <batch_id>
+tarmac compare --baseline <job_a> <job_a> <job_b>
+tarmac diagnose <job_id>
+tarmac logs --level ERROR --tail 20 <job_id>
+```
+
+结果按当前执行汇总，包含配置、结论、产物、耗时及各阶段指标。重试会复用输出目录，请留意产物的来源。对比会列出配置差异和相对基准的变化，只有成功任务参与排名。指定 `--objective` 可查看同一次最佳观测的其他指标。控制与查询均可通过 CLI 或 HTTP 完成，详见 [Skill](skills/tarmac/SKILL.md#read-and-compare-results)。
 
 ### 批次 YAML 格式示例
 
@@ -202,51 +222,54 @@ test -e tarmac_job.py || tarmac python > tarmac_job.py
 
 ### 上报示例
 
-用 `message` 记录阶段切换，按轮训练时直接传 `epoch`。训练和验证可以上报同名指标，页面按阶段分开比较。
+下面是一个可直接运行的示例。接入训练脚本时，替换成实际测量值。训练和验证使用同名指标，页面会按阶段比较。
 
 ```python
 import tarmac_job as job
 
-epoch, total_epochs = 7, 10
-job.progress(100 * epoch / total_epochs)
-job.metrics(epoch=epoch, loss=0.62, lr=1e-7)
-job.metrics(epoch=epoch, phase="val", loss=0.7, AP=0.83)
+epochs = 10
+job.config({"epochs": epochs, "optimizer": {"name": "AdamW", "lr": 1e-4}})
+job.message("training")
+for epoch in job.track(range(1, epochs + 1)):
+    job.metrics(epoch=epoch, loss=1 / epoch)
+    job.metrics(epoch=epoch, phase="val", loss=1.2 / epoch)
 job.message("evaluating")
 job.metrics(phase="test", AP=0.87)
-job.summary(best_epoch=epoch)
-
-path = job.artifact("predictions.json")                # 位于 $TARMAC_ARTIFACTS_DIR 内
-path.write_text('{"ok": true}')
+job.summary(best_epoch=10)
+job.conclusion("Validation loss reached 0.12 at epoch 10.")
+job.save_json("results/score.json", {"AP": 0.87})
+if job.enabled and not job.flush(timeout=5):
+    job.log("Could not confirm delivery of all reports", level="WARNING")
 ```
+
+- `job.config(mapping)` 接受任意 JSON 对象，字段由项目自行定义。每次上报会完整替换当前配置，历史记录仍可能保留之前的值。请勿传入密钥、令牌或完整环境变量。`job.conclusion(text)` 记录文字结论，以本次执行最后一条为准。
+- `job.track(items)` 在每次循环体执行完后按 `len(items)` 计算百分比。也可指定 `total`。提前退出或抛出异常时不会报 100%。加上 `unit="epoch"` 或 `unit="step"` 可同时上报从 1 开始的已完成项数。`min_interval` 默认 1 秒。已有计数器时也可手动调用 `job.progress(45)`。
+- `job.save_json(name, value)`、`job.save_text(name, text)` 和 `job.save_artifact(source, name=None)` 在产物目录写入 JSON、文本或复制已有文件，返回 `Path`。如需自行写文件，`job.artifact(name)` 会创建父目录并返回路径。
 
 按参数更新上报时使用 `job.metrics(step=global_step, loss=loss)`。界面自动选择横轴。可按项目收藏指标、选择主指标、联动查看分图并固定观察点。表格标出各列最优值和主指标对应的整行。小数默认显示 4 位，可在设置中调整到 1–6 位，整数直接显示。
 
 点开队列的活动提示可分别查看心跳、日志和距离上次有效推进的时间。重复上报相同进度不会重置计时。长时间未推进时页面会提醒，不会自动取消任务。
 
-任务重试后，指标页展示本次执行，并提供历次指标和消息的 JSON 下载。`GET /api/jobs/{id}/metrics` 默认只查本次执行，追加 `?attempt=all` 可查询历次运行。
+任务重试后，“指标与结果”页展示本次执行，并提供历次指标和消息的 JSON 下载。`GET /api/jobs/{id}/metrics` 默认只查本次执行，追加 `?attempt=all&include_messages=1` 可查询历次运行的指标、消息、配置和结论。
 
-当 `TARMAC_REPORT_URL` 未设置时，上报调用均为静默 no-op，因此同一脚本可在本地直接运行（`job.artifact()` 仍会正常写入本地产物目录）。若希望缺少配置或上报失败时直接抛错，可使用 `job.Reporter.from_env(strict=True)`：
+### 确认上报结果
 
-```python
-reporter = job.Reporter.from_env(strict=True)
-reporter.progress(50)
-```
+模块级上报使用一个后台线程和有界队列。`True` 表示已入队。相邻的同类进度可合并，指标和最终结果逐条发送。`job.flush(timeout=5)` 等待投递，若超时或有投递失败则返回 `False`。正常退出会自动等待最多 5 秒。没有 `TARMAC_REPORT_URL` 时，上报和 `flush` 返回 `False`，迭代、日志和本地产物照常工作。
 
-也可以直接使用 `curl`：
+需要同步确认时使用 `reporter = job.Reporter.from_env()`。此时 `reporter.progress(50)` 返回 `True` 表示 Worker 已接收。使用 `job.Reporter.from_env(strict=True)` 可在上报地址未设置或投递失败时抛出异常。
+
+### 从其他语言通过 HTTP 上报
+
+向 `$TARMAC_REPORT_URL` 直接 POST 一个 JSON 对象，按需组合字段。将 `epoch` 放在 `metrics` 内，`step` 和 `percent` 放在顶层。
 
 ```bash
-# 上报训练过程指标
-curl -sf -X POST "$TARMAC_REPORT_URL" \
-  -H "Content-Type: application/json" \
-  -d '{"step": 10, "percent": 50, "phase": "train", "metrics": {"loss": 0.12}}'
-
-# 上报最终测试指标（展示在 Test Summary 与批次对比表）
-curl -sf -X POST "$TARMAC_REPORT_URL" \
-  -H "Content-Type: application/json" \
-  -d '{"phase": "test", "metrics": {"mAP": 0.874, "loss": 0.19}}'
+curl -fsS --max-time 3 --noproxy '*' "$TARMAC_REPORT_URL" -H 'Content-Type: application/json' \
+  -d '{"config":{"epochs":10,"lr":0.0001},"message":"training"}'
+curl -fsS --max-time 3 --noproxy '*' "$TARMAC_REPORT_URL" -H 'Content-Type: application/json' \
+  -d '{"step":10,"percent":50,"phase":"train","metrics":{"epoch":5,"loss":0.2}}'
+curl -fsS --max-time 3 --noproxy '*' "$TARMAC_REPORT_URL" -H 'Content-Type: application/json' \
+  -d '{"phase":"test","metrics":{"AP":0.87},"conclusion":"Held-out AP reached 0.87."}'
 ```
-
-需要在任务结束后通知 Paseo 会话时，先按 [Agent Skill](skills/tarmac/SKILL.md#notify-the-requesting-agent-on-completion) 注册一次共享渠道。之后各 Agent 可在 `tarmac run` 中加上 `--notify "paseo:${PASEO_AGENT_ID:?}" --notify-on batch_only`，不同接收方使用不同批次。
 
 ### 结构化日志
 

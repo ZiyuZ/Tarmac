@@ -96,6 +96,10 @@ tarmac service install worker --listen 0.0.0.0:7701 --password <secret>
 
 Open `http://127.0.0.1:7700` to manage nodes, monitor queues, and view metrics. A local worker is registered automatically on first launch; SSH and direct worker nodes can be added and tested directly from the **Nodes** view.
 
+To install the dashboard on your desktop, open it over HTTPS or a loopback address and check **Settings → Appearance & Language** or your browser's install menu. Live data requires a controller connection. If offline, use Reconnect. Save open forms before reloading after an update.
+
+Before upgrading, let active jobs finish and back up the database. The controller migrates to schema version 3 on first start. Use the same release on the controller and workers.
+
 ### GPU scheduling
 
 Set the external GPU memory threshold under **Settings → Scheduling & Execution**. It defaults to 50%. A 24 GiB card is eligible at 12 GiB used and skipped above that. When enabled, the check waits for a valid capacity sample for each card. Set 0 to disable it. Use `--min-vram 16384` to require at least 16 GiB free per card for a job.
@@ -145,6 +149,22 @@ tarmac node pause worker-01
 tarmac node resume worker-01
 tarmac service status
 ```
+
+### Agent callbacks and results
+
+[Register a shared channel once](skills/tarmac/SKILL.md#notify-the-requesting-agent-on-completion). Use `--notify-self` on `run` or `submit` for one callback per batch by default. It reads `TARMAC_NOTIFY_REF=name:target` first, then `PASEO_AGENT_ID`. Alternatively, specify `--notify name:target --notify-on batch_only`. Other clients such as Codex need a channel that can reach the receiving thread. Use a separate batch for each receiver.
+
+```bash
+tarmac submit --notify-self batch.yaml
+tarmac result <job_id>
+tarmac result <batch_id>
+tarmac compare --objective val/loss --goal min <batch_id>
+tarmac compare --baseline <job_a> <job_a> <job_b>
+tarmac diagnose <job_id>
+tarmac logs --level ERROR --tail 20 <job_id>
+```
+
+Results cover the current attempt's config, conclusion, artifacts, duration and measurements per phase. Retries share the output directory, so check artifact provenance. Comparisons include configuration changes and baseline deltas. Only successful runs are ranked. Use `--objective` to inspect metrics from the same best observation. Control and queries are available via CLI or HTTP. See the [Skill](skills/tarmac/SKILL.md#read-and-compare-results).
 
 ### Batch YAML Format
 
@@ -202,51 +222,54 @@ test -e tarmac_job.py || tarmac python > tarmac_job.py
 
 ### Reporting example
 
-Use `message` for stage changes. When reporting once per epoch, just pass `epoch`. Training and validation can use the same metric names and are compared separately.
+This runnable example uses synthetic measurements. Substitute your own values and keep the same metric names for training and validation.
 
 ```python
 import tarmac_job as job
 
-epoch, total_epochs = 7, 10
-job.progress(100 * epoch / total_epochs)
-job.metrics(epoch=epoch, loss=0.62, lr=1e-7)
-job.metrics(epoch=epoch, phase="val", loss=0.7, AP=0.83)
+epochs = 10
+job.config({"epochs": epochs, "optimizer": {"name": "AdamW", "lr": 1e-4}})
+job.message("training")
+for epoch in job.track(range(1, epochs + 1)):
+    job.metrics(epoch=epoch, loss=1 / epoch)
+    job.metrics(epoch=epoch, phase="val", loss=1.2 / epoch)
 job.message("evaluating")
 job.metrics(phase="test", AP=0.87)
-job.summary(best_epoch=epoch)
-
-path = job.artifact("predictions.json")                # inside $TARMAC_ARTIFACTS_DIR
-path.write_text('{"ok": true}')
+job.summary(best_epoch=10)
+job.conclusion("Validation loss reached 0.12 at epoch 10.")
+job.save_json("results/score.json", {"AP": 0.87})
+if job.enabled and not job.flush(timeout=5):
+    job.log("Could not confirm delivery of all reports", level="WARNING")
 ```
+
+- `job.config(mapping)` accepts any JSON object with project-defined fields. Each report replaces the current configuration in full. Earlier values can remain in history, so exclude credentials, tokens and environment dumps. `job.conclusion(text)` records a written finding. The last conclusion for the execution wins.
+- `job.track(items)` reports percent after each loop body completes, using `len(items)` or an explicit `total`. A break or exception skips the final 100%. Set `unit="epoch"` or `unit="step"` to also count completed items from one. `min_interval` defaults to one second. Use `job.progress(45)` for manual progress.
+- `job.save_json(name, value)`, `job.save_text(name, text)` and `job.save_artifact(source, name=None)` write JSON, write text or copy a file into the artifacts directory and return its `Path`. For custom file formats, `job.artifact(name)` creates parent folders and returns the destination path.
 
 For updates within an epoch use `job.metrics(step=global_step, loss=loss)`. The UI chooses the axis automatically. Star metrics per project, choose a primary metric, and pin an observation across linked charts. The table highlights column extrema and the primary metric’s best row. Integers stay whole. Decimal precision is adjustable from 1–6 places and defaults to 4.
 
 The queue shows heartbeats, log activity and elapsed time since actual progress separately. Repeated reports at the same progress do not reset the timer. A warning never cancels a job.
 
-After a retry, the Metrics tab shows the current attempt and offers a JSON download of all attempts. `GET /api/jobs/{id}/metrics` defaults to the current attempt. Append `?attempt=all` for the full history.
+After a retry, the Results tab shows the current attempt and offers a JSON download of all attempts. `GET /api/jobs/{id}/metrics` defaults to the current attempt. Use `?attempt=all&include_messages=1` for the full history including configurations and conclusions.
 
-Reporting calls are no-ops when `TARMAC_REPORT_URL` is unset, so the same script runs locally unchanged (`job.artifact()` still works and writes into the local artifacts directory). Use `job.Reporter.from_env(strict=True)` when you instead want missing configuration or delivery failures to raise:
+### Confirm delivery
 
-```python
-reporter = job.Reporter.from_env(strict=True)
-reporter.progress(50)
-```
+Module-level reports use one background thread and a bounded queue. `True` means queued. Adjacent progress updates of the same kind can coalesce. Metrics and final results are sent individually. `job.flush(timeout=5)` waits for delivery and returns `False` on timeout or failure. Normal exit waits up to five seconds automatically. Without `TARMAC_REPORT_URL`, reporting and `flush` return `False`. Iteration, logs and local artifacts still work.
 
-`curl` works too:
+For synchronous confirmation, use `reporter = job.Reporter.from_env()`. Then `reporter.progress(50)` returns `True` when the worker accepts the report. Use `job.Reporter.from_env(strict=True)` to raise on a missing URL or failed delivery.
+
+### Report over HTTP from any language
+
+POST a single JSON object to `$TARMAC_REPORT_URL`. Combine fields as needed. Put `epoch` inside `metrics` and keep `step` and `percent` at the top level.
 
 ```bash
-# Report a training step
-curl -sf -X POST "$TARMAC_REPORT_URL" \
-  -H "Content-Type: application/json" \
-  -d '{"step": 10, "percent": 50, "phase": "train", "metrics": {"loss": 0.12}}'
-
-# Report final test metrics (shown in Test Summary & Batch Comparison)
-curl -sf -X POST "$TARMAC_REPORT_URL" \
-  -H "Content-Type: application/json" \
-  -d '{"phase": "test", "metrics": {"mAP": 0.874, "loss": 0.19}}'
+curl -fsS --max-time 3 --noproxy '*' "$TARMAC_REPORT_URL" -H 'Content-Type: application/json' \
+  -d '{"config":{"epochs":10,"lr":0.0001},"message":"training"}'
+curl -fsS --max-time 3 --noproxy '*' "$TARMAC_REPORT_URL" -H 'Content-Type: application/json' \
+  -d '{"step":10,"percent":50,"phase":"train","metrics":{"epoch":5,"loss":0.2}}'
+curl -fsS --max-time 3 --noproxy '*' "$TARMAC_REPORT_URL" -H 'Content-Type: application/json' \
+  -d '{"phase":"test","metrics":{"AP":0.87},"conclusion":"Held-out AP reached 0.87."}'
 ```
-
-To notify a Paseo session on completion, [register a shared channel once](skills/tarmac/SKILL.md#notify-the-requesting-agent-on-completion). The submitting agent can then add `--notify "paseo:${PASEO_AGENT_ID:?}" --notify-on batch_only` to `tarmac run`. Use a separate batch for each receiver.
 
 ### Structured logs
 
