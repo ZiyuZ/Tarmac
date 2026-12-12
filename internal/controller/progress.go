@@ -37,7 +37,7 @@ func (c *metricCursor) mergeProgress(p *model.JobProgress, e model.WorkerMetricE
 	if e.Message != "" {
 		p.Message = e.Message
 	}
-	if len(e.Metrics) > 0 {
+	if len(e.Metrics) > 1 || (len(e.Metrics) == 1 && epoch == nil) {
 		p.Metrics = e.Metrics
 	}
 	if e.Timestamp > 0 {

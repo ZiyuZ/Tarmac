@@ -90,6 +90,9 @@ func validateBatchNotifier(ctx context.Context, tx *sql.Tx, requested *model.Bat
 			return fmt.Errorf("%w: this batch has a different notifier_ref. Create a new batch for this destination", model.ErrConflict)
 		}
 	}
+	if policy == model.NotifyNone && requested.NotifierRef != "" && requested.NotifyOn != model.NotifyNone {
+		return fmt.Errorf("%w: notifications are disabled for this batch. Create a new batch to receive notifications", model.ErrConflict)
+	}
 	if policy == model.NotifyNone || ref == "" {
 		return nil
 	}

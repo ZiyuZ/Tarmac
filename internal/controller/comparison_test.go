@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/ZiyuZ/Tarmac/internal/model"
+	"github.com/ZiyuZ/Tarmac/internal/results"
 )
 
 func TestBatchMetricsKeepPhaseAndCoordinates(t *testing.T) {
@@ -39,7 +40,7 @@ func TestBatchMetricsKeepPhaseAndCoordinates(t *testing.T) {
 		}
 	}
 	code, data := doJSONReq(t, "GET", env.baseURL+"/api/batches/b/metrics-summary", nil)
-	var batch model.BatchMetricsSummary
+	var batch results.Batch
 	if code != http.StatusOK || json.Unmarshal(data, &batch) != nil || len(batch.Rows) != 2 {
 		t.Fatalf("summary: %d %s", code, data)
 	}

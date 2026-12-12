@@ -66,14 +66,14 @@ func Open(dbPath string) (*Store, error) {
 	return &Store{db: db}, nil
 }
 
-const currentSchemaVersion = 2
+const currentSchemaVersion = 3
 
 var requiredSchemaColumns = map[string][]string{
 	"nodes":             {"id", "kind", "worker_url", "cpu_percent", "mem_used_mb", "disk_free_gb", "os_info", "hostname"},
 	"batches":           {"id", "on_failure", "notify_on", "summary_cursor_at"},
 	"jobs":              {"id", "batch_id", "name", "sync_summary_json", "status", "clean_workspace", "attempt", "execution_id"},
 	"job_deps":          {"job_id", "depends_on_job_id"},
-	"job_metrics":       {"id", "job_id", "execution_id", "report_index", "phase", "message", "metrics_json"},
+	"job_metrics":       {"id", "job_id", "execution_id", "report_index", "phase", "message", "metrics_json", "config_json", "conclusion"},
 	"notifiers":         {"name", "kind", "config_json"},
 	"notification_logs": {"id", "batch_id", "notifier_name", "status"},
 	"node_usage":        {"id", "node_id", "cpu_percent", "vram_used_mb"},
@@ -107,6 +107,12 @@ func initOrValidateSchema(db *sql.DB, dsn string) error {
 	case 1:
 		if err := migrateV1(tx); err != nil {
 			return fmt.Errorf("upgrade schema in %s: %w", dbLoc, err)
+		}
+		fallthrough
+	case 2:
+		if _, err := tx.Exec(`ALTER TABLE job_metrics ADD COLUMN config_json TEXT NOT NULL DEFAULT '';
+			ALTER TABLE job_metrics ADD COLUMN conclusion TEXT NOT NULL DEFAULT '';`); err != nil {
+			return fmt.Errorf("upgrade job reports in %s: %w", dbLoc, err)
 		}
 	case currentSchemaVersion:
 	default:
@@ -1108,7 +1114,7 @@ func (s *Store) InsertJobMetric(ctx context.Context, m *model.JobMetric) error {
 	if m == nil || m.JobID == "" {
 		return fmt.Errorf("%w: job_id is required", model.ErrInvalidInput)
 	}
-	if len(m.Metrics) == 0 && m.Message == "" {
+	if len(m.Metrics) == 0 && m.Message == "" && m.Config == nil && m.Conclusion == "" {
 		return nil
 	}
 	if m.CreatedAt == 0 {
@@ -1132,10 +1138,10 @@ func (s *Store) InsertJobMetric(ctx context.Context, m *model.JobMetric) error {
 	}
 
 	res, err := s.db.ExecContext(ctx, `
-		INSERT INTO job_metrics (job_id, execution_id, report_index, phase, step, percent, message, metrics_json, created_at)
-		VALUES (?, NULLIF(?, ''), NULLIF(?, 0), ?, ?, ?, ?, ?, ?)
+		INSERT INTO job_metrics (job_id, execution_id, report_index, phase, step, percent, message, metrics_json, config_json, conclusion, created_at)
+		VALUES (?, NULLIF(?, ''), NULLIF(?, 0), ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(job_id, execution_id, report_index) DO NOTHING`,
-		m.JobID, m.ExecutionID, m.ReportIndex, m.Phase, step, percent, m.Message, metricsJSON, m.CreatedAt,
+		m.JobID, m.ExecutionID, m.ReportIndex, m.Phase, step, percent, m.Message, metricsJSON, string(m.Config), m.Conclusion, m.CreatedAt,
 	)
 	if err != nil {
 		return err
@@ -1155,7 +1161,7 @@ func (s *Store) ListJobMetrics(ctx context.Context, jobID string, afterID int64)
 	return s.ListJobReports(ctx, jobID, afterID, false)
 }
 
-// ListJobReports optionally includes stage messages without numeric samples.
+// ListJobReports optionally includes messages, configurations and conclusions without metrics.
 func (s *Store) ListJobReports(ctx context.Context, jobID string, afterID int64, includeMessages bool) ([]*model.JobMetric, error) {
 	return s.listJobReports(ctx, jobID, afterID, includeMessages, false)
 }
@@ -1168,10 +1174,10 @@ func (s *Store) ListCurrentJobReports(ctx context.Context, jobID string, afterID
 
 func (s *Store) listJobReports(ctx context.Context, jobID string, afterID int64, includeMessages, current bool) ([]*model.JobMetric, error) {
 	query := `SELECT m.id, m.job_id, COALESCE(m.execution_id, ''), COALESCE(m.report_index, 0),
-		COALESCE(m.phase, ''), m.step, m.percent, COALESCE(m.message, ''), m.metrics_json, m.created_at
+		COALESCE(m.phase, ''), m.step, m.percent, COALESCE(m.message, ''), m.metrics_json, m.config_json, m.conclusion, m.created_at
 		FROM job_metrics m JOIN jobs j ON j.id = m.job_id
 		WHERE m.job_id = ? AND m.id > ?
-		AND (m.metrics_json NOT IN ('', 'null', '{}') OR (? AND m.message <> ''))`
+		AND (m.metrics_json NOT IN ('', 'null', '{}') OR (? AND (m.message <> '' OR m.config_json <> '' OR m.conclusion <> '')))`
 	if current {
 		query += ` AND j.execution_id <> '' AND m.execution_id = j.execution_id`
 	}
@@ -1185,9 +1191,12 @@ func (s *Store) listJobReports(ctx context.Context, jobID string, afterID int64,
 	for rows.Next() {
 		var m model.JobMetric
 		var step, percent sql.NullFloat64
-		var metricsJSON string
-		if err := rows.Scan(&m.ID, &m.JobID, &m.ExecutionID, &m.ReportIndex, &m.Phase, &step, &percent, &m.Message, &metricsJSON, &m.CreatedAt); err != nil {
+		var metricsJSON, configJSON string
+		if err := rows.Scan(&m.ID, &m.JobID, &m.ExecutionID, &m.ReportIndex, &m.Phase, &step, &percent, &m.Message, &metricsJSON, &configJSON, &m.Conclusion, &m.CreatedAt); err != nil {
 			return nil, err
+		}
+		if configJSON != "" {
+			m.Config = json.RawMessage(configJSON)
 		}
 		m.Phase = model.MetricPhase(m.Phase)
 		if step.Valid {

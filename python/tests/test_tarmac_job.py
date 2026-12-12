@@ -1,5 +1,6 @@
 import json
 import os
+import subprocess
 import sys
 import threading
 import unittest
@@ -7,6 +8,7 @@ from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from textwrap import dedent
 from typing import ClassVar
 from unittest.mock import patch
 
@@ -85,7 +87,9 @@ class TarmacJobTest(unittest.TestCase):
         reporter = tarmac_job.Reporter(report_url=self.url, strict=True)
         self.assertTrue(reporter.metrics(phase="val", epoch=3, loss=0.42))
         payload = _Handler.received.pop()[2]
-        self.assertEqual(payload, {"phase": "val", "metrics": {"epoch": 3, "loss": 0.42}})
+        self.assertEqual(
+            payload, {"phase": "val", "metrics": {"epoch": 3, "loss": 0.42}}
+        )
         self.assertIsInstance(payload["metrics"]["epoch"], int)
 
     def test_reports_to_local_worker(self):
@@ -184,3 +188,233 @@ class TarmacJobTest(unittest.TestCase):
             for name in ("", "/tmp/out", "../escape"):
                 with self.subTest(name=name), self.assertRaises(ValueError):
                     reporter.artifact(name)
+
+    def test_config_and_conclusion(self):
+        reporter = tarmac_job.Reporter(report_url=self.url, strict=True)
+        config = {"name": "实验", "data": [1, 0.01, None, {"p": True}]}
+        self.assertTrue(reporter.config(config))
+        self.assertTrue(reporter.config({}))
+        self.assertTrue(reporter.report(conclusion="Run 1\nOK", metrics={"f1": 1}))
+        self.assertTrue(reporter.conclusion("完成"))
+        self.assertEqual(
+            [body for _, _, body in _Handler.received],
+            [
+                {"config": config},
+                {"config": {}},
+                {"conclusion": "Run 1\nOK", "metrics": {"f1": 1}},
+                {"conclusion": "完成"},
+            ],
+        )
+        offline = tarmac_job.Reporter()
+        for bad in ({"x": float("nan")}, {1: "x"}, [], {"key": object()}):
+            with self.subTest(config=bad), self.assertRaises((TypeError, ValueError)):
+                offline.config(bad)
+        with self.assertRaises(ValueError):
+            offline.conclusion("  ")
+
+    def test_track_coordinates_and_throttling(self):
+        reporter = tarmac_job.Reporter(report_url=self.url, strict=True)
+        items = ["a", "b"]
+        self.assertEqual(list(reporter.track(items)), items)
+        self.assertEqual(
+            list(reporter.track(iter(items), unit="epoch", total=2)), items
+        )
+        self.assertEqual(
+            list(reporter.track(iter(range(10)), unit="step", min_interval=3600)),
+            list(range(10)),
+        )
+        self.assertEqual(list(reporter.track([])), [])
+        self.assertEqual(
+            [body for _, _, body in _Handler.received],
+            [
+                {"percent": 50},
+                {"percent": 100},
+                {"percent": 50, "metrics": {"epoch": 1}},
+                {"percent": 100, "metrics": {"epoch": 2}},
+                {"step": 1},
+                {"step": 10},
+            ],
+        )
+        for options in (
+            {"total": True},
+            {"total": 0},
+            {"total": -1},
+            {"unit": "guess"},
+            {"min_interval": -1},
+        ):
+            with self.subTest(options=options), self.assertRaises(ValueError):
+                list(reporter.track(items, **options))
+        with self.assertRaises(ValueError):
+            list(reporter.track(iter(items)))
+
+    def test_interrupted_track_does_not_finish(self):
+        reporter = tarmac_job.Reporter(report_url=self.url, strict=True)
+        for item in reporter.track(range(2), min_interval=0):
+            if item == 0:
+                self.assertEqual(_Handler.received, [])
+            else:
+                break
+        with self.assertRaises(RuntimeError):
+            for _ in reporter.track(range(1)):
+                raise RuntimeError("body failed")
+
+        def truncated_source():
+            yield 1
+            raise RuntimeError("source failed before exhaustion")
+
+        with self.assertRaises(RuntimeError):
+            list(reporter.track(truncated_source(), total=1))
+        self.assertEqual([body for _, _, body in _Handler.received], [{"percent": 50}])
+
+    def test_save_artifacts_offline(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            reporter = tarmac_job.Reporter(artifacts_dir=root / "artifacts")
+            data = {"曲线": [1, 2, 3]}
+            saved = reporter.save_json("results/chart.json", data)
+            self.assertEqual(json.loads(saved.read_text(encoding="utf-8")), data)
+            with self.assertRaises(ValueError):
+                reporter.save_json("results/chart.json", {"nan": float("nan")})
+            self.assertEqual(json.loads(saved.read_text(encoding="utf-8")), data)
+            text = reporter.save_text("nested/out.txt", "完成")
+            self.assertEqual(text.read_text(encoding="utf-8"), "完成")
+            original = root / "example.bin"
+            original.write_bytes(b"\0\xff")
+            copy = reporter.save_artifact(original)
+            self.assertEqual(copy.read_bytes(), original.read_bytes())
+            self.assertEqual(reporter.save_artifact(copy), copy)
+            self.assertEqual(
+                reporter.save_artifact(original, "nested/copy"), text.parent / "copy"
+            )
+            with self.assertRaises(ValueError):
+                reporter.save_artifact(original, "../escape")
+
+    def run_job(self, script, url=None):
+        # Exercise the real module-level reporter with its own import and exit hooks.
+        module_dir = str(Path(tarmac_job.__file__).parent)
+        setup = f"import sys; sys.path.insert(0, {module_dir!r}); import tarmac_job as job\n"
+        result = subprocess.run(
+            [sys.executable, "-I", "-c", setup + dedent(script)],
+            env={**os.environ, "TARMAC_REPORT_URL": self.url if url is None else url},
+            capture_output=True,
+            text=True,
+            timeout=12,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stderr
+
+    def test_background_coalesces_only_progress_and_flushes_at_exit(self):
+        self.run_job("""
+            import threading
+            entered, release = threading.Event(), threading.Event()
+            send = job.Reporter._post
+            def delayed(self, body):
+                entered.set()
+                assert release.wait(4)
+                return send(self, body)
+            job.Reporter._post = delayed
+            assert job.message("start")
+            assert entered.wait(2)
+            config = {"layers": [3]}
+            assert job.config(config)
+            config["layers"].append(5)
+            for i in range(1, 1000):
+                assert job.progress(step=i)
+            for i in range(3):
+                assert job.metrics(step=i, loss=i)
+            assert job.progress(100)
+            assert job.progress(1)
+            assert job.report(phase="val", percent=2)
+            assert job.summary(loss=0)
+            assert not job.flush(timeout=0)
+            release.set()
+            assert job.flush(timeout=4)
+            assert job.conclusion("atexit")
+        """)
+        self.assertEqual(
+            [body for _, _, body in _Handler.received],
+            [
+                {"message": "start"},
+                {"config": {"layers": [3]}},
+                {"step": 999},
+                *[
+                    {"step": i, "metrics": {"loss": i}, "phase": "train"}
+                    for i in range(3)
+                ],
+                {"percent": 100},
+                {"percent": 1},
+                {"phase": "val", "percent": 2},
+                {"phase": "summary", "metrics": {"loss": 0}},
+                {"conclusion": "atexit"},
+            ],
+        )
+
+    def test_offline_and_transport_errors(self):
+        self.run_job(
+            """
+            import threading
+            assert not job.enabled and not job.config({})
+            assert not job.conclusion("done") and not job.flush()
+            assert list(job.track(range(3))) == [0, 1, 2]
+            assert all(t.name != "tarmac-reports" for t in threading.enumerate())
+        """,
+            url="",
+        )
+        self.run_job(
+            """
+            assert job.enabled and job.summary(score=3)
+            assert not job.flush(timeout=3)
+            assert job.flush(timeout=0)
+        """,
+            url="not-a-url",
+        )
+
+    @unittest.skipUnless(hasattr(os, "fork"), "requires fork")
+    def test_fork_starts_fresh_outbox(self):
+        self.run_job("""
+            import os, threading
+            parent = os.getpid()
+            entered, release = threading.Event(), threading.Event()
+            send = job.Reporter._post
+            def delayed(self, body):
+                if os.getpid() == parent:
+                    entered.set()
+                    assert release.wait(5)
+                return send(self, body)
+            job.Reporter._post = delayed
+            assert job.message("parent") and entered.wait(2)
+            assert job.summary(loss=5)
+            child = os.fork()
+            if not child:
+                os._exit(0 if job.message("child") and job.flush(timeout=3) else 1)
+            _, status = os.waitpid(child, 0)
+            release.set()
+            assert status == 0 and job.flush(timeout=3)
+        """)
+        self.assertEqual(
+            [body for _, _, body in _Handler.received],
+            [
+                {"message": "child"},
+                {"message": "parent"},
+                {"phase": "summary", "metrics": {"loss": 5}},
+            ],
+        )
+
+    def test_saturation_is_bounded_and_visible_to_caller(self):
+        self.run_job("""
+            import threading
+            entered, release = threading.Event(), threading.Event()
+            def delayed(self, body):
+                entered.set()
+                return release.wait(3)
+            job.Reporter._post = delayed
+            reporter = job._BackgroundReporter(report_url="http://fake", timeout=0.05)
+            assert reporter.message("sending") and entered.wait(1)
+            for index in range(reporter.outbox.capacity):
+                assert reporter.metrics(step=index, loss=0.5)
+            assert not reporter.summary(loss=0)
+            release.set()
+            assert not reporter.outbox.flush(2)
+            assert reporter.outbox.flush(0)
+        """)

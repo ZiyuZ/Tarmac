@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ZiyuZ/Tarmac/internal/model"
+	"github.com/ZiyuZ/Tarmac/internal/results"
 	"github.com/ZiyuZ/Tarmac/internal/transport"
 )
 
@@ -77,7 +78,7 @@ assert job.metrics(step=1, loss=0.2)
 	reports(fmt.Sprintf("?attempt=current&after_id=%d", current[0].ID), 1)
 	reports(fmt.Sprintf("?attempt=current&after_id=%d", current[1].ID), 0)
 	code, data = doJSONReq(t, "GET", env.baseURL+"/api/batches/retry/metrics-summary", nil)
-	var summary model.BatchMetricsSummary
+	var summary results.Batch
 	if code != http.StatusOK || json.Unmarshal(data, &summary) != nil || len(summary.Rows) != 1 ||
 		len(summary.Rows[0].PhaseMetrics) != 1 || summary.Rows[0].PhaseMetrics["train"]["loss"].Value != 0.2 {
 		t.Fatalf("batch summary: %d %s", code, data)

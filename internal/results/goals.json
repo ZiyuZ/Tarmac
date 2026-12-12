@@ -1,0 +1,4 @@
+{
+  "min": "(?:loss|error)|(?:^|[^a-z])(?:err|[nr]?mse|mae|mape|perplexity|ppl|wer|cer|fpr|fnr|latency|duration|elapsed|time)(?:$|[^a-z])",
+  "max": "(?:^|[^a-z])(?:acc(?:uracy)?|m?ap|p?auc|auroc|auprc|precision|recall|f1|dice|[m]?iou|bleu|rouge|psnr|ssim|throughput)(?:$|[^a-z])"
+}

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ZiyuZ/Tarmac/internal/model"
+	"github.com/ZiyuZ/Tarmac/internal/results"
 )
 
 // A short job may finish entirely between controller ticks.
@@ -27,7 +28,9 @@ assert job.progress(step=1, total=2)
 assert job.metrics(step=1, loss=0.25)
 assert job.message("evaluating")
 assert job.summary({"test/acc": 0.9})
-job.artifact("results/score.txt").write_text("0.9")
+assert job.config({"build": ["test", 42]})
+assert job.conclusion("Ready")
+job.save_text("results/score.txt", "0.9")
 `
 	code, data := doJSONReq(t, "POST", env.baseURL+"/api/jobs", map[string]any{
 		"batch_id": "sdk", "name": "example", "command": []string{py, "-c", script}, "max_retries": 0,
@@ -57,13 +60,22 @@ job.artifact("results/score.txt").write_text("0.9")
 		if contents, err := os.ReadFile(local); err != nil || string(contents) != "0.9" {
 			t.Fatalf("collected file: %q, %v", contents, err)
 		}
-		for query, n := range map[string]int{"": 2, "?include_messages=1": 4} {
+		code, data = doJSONReq(t, "GET", env.baseURL+"/api/results/"+j.ID, nil)
+		var result results.Row
+		if code != 200 || json.Unmarshal(data, &result) != nil || result.Conclusion != "Ready" || string(result.Config) != `{"build":["test",42]}` || result.PhaseMetrics["summary"]["test/acc"].Value != 0.9 || len(result.Artifacts) != 1 {
+			t.Fatalf("result: %s", data)
+		}
+		for _, tc := range []struct {
+			query               string
+			count, summaryIndex int
+		}{{"", 2, 1}, {"?include_messages=1", 6, 3}} {
+			query, n := tc.query, tc.count
 			code, data = doJSONReq(t, "GET", url+"/metrics"+query, nil)
 			var rows []model.JobMetric
-			if code != 200 || json.Unmarshal(data, &rows) != nil || len(rows) != n || rows[n-1].Phase != "summary" || rows[n-1].Metrics["test/acc"] != 0.9 {
+			if code != 200 || json.Unmarshal(data, &rows) != nil || len(rows) != n || rows[tc.summaryIndex].Phase != "summary" || rows[tc.summaryIndex].Metrics["test/acc"] != 0.9 {
 				t.Fatalf("metrics %s: %s", query, data)
 			}
-			if n == 4 && (len(rows[0].Message) != 70007 || rows[2].Message != "evaluating") {
+			if n == 6 && (len(rows[0].Message) != 70007 || rows[2].Message != "evaluating") {
 				t.Fatalf("message history: %s", data)
 			}
 		}

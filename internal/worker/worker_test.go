@@ -593,6 +593,19 @@ func TestWorkerQueueReorderAndCancelQueued(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(q2Dir, "metrics.jsonl"), []byte(`{"message":"previous attempt"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(q2Dir, "output.log"), []byte("ERROR previous attempt\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	checkEmptyLog := func(done bool) {
+		t.Helper()
+		logs := doAuthReq(t, "GET", baseURL+"/logs/q2?level=ERROR&tail=5", "tok-q", nil)
+		defer logs.Body.Close()
+		var page model.WorkerLogsResponse
+		err := json.NewDecoder(logs.Body).Decode(&page)
+		if err != nil || page.Data != "" || page.EOF != done || page.NextOffset != 0 {
+			t.Fatalf("queued retry read stale logs: %+v, %v", page, err)
+		}
+	}
 	r2 := doAuthReq(t, "POST", baseURL+"/exec", "tok-q", model.WorkerExecRequest{
 		ExecutionID: "q2",
 		JobID:       "j2",
@@ -619,6 +632,7 @@ func TestWorkerQueueReorderAndCancelQueued(t *testing.T) {
 		t.Fatalf("expected q3 queued at 1, got %+v", resp3)
 	}
 
+	checkEmptyLog(false)
 	// Move q3 to front (position 0)
 	roResp := doAuthReq(t, "POST", baseURL+"/queue/q3/reorder", "tok-q", model.WorkerReorderRequest{Action: "front"})
 	var ro model.WorkerReorderResponse
@@ -641,6 +655,11 @@ func TestWorkerQueueReorderAndCancelQueued(t *testing.T) {
 	if metrics.StatusCode != http.StatusOK || err != nil || entries == nil || len(entries) != 0 {
 		t.Fatalf("cancelled retry should have no reports: %s, %v, %v", metrics.Status, entries, err)
 	}
+
+	checkEmptyLog(true)
+	ack := doAuthReq(t, "POST", baseURL+"/ack/q2", "tok-q", nil)
+	ack.Body.Close()
+	checkEmptyLog(true)
 
 	// Cancel running q1 -> q3 should automatically dequeue and run to completion
 	c1 := doAuthReq(t, "POST", baseURL+"/cancel/q1", "tok-q", nil)

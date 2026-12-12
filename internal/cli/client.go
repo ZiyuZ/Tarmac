@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/ZiyuZ/Tarmac/internal/artifacts"
+	"github.com/ZiyuZ/Tarmac/internal/logpage"
 )
 
 type apiClient struct {
@@ -75,8 +76,10 @@ func (c *apiClient) doJSON(ctx context.Context, method, path string, reqBody any
 	return resp.StatusCode, raw, nil
 }
 
-func (c *apiClient) streamLogsSSE(ctx context.Context, jobID string, offset int64, out io.Writer) error {
-	u := fmt.Sprintf("%s/api/jobs/%s/logs?offset=%d&follow=1", c.baseURL, url.PathEscape(jobID), offset)
+func (c *apiClient) streamLogsSSE(ctx context.Context, jobID string, query logpage.Query, out io.Writer) error {
+	params := query.Values()
+	params.Set("follow", "1")
+	u := c.baseURL + "/api/jobs/" + url.PathEscape(jobID) + "/logs?" + params.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return err
@@ -93,6 +96,8 @@ func (c *apiClient) streamLogsSSE(ctx context.Context, jobID string, offset int6
 	}
 
 	sc := bufio.NewScanner(resp.Body)
+	// Escaping a control byte in an SSE JSON payload can take six bytes.
+	sc.Buffer(make([]byte, 64<<10), 6*logpage.MaxRecord+4096)
 	var eventType string
 	for sc.Scan() {
 		line := sc.Text()
@@ -103,12 +108,18 @@ func (c *apiClient) streamLogsSSE(ctx context.Context, jobID string, offset int6
 			if eventType == "eof" {
 				return nil
 			}
+			if eventType == "error" {
+				return fmt.Errorf("log stream: %s", data)
+			}
 			if eventType == "log" {
 				var chunk struct {
 					Data string `json:"data"`
 				}
-				if err := json.Unmarshal([]byte(data), &chunk); err == nil && chunk.Data != "" {
-					_, _ = io.WriteString(out, chunk.Data)
+				if err := json.Unmarshal([]byte(data), &chunk); err != nil {
+					return fmt.Errorf("decode log stream: %w", err)
+				}
+				if _, err := io.WriteString(out, chunk.Data); err != nil {
+					return err
 				}
 			}
 		}

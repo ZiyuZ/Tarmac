@@ -110,6 +110,8 @@ CREATE TABLE IF NOT EXISTS job_metrics (
 	percent REAL,
 	message TEXT DEFAULT '',
 	metrics_json TEXT NOT NULL,
+	config_json TEXT NOT NULL DEFAULT '',
+	conclusion TEXT NOT NULL DEFAULT '',
 	created_at INTEGER NOT NULL
 );
 

@@ -107,6 +107,7 @@ func TestAppendUsesOriginalNotifierRoute(t *testing.T) {
 	submit("plain", "first", "", "", http.StatusCreated)
 	submit("plain", "new-target", ref, "batch_only", http.StatusConflict)
 	submit("silent", "first", ref, "none", http.StatusCreated)
+	submit("silent", "notify-self", ref, "batch_only", http.StatusConflict)
 	channel.Enabled = false
 	if err := env.store.UpsertNotifier(ctx, channel); err != nil {
 		t.Fatal(err)

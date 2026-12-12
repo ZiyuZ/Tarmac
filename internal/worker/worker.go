@@ -48,8 +48,9 @@ type Config struct {
 }
 
 type ackedRecord struct {
-	dir   string
-	owner string
+	logPath string
+	dir     string
+	owner   string
 }
 
 type execution struct {
@@ -838,14 +839,10 @@ func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusNotFound, "execution not found")
 		return
 	}
-	offset := int64(0)
-	if raw := r.URL.Query().Get("offset"); raw != "" {
-		v, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || v < 0 {
-			writeJSONError(w, http.StatusBadRequest, "invalid offset")
-			return
-		}
-		offset = v
+	query, err := logpage.ParseQuery(r.URL.Query())
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
 	}
 
 	limit := int64(defaultLogLimit)
@@ -861,10 +858,14 @@ func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
 		limit = v
 	}
 
+	if logPath == "" {
+		writeJSON(w, http.StatusOK, model.WorkerLogsResponse{NextOffset: query.Offset, EOF: done})
+		return
+	}
 	f, err := os.Open(logPath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			writeJSON(w, http.StatusOK, model.WorkerLogsResponse{Data: "", NextOffset: offset, EOF: done})
+			writeJSON(w, http.StatusOK, model.WorkerLogsResponse{Data: "", NextOffset: query.Offset, EOF: done})
 			return
 		}
 		writeJSONError(w, http.StatusInternalServerError, fmt.Sprintf("open log: %v", err))
@@ -877,7 +878,11 @@ func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, fmt.Sprintf("stat log: %v", err))
 		return
 	}
-	page, err := logpage.Read(f, offset, limit, st.Size(), done)
+	page, err := query.Read(r.Context(), f, limit, st.Size(), done)
+	if errors.Is(err, logpage.ErrRecordTooLarge) {
+		writeJSONError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -1003,18 +1008,39 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var report model.WorkerReportRequest
-	if err := json.NewDecoder(r.Body).Decode(&report); err != nil {
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&report); err != nil {
 		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid json: %v", err))
 		return
 	}
 
+	if decoder.Decode(new(json.RawMessage)) != io.EOF {
+		writeJSONError(w, http.StatusBadRequest, "expected a single JSON report")
+		return
+	}
+	if report.Config != nil && report.Config[0] != '{' {
+		writeJSONError(w, http.StatusBadRequest, "config must be a JSON object")
+		return
+	}
+	if report.Percent != nil && (*report.Percent < 0 || *report.Percent > 100) {
+		writeJSONError(w, http.StatusBadRequest, "percent must be between 0 and 100")
+		return
+	}
+	report.Conclusion = strings.TrimSpace(report.Conclusion)
+	if report.Config == nil && report.Conclusion == "" && strings.TrimSpace(report.Message) == "" && report.Step == nil && report.Percent == nil && len(report.Metrics) == 0 {
+		writeJSONError(w, http.StatusBadRequest, "empty report")
+		return
+	}
 	record := model.WorkerMetricEntry{
-		Timestamp: model.NowUnix(),
-		Phase:     model.MetricPhase(report.Phase),
-		Step:      report.Step,
-		Percent:   report.Percent,
-		Message:   report.Message,
-		Metrics:   report.Metrics,
+		Config:     report.Config,
+		Conclusion: report.Conclusion,
+		Timestamp:  model.NowUnix(),
+		Phase:      model.MetricPhase(report.Phase),
+		Step:       report.Step,
+		Percent:    report.Percent,
+		Message:    report.Message,
+		Metrics:    report.Metrics,
 	}
 	line, err := json.Marshal(record)
 	if err != nil {
@@ -1116,7 +1142,11 @@ func (s *Server) handleAck(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusConflict, "execution is still running")
 		return
 	}
-	s.ackedDirs[execID] = ackedRecord{dir: ex.req.OutputDir, owner: ex.owner}
+	record := ackedRecord{dir: ex.req.OutputDir, owner: ex.owner}
+	if ex.startedAt != 0 {
+		record.logPath = ex.logPath
+	}
+	s.ackedDirs[execID] = record
 	delete(s.execs, execID)
 	writeJSON(w, http.StatusOK, map[string]any{"acked": execID})
 }
@@ -1154,7 +1184,11 @@ func (s *Server) resolveLogPath(caller, execID string) (string, bool, bool, bool
 			return "", false, false, true
 		}
 		ex.mu.Lock()
-		p := ex.logPath
+		// A queued or pre-launch cancelled attempt has not truncated output.log.
+		p := ""
+		if ex.startedAt != 0 {
+			p = ex.logPath
+		}
 		done := ex.done
 		ex.mu.Unlock()
 		return p, done, true, false
@@ -1163,7 +1197,7 @@ func (s *Server) resolveLogPath(caller, execID string) (string, bool, bool, bool
 		if !canAccess(caller, acked.owner) {
 			return "", false, false, true
 		}
-		return filepath.Join(acked.dir, "output.log"), true, true, false
+		return acked.logPath, true, true, false
 	}
 	return "", false, false, false
 }

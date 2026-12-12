@@ -24,7 +24,7 @@ import (
 	"github.com/ZiyuZ/Tarmac/internal/transport"
 )
 
-func (c *Controller) routes() *http.ServeMux {
+func (c *Controller) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/version", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"version": c.cfg.Version})
@@ -52,6 +52,10 @@ func (c *Controller) routes() *http.ServeMux {
 	mux.HandleFunc("POST /api/batches/{id}/archive", c.handleArchiveBatch)
 	mux.HandleFunc("POST /api/batches/{id}/unarchive", c.handleUnarchiveBatch)
 	mux.HandleFunc("POST /api/batches/submit", c.handleSubmitBatch)
+
+	mux.HandleFunc("GET /api/results/{id}", c.handleResult)
+	mux.HandleFunc("GET /api/compare", c.handleCompare)
+	mux.HandleFunc("GET /api/jobs/{id}/diagnose", c.handleDiagnose)
 
 	// Jobs
 	mux.HandleFunc("POST /api/jobs", c.handleCreateJob)
@@ -82,7 +86,12 @@ func (c *Controller) routes() *http.ServeMux {
 	if c.cfg.StaticHandler != nil {
 		mux.Handle("/", c.cfg.StaticHandler)
 	}
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			w.Header().Set("Cache-Control", "no-store")
+		}
+		mux.ServeHTTP(w, r)
+	})
 }
 
 // --- Nodes handlers ---
@@ -741,50 +750,6 @@ func (c *Controller) handleUnarchiveBatch(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, batch)
 }
 
-func (c *Controller) handleBatchMetricsSummary(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	if _, err := c.store.GetBatch(r.Context(), id); err != nil {
-		writeErr(w, err)
-		return
-	}
-	jobs, err := c.store.ListJobs(r.Context(), store.JobFilter{BatchID: id})
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-
-	rows := make([]model.JobMetricsSummaryRow, 0, len(jobs))
-	for _, j := range jobs {
-		reports, err := c.store.ListCurrentJobReports(r.Context(), j.ID, 0, false)
-		if err != nil {
-			writeErr(w, err)
-			return
-		}
-		row := model.JobMetricsSummaryRow{
-			JobID: j.ID, JobName: j.Name, Status: j.Status, Node: j.AssignedNode,
-			PhaseMetrics: make(map[string]map[string]model.MetricSample),
-		}
-		for _, m := range reports {
-			phase := m.Phase
-			if row.PhaseMetrics[phase] == nil {
-				row.PhaseMetrics[phase] = make(map[string]model.MetricSample)
-			}
-			epoch := metricEpoch(m.Metrics)
-			for k, v := range m.Metrics {
-				if k == "epoch" {
-					continue
-				}
-				row.PhaseMetrics[phase][k] = model.MetricSample{Value: v, Step: m.Step, Epoch: epoch}
-			}
-		}
-		rows = append(rows, row)
-	}
-
-	writeJSON(w, http.StatusOK, model.BatchMetricsSummary{BatchID: id, Rows: rows})
-}
-
-// --- Jobs & Batch Submit handlers ---
-
 type batchOptions struct {
 	BatchID           string                   `json:"batch_id"`
 	ProjectDir        string                   `json:"project_dir"`
@@ -1005,6 +970,7 @@ func (c *Controller) handleRetryJob(w http.ResponseWriter, r *http.Request) {
 	job.AssignedNode = ""
 	job.AssignedGPUs = nil
 	job.ExecutionID = ""
+	job.Artifacts = nil
 	job.ExitCode = nil
 	job.FailureReason = ""
 	job.StartedAt = 0
@@ -1153,95 +1119,89 @@ func (c *Controller) handleJobLogs(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	offset, _ := strconv.ParseInt(r.URL.Query().Get("offset"), 10, 64)
-	follow := r.URL.Query().Get("follow") == "1"
-
-	client, hasClient := c.transport.Client(job.AssignedNode)
-	if !follow {
-		if hasClient && job.ExecutionID != "" {
-			if logs, err := client.Logs(r.Context(), job.ExecutionID, offset, 65536); err == nil {
-				writeJSON(w, http.StatusOK, logs)
-				return
-			}
-		}
-		if logs, ok := c.readLocalJobLogs(job, offset, 65536); ok {
-			writeJSON(w, http.StatusOK, logs)
-			return
-		}
-		writeJSON(w, http.StatusOK, model.WorkerLogsResponse{Data: "", NextOffset: offset, EOF: job.Status.IsTerminal()})
+	query, err := logpage.ParseQuery(r.URL.Query())
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
-	// SSE follow mode
+	client, online := c.transport.Client(job.AssignedNode)
+	remote := online && job.ExecutionID != ""
+	readPage := func() (*model.WorkerLogsResponse, error) {
+		if remote {
+			logs, err := client.Logs(r.Context(), job.ExecutionID, query, 65536)
+			if err == nil || errors.Is(err, logpage.ErrRecordTooLarge) {
+				return logs, err
+			}
+			remote = false
+		}
+		return c.readLocalJobLogs(r.Context(), job, query, 65536)
+	}
+
+	logs, err := readPage()
+	if err != nil {
+		code := http.StatusInternalServerError
+		if errors.Is(err, logpage.ErrRecordTooLarge) {
+			code = http.StatusUnprocessableEntity
+		}
+		writeJSONError(w, code, err.Error())
+		return
+	}
+	if r.URL.Query().Get("follow") != "1" {
+		writeJSON(w, http.StatusOK, logs)
+		return
+	}
+
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		writeJSONError(w, http.StatusInternalServerError, "streaming unsupported")
 		return
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
-
-	if !hasClient || job.ExecutionID == "" {
-		c.emitLocalLogsSSE(w, flusher, job, offset)
-		return
-	}
+	flusher.Flush()
 
 	ticker := time.NewTicker(200 * time.Millisecond)
 	defer ticker.Stop()
-
 	for {
-		logs, err := client.Logs(r.Context(), job.ExecutionID, offset, 65536)
-		if err != nil {
-			c.emitLocalLogsSSE(w, flusher, job, offset)
-			return
-		}
-		if logs != nil {
-			if logs.Data != "" {
-				b, _ := json.Marshal(logs)
-				_, _ = fmt.Fprintf(w, "event: log\ndata: %s\n\n", b)
-				flusher.Flush()
-			}
-			offset = logs.NextOffset
-			if logs.EOF {
-				_, _ = fmt.Fprintf(w, "event: eof\ndata: {}\n\n")
-				flusher.Flush()
+		if logs.Data != "" {
+			b, _ := json.Marshal(logs)
+			if _, err := fmt.Fprintf(w, "event: log\ndata: %s\n\n", b); err != nil {
 				return
 			}
+			flusher.Flush()
 		}
-		select {
-		case <-r.Context().Done():
+		advanced := logs.NextOffset > query.Offset
+		query.Offset, query.Tail = logs.NextOffset, nil
+		if logs.EOF || (!remote && !advanced) {
+			_, _ = fmt.Fprintf(w, "event: eof\ndata: {}\n\n")
+			flusher.Flush()
 			return
-		case <-ticker.C:
+		}
+		if !advanced {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-ticker.C:
+			}
+		}
+		logs, err = readPage()
+		if err != nil {
+			b, _ := json.Marshal(err.Error())
+			_, _ = fmt.Fprintf(w, "event: error\ndata: %s\n\n", b)
+			flusher.Flush()
+			return
 		}
 	}
 }
 
-func (c *Controller) emitLocalLogsSSE(w http.ResponseWriter, flusher http.Flusher, job *model.Job, offset int64) {
-	for {
-		logs, ok := c.readLocalJobLogs(job, offset, 65536)
-		if !ok || logs.NextOffset <= offset {
-			break
-		}
-		b, _ := json.Marshal(logs)
-		if _, err := fmt.Fprintf(w, "event: log\ndata: %s\n\n", b); err != nil {
-			return
-		}
-		flusher.Flush()
-		offset = logs.NextOffset
-		if logs.EOF {
-			break
-		}
+func (c *Controller) readLocalJobLogs(ctx context.Context, job *model.Job, query logpage.Query, limit int64) (*model.WorkerLogsResponse, error) {
+	if job.ExecutionID == "" || job.Status == model.JobStatusQueued || job.Status == model.JobStatusSyncing {
+		return &model.WorkerLogsResponse{NextOffset: query.Offset, EOF: job.Status.IsTerminal()}, nil
 	}
-	_, _ = fmt.Fprintf(w, "event: eof\ndata: {}\n\n")
-	flusher.Flush()
-}
-
-func (c *Controller) readLocalJobLogs(job *model.Job, offset, limit int64) (*model.WorkerLogsResponse, bool) {
-	candidates := []string{
-		filepath.Join(c.cfg.DataDir, "logs", job.ID+".log"),
-	}
-	if job.OutputDir != "" {
+	candidates := []string{c.logPath(job.ID)}
+	// OutputDir is reused across retries. A pre-launch failure has no log.
+	if job.OutputDir != "" && (job.Status == model.JobStatusRunning || job.ExitCode != nil) {
 		candidates = append(candidates,
 			filepath.Join(job.OutputDir, "output.log"),
 			filepath.Join(job.OutputDir, "console.log"),
@@ -1257,13 +1217,11 @@ func (c *Controller) readLocalJobLogs(job *model.Job, offset, limit int64) (*mod
 			_ = f.Close()
 			continue
 		}
-		page, err := logpage.Read(f, offset, limit, st.Size(), job.Status.IsTerminal())
+		page, err := query.Read(ctx, f, limit, st.Size(), job.Status.IsTerminal())
 		_ = f.Close()
-		if err == nil {
-			return page, true
-		}
+		return page, err
 	}
-	return nil, false
+	return &model.WorkerLogsResponse{NextOffset: query.Offset, EOF: job.Status.IsTerminal()}, nil
 }
 
 func (c *Controller) handleJobMetrics(w http.ResponseWriter, r *http.Request) {
@@ -1524,7 +1482,6 @@ func (c *Controller) handleEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
 	flusher.Flush()
 

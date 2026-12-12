@@ -21,6 +21,7 @@ import (
 
 	"github.com/ZiyuZ/Tarmac/internal/artifacts"
 	"github.com/ZiyuZ/Tarmac/internal/controller"
+	"github.com/ZiyuZ/Tarmac/internal/logpage"
 	"github.com/ZiyuZ/Tarmac/internal/model"
 	"github.com/ZiyuZ/Tarmac/internal/notify"
 	"github.com/ZiyuZ/Tarmac/internal/store"
@@ -94,6 +95,8 @@ parsedGlobal:
 		err = cmdExport(rest, stdout, stderr)
 	case "status":
 		err = cmdStatus(rest, stdout, stderr)
+	case "result", "compare", "diagnose":
+		err = cmdResults(sub, rest, stdout, stderr)
 	case "show":
 		err = cmdShow(rest, stdout, stderr)
 	case "logs":
@@ -173,6 +176,9 @@ Commands:
   export     Export a batch manifest as YAML or JSON
   status     Show nodes, batches, and jobs
   show       Show details for a job or batch
+  result     Summarize a job or batch, including config, metrics and artifacts
+  compare    Compare a batch or multiple jobs against a baseline
+  diagnose   Inspect queue reasons, worker activity and recent errors
   logs       View or follow job logs
   pull       Download job artifacts or output files
   cancel     Cancel a queued or running job
@@ -362,9 +368,8 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 	retries := fs.Int("retries", 0, "Max retries on failure (default from controller)")
 	fs.IntVar(retries, "r", 0, "Shorthand for --retries")
 	collect := fs.String("collect", "", "Fallback artifact glob (e.g. '*.json,*.png')")
-	notifyRef := fs.String("notify", "", "Notifier reference (e.g. 'webhook:target')")
+	callback := addCallbackFlags(fs, "tarmac run --notify-self -- uv run python train.py")
 	onFailure := fs.String("on-failure", "", "Batch failure policy (continue|stop_batch, default from controller)")
-	notifyOn := fs.String("notify-on", "", "Notify policy (smart|batch_only|every_job|failure_only|none, default from controller)")
 	cwd, _ := os.Getwd()
 	workDir := fs.String("work-dir", cwd, "Working directory")
 	fs.StringVar(workDir, "w", cwd, "Shorthand for --work-dir")
@@ -388,10 +393,14 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("command is required (e.g. tarmac run -- ./run.sh)")
 	}
 
+	notifyRef, notifyOn, err := callback.resolve("", "")
+	if err != nil {
+		return err
+	}
 	payload := map[string]any{
 		"batch_id":        *batchID,
 		"project_dir":     *workDir,
-		"notifier_ref":    *notifyRef,
+		"notifier_ref":    notifyRef,
 		"name":            *name,
 		"command":         cmdArgs,
 		"work_dir":        *workDir,
@@ -413,10 +422,11 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 			payload["max_retries"] = *retries
 		case "on-failure":
 			payload["on_failure"] = *onFailure
-		case "notify-on":
-			payload["notify_on"] = *notifyOn
 		}
 	})
+	if notifyOn != "" {
+		payload["notify_on"] = notifyOn
+	}
 	client := newAPIClient(*address)
 	var job model.Job
 	_, raw, err := client.doJSON(context.Background(), http.MethodPost, "/api/jobs", payload, &job)
@@ -480,6 +490,7 @@ func parseBatchSubmitDoc(data []byte) (batchSubmitDoc, error) {
 func cmdSubmit(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("submit", flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	callback := addCallbackFlags(fs, "tarmac submit --notify-self batch.yaml")
 	address := fs.String("address", "", "Controller URL")
 	fs.StringVar(address, "a", "", "Shorthand for --address")
 	textOut := fs.Bool("text", false, "Human-readable text output (default: JSON)")
@@ -487,8 +498,8 @@ func cmdSubmit(args []string, stdout, stderr io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if fs.NArg() < 1 {
-		return fmt.Errorf("usage: tarmac submit [--text] <file|->")
+	if fs.NArg() != 1 {
+		return fmt.Errorf("usage: tarmac submit [--notify-self | --notify name:target] [--notify-on policy] [--text] <file|->")
 	}
 	target := fs.Arg(0)
 
@@ -504,6 +515,10 @@ func cmdSubmit(args []string, stdout, stderr io.Writer) error {
 	}
 
 	doc, err := parseBatchSubmitDoc(data)
+	if err != nil {
+		return err
+	}
+	doc.NotifierRef, doc.NotifyOn, err = callback.resolve(doc.NotifierRef, doc.NotifyOn)
 	if err != nil {
 		return err
 	}
@@ -730,37 +745,49 @@ func cmdLogs(args []string, stdout, stderr io.Writer) error {
 	fs.StringVar(address, "a", "", "Shorthand for --address")
 	follow := fs.Bool("follow", false, "Follow log stream")
 	fs.BoolVar(follow, "f", false, "Shorthand for --follow")
-	offset := fs.Int64("offset", 0, "Byte offset")
+	var query logpage.Query
+	fs.Int64Var(&query.Offset, "offset", 0, "Start at this byte offset in the original log")
+	tail := fs.Int64("tail", 0, "Last N matching lines (0 skips existing output)")
+	fs.StringVar(&query.Level, "level", "", "Match log level, e.g. ERROR or WARNING")
+	fs.StringVar(&query.Logger, "logger", "", "Match structured logger name, e.g. train")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if fs.NArg() < 1 {
-		return fmt.Errorf("usage: tarmac logs [-f|--follow] [--offset 0] <job_id>")
+	if fs.NArg() != 1 {
+		return fmt.Errorf("usage: tarmac logs [-f|--follow] [--offset N] [--tail N] [--level ERROR] [--logger train] <job_id>")
 	}
+	if query.Offset < 0 || *tail < 0 {
+		return fmt.Errorf("--offset and --tail must be non-negative")
+	}
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "tail" {
+			query.Tail = tail
+		}
+	})
 	jobID := fs.Arg(0)
 	client := newAPIClient(*address)
 	ctx := context.Background()
 
 	if *follow {
-		return client.streamLogsSSE(ctx, jobID, *offset, stdout)
+		return client.streamLogsSSE(ctx, jobID, query, stdout)
 	}
 
-	cur := *offset
 	for {
 		var resp model.WorkerLogsResponse
-		path := fmt.Sprintf("/api/jobs/%s/logs?offset=%d", url.PathEscape(jobID), cur)
+		path := "/api/jobs/" + url.PathEscape(jobID) + "/logs?" + query.Values().Encode()
 		if _, _, err := client.doJSON(ctx, http.MethodGet, path, nil, &resp); err != nil {
 			return err
 		}
 		if resp.Data != "" {
-			_, _ = io.WriteString(stdout, resp.Data)
+			if _, err := io.WriteString(stdout, resp.Data); err != nil {
+				return err
+			}
 		}
-		if resp.EOF || resp.NextOffset == cur {
-			break
+		if resp.EOF || resp.NextOffset <= query.Offset {
+			return nil
 		}
-		cur = resp.NextOffset
+		query.Offset, query.Tail = resp.NextOffset, nil
 	}
-	return nil
 }
 
 func cmdPull(args []string, stdout, stderr io.Writer) error {

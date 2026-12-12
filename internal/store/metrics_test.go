@@ -77,6 +77,8 @@ func TestMetricSourceMigrationKeepsMessages(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := db.db.Exec(`PRAGMA user_version = 1;
+ALTER TABLE job_metrics DROP COLUMN config_json;
+ALTER TABLE job_metrics DROP COLUMN conclusion;
 DROP INDEX idx_job_metric_source;
 ALTER TABLE nodes DROP COLUMN worker_url;
 ALTER TABLE jobs DROP COLUMN clean_workspace;
@@ -151,6 +153,8 @@ func TestMetricMigrationOnlyTagsUnambiguousHistoryOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := s.db.Exec(`PRAGMA user_version = 1;
+ALTER TABLE job_metrics DROP COLUMN config_json;
+ALTER TABLE job_metrics DROP COLUMN conclusion;
  INSERT INTO settings VALUES ('external_gpu_busy_mb','1024',1), ('external_gpu_busy_percent','65',1);`); err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +167,7 @@ func TestMetricMigrationOnlyTagsUnambiguousHistoryOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 		var version int
-		if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 2 {
+		if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != currentSchemaVersion {
 			t.Fatalf("schema version = %d, %v", version, err)
 		}
 		settings, err := s.GetSettings(ctx)
@@ -214,6 +218,8 @@ func TestMetricMigrationRollsBackOnValidationFailure(t *testing.T) {
 	}
 	// Missing unrelated table forces validation to fail after the migration.
 	if _, err := s.db.Exec(`PRAGMA user_version=1;
+ALTER TABLE job_metrics DROP COLUMN config_json;
+ALTER TABLE job_metrics DROP COLUMN conclusion;
 		DROP INDEX idx_job_metric_source;
 		ALTER TABLE job_metrics DROP COLUMN report_index;
 		DROP TABLE node_usage;
@@ -243,5 +249,40 @@ func TestMetricMigrationRollsBackOnValidationFailure(t *testing.T) {
 	}
 	if version != 1 || added != 0 || tagged != 0 {
 		t.Fatalf("partial migration version=%d added=%d tagged=%d", version, added, tagged)
+	}
+}
+
+func TestV2UpgradePreservesResults(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "v2.db")
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	if err = db.CreateBatch(ctx, &model.Batch{ID: "b"}); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.CreateJob(ctx, &model.Job{ID: "j", BatchID: "b", Name: "run", Command: []string{"true"}, Status: model.JobStatusSucceeded, ExecutionID: "second", Attempt: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.db.Exec(`PRAGMA user_version=2;
+ ALTER TABLE job_metrics DROP COLUMN config_json;
+ ALTER TABLE job_metrics DROP COLUMN conclusion;
+ INSERT INTO job_metrics(job_id,execution_id,report_index,metrics_json,created_at)
+ VALUES ('j','first',1,'{"loss":1}',1),('j','second',1,'{"loss":0.2}',2)`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	db, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err = db.InsertJobMetric(ctx, &model.JobMetric{JobID: "j", ExecutionID: "second", ReportIndex: 2, Config: []byte("{}"), Conclusion: "ready"}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := db.ListCurrentJobReports(ctx, "j", 0, true)
+	if err != nil || len(rows) != 2 || rows[0].Metrics["loss"] != 0.2 || rows[0].Config != nil || string(rows[1].Config) != "{}" || rows[1].Conclusion != "ready" {
+		t.Fatalf("after upgrade: %+v, %v", rows, err)
 	}
 }

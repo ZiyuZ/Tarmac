@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ZiyuZ/Tarmac/internal/logpage"
 	"github.com/ZiyuZ/Tarmac/internal/model"
 )
 
@@ -23,7 +24,7 @@ type WorkerClient interface {
 	Exec(ctx context.Context, req model.WorkerExecRequest) (*model.WorkerExecResponse, error)
 	Cancel(ctx context.Context, execID string) error
 	ReorderQueue(ctx context.Context, execID string, req model.WorkerReorderRequest) (*model.WorkerReorderResponse, error)
-	Logs(ctx context.Context, execID string, offset int64, limit int64) (*model.WorkerLogsResponse, error)
+	Logs(ctx context.Context, execID string, query logpage.Query, limit int64) (*model.WorkerLogsResponse, error)
 	Metrics(ctx context.Context, execID string) ([]model.WorkerMetricEntry, error)
 	FilesList(ctx context.Context, execID, relPath string) (*model.WorkerFilesListResponse, error)
 	DownloadFile(ctx context.Context, execID, relPath string, dst io.Writer) (int64, error)
@@ -159,14 +160,16 @@ func EnrollDirectWorker(ctx context.Context, workerURL, password, clientID strin
 	}
 	return &out, nil
 }
-func (c *HTTPWorkerClient) Logs(ctx context.Context, execID string, offset int64, limit int64) (*model.WorkerLogsResponse, error) {
-	q := url.Values{}
-	q.Set("offset", strconv.FormatInt(offset, 10))
+func (c *HTTPWorkerClient) Logs(ctx context.Context, execID string, query logpage.Query, limit int64) (*model.WorkerLogsResponse, error) {
+	q := query.Values()
 	if limit > 0 {
 		q.Set("limit", strconv.FormatInt(limit, 10))
 	}
 	var out model.WorkerLogsResponse
 	if err := c.doJSON(ctx, http.MethodGet, "/logs/"+url.PathEscape(execID)+"?"+q.Encode(), nil, &out); err != nil {
+		if status, ok := err.(*HTTPStatusError); ok && status.StatusCode == http.StatusUnprocessableEntity {
+			return nil, logpage.ErrRecordTooLarge
+		}
 		return nil, err
 	}
 	return &out, nil

@@ -18,6 +18,7 @@ import (
 
 	"github.com/ZiyuZ/Tarmac/internal/model"
 	"github.com/ZiyuZ/Tarmac/internal/notify"
+	"github.com/ZiyuZ/Tarmac/internal/results"
 	"github.com/ZiyuZ/Tarmac/internal/store"
 	"github.com/ZiyuZ/Tarmac/internal/syncer"
 	"github.com/ZiyuZ/Tarmac/internal/transport"
@@ -646,7 +647,7 @@ func TestBatchMetricsSummaryAndTestEndpoints(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("metrics-summary: %d %s", code, string(data))
 	}
-	var sum model.BatchMetricsSummary
+	var sum results.Batch
 	if err := json.Unmarshal(data, &sum); err != nil {
 		t.Fatalf("unmarshal metrics-summary: %v", err)
 	}

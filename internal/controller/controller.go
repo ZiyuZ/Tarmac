@@ -16,6 +16,7 @@ import (
 
 	"github.com/ZiyuZ/Tarmac/internal/artifacts"
 	"github.com/ZiyuZ/Tarmac/internal/gpu"
+	"github.com/ZiyuZ/Tarmac/internal/logpage"
 	"github.com/ZiyuZ/Tarmac/internal/model"
 	"github.com/ZiyuZ/Tarmac/internal/notify"
 	"github.com/ZiyuZ/Tarmac/internal/store"
@@ -49,7 +50,7 @@ type Controller struct {
 	events    *EventHub
 
 	httpServer *http.Server
-	mux        *http.ServeMux
+	mux        http.Handler
 
 	settingsWriteMu sync.Mutex
 	dispatchLocks   [64]sync.Mutex
@@ -374,10 +375,12 @@ func (c *Controller) mergeReports(ctx context.Context, client transport.WorkerCl
 	}
 	for i, entry := range entries[cursor.count:] {
 		entry.Timestamp = offset.at(entry.Timestamp)
-		if len(entry.Metrics) > 0 || entry.Message != "" {
+		if len(entry.Metrics) > 0 || entry.Message != "" || entry.Config != nil || entry.Conclusion != "" {
 			if err := c.store.InsertJobMetric(ctx, &model.JobMetric{
 				ExecutionID: execID,
 				ReportIndex: cursor.count + i + 1,
+				Config:      entry.Config,
+				Conclusion:  entry.Conclusion,
 				JobID:       job.ID,
 				Phase:       entry.Phase,
 				Step:        entry.Step,
@@ -469,6 +472,7 @@ func (c *Controller) reconcileCompletedExec(ctx context.Context, client transpor
 			job.AssignedNode = ""
 			job.AssignedGPUs = nil
 			job.ExecutionID = ""
+			job.Artifacts = nil
 			job.StartedAt = 0
 			job.FinishedAt = 0
 			job.ExitCode = nil
@@ -543,8 +547,37 @@ func (c *Controller) collectArtifacts(ctx context.Context, client transport.Work
 	return collected
 }
 
+func (c *Controller) logPath(jobID string) string {
+	return filepath.Join(c.cfg.DataDir, "logs", jobID+".log")
+}
+
+// Both automatic and manual retries pass through claimJob. Move the old
+// archive before assigning the next execution ID, even if sync later fails.
+// A fresh directory lets Rename preserve old archives without overwriting.
+func (c *Controller) archiveAttemptLog(job *model.Job) error {
+	if job.Attempt == 0 {
+		return nil
+	}
+	path := c.logPath(job.ID)
+	if _, err := os.Stat(path); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	dir, err := os.MkdirTemp(filepath.Dir(path), fmt.Sprintf("%s.attempt-%d-", job.ID, job.Attempt))
+	if err != nil {
+		return err
+	}
+	if err := os.Rename(path, filepath.Join(dir, filepath.Base(path))); err != nil {
+		_ = os.Remove(dir)
+		return err
+	}
+	return nil
+}
+
 func (c *Controller) collectFinalLog(ctx context.Context, client transport.WorkerClient, job *model.Job, execID string) {
-	logPath := filepath.Join(c.cfg.DataDir, "logs", job.ID+".log")
+	logPath := c.logPath(job.ID)
 	if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err != nil {
 		return
 	}
@@ -556,7 +589,7 @@ func (c *Controller) collectFinalLog(ctx context.Context, client transport.Worke
 
 	var offset int64
 	for {
-		resp, err := client.Logs(ctx, execID, offset, 65536)
+		resp, err := client.Logs(ctx, execID, logpage.Query{Offset: offset}, 65536)
 		if err != nil || resp == nil {
 			return
 		}
@@ -691,7 +724,11 @@ func (c *Controller) claimJob(ctx context.Context, candidate *model.Job, plan *p
 	if job.Status != model.JobStatusQueued || job.ExecutionID != "" || job.Attempt != candidate.Attempt {
 		return nil, errors.New("job is no longer awaiting dispatch")
 	}
+	if err := c.archiveAttemptLog(job); err != nil {
+		return nil, fmt.Errorf("archive previous execution log: %w", err)
+	}
 	job.Status = model.JobStatusSyncing
+	job.FailureReason = ""
 	job.AssignedNode = node.ID
 	job.AssignedGPUs = plan.gpus
 	job.SyncSummary = &model.SyncSummary{TargetDir: plan.targetDir}

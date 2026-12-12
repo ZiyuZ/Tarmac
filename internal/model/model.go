@@ -1,6 +1,7 @@
 package model
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -280,16 +281,20 @@ func MetricPhase(phase string) string {
 
 // WorkerMetricEntry represents a metric point returned by GET /metrics/{exec_id}.
 type WorkerMetricEntry struct {
-	Timestamp int64              `json:"timestamp"`
-	Phase     string             `json:"phase"`
-	Step      *float64           `json:"step,omitempty"`
-	Percent   *float64           `json:"percent,omitempty"`
-	Message   string             `json:"message,omitempty"`
-	Metrics   map[string]float64 `json:"metrics,omitempty"`
+	Config     json.RawMessage    `json:"config,omitempty"`
+	Conclusion string             `json:"conclusion,omitempty"`
+	Timestamp  int64              `json:"timestamp"`
+	Phase      string             `json:"phase"`
+	Step       *float64           `json:"step,omitempty"`
+	Percent    *float64           `json:"percent,omitempty"`
+	Message    string             `json:"message,omitempty"`
+	Metrics    map[string]float64 `json:"metrics,omitempty"`
 }
 
 // JobMetric represents a single time-series metric data point for a job.
 type JobMetric struct {
+	Config      json.RawMessage    `json:"config,omitempty"`
+	Conclusion  string             `json:"conclusion,omitempty"`
 	ExecutionID string             `json:"execution_id,omitempty"`
 	ReportIndex int                `json:"-"` // one-based position in the worker's per-execution log
 	ID          int64              `json:"id"`
@@ -300,29 +305,6 @@ type JobMetric struct {
 	Message     string             `json:"message,omitempty"`
 	Metrics     map[string]float64 `json:"metrics"`
 	CreatedAt   int64              `json:"created_at"`
-}
-
-// MetricSample is the last observation of one metric in one phase.
-// Keep the original coordinates since not every metric updates on every report.
-type MetricSample struct {
-	Value float64  `json:"value"`
-	Epoch *float64 `json:"epoch,omitempty"`
-	Step  *float64 `json:"step,omitempty"`
-}
-
-// JobMetricsSummaryRow contains per-phase observations for a single job.
-type JobMetricsSummaryRow struct {
-	JobID        string                             `json:"job_id"`
-	JobName      string                             `json:"job_name"`
-	Status       JobStatus                          `json:"status"`
-	Node         string                             `json:"node,omitempty"`
-	PhaseMetrics map[string]map[string]MetricSample `json:"phase_metrics"`
-}
-
-// BatchMetricsSummary is returned by GET /api/batches/{id}/metrics-summary.
-type BatchMetricsSummary struct {
-	BatchID string                 `json:"batch_id"`
-	Rows    []JobMetricsSummaryRow `json:"rows"`
 }
 
 // NotifierConfig stores kind-specific configuration for a notifier.
@@ -505,11 +487,13 @@ type WorkerFilesListResponse struct {
 
 // WorkerReportRequest is posted by job subprocesses to POST /report/{exec_id}.
 type WorkerReportRequest struct {
-	Phase   string             `json:"phase,omitempty"`
-	Step    *float64           `json:"step,omitempty"`
-	Percent *float64           `json:"percent,omitempty"`
-	Message string             `json:"message,omitempty"`
-	Metrics map[string]float64 `json:"metrics,omitempty"`
+	Config     json.RawMessage    `json:"config,omitempty"`
+	Conclusion string             `json:"conclusion,omitempty"`
+	Phase      string             `json:"phase,omitempty"`
+	Step       *float64           `json:"step,omitempty"`
+	Percent    *float64           `json:"percent,omitempty"`
+	Message    string             `json:"message,omitempty"`
+	Metrics    map[string]float64 `json:"metrics,omitempty"`
 }
 
 // WorkerExitInfo is persisted to exit.json upon subprocess completion.
