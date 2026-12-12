@@ -18,7 +18,6 @@ const buttonVariants = cva(
           'border border-transparent bg-[var(--bg-subtle)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]',
         ghost:
           'border border-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]',
-        link: 'text-[var(--text-primary)] underline-offset-4 hover:underline',
       },
       size: {
         default: 'h-8 px-3 py-1.5',

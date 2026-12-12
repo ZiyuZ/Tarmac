@@ -19,6 +19,11 @@ export function JobActivity({ job, node, connected }: Props) {
   const { t } = useI18n();
   const running = job.status === 'running';
   const gpuLabel = assignedGpuLabel(job, node);
+  const timerClass = !running
+    ? ''
+    : gpuLabel
+      ? 'min-w-16 @max-[425px]/runtime:hidden'
+      : 'min-w-16 @max-[320px]/runtime:hidden';
   const [now, setNow] = useState(controllerNow);
   useEffect(() => {
     if (!running) return;
@@ -29,19 +34,13 @@ export function JobActivity({ job, node, connected }: Props) {
   return (
     <>
       {job.assigned_node && (
-        <span
-          className="inline-flex min-w-10 max-w-[45%] shrink-[3] items-center gap-1 font-mono"
-          title={job.assigned_node}
-        >
+        <span className="inline-flex min-w-15 max-w-full shrink-[3] items-center gap-1 font-mono @max-[540px]/runtime:max-w-32">
           <Cpu className="size-3 shrink-0" aria-label={t.jobDetail.nodeAndGpus} />
           <span className="truncate">{job.assigned_node}</span>
         </span>
       )}
       {gpuLabel && (
-        <span
-          className="max-w-[30%] shrink-0 truncate @max-[225px]/runtime:hidden"
-          title={gpuLabel}
-        >
+        <span className="max-w-full shrink-0 truncate @max-[540px]/runtime:max-w-24 @max-[320px]/runtime:hidden">
           {gpuLabel}
         </span>
       )}
@@ -49,10 +48,7 @@ export function JobActivity({ job, node, connected }: Props) {
         <ActivityPopover activity={jobActivity(job, node, connected, now)} gpu={job.gpus > 0} />
       )}
       {!!job.started_at && (
-        <span
-          className={`inline-flex shrink-0 items-center gap-1 tabular-nums ${running ? '@max-[268px]/runtime:hidden' : ''}`}
-          title={t.jobDetail.elapsed}
-        >
+        <span className={`inline-flex shrink-0 items-center gap-1 tabular-nums ${timerClass}`}>
           <Timer className="size-3" aria-label={t.jobDetail.elapsed} />
           {formatDuration(job.started_at, job.finished_at, now)}
         </span>
@@ -117,7 +113,7 @@ function ActivityPopover({
             className={`size-3 shrink-0 ${active ? 'text-[var(--success-text)]' : warning ? 'text-[var(--warning-text)]' : ''}`}
           />
           {showLoad ? (
-            <span className="whitespace-nowrap" aria-label={t.gpu}>
+            <span className="min-w-15 whitespace-nowrap" aria-label={t.gpu}>
               GPU {a.gpu}%
             </span>
           ) : (

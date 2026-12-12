@@ -46,7 +46,6 @@ export function SeriesLegend({ items, onFocusChange }: LegendProps) {
           <button
             key={name}
             type="button"
-            title={name}
             disabled={!canFocus}
             aria-pressed={locked === name}
             onPointerEnter={(event) => {

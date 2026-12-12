@@ -1,3 +1,4 @@
+import { Hint } from './ui/tooltip';
 import { useChartPrefs } from '../hooks/useChartPrefs';
 import { useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, ChevronDown, ChevronUp, ChevronsUpDown } from 'lucide-react';
@@ -6,7 +7,7 @@ import { cn } from '../lib/utils';
 import { formatMetric } from '../utils';
 import { bestObservation, type MetricColumn, type Observation } from './analytics/metrics';
 import { Card } from './ui/card';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './ui/table';
+import { Table, MetricTableBody, TableCell, TableHead, TableHeader, TableRow } from './ui/table';
 
 interface Props {
   rows: Observation[];
@@ -85,25 +86,25 @@ export function MetricTable({ rows, columns, axis, decimals, bestX, pinned, onPi
           </TableHead>
           {ranked.map(({ id, best }) => {
             const value = values.get(id);
+            const display = value === undefined ? '—' : formatMetric(value, decimals);
             const isBest = best !== undefined && best === value;
+            const detail =
+              value !== undefined && Number(display) !== value
+                ? (isBest ? t.metrics.best + ' · ' : '') + value
+                : undefined;
             return (
               <TableCell
                 key={id}
+                aria-label={detail}
                 className={cn('text-right', value === undefined && 'text-[var(--text-muted)]')}
               >
-                {value === undefined ? (
-                  '—'
-                ) : (
-                  <span
-                    title={String(value)}
-                    className={cn(
-                      isBest &&
-                        '-mx-1.5 rounded bg-[var(--success-soft)] px-1.5 py-0.5 font-bold text-[var(--success-text)]',
-                    )}
-                  >
-                    {isBest && <span className="sr-only">{t.metrics.best} </span>}
-                    {formatMetric(value, decimals)}
+                {isBest ? (
+                  <span className="-mx-1.5 rounded bg-[var(--success-soft)] px-1.5 py-0.5 font-bold text-[var(--success-text)]">
+                    <span className="sr-only">{t.metrics.best} </span>
+                    {display}
                   </span>
+                ) : (
+                  display
                 )}
               </TableCell>
             );
@@ -134,29 +135,30 @@ export function MetricTable({ rows, columns, axis, decimals, bestX, pinned, onPi
             'sticky left-0 z-10 border-r border-[var(--border-hairline)] bg-[var(--bg-subtle)]',
         )}
       >
-        <button
-          type="button"
-          title={goal}
-          disabled={!canEdit}
-          onClick={() =>
-            updatePrefs({
-              sort: { key, ascending: active ? !ascending : !column || column.goal === 'min' },
-            })
-          }
-          className={cn(
-            'flex w-full cursor-pointer items-center justify-end gap-1 px-3 py-2.5 hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--accent)]',
-            active && 'text-[var(--accent)]',
-          )}
-        >
-          <SortIcon aria-hidden="true" className={cn('size-3.5', !active && 'opacity-50')} />
-          {column?.name ?? axis}
-          {goal && (
-            <>
-              <GoalIcon aria-hidden="true" className="size-3 text-[var(--success-text)]" />
-              <span className="sr-only">{goal}</span>
-            </>
-          )}
-        </button>
+        <Hint text={goal}>
+          <button
+            type="button"
+            disabled={!canEdit}
+            onClick={() =>
+              updatePrefs({
+                sort: { key, ascending: active ? !ascending : !column || column.goal === 'min' },
+              })
+            }
+            className={cn(
+              'flex w-full cursor-pointer items-center justify-end gap-1 px-3 py-2.5 hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--accent)]',
+              active && 'text-[var(--accent)]',
+            )}
+          >
+            <SortIcon aria-hidden="true" className={cn('size-3.5', !active && 'opacity-50')} />
+            {column?.name ?? axis}
+            {goal && (
+              <>
+                <GoalIcon aria-hidden="true" className="size-3 text-[var(--success-text)]" />
+                <span className="sr-only">{goal}</span>
+              </>
+            )}
+          </button>
+        </Hint>
       </TableHead>
     );
   }
@@ -183,9 +185,9 @@ export function MetricTable({ rows, columns, axis, decimals, bestX, pinned, onPi
             {columns.map(header)}
           </TableRow>
         </TableHeader>
-        <TableBody className="font-mono text-[11px] text-[var(--text-secondary)] [&_tr+tr>*]:border-t [&_tr+tr>*]:border-[var(--border-hairline)]">
+        <MetricTableBody className="font-mono text-[11px] text-[var(--text-secondary)] [&_tr+tr>*]:border-t [&_tr+tr>*]:border-[var(--border-hairline)]">
           {body}
-        </TableBody>
+        </MetricTableBody>
       </Table>
     </Card>
   );

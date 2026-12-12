@@ -1,3 +1,4 @@
+import { parseLogLine, logSeverity } from '../src/logRecord.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { LogBuffer, indexMatches, lineForMatch, ESTIMATED_HEIGHT, LogHeights, logWindow } from '../src/logViewer.ts';
@@ -47,7 +48,7 @@ test('multi-million-line logs reach the last page without exceeding browser heig
 });
 
 test('structured lines preserve raw data, searchable fields and explicit severity', async () => {
-  const { displayLine, parseLogLine, matchesLevel } = await import('../src/logViewer.ts');
+  const { displayLine, matchesLevel } = await import('../src/logViewer.ts');
   const record = JSON.stringify({
     tarmac_log: 1,
     time: '2026-06-01T12:34:00Z',
@@ -70,7 +71,7 @@ test('structured lines preserve raw data, searchable fields and explicit severit
 });
 
 test('logger and exact level filters compose without treating messages as severity', async () => {
-  const { parseLogLine, filterLogs, displayLine } = await import('../src/logViewer.ts');
+  const { filterLogs, displayLine } = await import('../src/logViewer.ts');
   const row = (logger, level, fields) => parseLogLine(JSON.stringify({
     tarmac_log: 1, time: '2026-06-01T20:34:00+08:00', logger, level, message: 'ERROR count', fields,
   }));
@@ -105,7 +106,7 @@ test('tagged JSON streams can split within a field and finish without a newline'
 });
 
 test('timestamped Loguru rows use the header, retain raw text and work across SSE pages', async () => {
-  const { displayLine, filterLogs, parseLogLine } = await import('../src/logViewer.ts');
+  const { displayLine, filterLogs } = await import('../src/logViewer.ts');
   const raw = '2026-12-12 22:57:45.530 +08:00 | INFO     | job.metrics:append:116 - ERROR count=0 | mAP=0.3';
   const logs = new LogBuffer();
   logs.append({ data: raw.slice(0, 40), next_offset: 40, eof: false });
@@ -143,4 +144,23 @@ test('wrapped blocks retain accurate positions through resize, appends and large
   assert.equal(last.anchor, 1_999_999);
   assert.equal(last.last, 2_000_000);
   assert.ok(Math.abs(last.top + sizes.offset(last.last) - sizes.offset(last.first) - last.height) < 1e-6);
+});
+
+test('the viewer and CLI use the same log classification samples', async () => {
+  const { readFileSync } = await import('node:fs');
+  const url = new URL('../../internal/logpage/testdata/records.json', import.meta.url);
+  for (const { line, level, logger } of JSON.parse(readFileSync(url, 'utf8'))) {
+    const buffer = new LogBuffer();
+    buffer.append({ data: line + '\n', next_offset: Buffer.byteLength(line) + 1, eof: true });
+    const [record] = buffer.snapshot().lines;
+    assert.equal(logSeverity(record), level, line);
+    assert.equal(record.logger, logger, line);
+  }
+});
+
+test('formatted logs hide whitespace blocks without losing raw lines or indentation', async () => {
+  const { allLogs, filterLogs } = await import('../src/logViewer.ts');
+  const lines = ['', 'one', ' ', '\t', '  two', '', ''];
+  assert.deepEqual(filterLogs(lines, allLogs), ['one', '  two']);
+  assert.deepEqual(filterLogs(lines, allLogs, true), lines);
 });

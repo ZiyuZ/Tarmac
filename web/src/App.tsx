@@ -545,16 +545,17 @@ export function App() {
                   <span className="text-xs font-semibold text-[var(--text-primary)]">
                     {t.app.clusterOverview}
                   </span>
-                  <button
+                  <Button
                     type="button"
+                    variant="ghost"
+                    size="xs"
                     onClick={() => {
                       nodesPanel.close();
                       setNav('nodes');
                     }}
-                    className="text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:underline cursor-pointer"
                   >
                     {t.app.viewAllNodes}
-                  </button>
+                  </Button>
                 </div>
                 <div className="max-h-72 divide-y divide-[var(--border-hairline)] overflow-y-auto">
                   {nodes.length === 0 ? (
@@ -718,12 +719,12 @@ export function App() {
                   {nav === 'batches' && (
                     <div
                       className={`grid h-full min-h-0 gap-4 ${
-                        selectedJob ? 'grid-cols-1 xl:grid-cols-12' : 'grid-cols-1'
+                        selectedJob ? 'grid-cols-1 xl:grid-cols-[clamp(386px,35%,540px)_minmax(0,1fr)]' : 'grid-cols-1'
                       }`}
                     >
                       <div
                         className={`min-h-0 overflow-hidden ${
-                          selectedJob ? 'hidden xl:col-span-5 xl:block' : ''
+                          selectedJob ? 'hidden xl:block' : ''
                         }`}
                       >
                         <BatchesView
@@ -740,7 +741,7 @@ export function App() {
                         />
                       </div>
                       {selectedJob && (
-                        <div className="min-h-0 overflow-hidden xl:col-span-7">
+                        <div className="min-h-0 overflow-hidden">
                           <JobDetailView
                             key={selectedJob.id}
                             job={selectedJob}

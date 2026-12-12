@@ -1,5 +1,5 @@
 import { Cpu } from 'lucide-react';
-import { useI18n } from '../../i18n';
+import { interpolate, useI18n } from '../../i18n';
 import type { BatchFailurePolicy, SystemSettings } from '../../types';
 import type { SectionKey, UpdateSetting } from '../../hooks/useSystemSettings';
 import { Card } from '../ui/card';
@@ -28,7 +28,14 @@ export function SchedulingSection({ settings, disabled, saved, update }: Props) 
         right={<SavedPill saved={saved} section="scheduling" />}
       />
 
-      <SettingRow label={t.settings.defaultMaxRetriesLabel} desc={t.settings.defaultMaxRetriesDesc}>
+      <SettingRow
+        label={t.settings.defaultMaxRetriesLabel}
+        desc={
+          settings.default_max_retries === 0
+            ? t.settings.noAutomaticRetry
+            : interpolate(t.settings.defaultMaxRetriesDesc, { count: settings.default_max_retries + 1 })
+        }
+      >
         <NumericStepper
           value={settings.default_max_retries}
           min={0}
@@ -38,7 +45,7 @@ export function SchedulingSection({ settings, disabled, saved, update }: Props) 
         />
       </SettingRow>
 
-      <SettingRow label={t.settings.defaultOnFailureLabel} desc={onFailureDescription}>
+      <SettingRow label={t.settings.defaultOnFailureLabel} tip={onFailureDescription}>
         <Tabs
           value={settings.default_on_failure}
           onValueChange={(v) => update('scheduling', 'default_on_failure', v as BatchFailurePolicy)}
@@ -54,7 +61,11 @@ export function SchedulingSection({ settings, disabled, saved, update }: Props) 
         </Tabs>
       </SettingRow>
 
-      <SettingRow label={t.settings.autoArchiveLabel} desc={t.settings.autoArchiveDesc}>
+      <SettingRow
+        label={t.settings.autoArchiveLabel}
+        desc={t.settings.autoArchiveDesc}
+        tip={t.settings.autoArchiveTip}
+      >
         <Tabs
           value={String(settings.auto_archive_hours)}
           activationMode="manual"

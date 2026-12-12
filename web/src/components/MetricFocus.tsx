@@ -1,3 +1,4 @@
+import { Hint } from './ui/tooltip';
 import { useSystemSettings } from '../hooks/useSystemSettings';
 import type { MetricFocusPrefs as Focus } from '../types';
 import { ArrowDown, ArrowUp, Check, ChevronDown, Star, Target } from 'lucide-react';
@@ -28,23 +29,24 @@ export function MetricFocus({ columns, focus, save, canEdit }: Props) {
   const primary = columns.find((c) => c.id === focus.primary?.id);
   return (
     <Popover>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          aria-label={t.metrics.primary}
-          title={primary ? primary.name : t.metrics.primary}
-          disabled={!canEdit}
-          className="flex h-7 min-w-7 max-w-36 cursor-pointer items-center justify-center gap-1 rounded-md px-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
-        >
-          <Target className={cn('size-3.5 shrink-0', primary && 'text-[var(--accent)]')} />
-          <span className="hidden truncate @min-[620px]:block">
-            {primary
-              ? primary.name + (focus.primary?.goal === 'min' ? ' ↓' : ' ↑')
-              : t.metrics.primary}
-          </span>
-          <ChevronDown className="hidden size-3 shrink-0 @min-[620px]:block" />
-        </button>
-      </PopoverTrigger>
+      <Hint text={primary ? t.metrics.primary + ' · ' + primary.name : t.metrics.primary}>
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            aria-label={t.metrics.primary}
+            disabled={!canEdit}
+            className="flex h-7 min-w-7 max-w-36 cursor-pointer items-center justify-center gap-1 rounded-md px-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
+          >
+            <Target className={cn('size-3.5 shrink-0', primary && 'text-[var(--accent)]')} />
+            <span className="hidden truncate @min-[620px]:block">
+              {primary
+                ? primary.name + (focus.primary?.goal === 'min' ? ' ↓' : ' ↑')
+                : t.metrics.primary}
+            </span>
+            <ChevronDown className="hidden size-3 shrink-0 @min-[620px]:block" />
+          </button>
+        </PopoverTrigger>
+      </Hint>
       <PopoverContent align="end" className="w-72 p-2 text-xs">
         <div className="flex items-center justify-between gap-2 px-1.5 py-1.5">
           <span className="font-medium">{t.metrics.primary}</span>
@@ -87,29 +89,27 @@ export function MetricFocus({ columns, focus, save, canEdit }: Props) {
                 >
                   <Star className={cn('size-3.5', favorite && 'fill-current')} />
                 </button>
-                <span className="min-w-0 flex-1 truncate" title={c.name}>
-                  {c.name}
-                </span>
+                <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{c.name}</span>
                 {chosen && <Check className="size-3.5 text-[var(--accent)]" />}
                 {(['min', 'max'] as const).map((goal) => {
                   const Icon = goal === 'min' ? ArrowDown : ArrowUp;
                   const label =
                     c.name + ' · ' + (goal === 'min' ? t.metrics.lower : t.metrics.higher);
                   return (
-                    <button
-                      key={goal}
-                      type="button"
-                      aria-pressed={chosen && focus.primary?.goal === goal}
-                      title={label}
-                      aria-label={label}
-                      className={cn(
-                        'cursor-pointer rounded p-1.5 hover:bg-[var(--bg-subtle)] aria-pressed:bg-[var(--text-primary)] aria-pressed:text-[var(--bg-surface)]',
-                        c.goal !== goal && 'text-[var(--text-muted)]',
-                      )}
-                      onClick={() => save({ ...focus, primary: { id: c.id, goal } })}
-                    >
-                      <Icon className="size-3.5" />
-                    </button>
+                    <Hint key={goal} text={label}>
+                      <button
+                        type="button"
+                        aria-pressed={chosen && focus.primary?.goal === goal}
+                        aria-label={label}
+                        className={cn(
+                          'cursor-pointer rounded p-1.5 hover:bg-[var(--bg-subtle)] aria-pressed:bg-[var(--text-primary)] aria-pressed:text-[var(--bg-surface)]',
+                          c.goal !== goal && 'text-[var(--text-muted)]',
+                        )}
+                        onClick={() => save({ ...focus, primary: { id: c.id, goal } })}
+                      >
+                        <Icon className="size-3.5" />
+                      </button>
+                    </Hint>
                   );
                 })}
               </div>

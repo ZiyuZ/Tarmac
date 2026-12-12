@@ -110,12 +110,10 @@ export function ChartSection({ saved, disabled }: Controls) {
       <SettingRow
         label={t.settings.emaSmoothingLabel}
         tip={t.settings.emaSmoothingTip}
-        desc={t.settings.emaSmoothingDesc}
       >
         <div className="flex items-center gap-3">
           {chartPrefs.emaEnabled && (
             <div className="flex items-center gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 py-1">
-              <span className="text-[11px] text-[var(--text-muted)]">α</span>
               <input
                 type="range"
                 min={0.1}

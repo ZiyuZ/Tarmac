@@ -5,6 +5,7 @@ import type {
   CreateJobRequest,
   Job,
   JobMetric,
+  JobAttempt,
   Node,
   NodePayload,
   NodeTestResult,
@@ -138,8 +139,9 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ priority }),
     }),
-  getJobLogs: (id: string, offset = 0) =>
-    request<WorkerLogsResponse>(`/api/jobs/${encodeURIComponent(id)}/logs?offset=${offset}`),
+  listJobAttempts: (id: string) => request<JobAttempt[]>(`/api/jobs/${encodeURIComponent(id)}/attempts`),
+  getJobLogs: (id: string, offset = 0, attempt?: number) =>
+    request<WorkerLogsResponse>(`/api/jobs/${encodeURIComponent(id)}/logs?offset=${offset}${attempt ? `&attempt=${attempt}` : ''}`),
   jobMetricHistoryUrl: (id: string) =>
     `/api/jobs/${encodeURIComponent(id)}/metrics?attempt=all&include_messages=1`,
   getJobMetrics: (id: string, afterId = 0, includeMessages = false) =>

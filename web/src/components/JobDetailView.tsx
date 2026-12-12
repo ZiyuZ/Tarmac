@@ -6,11 +6,12 @@ import { api } from '../api';
 import { interpolate, useI18n } from '../i18n';
 import { useChartPrefs } from '../hooks/useChartPrefs';
 import { JobActivity } from './JobActivity';
-import type { Job, Node } from '../types';
+import type { Job, JobAttempt, Node } from '../types';
 import { canCancelJob, isOOMOrSigkill, isTerminalStatus } from '../utils';
 import { useJobLogs, useJobMetrics } from '../hooks/useJobData';
 import { FilesPanel } from './job-detail/FilesPanel';
 import { allLogs } from '../logViewer';
+import { AttemptPicker } from './job-detail/AttemptPicker';
 import { LogsPanel } from './job-detail/LogsPanel';
 import { MessagesPanel } from './job-detail/MessagesPanel';
 import { MetricsPanel } from './job-detail/MetricsPanel';
@@ -39,11 +40,34 @@ export function JobDetailView({ job, node, connected, onClose, onRefresh }: JobD
   const [currentPath, setCurrentPath] = useState('');
   const [syncOpen, setSyncOpen] = useState(false);
 
-  // Logs state
-  const { logs, logError, logsLoading } = useJobLogs(job, tab === 'logs');
-
+  const [history, setHistory] = useState<JobAttempt[]>([]);
+  const [historyError, setHistoryError] = useState(false);
+  const [attempt, setAttempt] = useState<number>();
+  const previous = history.find((a) => a.attempt === attempt);
+  const { logs, logError, logsLoading } = useJobLogs(
+    job,
+    tab === 'logs' && (!previous || previous.log_available),
+    attempt,
+  );
   const [logFilter, setLogFilter] = useState(allLogs);
-  useEffect(() => setLogFilter(allLogs), [job.execution_id]);
+  useEffect(() => setLogFilter(allLogs), [job.execution_id, attempt]);
+
+  useEffect(() => {
+    if (tab !== 'logs' || !job.attempt || (job.attempt === 1 && job.execution_id)) return;
+    let active = true;
+    api.listJobAttempts(job.id)
+      .then((rows) => {
+        if (!active) return;
+        setHistory(rows);
+        setHistoryError(false);
+      })
+      .catch(() => {
+        if (active) setHistoryError(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [job.id, job.attempt, job.execution_id, tab]);
 
   // Metrics state
   const { metadata, curveMetrics, summaries, messageEntries, metricsLoading, metricsError } = useJobMetrics(job);
@@ -65,13 +89,13 @@ export function JobDetailView({ job, node, connected, onClose, onRefresh }: JobD
           <div className="contents @min-[540px]:flex @min-[540px]:flex-wrap @min-[540px]:items-center @min-[540px]:gap-x-4 @min-[540px]:gap-y-1.5">
             <div className="flex min-h-7 min-w-0 items-center gap-2">
               <JobStatusBadge status={job.status} />
-              <h2 className="line-clamp-2 min-w-0 text-sm font-semibold [overflow-wrap:anywhere]" title={job.name}>
+              <h2 className="line-clamp-2 min-w-0 text-sm font-semibold [overflow-wrap:anywhere]">
                 {job.name}
               </h2>
             </div>
             <div className="col-span-2 row-start-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[var(--text-muted)] empty:hidden">
               <JobActivity job={job} node={node} connected={connected} />
-              {job.attempt > 1 && (
+              {job.attempt > 1 && (tab !== 'logs' || previous || !history.length) && (
                 <span>{interpolate(t.batches.retryCount, { n: job.attempt })}</span>
               )}
             </div>
@@ -202,6 +226,9 @@ export function JobDetailView({ job, node, connected, onClose, onRefresh }: JobD
 
           {/* Contextual right-side tab action bar */}
           <div className="flex items-center gap-1 empty:hidden">
+            {tab === 'logs' && (
+              <AttemptPicker job={job} history={history} selected={attempt} onChange={setAttempt} />
+            )}
             {tab === 'metrics' && curveMetrics.length > 0 && (
               <div className="flex items-center gap-1">
                 <div ref={setMetricSlot} className="min-w-0 empty:hidden" />
@@ -238,10 +265,12 @@ export function JobDetailView({ job, node, connected, onClose, onRefresh }: JobD
       <div className="relative flex min-h-[min(16rem,55dvh)] flex-1 flex-col overflow-hidden p-2.5 @min-[520px]:p-4">
         {tab === 'logs' && (
           <LogsPanel
+            key={attempt ?? 'current'}
             job={job}
-            loading={logsLoading}
+            previous={previous}
+            loading={logsLoading && (!previous || previous.log_available)}
             logs={logs}
-            logError={logError}
+            logError={logError || (historyError ? t.logViewer.historyError : '')}
             filter={logFilter}
             onFilter={setLogFilter}
           />

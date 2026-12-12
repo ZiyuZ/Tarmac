@@ -18,7 +18,7 @@ export function EnvPairsEditor({ envPairs, setEnvPairs }: EnvPairsEditorProps) {
         <Button
           type="button"
           size="xs"
-          variant="link"
+          variant="ghost"
           onClick={() => setEnvPairs((prev) => [...prev, { key: '', value: '' }])}
         >
           <Plus className="h-3 w-3" />

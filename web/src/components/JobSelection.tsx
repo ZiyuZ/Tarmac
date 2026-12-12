@@ -1,3 +1,4 @@
+import { Hint } from './ui/tooltip';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { CheckSquare, X } from 'lucide-react';
 import { api } from '../api';
@@ -113,17 +114,18 @@ export function SelectionToggle({ selection }: { selection: Selection }) {
   const { t } = useI18n();
   const label = selection.ids ? t.jobActions.end : t.jobActions.select;
   return (
-    <Button
-      variant={selection.ids ? 'secondary' : 'outline'}
-      size="icon"
-      aria-label={label}
-      aria-pressed={Boolean(selection.ids)}
-      title={label}
-      onClick={selection.toggleMode}
-      disabled={selection.working}
-    >
-      {selection.ids ? <X className="h-4 w-4" /> : <CheckSquare className="h-4 w-4" />}
-    </Button>
+    <Hint text={label}>
+      <Button
+        variant={selection.ids ? 'secondary' : 'outline'}
+        size="icon"
+        aria-label={label}
+        aria-pressed={Boolean(selection.ids)}
+        onClick={selection.toggleMode}
+        disabled={selection.working}
+      >
+        {selection.ids ? <X className="h-4 w-4" /> : <CheckSquare className="h-4 w-4" />}
+      </Button>
+    </Hint>
   );
 }
 

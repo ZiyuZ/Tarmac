@@ -1,9 +1,11 @@
+import { Hint } from '../ui/tooltip';
 import { lazy, Suspense } from 'react';
 import { useI18n } from '../../i18n';
 import { api } from '../../api';
 import type { Job, JobMetric, ReportMetadata } from '../../types';
 import type { ChartPrefs } from '../../hooks/useChartPrefs';
 import { formatMetric } from '../../utils';
+import { Button } from '../ui/button';
 import { Alert } from '../ui/alert';
 import { LoadingState } from '../ui/loading-state';
 
@@ -47,13 +49,11 @@ export function MetricsPanel({
           <span>
             {t.metrics.currentAttempt} #{job.attempt}
           </span>
-          <a
-            className="text-[var(--accent)] hover:underline"
-            href={api.jobMetricHistoryUrl(job.id)}
-            download={job.id + '-metrics.json'}
-          >
-            {t.metrics.downloadHistory}
-          </a>
+          <Button variant="ghost" size="xs" asChild>
+            <a href={api.jobMetricHistoryUrl(job.id)} download={job.id + '-metrics.json'}>
+              {t.metrics.downloadHistory}
+            </a>
+          </Button>
         </div>
       )}
       {conclusion && (
@@ -85,17 +85,19 @@ export function MetricsPanel({
             {t.metrics[phase]}
           </div>
           <div className="flex flex-wrap gap-x-6 gap-y-2">
-            {entries.map(([key, val]) => (
-              <div key={key} className="min-w-[80px]">
-                <div className="font-mono text-[10px] text-[var(--text-muted)]">{key}</div>
-                <div
-                  title={String(val)}
-                  className="font-mono text-sm font-semibold tabular-nums text-[var(--text-primary)]"
-                >
-                  {formatMetric(val, prefs.metricDecimals)}
+            {entries.map(([key, val]) => {
+              const display = formatMetric(val, prefs.metricDecimals);
+              return (
+                <div key={key} className="min-w-[80px]">
+                  <div className="font-mono text-[10px] text-[var(--text-muted)]">{key}</div>
+                  <Hint text={Number(display) !== val ? String(val) : undefined}>
+                    <div className="font-mono text-sm font-semibold tabular-nums text-[var(--text-primary)]">
+                      {display}
+                    </div>
+                  </Hint>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       ))}

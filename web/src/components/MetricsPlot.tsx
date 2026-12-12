@@ -1,3 +1,4 @@
+import { Hint } from './ui/tooltip';
 import { createPortal } from 'react-dom';
 import { useCallback, useMemo, useState } from 'react';
 import { ArrowLeft, ChartSpline, Grid2X2 } from 'lucide-react';
@@ -135,19 +136,20 @@ export function MetricsPlot({
         )}
       <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs empty:hidden">
         {primary && best && (
-          <button
-            type="button"
-            onClick={() => {
-              setGroup(null);
-              reset();
-              onPin(best.x);
-            }}
-            className="cursor-pointer rounded-md bg-[var(--accent-soft)] px-2 py-1 font-medium tabular-nums text-[var(--accent)]"
-            title={String(best.values.get(primary.id))}
-          >
-            {t.metrics.best} · {axis} {best.x} ·{' '}
-            {formatMetric(best.values.get(primary.id)!, metricDecimals)}
-          </button>
+          <Hint text={primary.name + ' · ' + best.values.get(primary.id)}>
+            <button
+              type="button"
+              onClick={() => {
+                setGroup(null);
+                reset();
+                onPin(best.x);
+              }}
+              className="cursor-pointer rounded-md bg-[var(--accent-soft)] px-2 py-1 font-medium tabular-nums text-[var(--accent)]"
+            >
+              {t.metrics.best} · {axis} {best.x} ·{' '}
+              {formatMetric(best.values.get(primary.id)!, metricDecimals)}
+            </button>
+          </Hint>
         )}
         {pinned !== null && (
           <button

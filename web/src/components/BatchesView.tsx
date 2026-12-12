@@ -239,7 +239,6 @@ export function BatchesView({
         {showArchive && (
           <Button variant="outline" size="sm" className="order-1 justify-self-end @max-[620px]:h-8 @max-[440px]:w-full @max-[440px]:px-2 @min-[620px]:order-2"
             aria-label={`${t.batches.archiveAll} ${completedIds.length}`}
-            title={t.batches.archiveAll}
             disabled={archiving || busyId !== null} onClick={archiveCompleted}>
             <Archive className="h-3.5 w-3.5" />
             <span className="@max-[440px]:hidden">{t.batches.archiveAll}</span>
@@ -284,7 +283,6 @@ export function BatchesView({
                       <button
                         type="button"
                         aria-expanded={!collapsed}
-                        title={batch.id}
                         onClick={() => toggleBatch(batch.id)}
                         className="flex min-h-7 min-w-0 cursor-pointer items-center gap-1.5 text-left"
                       >
@@ -408,7 +406,6 @@ export function BatchesView({
                           const shortPath = parts.length > 2 ? `…/${parts.slice(-2).join('/')}` : batch.project_dir;
                           return (
                             <span
-                              title={batch.project_dir}
                               className="inline-flex max-w-[200px] items-center gap-1 truncate font-mono"
                             >
                               <FolderGit2 className="h-3 w-3 shrink-0" />
@@ -483,7 +480,7 @@ export function BatchesView({
                           return (
                             <div
                               key={job.id}
-                              className={`group relative flex cursor-pointer items-center gap-2 px-2.5 py-2 transition-colors @min-[460px]:px-3.5 ${
+                              className={`group relative flex cursor-pointer items-center gap-2 px-2.5 py-1.5 transition-colors @min-[460px]:px-3 ${
                                 isSelected ? 'bg-[var(--accent-soft)] shadow-[inset_3px_0_var(--accent)]' : 'hover:bg-[var(--bg-hover)]/60'
                               }`}
                             >
@@ -493,61 +490,64 @@ export function BatchesView({
                                   disabled={selection.working} checked={selection.ids.has(job.id)}
                                   onChange={() => selection.toggle([job])} />
                               )}
-                              <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-0.5 @min-[420px]:grid-cols-[minmax(0,1fr)_auto_auto]">
-                                <div className="col-start-1 row-start-1 flex min-w-0 items-center gap-2">
-                                  <JobStatusBadge status={job.status} />
-                                  <button type="button" title={job.name} aria-current={isSelected || undefined}
-                                    disabled={selection.working}
-                                    aria-pressed={selection.ids?.has(job.id)}
-                                    onClick={() => selection.ids ? selection.toggle([job]) : onSelectJob(job.id)}
-                                    className="cursor-pointer truncate text-left text-xs font-semibold text-[var(--text-primary)] after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-[var(--accent)]">
-                                    {job.name}
-                                  </button>
-                                  {oom && (
-                                    <Badge variant="destructive" title={t.batches.oomBadge} className="shrink-0 rounded px-1.5 py-0 text-[10px] @max-[420px]:px-1">
-                                      <AlertTriangle className="h-3 w-3" />
-                                      <span className="@max-[420px]:sr-only">{t.batches.oomBadge}</span>
-                                    </Badge>
-                                  )}
-                                  {job.attempt > 1 && (
-                                    <Badge variant="warning" className="shrink-0 rounded px-1.5 py-0 font-mono text-[10px] tabular-nums @max-[480px]:hidden">
-                                      {interpolate(t.batches.retryCount, {
-                                        n: job.attempt,
-                                      })}
-                                    </Badge>
-                                  )}
-                                  {job.priority !== 0 && (
-                                    <Badge variant="default" className="shrink-0 rounded px-1.5 py-0 font-mono text-[10px] tabular-nums">
-                                      P{job.priority}
-                                    </Badge>
-                                  )}
-                                </div>
-
-                                <div className={`@container/runtime col-start-1 row-start-2 flex min-w-0 items-center gap-2 text-[11px] text-[var(--text-muted)] empty:hidden ${showProgress ? '' : '@max-[420px]:col-span-2'}`}>
-                                  <JobActivity job={job} node={node} connected={connected} />
-                                  {queueWarning ? (
-                                    <span className="truncate text-[var(--warning-text)]">{queueWarning}</span>
-                                  ) : job.status === 'collecting' && job.exit_code !== undefined ? (
-                                    <span>{t.jobDetail.exitCode} {job.exit_code}</span>
-                                  ) : job.status === 'failed' && job.failure_reason ? (
-                                    <span className="truncate text-[var(--danger-text)]/90">
-                                      {oom ? `${t.jobDetail.exitCode} ${job.exit_code}` : job.failure_reason}
-                                    </span>
-                                  ) : running && !showProgress && job.progress?.message && (
-                                    <span className="min-w-0 truncate @max-[440px]/runtime:hidden">{job.progress.message}</span>
-                                  )}
-                                </div>
-                                {showProgress && (
-                                  <div className="col-start-2 row-start-2 flex items-center justify-end gap-2 whitespace-nowrap text-[11px] tabular-nums text-[var(--text-secondary)] @min-[420px]:row-span-2 @min-[420px]:row-start-1">
-                                    {position !== undefined && <span>{unit} {position}</span>}
-                                    {job.progress?.percent !== undefined && (
-                                      <span className="min-w-[4ch] text-right text-xs font-semibold text-[var(--text-primary)]">
-                                        {Number(job.progress.percent.toFixed(1))}%
-                                      </span>
+                              <div className="@container/runtime grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-0.5">
+                                {/* Keep whole groups together. In a narrow queue the live readings use the full row below the actions. */}
+                                <div className={`flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 ${running ? '@max-[400px]/runtime:contents' : ''}`}>
+                                  <div className="flex min-w-0 max-w-full items-center gap-2">
+                                    <JobStatusBadge status={job.status} />
+                                    <button type="button" aria-current={isSelected || undefined}
+                                      disabled={selection.working}
+                                      aria-pressed={selection.ids?.has(job.id)}
+                                      onClick={() => selection.ids ? selection.toggle([job]) : onSelectJob(job.id)}
+                                      className="cursor-pointer truncate text-left text-xs font-semibold text-[var(--text-primary)] after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-[var(--accent)]">
+                                      {job.name}
+                                    </button>
+                                    {oom && (
+                                      <Badge variant="destructive" className="shrink-0 rounded px-1.5 py-0 text-[10px] @max-[420px]:px-1">
+                                        <AlertTriangle className="h-3 w-3" />
+                                        <span className="@max-[420px]:sr-only">{t.batches.oomBadge}</span>
+                                      </Badge>
+                                    )}
+                                    {job.attempt > 1 && (
+                                      <Badge variant="warning" className="shrink-0 rounded px-1.5 py-0 font-mono text-[10px] tabular-nums @max-[480px]:hidden">
+                                        {interpolate(t.batches.retryCount, {
+                                          n: job.attempt,
+                                        })}
+                                      </Badge>
+                                    )}
+                                    {job.priority !== 0 && (
+                                      <Badge variant="default" className="shrink-0 rounded px-1.5 py-0 font-mono text-[10px] tabular-nums">
+                                        P{job.priority}
+                                      </Badge>
                                     )}
                                   </div>
-                                )}
-                                {!selection.ids && <div className="relative col-start-2 row-start-1 flex items-center justify-end gap-0.5 opacity-80 transition-opacity group-hover:opacity-100 @min-[420px]:col-start-3 @min-[420px]:row-span-2">
+
+                                  <div className="col-span-full flex min-w-0 max-w-full flex-auto items-center gap-1.5 text-[11px] text-[var(--text-muted)] empty:hidden">
+                                    <JobActivity job={job} node={node} connected={connected} />
+                                    {queueWarning ? (
+                                      <span className="truncate text-[var(--warning-text)]">{queueWarning}</span>
+                                    ) : job.status === 'collecting' && job.exit_code !== undefined ? (
+                                      <span className="truncate">{t.jobDetail.exitCode} {job.exit_code}</span>
+                                    ) : job.status === 'failed' && job.failure_reason ? (
+                                      <span className="truncate text-[var(--danger-text)]/90">
+                                        {oom ? `${t.jobDetail.exitCode} ${job.exit_code}` : job.failure_reason}
+                                      </span>
+                                    ) : running && !showProgress && job.progress?.message && (
+                                      <span className="min-w-0 truncate @max-[440px]/runtime:hidden">{job.progress.message}</span>
+                                    )}
+                                    {showProgress && (
+                                      <div className="ml-auto flex shrink-0 items-center gap-2 whitespace-nowrap tabular-nums text-[var(--text-secondary)]">
+                                        {position !== undefined && <span>{unit} {position}</span>}
+                                        {job.progress?.percent !== undefined && (
+                                          <span className="min-w-[4ch] text-right text-xs font-semibold text-[var(--text-primary)]">
+                                            {Number(job.progress.percent.toFixed(1))}%
+                                          </span>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
+                                {!selection.ids && <div className="relative col-start-2 row-start-1 flex items-center justify-end gap-0.5 opacity-80 transition-opacity group-hover:opacity-100">
                                   <Tooltip>
                                     <TooltipTrigger asChild>
                                       <Button size="icon-sm" variant="ghost" aria-label={t.jobActions.copy}

@@ -1,3 +1,4 @@
+import { Hint } from './ui/tooltip';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Command, Search } from 'lucide-react';
 import { useI18n } from '../i18n';
@@ -97,17 +98,18 @@ export function CommandPalette({ jobs, actions, openJob, create, search }: Props
   }, [index, listId, open, query]);
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon"
-          title={t.jobActions.commands + ' (Ctrl/⌘ K)'}
-          aria-label={t.jobActions.commands}
-          aria-keyshortcuts="Control+k Meta+k"
-        >
-          <Command className="h-3.5 w-3.5" />
-        </Button>
-      </DialogTrigger>
+      <Hint text={t.jobActions.commands + ' (Ctrl/⌘ K)'}>
+        <DialogTrigger asChild>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={t.jobActions.commands}
+            aria-keyshortcuts="Control+k Meta+k"
+          >
+            <Command className="h-3.5 w-3.5" />
+          </Button>
+        </DialogTrigger>
+      </Hint>
       <DialogContent
         className="max-w-lg"
         onCloseAutoFocus={(e) => {

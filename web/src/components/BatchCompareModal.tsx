@@ -1,3 +1,4 @@
+import { Hint } from './ui/tooltip';
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { Download } from 'lucide-react';
 import { Button } from './ui/button';
@@ -18,7 +19,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from './ui/dialog';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './ui/table';
+import { Table, MetricTableBody, TableCell, TableHead, TableHeader, TableRow } from './ui/table';
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
 import { Alert } from './ui/alert';
 import { LoadingState } from './ui/loading-state';
@@ -236,36 +237,45 @@ export function BatchCompareModal({ batchId, onClose, onSelectJob }: BatchCompar
                         : columns.map((col) => (
                             <TableHead
                               key={col.id}
-                              title={
-                                col.goal
-                                  ? col.goal === 'min'
-                                    ? t.metrics.lower
-                                    : t.metrics.higher
-                                  : undefined
-                              }
-                              onClick={() => handleSort(col.id, col.goal)}
-                              className="cursor-pointer whitespace-nowrap text-right hover:text-[var(--text-primary)]"
+                              className="whitespace-nowrap p-0 text-right hover:text-[var(--text-primary)]"
                             >
-                              {col.name} {sortCol === col.id ? (sortAsc ? '↑' : '↓') : ''}
+                              <Hint
+                                text={
+                                  col.goal
+                                    ? col.goal === 'min'
+                                      ? t.metrics.lower
+                                      : t.metrics.higher
+                                    : undefined
+                                }
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => handleSort(col.id, col.goal)}
+                                  className="w-full cursor-pointer px-3 py-2 text-right"
+                                >
+                                  {col.name} {sortCol === col.id ? (sortAsc ? '↑' : '↓') : ''}
+                                </button>
+                              </Hint>
                             </TableHead>
                           ))}
                     </TableRow>
                   </TableHeader>
-                  <TableBody>
+                  <MetricTableBody>
                     {sortedRows.map((row) => (
                       <TableRow key={row.job_id}>
                         <TableCell className="sticky left-0 z-10 bg-[var(--bg-surface)]">
-                          <button
+                          <Button
+                            variant="ghost"
+                            size="xs"
                             type="button"
                             onClick={() => {
                               onSelectJob(row.job_id);
                               onClose();
                             }}
-                            title={row.job_name}
-                            className="block max-w-[min(15rem,30vw)] cursor-pointer truncate font-medium text-[var(--text-primary)] hover:underline"
+                            className="block truncate max-w-[min(15rem,30vw)]"
                           >
                             {row.job_name}
-                          </button>
+                          </Button>
                         </TableCell>
                         <TableCell className="whitespace-nowrap">
                           <JobStatusBadge status={row.status} />
@@ -284,27 +294,34 @@ export function BatchCompareModal({ batchId, onClose, onSelectJob }: BatchCompar
                           : columns.map((col) => {
                               const sample = col.sample(row);
                               const val = sample?.value;
+                              const display =
+                                val === undefined ? '—' : formatMetric(val, prefs.metricDecimals);
+                              const detail =
+                                sample &&
+                                (sample.epoch !== undefined ||
+                                  sample.step !== undefined ||
+                                  Number(display) !== val)
+                                  ? sampleTitle(sample)
+                                  : undefined;
                               const isBest =
                                 row.status === 'succeeded' && val !== undefined && val === col.best;
                               return (
                                 <TableCell
                                   key={col.id}
-                                  title={sample ? sampleTitle(sample) : undefined}
+                                  aria-label={detail}
                                   className={`whitespace-nowrap text-right tabular-nums ${
                                     isBest
                                       ? 'font-bold text-[var(--success-text)]'
                                       : 'text-[var(--text-secondary)]'
                                   }`}
                                 >
-                                  {typeof val === 'number'
-                                    ? formatMetric(val, prefs.metricDecimals)
-                                    : '—'}
+                                  {display}
                                 </TableCell>
                               );
                             })}
                       </TableRow>
                     ))}
-                  </TableBody>
+                  </MetricTableBody>
                 </Table>
               </div>
             </>

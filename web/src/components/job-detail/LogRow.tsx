@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react';
-import { isWarningLevel, logSeverity, logTokens, type LogLine } from '../../logViewer';
+import { isWarningLevel, logSeverity, type LogLine } from '../../logRecord';
+import { Hint } from '../ui/tooltip';
+import { logTokens } from '../../logViewer';
 
 interface Props {
   line: LogLine;
@@ -58,7 +60,7 @@ function markMatches(tokens: string[], pattern: RegExp, activeMatch: number) {
   });
 }
 
-function formatRecord(tokens: ReactNode[], severity: string, source: string) {
+function formatRecord(tokens: ReactNode[], severity: string, source?: string) {
   const [time, , level, , logger, , message] = tokens;
   const fields: ReactNode[] = [];
   for (let i = 7; i < tokens.length; i += 4) {
@@ -79,9 +81,9 @@ function formatRecord(tokens: ReactNode[], severity: string, source: string) {
         >
           {level}
         </span>
-        <span title={source} className="min-w-0 text-violet-700 dark:text-violet-300">
-          {logger}
-        </span>
+        <Hint text={source}>
+          <span className="min-w-0 text-violet-700 dark:text-violet-300">{logger}</span>
+        </Hint>
       </div>
       <div className="min-w-0">
         <div className="whitespace-pre-wrap">{message}</div>
@@ -110,7 +112,7 @@ export function LogRow({ line, raw, pattern, activeMatch }: Props) {
         ? formatRecord(
             parts,
             severity,
-            line.location ? line.logger + ':' + line.location : line.logger,
+            line.location ? line.logger + ':' + line.location : undefined,
           )
         : parts}
     </div>

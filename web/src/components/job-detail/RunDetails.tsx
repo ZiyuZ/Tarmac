@@ -1,3 +1,4 @@
+import { Hint } from '../ui/tooltip';
 import { Copy, GitCommit, Terminal } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import type { Job } from '../../types';
@@ -22,18 +23,19 @@ export function RunDetails({ job }: { job: Job }) {
 
   return (
     <Popover>
-      <PopoverTrigger asChild>
-        <Button
-          size="sm"
-          variant="ghost"
-          aria-label={t.metrics.details}
-          title={t.jobDetail.viewFullCommand}
-          className="px-1.5 @max-[520px]:w-7"
-        >
-          <Terminal className="size-3.5" />
-          <span className="@max-[520px]:hidden">{t.metrics.details}</span>
-        </Button>
-      </PopoverTrigger>
+      <Hint text={t.jobDetail.viewFullCommand}>
+        <PopoverTrigger asChild>
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-label={t.metrics.details}
+            className="px-1.5 @max-[520px]:w-7"
+          >
+            <Terminal className="size-3.5" />
+            <span className="@max-[520px]:hidden">{t.metrics.details}</span>
+          </Button>
+        </PopoverTrigger>
+      </Hint>
       <PopoverContent aria-label={t.metrics.details} className="w-[30rem] space-y-3 text-xs">
         <div>
           <h3 className="font-semibold [overflow-wrap:anywhere]">{job.name}</h3>
@@ -41,7 +43,9 @@ export function RunDetails({ job }: { job: Job }) {
         </div>
         <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-[var(--text-secondary)] [&>dd]:text-right">
           <dt>{t.jobDetail.nodeAndGpus}</dt>
-          <dd className="font-mono [overflow-wrap:anywhere]">{job.assigned_node || t.jobDetail.unassigned}</dd>
+          <dd className="font-mono [overflow-wrap:anywhere]">
+            {job.assigned_node || t.jobDetail.unassigned}
+          </dd>
           <dt>{t.jobDetail.attempt}</dt>
           <dd className="tabular-nums">
             {job.attempt || '—'}
@@ -60,17 +64,18 @@ export function RunDetails({ job }: { job: Job }) {
           <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed">
             {command}
           </pre>
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label={t.jobDetail.copyCommand}
-            title={t.jobDetail.copyCommand}
-            disabled={!navigator.clipboard}
-            onClick={copyCommand}
-            className="absolute right-1 top-1"
-          >
-            <Copy className="size-3.5" />
-          </Button>
+          <Hint text={t.jobDetail.copyCommand}>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={t.jobDetail.copyCommand}
+              disabled={!navigator.clipboard}
+              onClick={copyCommand}
+              className="absolute right-1 top-1"
+            >
+              <Copy className="size-3.5" />
+            </Button>
+          </Hint>
         </div>
         {job.git_commit && (
           <details>

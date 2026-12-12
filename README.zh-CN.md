@@ -139,6 +139,8 @@ tarmac export -f yaml exp-v1
 
 # 实时日志、任务详情与产物拉取
 tarmac logs -f <job_id>
+tarmac logs --list-attempts <job_id>
+tarmac logs --attempt 1 --tail 40 <job_id>
 tarmac show <job_id>
 tarmac pull -o ./artifacts <job_id>
 
@@ -278,6 +280,8 @@ curl -fsS --max-time 3 --noproxy '*' "$TARMAC_REPORT_URL" -H 'Content-Type: appl
 ```
 
 ### 结构化日志
+
+重试后，可以在「实时日志」页签右侧切换执行次数，查看当次退出码、失败原因和日志。旧记录可能只保留了日志。格式化视图跳过空白行，切换到「原文」可查看原有换行。
 
 实时日志按记录分块，普通 stdout/stderr 和长字段都会按面板宽度换行。带标记的 JSON 和含时间、级别、调用位置的 Loguru 文本会分栏展示，支持搜索、按级别和来源筛选、切换原文。SDK 还能单独展示附加字段。日志直接写入 stdout，无需发 HTTP 请求。
 

@@ -1,3 +1,4 @@
+import { Hint } from './ui/tooltip';
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { Archive, ArchiveRestore, Bell, ChevronDown, ChevronRight, RefreshCw } from 'lucide-react';
 import { api } from '../api';
@@ -99,29 +100,31 @@ export function NotificationHistory({ archived, saving, setSaving }: Props) {
     <>
       <div className="flex items-center justify-end gap-1.5 @max-[296px]:col-span-2">
         {history.length > 1 && (
+          <Hint text={bulkAction}>
+            <Button
+              variant="outline"
+              aria-label={bulkAction}
+              className="@max-[480px]:gap-1 @max-[480px]:px-1.5"
+              onClick={() => move(history.map(({ id }) => id))}
+              disabled={busy}
+            >
+              <ActionIcon className="size-3.5" />
+              <span className="@max-[480px]:hidden">{bulkAction}</span>
+              <span className="tabular-nums @min-[480px]:hidden">{history.length}</span>
+            </Button>
+          </Hint>
+        )}
+        <Hint text={t.notifiers.refreshHistory}>
           <Button
             variant="outline"
-            title={bulkAction}
-            aria-label={bulkAction}
-            className="@max-[480px]:gap-1 @max-[480px]:px-1.5"
-            onClick={() => move(history.map(({ id }) => id))}
+            size="icon"
+            aria-label={t.notifiers.refreshHistory}
+            onClick={() => load()}
             disabled={busy}
           >
-            <ActionIcon className="size-3.5" />
-            <span className="@max-[480px]:hidden">{bulkAction}</span>
-            <span className="tabular-nums @min-[480px]:hidden">{history.length}</span>
+            <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} />
           </Button>
-        )}
-        <Button
-          variant="outline"
-          size="icon"
-          title={t.notifiers.refreshHistory}
-          aria-label={t.notifiers.refreshHistory}
-          onClick={() => load()}
-          disabled={busy}
-        >
-          <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} />
-        </Button>
+        </Hint>
       </div>
       <div className="col-span-2 min-h-0 space-y-3 overflow-y-auto pb-2">
         {error && <Alert tone="danger">{error}</Alert>}
@@ -204,10 +207,7 @@ export function NotificationHistory({ archived, saving, setSaving }: Props) {
                             <span className="inline-block max-w-full">{item.job_id}</span>
                           )}
                         </TableCell>
-                        <TableCell
-                          title={item.event_type}
-                          className="font-sans @max-[640px]:col-start-3 @max-[640px]:row-start-2 @max-[640px]:max-w-20 @max-[640px]:text-right"
-                        >
+                        <TableCell className="font-sans @max-[640px]:col-start-3 @max-[640px]:row-start-2 @max-[640px]:max-w-20 @max-[640px]:text-right">
                           {eventNames.get(item.event_type) ?? item.event_type}
                         </TableCell>
                         <TableCell className="font-sans @max-[640px]:col-start-3 @max-[640px]:row-start-1 @max-[640px]:text-right">
@@ -219,20 +219,21 @@ export function NotificationHistory({ archived, saving, setSaving }: Props) {
                           {isExpanded ? null : item.preview}
                         </TableCell>
                         <TableCell className="px-1 py-0 text-center @max-[640px]:col-start-4 @max-[640px]:row-start-1 @max-[640px]:row-span-2">
-                          <Button
-                            variant="ghost"
-                            size="icon-sm"
-                            className="text-[var(--text-muted)] pointer-coarse:size-8"
-                            disabled={busy}
-                            title={rowAction}
-                            aria-label={`${rowAction} · ${item.notifier_name || item.id} · ${formatTimestamp(item.created_at)}`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              move([item.id]);
-                            }}
-                          >
-                            <ActionIcon className="size-3.5" />
-                          </Button>
+                          <Hint text={rowAction}>
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              className="text-[var(--text-muted)] pointer-coarse:size-8"
+                              disabled={busy}
+                              aria-label={`${rowAction} · ${item.notifier_name || item.id} · ${formatTimestamp(item.created_at)}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                move([item.id]);
+                              }}
+                            >
+                              <ActionIcon className="size-3.5" />
+                            </Button>
+                          </Hint>
                         </TableCell>
                       </TableRow>
                       {isExpanded && hasDetails && (

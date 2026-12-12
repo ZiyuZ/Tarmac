@@ -203,7 +203,6 @@ export function NotifiersView({ notifiers, onRefresh }: NotifiersViewProps) {
           <>
             <Button
               aria-label={t.notifiers.newNotifier}
-              title={t.notifiers.newNotifier}
               className="justify-self-end @max-[375px]:w-8 @max-[375px]:px-0 @max-[296px]:col-span-2"
               onClick={openCreate}
             >

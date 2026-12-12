@@ -239,13 +239,13 @@ export function ComparisonCurves({ summary, columns, prefs, onSelectJob }: Props
                 >
                   <ChevronRight className="h-4 w-4" />
                 </Button>
-                <button
+                <Button variant="ghost" size="xs"
                   type="button"
-                  className="max-w-full cursor-pointer truncate underline"
+                  className="block truncate max-w-full"
                   onClick={() => onSelectJob(chosen.jobId)}
                 >
                   {chosen.name}
-                </button>
+                </Button>
                 <span className="font-mono">
                   {chosen.phase} · {axis} {chosen[x]} ·{' '}
                   {formatMetric(chosen.value, prefs.metricDecimals)}

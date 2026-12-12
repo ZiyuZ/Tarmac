@@ -155,7 +155,7 @@ export function NodesView({ nodes, theme, onRefresh }: NodesViewProps) {
                           </span>
                           <NodeStatusBadge status={node.status} paused={node.paused} />
                           {node.is_default && (
-                            <Badge variant="warning" title={t.nodes.isDefaultTooltip}>
+                            <Badge variant="warning">
                               <Star className="h-2.5 w-2.5 fill-current" />
                               {t.nodes.defaultBadge}
                             </Badge>

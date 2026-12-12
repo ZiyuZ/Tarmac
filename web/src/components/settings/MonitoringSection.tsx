@@ -24,10 +24,7 @@ export function MonitoringSection({ settings, disabled, saved, update }: Props) 
         right={<SavedPill saved={saved} section="monitoring" />}
       />
 
-      <SettingRow
-        label={t.settings.sampleIntervalLabel}
-        desc={t.settings.sampleIntervalDesc}
-      >
+      <SettingRow label={t.settings.sampleIntervalLabel} tip={t.settings.sampleIntervalTip}>
         <Tabs
           value={String(settings.usage_sample_interval_sec)}
           onValueChange={(v) => update('monitoring', 'usage_sample_interval_sec', Number(v))}
@@ -49,10 +46,7 @@ export function MonitoringSection({ settings, disabled, saved, update }: Props) 
         </Tabs>
       </SettingRow>
 
-      <SettingRow
-        label={t.settings.retentionLabel}
-        tip={t.settings.retentionTip}
-      >
+      <SettingRow label={t.settings.retentionLabel}>
         <UnitNumberInput
           label={t.settings.retentionLabel}
           value={settings.usage_retention_hours}

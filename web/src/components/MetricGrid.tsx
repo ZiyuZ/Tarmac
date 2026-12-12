@@ -1,3 +1,4 @@
+import { Hint } from './ui/tooltip';
 import { useMemo, useState } from 'react';
 import { Maximize2 } from 'lucide-react';
 import { useI18n } from '../i18n';
@@ -65,30 +66,33 @@ export function MetricGrid({
         {panels.map(({ line, lines, values }) => {
           const point = cursor === null ? line.points.at(-1) : values.get(cursor);
           const value = point?.value;
+          const label = t.metrics.expand + ' · ' + line.name;
+          const hint = point ? label + ' · ' + t.metrics.rawValue + ' ' + point.raw : label;
           return (
             <Card
               key={line.name}
               className="min-w-0 overflow-hidden px-2 pb-1 pt-2 hover:border-[var(--border-strong)]"
             >
-              <button
-                type="button"
-                title={t.metrics.expand + ' · ' + line.name}
-                onClick={() => onExpand(line.name)}
-                className="flex w-full cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-xs hover:bg-[var(--bg-hover)]"
-              >
-                <span
-                  className="size-2 shrink-0 rounded-full"
-                  style={{ backgroundColor: line.color }}
-                />
-                <span className="truncate font-medium">{line.name}</span>
-                <span
-                  className="ml-auto font-semibold tabular-nums"
-                  title={point ? String(point.raw) : undefined}
+              <Hint text={hint}>
+                <button
+                  type="button"
+                  aria-label={hint}
+                  onClick={() => onExpand(line.name)}
+                  className="flex w-full cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-xs hover:bg-[var(--bg-hover)]"
                 >
-                  {value === undefined ? '—' : formatMetric(value, cursor === null ? decimals : 6)}
-                </span>
-                <Maximize2 className="size-3 shrink-0 text-[var(--text-muted)]" />
-              </button>
+                  <span
+                    className="size-2 shrink-0 rounded-full"
+                    style={{ backgroundColor: line.color }}
+                  />
+                  <span className="truncate font-medium">{line.name}</span>
+                  <span className="ml-auto font-semibold tabular-nums">
+                    {value === undefined
+                      ? '—'
+                      : formatMetric(value, cursor === null ? decimals : 6)}
+                  </span>
+                  <Maximize2 className="size-3 shrink-0 text-[var(--text-muted)]" />
+                </button>
+              </Hint>
               <MetricChart
                 series={lines}
                 axis={axis}

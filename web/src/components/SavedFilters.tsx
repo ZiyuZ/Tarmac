@@ -1,3 +1,4 @@
+import { Hint } from './ui/tooltip';
 import { useState } from 'react';
 import { Bookmark, Trash2 } from 'lucide-react';
 import type { SavedFilter as Filter } from '../types';
@@ -23,16 +24,13 @@ export function SavedFilters({
   const write = (filters: Filter[]) => updateUI({ filters }, 'appearance');
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label={t.jobActions.saved}
-          title={t.jobActions.saved}
-        >
-          <Bookmark className={`h-3.5 w-3.5 ${exists ? 'fill-current' : ''}`} />
-        </Button>
-      </PopoverTrigger>
+      <Hint text={t.jobActions.saved}>
+        <PopoverTrigger asChild>
+          <Button variant="ghost" size="icon-sm" aria-label={t.jobActions.saved}>
+            <Bookmark className={`h-3.5 w-3.5 ${exists ? 'fill-current' : ''}`} />
+          </Button>
+        </PopoverTrigger>
+      </Hint>
       <PopoverContent className="w-[min(19rem,90vw)] space-y-2">
         <p className="text-xs font-medium">{t.jobActions.saved}</p>
         <p className="text-[11px] text-[var(--text-muted)]">{t.jobActions.saveHint}</p>
@@ -57,18 +55,19 @@ export function SavedFilters({
                 .join(' · ');
               return (
                 <li className="flex items-center" key={i}>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="min-w-0 flex-1 justify-start"
-                    title={label}
-                    onClick={() => {
-                      apply(f);
-                      setOpen(false);
-                    }}
-                  >
-                    <span className="truncate">{label}</span>
-                  </Button>
+                  <Hint text={label}>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="min-w-0 flex-1 justify-start"
+                      onClick={() => {
+                        apply(f);
+                        setOpen(false);
+                      }}
+                    >
+                      <span className="truncate">{label}</span>
+                    </Button>
+                  </Hint>
                   <Button
                     variant="ghost"
                     size="icon-sm"

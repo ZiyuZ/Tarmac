@@ -1,16 +1,17 @@
 import * as React from 'react';
+import { createPortal } from 'react-dom';
+import { Tooltip, TooltipContent, TooltipTrigger } from './tooltip';
 import { cn } from '../../lib/utils';
 
-export const Table = React.forwardRef<
-  HTMLTableElement,
-  React.HTMLAttributes<HTMLTableElement>
->(({ className, ...props }, ref) => (
-  <table
-    ref={ref}
-    className={cn('w-full border-collapse text-left text-xs tabular-nums', className)}
-    {...props}
-  />
-));
+export const Table = React.forwardRef<HTMLTableElement, React.HTMLAttributes<HTMLTableElement>>(
+  ({ className, ...props }, ref) => (
+    <table
+      ref={ref}
+      className={cn('w-full border-collapse text-left text-xs tabular-nums', className)}
+      {...props}
+    />
+  ),
+);
 Table.displayName = 'Table';
 
 export const TableHeader = React.forwardRef<
@@ -39,6 +40,49 @@ export const TableBody = React.forwardRef<
   />
 ));
 TableBody.displayName = 'TableBody';
+
+// Large metric tables share a single tooltip, anchored inside the active cell.
+export function MetricTableBody({
+  children,
+  className,
+}: {
+  children: React.ReactNode;
+  className?: string;
+}) {
+  const [cell, setCell] = React.useState<HTMLTableCellElement | null>(null);
+  const timer = React.useRef(0);
+  function clear() {
+    window.clearTimeout(timer.current);
+    setCell(null);
+  }
+  React.useEffect(() => () => window.clearTimeout(timer.current), []);
+  return (
+    <TableBody
+      className={cn('[&_td[aria-label]]:relative', className)}
+      onPointerOver={(event) => {
+        if (event.pointerType === 'touch') return;
+        const target = (event.target as Element).closest<HTMLTableCellElement>('td[aria-label]');
+        if (target && target === cell) return;
+        clear();
+        if (target) timer.current = window.setTimeout(() => setCell(target), 250);
+      }}
+      onPointerLeave={clear}
+    >
+      {children}
+      {cell?.isConnected &&
+        cell.ariaLabel &&
+        createPortal(
+          <Tooltip defaultOpen>
+            <TooltipTrigger asChild>
+              <span aria-hidden className="pointer-events-none absolute inset-0" />
+            </TooltipTrigger>
+            <TooltipContent style={{ pointerEvents: 'none' }}>{cell.ariaLabel}</TooltipContent>
+          </Tooltip>,
+          cell,
+        )}
+    </TableBody>
+  );
+}
 
 export const TableRow = React.forwardRef<
   HTMLTableRowElement,

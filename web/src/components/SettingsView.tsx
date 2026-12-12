@@ -2,6 +2,7 @@ import { WifiOff } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { useSystemSettings } from '../hooks/useSystemSettings';
 import type { Theme } from '../hooks/useTheme';
+import { Button } from './ui/button';
 import { Alert } from './ui/alert';
 import { LoadingState } from './ui/loading-state';
 import { AppearanceSection, ChartSection } from './settings/AppearanceSection';
@@ -29,9 +30,9 @@ export function SettingsView({
           <Alert tone="warning" className="flex items-center gap-2.5">
             <WifiOff className="size-3.5 shrink-0" />
             {fetchFailed && connected ? (
-              <button type="button" className="cursor-pointer underline" onClick={reload}>
+              <Button type="button" size="sm" variant="ghost" onClick={reload}>
                 {t.settings.retryRead}
-              </button>
+              </Button>
             ) : (
               t.settings.offlineNotice
             )}

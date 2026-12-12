@@ -139,6 +139,8 @@ tarmac export -f yaml exp-v1
 
 # Follow logs, inspect job details, and pull artifacts
 tarmac logs -f <job_id>
+tarmac logs --list-attempts <job_id>
+tarmac logs --attempt 1 --tail 40 <job_id>
 tarmac show <job_id>
 tarmac pull -o ./artifacts <job_id>
 
@@ -278,6 +280,8 @@ curl -fsS --max-time 3 --noproxy '*' "$TARMAC_REPORT_URL" -H 'Content-Type: appl
 ```
 
 ### Structured logs
+
+After a retry, use the selector on the Logs tab to inspect a previous exit code, failure reason and log. Older archives may contain only the log. Formatted logs hide blank lines. **Raw** shows them again.
 
 The Logs tab wraps each stdout or stderr record to the panel width. Tagged JSON and timestamped Loguru lines with a call site show the level and source separately. Search, filter by level or logger, or switch to the original text. SDK fields appear alongside the message. Logging goes to stdout without an HTTP request.
 

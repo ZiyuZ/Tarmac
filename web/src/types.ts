@@ -182,6 +182,15 @@ export interface Job {
   updated_at: number;
 }
 
+export interface JobAttempt {
+  attempt: number;
+  status?: JobStatus;
+  assigned_node?: string;
+  exit_code?: number;
+  failure_reason?: string;
+  log_available: boolean;
+}
+
 export interface CreateJobRequest {
   batch_id?: string;
   project_dir?: string;

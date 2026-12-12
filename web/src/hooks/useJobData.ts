@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { finalPhase } from '../components/analytics/metrics';
 import { mergeMetricSteps } from '../components/analytics/curves';
 import { emptyLogs, LogBuffer, type LogSnapshot } from '../logViewer';
@@ -7,19 +7,20 @@ import type { Job, JobMetric, ReportMetadata, WorkerLogsResponse } from '../type
 import { isTerminalStatus } from '../utils';
 
 /** Keep the byte cursor when switching tabs or fetching the final page on exit. */
-export function useJobLogs(job: Job, enabled: boolean) {
-  const buffer = useMemo(() => new LogBuffer(), [job.id, job.execution_id]);
+export function useJobLogs(job: Job, enabled: boolean, attempt?: number) {
+  const buffer = useMemo(() => new LogBuffer(), [job.id, job.execution_id, attempt]);
   const [logs, setLogs] = useState<LogSnapshot | null>(null);
   const [logError, setLogError] = useState('');
-  const terminal = isTerminalStatus(job.status);
+  const terminal = !!attempt || isTerminalStatus(job.status);
+  const readable = !!attempt || (!!job.execution_id && !!job.assigned_node);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setLogs(null);
     setLogError('');
   }, [buffer]);
 
   useEffect(() => {
-    if (!enabled || !job.execution_id || !job.assigned_node) return;
+    if (!enabled || !readable) return;
 
     let cancelled = false;
     let stream: EventSource | null = null;
@@ -55,7 +56,7 @@ export function useJobLogs(job: Job, enabled: boolean) {
       let lastPublish = -Infinity;
       try {
         while (!cancelled) {
-          const page = await api.getJobLogs(job.id, buffer.offset);
+          const page = await api.getJobLogs(job.id, buffer.offset, attempt);
           if (cancelled) return;
           const advanced = buffer.append(page);
           if (page.eof || !advanced) {
@@ -86,9 +87,9 @@ export function useJobLogs(job: Job, enabled: boolean) {
       stream?.close();
       window.clearTimeout(timer);
     };
-  }, [enabled, buffer, job.id, job.execution_id, job.assigned_node, terminal]);
+  }, [enabled, buffer, job.id, readable, attempt, terminal]);
 
-  const logsLoading = logs === null && !!job.execution_id && !!job.assigned_node;
+  const logsLoading = logs === null && readable;
   return { logs: logs ?? emptyLogs, logError, logsLoading };
 }
 

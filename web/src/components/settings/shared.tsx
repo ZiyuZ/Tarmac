@@ -65,7 +65,7 @@ export function SectionHeader({
   );
 }
 
-/** Keep explanatory text available on hover, touch and keyboard. */
+/** Show the immediate consequence inline. Keep details in the info panel. */
 export function SettingRow({
   label,
   tip,
@@ -77,12 +77,14 @@ export function SettingRow({
   desc?: string;
   children: ReactNode;
 }) {
-  const help = [desc, tip].filter(Boolean).join(' ');
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 px-3.5 py-2.5">
-      <div className="flex min-h-7 items-center gap-1 text-xs font-medium">
-        <span>{label}</span>
-        {help && <InfoTip label={label} text={help} />}
+      <div className="min-w-min flex-1">
+        <div className="flex min-h-6 w-fit items-center gap-1 text-xs font-medium whitespace-nowrap">
+          <span>{label}</span>
+          {tip && <InfoTip label={label} text={tip} />}
+        </div>
+        {desc && <p className="text-[11px] leading-4 text-[var(--text-muted)]">{desc}</p>}
       </div>
       {children}
     </div>
