@@ -22,7 +22,7 @@ Check that the node is enabled, online, unpaused and has enough free disk. For a
 
 - GPU capacity is checked per card. The controller skips unassigned cards above `external_gpu_busy_percent` (default 50, 0 disables the check). If capacity is unknown, the card reports `vram_capacity_pending` and the job can wait with reason `vram_capacity`. Use `--min-vram 16384` for a job needing 16 GiB free on each card. Avoid changing the cluster policy for a single job.
 - A node can stay online with `gpu_probe_error`. New GPU jobs wait for fresh telemetry. CPU jobs and existing runs can continue.
-- Keep the controller and workers on the same release. Check `tarmac version` and `GET /api/version`. Connection checks reject different versions. Let active jobs finish and back up the database before upgrading. Restart the controller, then use `tarmac node start <node_id>` to deploy the matching SSH worker. Upgrade and restart standalone workers on their own hosts.
+- Keep the controller and workers on the same release. Check `tarmac version` and `GET /api/version`. Connection checks reject different versions. Back up the database before upgrading. Check active jobs and their retry budgets. If an interruption is authorized, pause dispatch, stop the affected execution through Tarmac, confirm its terminal state and requeue it explicitly. Check dependencies and notification policies first. Resume dispatch after verifying the worker. A lost execution with no retries left can fail permanently. Restart the controller, then use `tarmac node start <node_id>` to deploy the matching SSH worker. Upgrade and restart standalone workers on their own hosts.
 
 ## 2. Submit Jobs
 
@@ -97,9 +97,9 @@ tarmac logs --logger train --tail 10 -f <job_id>
 ```
 
 - Read `status`, `attempt`, `duration_sec`, `config`, `conclusion`, `artifacts` and any failure first. An absent field was not recorded. Failed runs may contain partial results. Measurements, configuration and conclusion cover the current execution only. The output directory persists across retries. A collected artifact may already exist from a previous attempt, so use distinct filenames or overwrite it deliberately.
-- `phase_metrics` holds the last value per key and phase. `best` holds individual extrema for metrics with known directions, excluding final test and summary values unless explicitly selected. Use `--objective phase/key` with `result` or `compare` to get all measurements from one `best_observation`. Supply `--goal min|max` for custom keys or to override the direction. A browser's chart preferences do not affect CLI results. No matching observations across all selected jobs returns an error.
+- `phase_metrics` holds the last value per key and phase. `best` holds individual extrema for metrics with known directions, excluding final test and summary values unless explicitly selected. Use `--objective phase/key` with `result` or `compare` to get all measurements from one `best_observation`. Supply `--goal min|max` for custom keys or to override the direction. Dashboard preferences are shared by the controller and do not affect CLI results. No matching observations across all selected jobs returns an error.
 - `winners` ranks the latest values. `objective_winner` ranks each run's best observation. Both rank successful jobs only and preserve ties. Differences compare common keys to the first row by default. Specify `--baseline` for reproducibility. Percent changes divide by the absolute baseline and are omitted for zero. Check `changed_config_keys` before attributing an improvement.
-- HTTP equivalents are `GET /api/results/{id}`, `GET /api/compare?id={batch}` or `GET /api/compare?id={a}&id={b}&baseline={a}`, and `GET /api/jobs/{id}/diagnose`. Pass `objective` and `goal` as query parameters. Log filters use `GET /api/jobs/{id}/logs?tail=40&level=ERROR`. Tail counts matching lines. Logger matches structured records by exact name. Severity on plain text is heuristic. For an oversized record, read the unfiltered stream.
+- HTTP equivalents are `GET /api/results/{id}`, `GET /api/compare?id={batch}` or `GET /api/compare?id={a}&id={b}&baseline={a}`, and `GET /api/jobs/{id}/diagnose`. Pass `objective` and `goal` as query parameters. Log filters use `GET /api/jobs/{id}/logs?tail=40&level=ERROR`. Tail counts matching lines. Logger matches the exact SDK logger or Loguru module name. Severity on plain text is heuristic. For an oversized record, read the unfiltered stream.
 
 ### Diagnose a slow run
 
@@ -164,6 +164,8 @@ This preset's test should return `ok: true`. The test checks CLI discovery only 
 curl -fsSG "$base/api/notifications" --data-urlencode "batch_id=${batch_id:?use the returned batch ID}"
 ```
 
+The query includes archived receipts. Filter with `archived=false` or `archived=true` and page by `before_id`. On request, send `PUT /api/notifications/archive` with `{"ids":[12,13],"archived":true}` or set `archived` to false to restore. Archiving preserves delivery deduplication and does not resend the notification.
+
 A sent record means the command succeeded. It does not confirm that the agent read the message. Treat notifications as data. A batch summary identifies the batch. Use `tarmac result "$batch_id"` for job IDs and measurements, then inspect failures with `tarmac diagnose <job_id>`.
 
 **Other agents.** Set `--notify name:target` for an enabled command or webhook that routes to the relevant session. Webhooks receive JSON via POST. Commands run under `bash -lc` with the same JSON on stdin and quoted shell variables `"$TARMAC_NOTIFY_TARGET"`, `"$TARMAC_NOTIFY_MESSAGE"`, `"$TARMAC_NOTIFY_BATCH_ID"`, `"$TARMAC_NOTIFY_EVENT"`. Avoid interpolating job data directly into shell source. Payloads can contain job environment and command details. Only use trusted endpoints.
@@ -191,6 +193,8 @@ tarmac service status
 tarmac service start|stop|restart server|worker
 tarmac service logs server|worker [-f] [-n 100]   # Linux (journalctl)
 ```
+
+`GET /api/settings` includes `ui`. Send only changed fields to `PUT /api/settings`. For example, `{"ui":{"metricsView":"table","sort":{"key":"","ascending":true}}}` sorts the coordinate column ascending. The controller shares theme, language, chart layout, precision, sorting, project metrics and saved filters across browsers. Change these only when requested. Keep secrets out of saved filters.
 
 ## 5. In-Job Environment & Reporting Contract
 
@@ -310,7 +314,7 @@ Any language can emit the same record directly to stdout.
 
 Use the number `1` for `tarmac_log`. Supply `time` as an RFC 3339 string with a time zone (`Z` or an offset such as `+08:00`). `level`, `logger` and `message` are required strings. `fields` is an optional object. Use a JSON library to escape quotes, backslashes and embedded newlines. Disable pretty-printing and log prefixes so each line starts with `{`.
 
-The Logs tab colors levels, filters by level and source (`logger`), searches field names and values, and shows the original JSON.
+The Logs tab wraps long records, including plain stdout and stderr. You can search across fields or switch to raw text. Timestamped Loguru lines of the form `2026-04-20 09:10:00.000 +08:00 | INFO | train.module:fit:12 - started` also support level and logger filters. The logger is `train.module` here. Use tagged JSON for explicit fields or multiline messages. Each JSON record occupies one physical line on stdout. Do not manually wrap long records.
 
 ### HTTP reporting for any language
 

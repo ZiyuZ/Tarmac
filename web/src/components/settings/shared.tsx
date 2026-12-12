@@ -1,45 +1,55 @@
 import type { ReactNode } from 'react';
 import { Check, Info } from 'lucide-react';
 import { useI18n } from '../../i18n';
-import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip';
+import { usePreviewPopover } from '../../hooks/usePreviewPopover';
+import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover';
 import type { SectionKey } from '../../hooks/useSystemSettings';
 
 export function SavedPill({ saved, section }: { saved: SectionKey | null; section: SectionKey }) {
   const { t } = useI18n();
   return saved === section ? (
-    <span role="status" className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-[var(--success-text)] transition-opacity">
+    <span
+      role="status"
+      className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-[var(--success-text)] transition-opacity"
+    >
       <Check className="h-3 w-3" />
       {t.settings.saved}
     </span>
   ) : null;
 }
 
-export function InfoTip({ text }: { text: string }) {
+export function InfoTip({ text, label }: { text: string; label: string }) {
+  const preview = usePreviewPopover();
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
+    <Popover {...preview.root}>
+      <PopoverTrigger asChild>
         <button
           type="button"
-          className="inline-flex items-center text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)] cursor-help"
-          aria-label={text}
+          className="inline-flex size-6 items-center justify-center text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)] cursor-help"
+          {...preview.trigger}
+          aria-label={label}
         >
           <Info className="h-3.5 w-3.5" />
         </button>
-      </TooltipTrigger>
-      <TooltipContent className="max-w-xs whitespace-normal leading-relaxed">{text}</TooltipContent>
-    </Tooltip>
+      </PopoverTrigger>
+      <PopoverContent
+        {...preview.panel}
+        align="start"
+        className="max-w-xs text-xs whitespace-pre-line leading-relaxed"
+      >
+        {text}
+      </PopoverContent>
+    </Popover>
   );
 }
 
 export function SectionHeader({
   icon,
   title,
-  desc,
   right,
 }: {
   icon: ReactNode;
   title: string;
-  desc?: string;
   right?: ReactNode;
 }) {
   return (
@@ -48,7 +58,6 @@ export function SectionHeader({
         {icon}
         <div>
           <h2 className="text-xs font-semibold">{title}</h2>
-          {desc && <p className="text-[11px] text-[var(--text-muted)]">{desc}</p>}
         </div>
       </div>
       {right}
@@ -56,28 +65,24 @@ export function SectionHeader({
   );
 }
 
-/** Row: label (+optional tip) and description on the left, control on the right. */
+/** Keep explanatory text available on hover, touch and keyboard. */
 export function SettingRow({
   label,
   tip,
   desc,
-  grow,
   children,
 }: {
   label: string;
   tip?: string;
   desc?: string;
-  grow?: boolean;
   children: ReactNode;
 }) {
+  const help = [desc, tip].filter(Boolean).join(' ');
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3">
-      <div className={desc ? (grow ? 'min-w-0 flex-auto basis-48' : 'min-w-0 flex-auto basis-60') : undefined}>
-        <div className="flex items-center gap-1.5 text-xs font-medium">
-          <span>{label}</span>
-          {tip && <InfoTip text={tip} />}
-        </div>
-        {desc && <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">{desc}</div>}
+    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 px-3.5 py-2.5">
+      <div className="flex min-h-7 items-center gap-1 text-xs font-medium">
+        <span>{label}</span>
+        {help && <InfoTip label={label} text={help} />}
       </div>
       {children}
     </div>

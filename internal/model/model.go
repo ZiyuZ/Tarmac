@@ -182,6 +182,8 @@ type Settings struct {
 	CancelGraceSeconds       int    `json:"cancel_grace_seconds"`
 	ExternalGPUBusyPercent   int    `json:"external_gpu_busy_percent"`
 	ArtifactMaxMB            int    `json:"artifact_max_mb"`
+
+	UI UISettings `json:"ui"`
 }
 
 // Batch represents a group of related jobs.
@@ -339,6 +341,7 @@ func (n *Notifier) ValidateTarget(target string) error {
 
 // NotificationLog records a sent or failed notification attempt.
 type NotificationLog struct {
+	Archived     bool   `json:"archived"`
 	ID           int64  `json:"id"`
 	BatchID      string `json:"batch_id,omitempty"`
 	JobID        string `json:"job_id,omitempty"`

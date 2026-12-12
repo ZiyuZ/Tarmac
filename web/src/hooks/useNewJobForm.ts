@@ -1,3 +1,4 @@
+import { useSystemSettings } from './useSystemSettings';
 import { useEffect, useState, type FormEvent } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
@@ -7,7 +8,6 @@ import type {
   Job,
   NotifyPolicy,
   SubmitBatchRequest,
-  SystemSettings,
 } from '../types';
 
 export interface BatchJobRow {
@@ -53,7 +53,7 @@ export function useNewJobForm({ source, open, onClose, defaultBatchId, onCreated
   const [dependsOnText, setDependsOnText] = useState('');
   const [onFailure, setOnFailure] = useState<BatchFailurePolicy>();
   const [notifyOn, setNotifyOn] = useState<NotifyPolicy>();
-  const [defaults, setDefaults] = useState<SystemSettings>();
+  const { settings: defaults } = useSystemSettings();
   const [notifierRef, setNotifierRef] = useState('');
 
   // Batch fields
@@ -75,13 +75,6 @@ export function useNewJobForm({ source, open, onClose, defaultBatchId, onCreated
     setOnFailure(undefined);
     setNotifyOn(undefined);
     setNotifierRef('');
-    // These are hints only. The server resolves unmodified fields at submit time.
-    let cancelled = false;
-    setDefaults(undefined);
-    api.getSettings().then((data) => {
-      if (!cancelled) setDefaults(data);
-    }).catch(() => { /* Inheritance also works without a preview. */ });
-    return () => { cancelled = true; };
   }, [open, defaultBatchId, source?.max_retries]);
 
   const handleSingleSubmit = async (e: FormEvent) => {

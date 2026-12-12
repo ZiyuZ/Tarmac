@@ -26,7 +26,6 @@ export function MonitoringSection({ settings, disabled, saved, update }: Props) 
 
       <SettingRow
         label={t.settings.sampleIntervalLabel}
-        tip={t.settings.sampleIntervalTip}
         desc={t.settings.sampleIntervalDesc}
       >
         <Tabs
@@ -53,7 +52,6 @@ export function MonitoringSection({ settings, disabled, saved, update }: Props) 
       <SettingRow
         label={t.settings.retentionLabel}
         tip={t.settings.retentionTip}
-        desc={t.settings.retentionDesc}
       >
         <UnitNumberInput
           label={t.settings.retentionLabel}

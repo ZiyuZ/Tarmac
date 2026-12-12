@@ -10,6 +10,7 @@ import { LoadingState } from '../ui/loading-state';
 const MetricsPlot = lazy(() => import('../MetricsPlot').then((m) => ({ default: m.MetricsPlot })));
 
 interface MetricsPanelProps {
+  metricSlot: HTMLDivElement | null;
   loading: boolean;
   error: string;
   metadata: ReportMetadata;
@@ -21,6 +22,7 @@ interface MetricsPanelProps {
 }
 
 export function MetricsPanel({
+  metricSlot,
   loading,
   error,
   metadata: { config, conclusion },
@@ -103,6 +105,7 @@ export function MetricsPanel({
             <Suspense fallback={placeholder}>
               <MetricsPlot
                 key={project}
+                metricSlot={metricSlot}
                 project={project}
                 metrics={curveMetrics}
                 updatePrefs={updatePrefs}

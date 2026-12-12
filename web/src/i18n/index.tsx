@@ -1,4 +1,5 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { useSystemSettings } from '../hooks/useSystemSettings';
+import { createContext, useContext, useLayoutEffect, type ReactNode } from 'react';
 import { en, type TranslationKeys } from './en';
 import { zh } from './zh';
 
@@ -6,22 +7,8 @@ export type Lang = 'en' | 'zh-CN';
 
 const STORAGE_KEY = 'tarmac-lang';
 
-function detectInitialLang(): Lang {
-  try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved === 'en' || saved === 'zh-CN') return saved;
-  } catch {
-    // ignore
-  }
-  if (typeof navigator !== 'undefined' && navigator.language.toLowerCase().startsWith('zh')) {
-    return 'zh-CN';
-  }
-  return 'en';
-}
-
 interface I18nContextValue {
   lang: Lang;
-  setLang: (lang: Lang) => void;
   toggleLang: () => void;
   t: TranslationKeys;
 }
@@ -29,9 +16,17 @@ interface I18nContextValue {
 const I18nContext = createContext<I18nContextValue | null>(null);
 
 export function I18nProvider({ children }: { children: ReactNode }) {
-  const [lang, setLang] = useState<Lang>(detectInitialLang);
+  const { settings, updateUI } = useSystemSettings();
+  const chosen = settings?.ui.lang;
+  const lang: Lang =
+    chosen === 'auto'
+      ? navigator.language.toLowerCase().startsWith('zh')
+        ? 'zh-CN'
+        : 'en'
+      : (chosen ?? (document.documentElement.lang === 'zh-CN' ? 'zh-CN' : 'en'));
+  const setLang = (lang: Lang) => updateUI({ lang }, 'appearance');
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, lang);
     } catch {
@@ -40,14 +35,10 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     document.documentElement.lang = lang;
   }, [lang]);
 
-  const toggleLang = () => setLang((prev) => (prev === 'en' ? 'zh-CN' : 'en'));
+  const toggleLang = () => setLang(lang === 'en' ? 'zh-CN' : 'en');
   const t = lang === 'zh-CN' ? zh : en;
 
-  return (
-    <I18nContext.Provider value={{ lang, setLang, toggleLang, t }}>
-      {children}
-    </I18nContext.Provider>
-  );
+  return <I18nContext.Provider value={{ lang, toggleLang, t }}>{children}</I18nContext.Provider>;
 }
 
 export function useI18n(): I18nContextValue {
@@ -59,7 +50,5 @@ export function useI18n(): I18nContextValue {
 }
 
 export function interpolate(template: string, vars: Record<string, string | number>): string {
-  return template.replace(/\{(\w+)\}/g, (_, key) =>
-    key in vars ? String(vars[key]) : `{${key}}`,
-  );
+  return template.replace(/\{(\w+)\}/g, (_, key) => (key in vars ? String(vars[key]) : `{${key}}`));
 }

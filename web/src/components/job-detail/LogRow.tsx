@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { isWarningLevel, logSeverity, logTokens, ROW_HEIGHT, type LogLine } from '../../logViewer';
+import { isWarningLevel, logSeverity, logTokens, type LogLine } from '../../logViewer';
 
 interface Props {
   line: LogLine;
@@ -14,6 +14,7 @@ const levelColors: Record<string, string> = {
   TRACE: 'text-[var(--text-muted)]',
   DEBUG: 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]',
   INFO: 'bg-blue-500/10 text-blue-700 dark:text-blue-300',
+  SUCCESS: 'bg-[var(--success-soft)] text-[var(--success-text)]',
   WARNING: warning,
   ERROR: danger,
   CRITICAL: 'bg-rose-700 text-white',
@@ -57,34 +58,36 @@ function markMatches(tokens: string[], pattern: RegExp, activeMatch: number) {
   });
 }
 
-function formatRecord(tokens: ReactNode[], severity: string) {
+function formatRecord(tokens: ReactNode[], severity: string, source: string) {
   const [time, , level, , logger, , message] = tokens;
   const fields: ReactNode[] = [];
   for (let i = 7; i < tokens.length; i += 4) {
     fields.push(
-      <span key={i}>
-        {tokens[i]}
-        <span className="rounded bg-[var(--bg-hover)] px-1 py-0.5">
-          <span className="text-[var(--text-secondary)]">{tokens[i + 1]}</span>
-          <span className="text-[var(--text-muted)]">{tokens[i + 2]}</span>
-          <span className="text-[var(--success-text)]">{tokens[i + 3]}</span>
-        </span>
+      <span key={i} className="min-w-0 rounded bg-[var(--bg-subtle)] px-1.5 font-mono text-[11px]">
+        <span className="text-[var(--text-secondary)]">{tokens[i + 1]}</span>
+        <span className="text-[var(--text-muted)]">{tokens[i + 2]}</span>
+        <span className="text-[var(--success-text)]">{tokens[i + 3]}</span>
       </span>,
     );
   }
   return (
-    <>
-      <span className="text-[11px] text-[var(--text-muted)]">{time}</span>
-      {tokens[1]}
-      <span className={`inline-block min-w-16 rounded px-1 text-center font-sans text-[10px] font-semibold leading-[17px] ${levelColors[severity] ?? 'bg-[var(--bg-subtle)]'}`}>
-        {level}
-      </span>
-      {tokens[3]}
-      <span className="font-medium text-violet-700 dark:text-violet-300">{logger}</span>
-      {tokens[5]}
-      {message}
-      {fields}
-    </>
+    <div className="grid min-w-0 items-start gap-x-3 gap-y-1 py-1 @min-[680px]/logs:grid-cols-[16rem_minmax(0,1fr)]">
+      <div className="flex min-w-0 items-start gap-2 text-[10.5px]">
+        <span className="shrink-0 tabular-nums text-[var(--text-muted)]">{time}</span>
+        <span
+          className={`min-w-12 shrink-0 max-w-[35%] rounded px-1 text-center font-sans text-[10px] font-semibold ${levelColors[severity] ?? 'bg-[var(--bg-subtle)]'}`}
+        >
+          {level}
+        </span>
+        <span title={source} className="min-w-0 text-violet-700 dark:text-violet-300">
+          {logger}
+        </span>
+      </div>
+      <div className="min-w-0">
+        <div className="whitespace-pre-wrap">{message}</div>
+        {!!fields.length && <div className="mt-1 flex flex-wrap gap-1">{fields}</div>}
+      </div>
+    </div>
   );
 }
 
@@ -92,17 +95,24 @@ export function LogRow({ line, raw, pattern, activeMatch }: Props) {
   const severity = logSeverity(line) ?? '';
   const tokens = typeof line === 'string' ? [line] : raw ? [line.raw] : logTokens(line);
   const parts = pattern ? markMatches(tokens, pattern, activeMatch) : tokens;
-  const accent = severity === 'WARNING'
-    ? 'border-amber-500 bg-amber-500/5'
-    : isWarningLevel(severity)
-      ? 'border-rose-500 bg-rose-500/5'
-      : 'border-transparent';
+  const accent =
+    severity === 'WARNING'
+      ? 'border-amber-500 bg-amber-500/5'
+      : isWarningLevel(severity)
+        ? 'border-rose-500 bg-rose-500/5'
+        : 'border-transparent';
+  const formatted = typeof line !== 'string' && !raw;
   return (
     <div
-      className={`min-w-full w-max border-l-2 px-2 whitespace-pre hover:bg-[var(--bg-hover)] ${accent}`}
-      style={{ height: ROW_HEIGHT, lineHeight: `${ROW_HEIGHT}px` }}
+      className={`min-h-6 min-w-0 border-l-2 px-2.5 py-0.5 leading-5 [overflow-wrap:anywhere] hover:bg-[var(--bg-hover)] ${accent} ${formatted ? 'border-b border-b-[var(--border-hairline)]' : 'whitespace-pre-wrap odd:bg-[var(--bg-subtle)]/20'}`}
     >
-      {typeof line === 'string' || raw ? parts : formatRecord(parts, severity)}
+      {formatted
+        ? formatRecord(
+            parts,
+            severity,
+            line.location ? line.logger + ':' + line.location : line.logger,
+          )
+        : parts}
     </div>
   );
 }

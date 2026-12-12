@@ -66,6 +66,7 @@ func (q Query) Values() url.Values {
 func (q Query) filtered() bool { return q.Level != "" || q.Logger != "" }
 
 var (
+	loguruHeader = regexp.MustCompile(`^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d+)?(?: ?(?:Z|[+-]\d\d:?\d\d))?\s+\|\s+(TRACE|DEBUG|INFO|SUCCESS|WARN|WARNING|ERROR|CRITICAL|FATAL)\s+\|\s+([^\s:|]+):[^\s:|]+:\d+ -(?: |$)`)
 	plainError   = regexp.MustCompile(`\b(?:ERROR|FATAL|CRITICAL)\b|Traceback|Exception|[A-Z][A-Za-z0-9]*Error\b`)
 	plainWarning = regexp.MustCompile(`(?i)\bWARN(?:ING)?\b`)
 	plainLevel   = regexp.MustCompile(`(?i)^\[?(INFO|DEBUG|TRACE)\b`)
@@ -92,6 +93,9 @@ func (q Query) matches(line []byte) bool {
 		if json.Unmarshal(line, &record) == nil && record.Version == 1 {
 			return (q.Logger == "" || q.Logger == record.Logger) && (q.Level == "" || normalizedLevel(record.Level) == q.Level)
 		}
+	}
+	if m := loguruHeader.FindSubmatch(line); m != nil {
+		return (q.Logger == "" || q.Logger == string(m[2])) && (q.Level == "" || normalizedLevel(string(m[1])) == q.Level)
 	}
 	if q.Logger != "" {
 		return false

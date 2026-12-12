@@ -5,6 +5,7 @@ import '@fontsource-variable/inter';
 import '@fontsource-variable/noto-sans-sc';
 import '@fontsource-variable/jetbrains-mono';
 import App from './App.tsx';
+import { SettingsProvider } from './hooks/useSystemSettings';
 import { I18nProvider } from './i18n';
 import { TooltipProvider } from './components/ui/tooltip';
 import { FeedbackProvider } from './components/ui/feedback';
@@ -28,14 +29,16 @@ async function launch() {
 
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
-      <I18nProvider>
-        <TooltipProvider delayDuration={250}>
-          <FeedbackProvider>
-            <App />
-            <AppUpdate />
-          </FeedbackProvider>
-        </TooltipProvider>
-      </I18nProvider>
+      <SettingsProvider>
+        <I18nProvider>
+          <TooltipProvider delayDuration={250}>
+            <FeedbackProvider>
+              <App />
+              <AppUpdate />
+            </FeedbackProvider>
+          </TooltipProvider>
+        </I18nProvider>
+      </SettingsProvider>
     </StrictMode>,
   );
 }

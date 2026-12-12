@@ -76,7 +76,7 @@ func TestMetricSourceMigrationKeepsMessages(t *testing.T) {
 	if err = db.InsertJobMetric(ctx, &model.JobMetric{JobID: "j", Message: "ready"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.db.Exec(`PRAGMA user_version = 1;
+	if _, err := db.db.Exec(dropNotificationArchive + `PRAGMA user_version = 1;
 ALTER TABLE job_metrics DROP COLUMN config_json;
 ALTER TABLE job_metrics DROP COLUMN conclusion;
 DROP INDEX idx_job_metric_source;
@@ -152,7 +152,7 @@ func TestMetricMigrationOnlyTagsUnambiguousHistoryOnce(t *testing.T) {
 		Metrics: map[string]float64{"loss": 0.25}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.Exec(`PRAGMA user_version = 1;
+	if _, err := s.db.Exec(dropNotificationArchive + `PRAGMA user_version = 1;
 ALTER TABLE job_metrics DROP COLUMN config_json;
 ALTER TABLE job_metrics DROP COLUMN conclusion;
  INSERT INTO settings VALUES ('external_gpu_busy_mb','1024',1), ('external_gpu_busy_percent','65',1);`); err != nil {
@@ -217,7 +217,7 @@ func TestMetricMigrationRollsBackOnValidationFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Missing unrelated table forces validation to fail after the migration.
-	if _, err := s.db.Exec(`PRAGMA user_version=1;
+	if _, err := s.db.Exec(dropNotificationArchive + `PRAGMA user_version=1;
 ALTER TABLE job_metrics DROP COLUMN config_json;
 ALTER TABLE job_metrics DROP COLUMN conclusion;
 		DROP INDEX idx_job_metric_source;
@@ -265,7 +265,7 @@ func TestV2UpgradePreservesResults(t *testing.T) {
 	if err = db.CreateJob(ctx, &model.Job{ID: "j", BatchID: "b", Name: "run", Command: []string{"true"}, Status: model.JobStatusSucceeded, ExecutionID: "second", Attempt: 2}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.db.Exec(`PRAGMA user_version=2;
+	if _, err = db.db.Exec(dropNotificationArchive + `PRAGMA user_version=2;
  ALTER TABLE job_metrics DROP COLUMN config_json;
  ALTER TABLE job_metrics DROP COLUMN conclusion;
  INSERT INTO job_metrics(job_id,execution_id,report_index,metrics_json,created_at)

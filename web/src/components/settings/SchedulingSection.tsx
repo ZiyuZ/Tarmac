@@ -16,10 +16,10 @@ interface Props {
 
 export function SchedulingSection({ settings, disabled, saved, update }: Props) {
   const { t } = useI18n();
-  const onFailureDescription =
-    settings.default_on_failure === 'stop_batch'
-      ? t.settings.onFailureDesc_stop_batch
-      : t.settings.onFailureDesc_continue;
+  const onFailureDescription = [
+    t.policies.continue + ' · ' + t.settings.onFailureDesc_continue,
+    t.policies.stop_batch + ' · ' + t.settings.onFailureDesc_stop_batch,
+  ].join('\n\n');
   return (
     <Card className="divide-y divide-[var(--border-hairline)] overflow-hidden">
       <SectionHeader
@@ -28,11 +28,7 @@ export function SchedulingSection({ settings, disabled, saved, update }: Props) 
         right={<SavedPill saved={saved} section="scheduling" />}
       />
 
-      <SettingRow
-        label={t.settings.defaultMaxRetriesLabel}
-        tip={t.settings.defaultMaxRetriesTip}
-        desc={t.settings.defaultMaxRetriesDesc}
-      >
+      <SettingRow label={t.settings.defaultMaxRetriesLabel} desc={t.settings.defaultMaxRetriesDesc}>
         <NumericStepper
           value={settings.default_max_retries}
           min={0}
@@ -42,7 +38,7 @@ export function SchedulingSection({ settings, disabled, saved, update }: Props) 
         />
       </SettingRow>
 
-      <SettingRow grow label={t.settings.defaultOnFailureLabel} desc={onFailureDescription}>
+      <SettingRow label={t.settings.defaultOnFailureLabel} desc={onFailureDescription}>
         <Tabs
           value={settings.default_on_failure}
           onValueChange={(v) => update('scheduling', 'default_on_failure', v as BatchFailurePolicy)}
@@ -58,7 +54,7 @@ export function SchedulingSection({ settings, disabled, saved, update }: Props) 
         </Tabs>
       </SettingRow>
 
-      <SettingRow grow label={t.settings.autoArchiveLabel} desc={t.settings.autoArchiveDesc}>
+      <SettingRow label={t.settings.autoArchiveLabel} desc={t.settings.autoArchiveDesc}>
         <Tabs
           value={String(settings.auto_archive_hours)}
           activationMode="manual"
@@ -95,11 +91,7 @@ export function SchedulingSection({ settings, disabled, saved, update }: Props) 
         </Tabs>
       </SettingRow>
 
-      <SettingRow
-        label={t.settings.cancelGraceLabel}
-        tip={t.settings.cancelGraceTip}
-        desc={t.settings.cancelGraceDesc}
-      >
+      <SettingRow label={t.settings.cancelGraceLabel} tip={t.settings.cancelGraceTip}>
         <UnitNumberInput
           label={t.settings.cancelGraceLabel}
           value={settings.cancel_grace_seconds}

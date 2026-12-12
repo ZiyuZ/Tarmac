@@ -12,7 +12,7 @@ function notify() {
 }
 
 export async function registerWebApp() {
-  // The browser can offer installation before the lazy Settings view mounts.
+  // Offer the command only while the browser can actually install the app.
   window.addEventListener('beforeinstallprompt', (event) => {
     event.preventDefault();
     pending = event as InstallPrompt;
@@ -46,9 +46,7 @@ export function subscribeInstall(onChange: () => void) {
 export function installState() {
   const iosStandalone = 'standalone' in navigator ? navigator.standalone : undefined;
   if (installed || standalone.matches || iosStandalone) return 'installed';
-  if (!window.isSecureContext) return 'insecure';
-  if (pending) return 'prompt';
-  return iosStandalone === false ? 'ios' : 'browser';
+  return pending ? 'prompt' : 'unavailable';
 }
 
 export async function installWebApp() {

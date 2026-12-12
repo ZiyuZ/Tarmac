@@ -298,6 +298,7 @@ export interface Notifier {
 }
 
 export interface NotificationLog {
+  archived: boolean;
   id: number;
   batch_id?: string;
   job_id?: string;
@@ -316,7 +317,34 @@ export interface JobProgressEvent {
   progress: JobProgress;
 }
 
+export interface MetricFocusPrefs {
+  favorites: string[];
+  primary?: { id: string; goal: 'min' | 'max' };
+}
+
+export interface SavedFilter {
+  tab: 'archived' | 'active';
+  status: JobStatus | 'all';
+  search: string;
+}
+
+export interface UISettings {
+  theme: 'dark' | 'light';
+  lang: 'auto' | 'en' | 'zh-CN';
+  metricsView: 'chart' | 'table';
+  layout: 'auto' | 'overlay' | 'split';
+  metricDecimals: number;
+  emaEnabled: boolean;
+  emaAlpha: number;
+  sort: { key: string; ascending: boolean };
+  projects: Record<string, MetricFocusPrefs>;
+  filters: SavedFilter[];
+}
+
+export type SettingsPatch = Partial<Omit<SystemSettings, 'ui'>> & { ui?: Partial<UISettings> };
+
 export interface SystemSettings {
+  ui: UISettings;
   usage_sample_interval_sec: number;
   usage_retention_hours: number;
   auto_archive_hours: 0 | 24 | 72 | 168;

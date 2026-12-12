@@ -1,3 +1,7 @@
+import { useSystemSettings } from './hooks/useSystemSettings';
+import { usePreviewPopover } from './hooks/usePreviewPopover';
+import { useFeedback } from './components/ui/feedback';
+import { installState, installWebApp, subscribeInstall } from './pwa';
 import {
   Component,
   type ReactNode,
@@ -9,6 +13,7 @@ import {
   useRef,
   useState,
   useTransition,
+  useSyncExternalStore,
 } from 'react';
 import {
   Bell,
@@ -114,7 +119,14 @@ export function App() {
   const [searchRequest, setSearchRequest] = useState(0);
   const [newJobOpen, setNewJobOpen] = useState(false);
   const [newJobBatchId, setNewJobBatchId] = useState<string>('');
-  const [nodesPopoverOpen, setNodesPopoverOpen] = useState(false);
+  const servicePanel = usePreviewPopover();
+  const nodesPanel = usePreviewPopover();
+  const { canEdit, receive, setConnected, error: saveError } = useSystemSettings();
+  const feedback = useFeedback();
+  const install = useSyncExternalStore(subscribeInstall, installState);
+  useEffect(() => {
+    if (saveError) feedback.error(saveError);
+  }, [feedback, saveError]);
 
   const create = (batchId = '', template?: Job) => {
     setSource(template);
@@ -210,6 +222,7 @@ export function App() {
   }, []);
 
   const { connected } = useGlobalSSE({
+    onSettingsUpdated: receive,
     onNodeUpdated: handleNodeUpdated,
     onBatchUpdated: handleBatchUpdated,
     onBatchesArchived: (ids) => {
@@ -220,6 +233,8 @@ export function App() {
     onJobProgress: handleJobProgress,
     onReconnect: refreshAll,
   });
+
+  useEffect(() => setConnected(connected), [connected, setConnected]);
 
   const selectedJob = useMemo(
     () => jobs.find((j) => j.id === selectedJobId) ?? null,
@@ -348,11 +363,12 @@ export function App() {
 
         {/* Sidebar Footer: Controller Status + Collapse Toggle */}
         <div className="flex shrink-0 items-center sm:block sm:space-y-1 sm:border-t sm:border-[var(--border-hairline)] sm:p-2">
-          <Popover>
+          <Popover {...servicePanel.root}>
             <PopoverTrigger asChild>
               <button
                 type="button"
                 className="flex h-10 w-full min-w-0 cursor-pointer items-center justify-center gap-2 overflow-hidden rounded-lg px-3 text-[11px] font-medium whitespace-nowrap text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] sm:h-8 sm:justify-start sm:px-2.5"
+                {...servicePanel.trigger}
                 aria-label={t.settings.controllerTitle}
               >
                 <span className="flex size-4 shrink-0 items-center justify-center">
@@ -362,12 +378,16 @@ export function App() {
                     }`}
                   />
                 </span>
-                <span className="hidden min-w-0 truncate sm:@min-[9.5rem]/rail:block">
-                  {t.settings.controllerTrigger}
+                <span className="hidden shrink-0 sm:@min-[9.5rem]/rail:block">
+                  {connected ? t.settings.connected : t.settings.disconnected}
+                </span>
+                <span className="ml-auto hidden min-w-0 truncate font-mono text-[10px] text-[var(--text-muted)] sm:@min-[9.5rem]/rail:block">
+                  {version}
                 </span>
               </button>
             </PopoverTrigger>
             <PopoverContent
+              {...servicePanel.panel}
               side="right"
               align="end"
               className="w-72 max-w-[min(18rem,calc(100vw-3.5rem))] p-0"
@@ -481,20 +501,25 @@ export function App() {
                   },
                 })),
                 { label: t.app.refresh, run: refreshAll },
-                {
+                ...(canEdit ? [{
                   label: theme === 'light' ? t.app.switchToDark : t.app.switchToLight,
                   run: toggleTheme,
-                },
+                }] : []),
+                ...(install === 'prompt' ? [{
+                  label: t.settings.install.title,
+                  run: () => { void installWebApp().catch(() => feedback.error(t.settings.install.error)); },
+                }] : []),
                 ...(selectedJob && nav === 'batches'
                   ? [{ label: t.jobActions.copy, run: () => create('', selectedJob) }]
                   : []),
               ]}
             />
             {/* Nodes Online Summary Popover */}
-            <Popover open={nodesPopoverOpen} onOpenChange={setNodesPopoverOpen}>
+            <Popover {...nodesPanel.root}>
               <PopoverTrigger asChild>
                 <Button
                   variant="ghost"
+                  {...nodesPanel.trigger}
                   aria-label={t.app.clusterOverview}
                   size="default"
                   className="px-2"
@@ -515,7 +540,7 @@ export function App() {
                   </span>
                 </Button>
               </PopoverTrigger>
-              <PopoverContent className="w-80 p-0">
+              <PopoverContent {...nodesPanel.panel} className="w-80 p-0">
                 <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-3.5 py-2.5">
                   <span className="text-xs font-semibold text-[var(--text-primary)]">
                     {t.app.clusterOverview}
@@ -523,7 +548,7 @@ export function App() {
                   <button
                     type="button"
                     onClick={() => {
-                      setNodesPopoverOpen(false);
+                      nodesPanel.close();
                       setNav('nodes');
                     }}
                     className="text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:underline cursor-pointer"
@@ -560,7 +585,7 @@ export function App() {
                           key={node.id}
                           type="button"
                           onClick={() => {
-                            setNodesPopoverOpen(false);
+                            nodesPanel.close();
                             setNav('nodes');
                           }}
                           className="w-full px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--bg-hover)]/60 cursor-pointer"
@@ -620,6 +645,7 @@ export function App() {
                   variant="ghost"
                   size="default"
                   aria-label={t.app.switchLang}
+                  disabled={!canEdit}
                   onClick={toggleLang}
                   className="px-2"
                 >
@@ -635,6 +661,7 @@ export function App() {
                 <Button
                   variant="ghost"
                   size="icon"
+                  disabled={!canEdit}
                   onClick={toggleTheme}
                   aria-label={theme === 'light' ? t.app.switchToDark : t.app.switchToLight}
                 >
@@ -736,7 +763,7 @@ export function App() {
                   )}
 
                   {nav === 'settings' && (
-                    <SettingsView theme={theme} onSetTheme={setTheme} connected={connected} />
+                    <SettingsView theme={theme} onSetTheme={setTheme} />
                   )}
                 </div>
               </Suspense>

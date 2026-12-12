@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
+import { canKeepCredentials, connectionTestPayload, type NodeConnection } from './nodeConnection';
 import type { AuthMode, Node, NodeKind, NodePayload, NodeTestResult } from '../types';
 
 export interface EnvPair {
@@ -9,7 +10,7 @@ export interface EnvPair {
 }
 
 export type SSHMode = 'config' | 'manual';
-export type DirectAuthMode = 'password' | 'token';
+export type DirectAuthMode = 'keep' | 'password' | 'token';
 
 interface UseNodeFormArgs {
   open: boolean;
@@ -25,7 +26,8 @@ export function useNodeForm({ open, editingNode, onClose, onSaved }: UseNodeForm
   const [id, setId] = useState('');
   const [kind, setKind] = useState<NodeKind>('ssh');
   const [workerUrl, setWorkerUrl] = useState('');
-  const [directAuthMode, setDirectAuthMode] = useState<DirectAuthMode>('password');
+  const [authChoice, setDirectAuthMode] = useState<DirectAuthMode>('password');
+  const [workerPassword, setWorkerPassword] = useState('');
   const [workerToken, setWorkerToken] = useState('');
   const [rotateToken, setRotateToken] = useState(false);
   const [sshMode, setSshMode] = useState<SSHMode>('config');
@@ -34,7 +36,7 @@ export function useNodeForm({ open, editingNode, onClose, onSaved }: UseNodeForm
   const [sshUser, setSshUser] = useState('');
   const [sshPort, setSshPort] = useState(22);
   const [authMode, setAuthMode] = useState<AuthMode>('key');
-  const [password, setPassword] = useState('');
+  const [sshPassword, setSshPassword] = useState('');
   const [workRoot, setWorkRoot] = useState('~/tarmac-work');
   const [dataDir, setDataDir] = useState('~/.local/share/tarmac/data');
   const [nvidiaSmi, setNvidiaSmi] = useState('nvidia-smi');
@@ -48,13 +50,47 @@ export function useNodeForm({ open, editingNode, onClose, onSaved }: UseNodeForm
   const [testResult, setTestResult] = useState<NodeTestResult | null>(null);
   const [error, setError] = useState('');
 
+  const testRevision = useRef(0);
+
+  const isSSH = kind === 'ssh';
+  const isDirect = kind === 'direct';
+  const isConfigMode = isSSH && sshMode === 'config';
+  const connection: NodeConnection = {
+    kind,
+    worker_url: isDirect ? workerUrl.trim() : undefined,
+    ssh_host: isSSH ? sshHost.trim() : undefined,
+    ssh_user: isSSH ? (isConfigMode ? '' : sshUser.trim()) : undefined,
+    ssh_port: isSSH ? (isConfigMode ? 0 : sshPort || 22) : undefined,
+    auth_mode: isSSH ? (isConfigMode ? 'key' : authMode) : undefined,
+  };
+  const canKeepAuth = canKeepCredentials(editingNode, connection);
+  const directAuthMode = authChoice === 'keep' && !canKeepAuth ? 'password' : authChoice;
+  const usesSshPassword = connection.auth_mode === 'password';
+  const usesWorkerPassword = isDirect && directAuthMode === 'password';
+
   useEffect(() => {
-    if (!open) return;
-    setError('');
-    setTestResult(null);
-    setPassword('');
+    setWorkerPassword('');
     setWorkerToken('');
     setRotateToken(false);
+  }, [open, kind, directAuthMode, workerUrl]);
+
+  useEffect(() => {
+    setSshPassword('');
+  }, [open, kind, sshMode, authMode, sshHost, sshUser, sshPort]);
+
+  useEffect(() => {
+    // A late test must not claim success for different inputs.
+    testRevision.current++;
+    setTesting(false);
+    setTestResult(null);
+    setError('');
+  }, [
+    open, kind, workerUrl, directAuthMode, workerPassword, workerToken,
+    sshMode, authMode, sshHost, sshUser, sshPort, sshPassword, workRoot, nvidiaSmi,
+  ]);
+
+  useEffect(() => {
+    if (!open) return;
     setShowAdvanced(false);
 
     let cancelled = false;
@@ -71,7 +107,7 @@ export function useNodeForm({ open, editingNode, onClose, onSaved }: UseNodeForm
       setId(editingNode.id);
       setKind(editingNode.kind);
       setWorkerUrl(editingNode.worker_url ?? '');
-      setDirectAuthMode('password');
+      setDirectAuthMode(editingNode.kind === 'direct' ? 'keep' : 'password');
       const hasManualFields =
         !!editingNode.ssh_user ||
         (!!editingNode.ssh_port && editingNode.ssh_port !== 22) ||
@@ -80,7 +116,7 @@ export function useNodeForm({ open, editingNode, onClose, onSaved }: UseNodeForm
       setSshHost(editingNode.ssh_host ?? '');
       setSshUser(editingNode.ssh_user ?? '');
       setSshPort(editingNode.ssh_port || 22);
-      setAuthMode(editingNode.auth_mode || 'key');
+      setAuthMode(editingNode.kind === 'ssh' ? editingNode.auth_mode || 'key' : 'key');
       setWorkRoot(editingNode.work_root || (editingNode.kind === 'direct' ? 'workspaces' : '~/tarmac-work'));
       setDataDir(editingNode.data_dir || (editingNode.kind === 'direct' ? 'data' : '~/.local/share/tarmac/data'));
       setNvidiaSmi(editingNode.nvidia_smi || 'nvidia-smi');
@@ -133,25 +169,12 @@ export function useNodeForm({ open, editingNode, onClose, onSaved }: UseNodeForm
       if (k) env[k] = pair.value;
     }
 
-    const isSSH = kind === 'ssh';
-    const isDirect = kind === 'direct';
-    const isConfigMode = isSSH && sshMode === 'config';
-
     return {
       id: id.trim(),
-      kind,
-      worker_url: isDirect ? workerUrl.trim() : undefined,
-      token: isDirect && directAuthMode === 'token' && workerToken.trim() ? workerToken.trim() : undefined,
-      rotate_token: isDirect && directAuthMode === 'password' && rotateToken ? true : undefined,
-      ssh_host: isSSH ? sshHost.trim() : undefined,
-      ssh_user: isSSH ? (isConfigMode ? '' : sshUser.trim()) : undefined,
-      ssh_port: isSSH ? (isConfigMode ? 0 : sshPort || 22) : undefined,
-      auth_mode: isSSH ? (isConfigMode ? 'key' : authMode) : undefined,
-      password:
-        (isSSH && !isConfigMode && authMode === 'password' && password) ||
-        (isDirect && directAuthMode === 'password' && password)
-          ? password
-          : undefined,
+      ...connection,
+      token: isDirect && directAuthMode === 'token' ? workerToken.trim() : undefined,
+      rotate_token: usesWorkerPassword && canKeepAuth && rotateToken ? true : undefined,
+      password: usesWorkerPassword ? workerPassword : usesSshPassword ? sshPassword || undefined : undefined,
       work_root: workRoot.trim() || (isDirect ? 'workspaces' : '~/tarmac-work'),
       data_dir: dataDir.trim() || (isDirect ? 'data' : '~/.local/share/tarmac/data'),
       nvidia_smi: nvidiaSmi.trim() || 'nvidia-smi',
@@ -162,51 +185,49 @@ export function useNodeForm({ open, editingNode, onClose, onSaved }: UseNodeForm
     };
   };
 
+  const connectionError = (test: boolean) => {
+    if (kind === 'ssh' && !sshHost.trim()) return t.nodes.sshHostRequired;
+    if (usesSshPassword && !sshPassword) {
+      if (!canKeepAuth) return t.nodes.sshPasswordRequired;
+      if (test) return t.nodes.sshTestPassword;
+    }
+    if (kind === 'direct') {
+      if (!workerUrl.trim()) return t.nodes.workerUrlRequired;
+      if (directAuthMode === 'password' && !workerPassword) return t.nodes.workerPasswordRequired;
+      if (directAuthMode === 'token' && !workerToken.trim()) return t.nodes.workerTokenRequired;
+    }
+    return '';
+  };
+
   const handleTestConnection = async () => {
-    if (kind === 'ssh' && !sshHost.trim()) {
-      setTestResult({ ok: false, error: t.nodes.sshHostRequired });
+    const error = connectionError(true);
+    if (error) {
+      setTestResult({ ok: false, error });
       return;
     }
-    if (kind === 'direct' && !workerUrl.trim()) {
-      setTestResult({ ok: false, error: t.nodes.workerUrlRequired });
-      return;
-    }
+    const revision = ++testRevision.current;
     setTesting(true);
     setTestResult(null);
     try {
-      const res = await api.testNode(buildPayload());
-      setTestResult(res);
+      const payload = connectionTestPayload(buildPayload(), directAuthMode === 'keep');
+      const res = await api.testNode(payload);
+      if (revision === testRevision.current) setTestResult(res);
     } catch (err) {
+      if (revision !== testRevision.current) return;
       setTestResult({
         ok: false,
         error: err instanceof Error ? err.message : 'Connection test failed',
       });
     } finally {
-      setTesting(false);
+      if (revision === testRevision.current) setTesting(false);
     }
   };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    setError('');
-    if (!isEdit && !id.trim()) {
-      setError(t.nodes.nodeIdRequired);
-      return;
-    }
-    if (kind === 'ssh' && !sshHost.trim()) {
-      setError(t.nodes.sshHostRequired);
-      return;
-    }
-    if (kind === 'direct') {
-      if (!workerUrl.trim()) {
-        setError(t.nodes.workerUrlRequired);
-        return;
-      }
-      if (!isEdit && !password && !workerToken.trim()) {
-        setError(t.nodes.directAuthRequired);
-        return;
-      }
-    }
+    const error = !isEdit && !id.trim() ? t.nodes.nodeIdRequired : connectionError(false);
+    setError(error);
+    if (error) return;
 
     const payload = buildPayload();
 
@@ -235,10 +256,11 @@ export function useNodeForm({ open, editingNode, onClose, onSaved }: UseNodeForm
 
   return {
     isEdit,
-    id, setId, kind, setKind, workerUrl, setWorkerUrl, directAuthMode, setDirectAuthMode,
+    id, setId, kind, setKind, workerUrl, setWorkerUrl, canKeepAuth, directAuthMode, setDirectAuthMode,
+    workerPassword, setWorkerPassword, sshPassword, setSshPassword,
     workerToken, setWorkerToken, rotateToken, setRotateToken, sshMode, setSshMode,
     sshHost, setSshHost, sshUser, setSshUser, sshPort, setSshPort, authMode, setAuthMode,
-    password, setPassword, workRoot, setWorkRoot, dataDir, setDataDir, nvidiaSmi, setNvidiaSmi,
+    workRoot, setWorkRoot, dataDir, setDataDir, nvidiaSmi, setNvidiaSmi,
     priority, setPriority, isDefault, setIsDefault, tagsText, setTagsText, envPairs, setEnvPairs,
     showAdvanced, setShowAdvanced, submitting, testing, testResult, error,
     selectableHosts, handleTestConnection, handleSubmit, handleSelectConfigHost,

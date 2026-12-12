@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { useCallback, useMemo, useState } from 'react';
 import { ArrowLeft, ChartSpline, Grid2X2 } from 'lucide-react';
 import { useI18n } from '../i18n';
@@ -14,6 +15,7 @@ import { Card } from './ui/card';
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
 
 interface MetricsPlotProps {
+  metricSlot: HTMLDivElement | null;
   metrics: JobMetric[];
   project: string;
   updatePrefs: (patch: Partial<ChartPrefs>) => void;
@@ -22,11 +24,17 @@ interface MetricsPlotProps {
 
 // Stable colors across group changes and hover previews.
 const favorites = Symbol('favorites');
-export function MetricsPlot({ project, metrics, prefs, updatePrefs }: MetricsPlotProps) {
+export function MetricsPlot({
+  metricSlot,
+  project,
+  metrics,
+  prefs,
+  updatePrefs,
+}: MetricsPlotProps) {
   const { t } = useI18n();
   const { metricsView, metricDecimals, emaEnabled, emaAlpha } = prefs;
   const [group, setGroup] = useState<string | null | symbol>(null);
-  const { focus, save } = useMetricFocus(project);
+  const { focus, save, canEdit } = useMetricFocus(project);
   const [pin, setPin] = useState<{ axis: string; x: number } | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [highlight, setHighlight] = useState<string | null>(null);
@@ -120,8 +128,12 @@ export function MetricsPlot({ project, metrics, prefs, updatePrefs }: MetricsPlo
   };
   return (
     <div className="min-w-0 space-y-2.5">
-      <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
-        <MetricFocus columns={columns} focus={focus} save={save} />
+      {metricSlot &&
+        createPortal(
+          <MetricFocus columns={columns} focus={focus} save={save} canEdit={canEdit} />,
+          metricSlot,
+        )}
+      <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs empty:hidden">
         {primary && best && (
           <button
             type="button"
@@ -147,60 +159,58 @@ export function MetricsPlot({ project, metrics, prefs, updatePrefs }: MetricsPlo
             {axis} {pinned} ×
           </button>
         )}
-      </div>
-      {(groups.size > 0 || (chart && columns.length > 1)) && (
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        {groups.size > 0 && (
           <div className="flex min-w-0 flex-wrap gap-1" role="group" aria-label={t.metrics.groups}>
-            {groups.size > 0 &&
-              [null, ...groups.keys()].map((name) => (
-                <button
-                  type="button"
-                  key={typeof name === 'symbol' ? 'favorites' : JSON.stringify(name)}
-                  aria-pressed={activeGroup === name}
-                  onClick={() => {
-                    setGroup(name);
-                    reset();
-                  }}
-                  className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] aria-pressed:bg-[var(--accent-soft)] aria-pressed:text-blue-700 dark:aria-pressed:text-blue-300"
-                >
-                  <span className="truncate">
-                    {name === null
-                      ? t.metrics.allSeries
-                      : typeof name === 'symbol'
-                        ? '★ ' + t.metrics.favorites
-                        : name || t.metrics.other}
-                  </span>
-                  <span className="text-[10px] tabular-nums opacity-75">
-                    {name === null ? columns.length : groups.get(name)!.length}
-                  </span>
-                </button>
-              ))}
+            {[null, ...groups.keys()].map((name) => (
+              <button
+                type="button"
+                key={typeof name === 'symbol' ? 'favorites' : JSON.stringify(name)}
+                aria-pressed={activeGroup === name}
+                onClick={() => {
+                  setGroup(name);
+                  reset();
+                }}
+                className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] aria-pressed:bg-[var(--accent-soft)] aria-pressed:text-blue-700 dark:aria-pressed:text-blue-300"
+              >
+                <span className="truncate">
+                  {name === null
+                    ? t.metrics.allSeries
+                    : typeof name === 'symbol'
+                      ? '★ ' + t.metrics.favorites
+                      : name || t.metrics.other}
+                </span>
+                <span className="text-[10px] tabular-nums opacity-75">
+                  {name === null ? columns.length : groups.get(name)!.length}
+                </span>
+              </button>
+            ))}
           </div>
-          {chart && columns.length > 1 && (
-            <Tabs
-              value={prefs.layout}
-              onValueChange={(v) => {
-                updatePrefs({ layout: v as ChartPrefs['layout'] });
-                reset();
-              }}
-            >
-              <TabsList aria-label={t.metrics.layout} className="h-7">
-                <TabsTrigger value="auto" className="px-2 text-[11px]">
-                  {t.metrics.auto}
-                </TabsTrigger>
-                <TabsTrigger value="overlay" className="px-2 text-[11px]">
-                  <ChartSpline className="size-3.5" />
-                  {t.metrics.overlap}
-                </TabsTrigger>
-                <TabsTrigger value="split" className="px-2 text-[11px]">
-                  <Grid2X2 className="size-3.5" />
-                  {t.metrics.split}
-                </TabsTrigger>
-              </TabsList>
-            </Tabs>
-          )}
-        </div>
-      )}
+        )}
+        {chart && columns.length > 1 && (
+          <Tabs
+            className="ml-auto"
+            value={prefs.layout}
+            onValueChange={(v) => {
+              updatePrefs({ layout: v as ChartPrefs['layout'] });
+              reset();
+            }}
+          >
+            <TabsList aria-label={t.metrics.layout} className="h-7">
+              <TabsTrigger disabled={!canEdit} value="auto" className="px-2 text-[11px]">
+                {t.metrics.auto}
+              </TabsTrigger>
+              <TabsTrigger disabled={!canEdit} value="overlay" className="px-2 text-[11px]">
+                <ChartSpline className="size-3.5" />
+                {t.metrics.overlap}
+              </TabsTrigger>
+              <TabsTrigger disabled={!canEdit} value="split" className="px-2 text-[11px]">
+                <Grid2X2 className="size-3.5" />
+                {t.metrics.split}
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
+        )}
+      </div>
       {!chart ? (
         <MetricTable rows={rows} columns={visibleColumns} {...chartProps} />
       ) : enlarged.length ? (

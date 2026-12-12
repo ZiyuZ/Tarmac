@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/ZiyuZ/Tarmac/internal/model"
+	"github.com/ZiyuZ/Tarmac/internal/store"
 )
 
 func TestDeliveryRechecksNotifierAfterSubmission(t *testing.T) {
@@ -59,7 +60,7 @@ func TestDeliveryRechecksNotifierAfterSubmission(t *testing.T) {
 				t.Fatal(err)
 			}
 			e.OnJobTerminal(ctx, job)
-			logs, err := st.ListNotificationLogs(ctx, batch.ID, 10)
+			logs, err := st.ListNotificationLogs(ctx, store.NotificationFilter{BatchID: batch.ID, Limit: 10})
 			if err != nil || len(logs) != 1 {
 				t.Fatalf("expected one failed delivery, got %v, %v", logs, err)
 			}
@@ -99,7 +100,7 @@ func TestSendTestCanProbeWithoutTargetAndLogsBothOutcomes(t *testing.T) {
 	if err := e.SendTest(cancelled, n.Name); !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected cancellation, got %v", err)
 	}
-	logs, err := st.ListNotificationLogs(ctx, "test", 10)
+	logs, err := st.ListNotificationLogs(ctx, store.NotificationFilter{BatchID: "test", Limit: 10})
 	if err != nil || len(logs) != 2 {
 		t.Fatalf("expected 2 test deliveries, got %v, %v", logs, err)
 	}

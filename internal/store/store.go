@@ -66,7 +66,7 @@ func Open(dbPath string) (*Store, error) {
 	return &Store{db: db}, nil
 }
 
-const currentSchemaVersion = 3
+const currentSchemaVersion = 4
 
 var requiredSchemaColumns = map[string][]string{
 	"nodes":             {"id", "kind", "worker_url", "cpu_percent", "mem_used_mb", "disk_free_gb", "os_info", "hostname"},
@@ -75,7 +75,7 @@ var requiredSchemaColumns = map[string][]string{
 	"job_deps":          {"job_id", "depends_on_job_id"},
 	"job_metrics":       {"id", "job_id", "execution_id", "report_index", "phase", "message", "metrics_json", "config_json", "conclusion"},
 	"notifiers":         {"name", "kind", "config_json"},
-	"notification_logs": {"id", "batch_id", "notifier_name", "status"},
+	"notification_logs": {"id", "batch_id", "notifier_name", "status", "archived"},
 	"node_usage":        {"id", "node_id", "cpu_percent", "vram_used_mb"},
 	"settings":          {"key", "value"},
 }
@@ -113,6 +113,11 @@ func initOrValidateSchema(db *sql.DB, dsn string) error {
 		if _, err := tx.Exec(`ALTER TABLE job_metrics ADD COLUMN config_json TEXT NOT NULL DEFAULT '';
 			ALTER TABLE job_metrics ADD COLUMN conclusion TEXT NOT NULL DEFAULT '';`); err != nil {
 			return fmt.Errorf("upgrade job reports in %s: %w", dbLoc, err)
+		}
+		fallthrough
+	case 3:
+		if _, err := tx.Exec(`ALTER TABLE notification_logs ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;` + notificationArchiveIndex); err != nil {
+			return fmt.Errorf("upgrade notification history in %s: %w", dbLoc, err)
 		}
 	case currentSchemaVersion:
 	default:
@@ -1396,19 +1401,36 @@ func (s *Store) InsertNotificationLog(ctx context.Context, l *model.Notification
 	return nil
 }
 
-// ListNotificationLogs returns notification logs, optionally filtered by batchID.
-func (s *Store) ListNotificationLogs(ctx context.Context, batchID string, limit int) ([]*model.NotificationLog, error) {
+type NotificationFilter struct {
+	BatchID  string
+	Archived *bool
+	BeforeID int64
+	Limit    int
+}
+
+// ListNotificationLogs returns the newest receipts first. Leave Archived
+// unset to audit all deliveries regardless of the dashboard's archive view.
+func (s *Store) ListNotificationLogs(ctx context.Context, filter NotificationFilter) ([]*model.NotificationLog, error) {
 	query := `
-		SELECT id, batch_id, job_id, notifier_name, event_type, status, payload, error, created_at
-		FROM notification_logs`
+		SELECT id, batch_id, job_id, notifier_name, event_type, status, payload, error, created_at, archived
+		FROM notification_logs WHERE 1=1`
 	var args []any
-	if batchID != "" {
-		query += ` WHERE batch_id = ?`
-		args = append(args, batchID)
+	if filter.BatchID != "" {
+		query += " AND batch_id = ?"
+		args = append(args, filter.BatchID)
 	}
-	query += ` ORDER BY id DESC`
-	if limit > 0 {
-		query += fmt.Sprintf(" LIMIT %d", limit)
+	if filter.Archived != nil {
+		query += " AND archived = ?"
+		args = append(args, *filter.Archived)
+	}
+	if filter.BeforeID > 0 {
+		query += " AND id < ?"
+		args = append(args, filter.BeforeID)
+	}
+	query += " ORDER BY id DESC"
+	if filter.Limit > 0 {
+		query += " LIMIT ?"
+		args = append(args, filter.Limit)
 	}
 
 	rows, err := s.db.QueryContext(ctx, query, args...)
@@ -1420,12 +1442,36 @@ func (s *Store) ListNotificationLogs(ctx context.Context, batchID string, limit 
 	var out []*model.NotificationLog
 	for rows.Next() {
 		var l model.NotificationLog
-		if err := rows.Scan(&l.ID, &l.BatchID, &l.JobID, &l.NotifierName, &l.EventType, &l.Status, &l.Payload, &l.Error, &l.CreatedAt); err != nil {
+		if err := rows.Scan(&l.ID, &l.BatchID, &l.JobID, &l.NotifierName, &l.EventType, &l.Status, &l.Payload, &l.Error, &l.CreatedAt, &l.Archived); err != nil {
 			return nil, err
 		}
 		out = append(out, &l)
 	}
 	return out, rows.Err()
+}
+
+// SetNotificationsArchived only changes visibility. A receipt remains
+// available to SummarizedJobs for deduplication, including while archived.
+func (s *Store) SetNotificationsArchived(ctx context.Context, ids []int64, archived bool) (int64, error) {
+	if len(ids) == 0 {
+		return 0, fmt.Errorf("%w: ids must not be empty", model.ErrInvalidInput)
+	}
+	for _, id := range ids {
+		if id <= 0 {
+			return 0, fmt.Errorf("%w: notification ids must be positive", model.ErrInvalidInput)
+		}
+	}
+	data, err := json.Marshal(ids)
+	if err != nil {
+		return 0, err
+	}
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE notification_logs SET archived = ?
+		WHERE id IN (SELECT value FROM json_each(?)) AND archived <> ?`, archived, string(data), archived)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 // --- Node Usage CRUD ---

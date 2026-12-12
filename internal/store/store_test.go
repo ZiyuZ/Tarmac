@@ -310,7 +310,7 @@ func TestMetricsAndNotifiers(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("InsertNotificationLog: %v", err)
 	}
-	logs, err := s.ListNotificationLogs(ctx, "b1", 10)
+	logs, err := s.ListNotificationLogs(ctx, NotificationFilter{BatchID: "b1", Limit: 10})
 	if err != nil || len(logs) != 1 {
 		t.Fatalf("ListNotificationLogs: %+v err=%v", logs, err)
 	}

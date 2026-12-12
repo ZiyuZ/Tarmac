@@ -8,7 +8,7 @@ import { Tabs, TabsList, TabsTrigger } from '../ui/tabs';
 export function SshSettings({ form }: { form: NodeForm }) {
   const { t } = useI18n();
   const {
-    isEdit,
+    canKeepAuth,
     sshMode,
     setSshMode,
     sshHost,
@@ -19,15 +19,15 @@ export function SshSettings({ form }: { form: NodeForm }) {
     setSshPort,
     authMode,
     setAuthMode,
-    password,
-    setPassword,
+    sshPassword,
+    setSshPassword,
     selectableHosts,
     handleSelectConfigHost,
   } = form;
   return (
     <div className="space-y-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 p-3">
-      <Tabs value={sshMode} onValueChange={(v) => setSshMode(v as SSHMode)}>
-        <TabsList className="h-7">
+      <Tabs activationMode="manual" value={sshMode} onValueChange={(v) => setSshMode(v as SSHMode)}>
+        <TabsList aria-label={t.nodes.kindSsh}>
           <TabsTrigger value="config" className="px-2.5 text-xs">
             {t.nodes.sshModeConfig}
           </TabsTrigger>
@@ -72,8 +72,8 @@ export function SshSettings({ form }: { form: NodeForm }) {
         </div>
       ) : (
         <>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-6">
-            <div className="sm:col-span-3">
+          <div className="grid grid-cols-6 gap-3">
+            <div className="col-span-6 sm:col-span-3">
               <FieldLabel htmlFor="node-ssh-host" required>
                 {t.nodes.sshHost}
               </FieldLabel>
@@ -86,7 +86,7 @@ export function SshSettings({ form }: { form: NodeForm }) {
                 className="bg-[var(--bg-surface)] font-mono"
               />
             </div>
-            <div className="sm:col-span-2">
+            <div className="col-span-4 sm:col-span-2">
               <FieldLabel htmlFor="node-ssh-user">{t.nodes.sshUser}</FieldLabel>
               <Input
                 id="node-ssh-user"
@@ -96,7 +96,7 @@ export function SshSettings({ form }: { form: NodeForm }) {
                 className="bg-[var(--bg-surface)] font-mono"
               />
             </div>
-            <div className="sm:col-span-1">
+            <div className="col-span-2 sm:col-span-1">
               <FieldLabel htmlFor="node-ssh-port">{t.nodes.sshPort}</FieldLabel>
               <Input
                 id="node-ssh-port"
@@ -123,15 +123,17 @@ export function SshSettings({ form }: { form: NodeForm }) {
             </div>
             {authMode === 'password' && (
               <div>
-                <FieldLabel htmlFor="node-ssh-password">
-                  {t.nodes.sshPassword} {isEdit && t.nodes.leaveBlankKeep}
+                <FieldLabel htmlFor="node-ssh-password" required={!canKeepAuth}>
+                  {t.nodes.sshPassword}
                 </FieldLabel>
                 <Input
                   id="node-ssh-password"
                   type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
+                  autoComplete="new-password"
+                  aria-required={!canKeepAuth}
+                  value={sshPassword}
+                  onChange={(e) => setSshPassword(e.target.value)}
+                  placeholder={canKeepAuth ? t.nodes.keepExisting : undefined}
                   className="bg-[var(--bg-surface)]"
                 />
               </div>

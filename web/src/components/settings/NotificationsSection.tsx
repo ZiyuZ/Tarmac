@@ -3,7 +3,7 @@ import { useI18n } from '../../i18n';
 import type { NotifyPolicy, SystemSettings } from '../../types';
 import type { SectionKey, UpdateSetting } from '../../hooks/useSystemSettings';
 import { Card } from '../ui/card';
-import { Tabs, TabsList, TabsTrigger } from '../ui/tabs';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { UnitNumberInput } from './inputs';
 import { SavedPill, SectionHeader, SettingRow } from './shared';
 
@@ -40,29 +40,30 @@ export function NotificationsSection({ settings, disabled, saved, update }: Prop
       />
 
       <SettingRow
-        grow
         label={t.settings.defaultNotifyOnLabel}
-        desc={notifyOnDescriptionMap[settings.default_notify_on]}
+        tip={NOTIFY_POLICIES.map((p) => t.policies[p] + ' · ' + notifyOnDescriptionMap[p]).join(
+          '\n\n',
+        )}
       >
-        <Tabs
+        <Select
+          disabled={disabled}
           value={settings.default_notify_on}
           onValueChange={(v) => update('notifications', 'default_notify_on', v as NotifyPolicy)}
         >
-          <TabsList aria-label={t.settings.defaultNotifyOnLabel} className="h-auto min-h-8 flex-wrap">
+          <SelectTrigger aria-label={t.settings.defaultNotifyOnLabel} className="w-36">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
             {NOTIFY_POLICIES.map((p) => (
-              <TabsTrigger key={p} value={p} className="py-1.5" disabled={disabled}>
+              <SelectItem key={p} value={p}>
                 {t.policies[p]}
-              </TabsTrigger>
+              </SelectItem>
             ))}
-          </TabsList>
-        </Tabs>
+          </SelectContent>
+        </Select>
       </SettingRow>
 
-      <SettingRow
-        label={t.settings.debounceLabel}
-        tip={t.settings.debounceTip}
-        desc={t.settings.debounceDesc}
-      >
+      <SettingRow label={t.settings.debounceLabel} tip={t.settings.debounceTip}>
         <UnitNumberInput
           label={t.settings.debounceLabel}
           value={settings.default_notify_debounce_sec}
@@ -74,11 +75,7 @@ export function NotificationsSection({ settings, disabled, saved, update }: Prop
         />
       </SettingRow>
 
-      <SettingRow
-        label={t.settings.artifactLimitLabel}
-        tip={t.settings.artifactLimitTip}
-        desc={t.settings.artifactLimitDesc}
-      >
+      <SettingRow label={t.settings.artifactLimitLabel} tip={t.settings.artifactLimitTip}>
         <UnitNumberInput
           label={t.settings.artifactLimitLabel}
           value={settings.artifact_max_mb}

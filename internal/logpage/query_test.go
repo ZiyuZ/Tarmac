@@ -121,3 +121,11 @@ func TestTailBoundsAndCancellation(t *testing.T) {
 		t.Fatalf("cancel error: %v", err)
 	}
 }
+
+func TestLoguruFilters(t *testing.T) {
+	line := []byte("2026-12-12 22:57:45.530 +08:00 | INFO     | job.metrics:append:116 - ERROR count=0")
+	if !(Query{Level: "INFO", Logger: "job.metrics"}).matches(line) ||
+		(Query{Level: "ERROR"}).matches(line) || (Query{Logger: "other"}).matches(line) {
+		t.Fatal("expected Loguru header to determine severity and logger")
+	}
+}

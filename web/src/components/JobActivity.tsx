@@ -1,9 +1,11 @@
+import { usePreviewPopover } from '../hooks/usePreviewPopover';
 import { useEffect, useState } from 'react';
-import { Activity, AlertTriangle, ChevronDown, PauseCircle } from 'lucide-react';
+import { Activity, AlertTriangle, ChevronDown, Cpu, PauseCircle, Timer } from 'lucide-react';
 import { interpolate, useI18n } from '../i18n';
 import type { Job, Node } from '../types';
-import { formatAge } from '../utils';
+import { formatAge, formatDuration } from '../utils';
 import { controllerNow } from '../clock';
+import { assignedGpuLabel } from './analytics/assignedGpus';
 import { jobActivity } from './analytics/activity';
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
 
@@ -14,26 +16,73 @@ interface Props {
 }
 
 export function JobActivity({ job, node, connected }: Props) {
+  const { t } = useI18n();
+  const running = job.status === 'running';
+  const gpuLabel = assignedGpuLabel(job, node);
+  const [now, setNow] = useState(controllerNow);
+  useEffect(() => {
+    if (!running) return;
+    const timer = window.setInterval(() => setNow(controllerNow()), 1000);
+    return () => window.clearInterval(timer);
+  }, [running]);
+
+  return (
+    <>
+      {job.assigned_node && (
+        <span
+          className="inline-flex min-w-10 max-w-[45%] shrink-[3] items-center gap-1 font-mono"
+          title={job.assigned_node}
+        >
+          <Cpu className="size-3 shrink-0" aria-label={t.jobDetail.nodeAndGpus} />
+          <span className="truncate">{job.assigned_node}</span>
+        </span>
+      )}
+      {gpuLabel && (
+        <span
+          className="max-w-[30%] shrink-0 truncate @max-[225px]/runtime:hidden"
+          title={gpuLabel}
+        >
+          {gpuLabel}
+        </span>
+      )}
+      {running && (
+        <ActivityPopover activity={jobActivity(job, node, connected, now)} gpu={job.gpus > 0} />
+      )}
+      {!!job.started_at && (
+        <span
+          className={`inline-flex shrink-0 items-center gap-1 tabular-nums ${running ? '@max-[268px]/runtime:hidden' : ''}`}
+          title={t.jobDetail.elapsed}
+        >
+          <Timer className="size-3" aria-label={t.jobDetail.elapsed} />
+          {formatDuration(job.started_at, job.finished_at, now)}
+        </span>
+      )}
+    </>
+  );
+}
+
+function ActivityPopover({
+  activity: a,
+  gpu,
+}: {
+  activity: ReturnType<typeof jobActivity>;
+  gpu: boolean;
+}) {
   const {
     t: { activity: t },
     lang,
   } = useI18n();
-  const [now, setNow] = useState(controllerNow);
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(controllerNow()), 1000);
-    return () => window.clearInterval(timer);
-  }, []);
-
-  const a = jobActivity(job, node, connected, now);
+  const panel = usePreviewPopover();
   const active = a.state === 'cpu' || a.state === 'log' || a.state === 'report';
   const warning = !active && a.state !== 'unknown' && a.state !== 'idle';
   const Icon = a.state === 'stopped' ? PauseCircle : warning ? AlertTriangle : Activity;
   const duration = (s: number) =>
     s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m` : `${Math.floor(s / 3600)}h`;
   const ago = (s?: number) => formatAge(s, lang);
-  const lastReport = a.olderReport === undefined
-    ? undefined
-    : interpolate(t.reportAge, { time: ago(a.olderReport) });
+  const lastReport =
+    a.olderReport === undefined
+      ? undefined
+      : interpolate(t.reportAge, { time: ago(a.olderReport) });
   function activityLabel() {
     if (a.state === 'unchanged' && a.progress !== undefined) {
       return interpolate(t.unchanged, { minutes: Math.floor(a.progress / 60) });
@@ -42,7 +91,10 @@ export function JobActivity({ job, node, connected }: Props) {
     if (a.state === 'quiet') return `${t.quiet} ${duration(a.quietFor ?? 0)}`;
     return t[a.state];
   }
+  const label = activityLabel();
+  const showLoad = active && a.gpu !== undefined;
   const details = [
+    ...(a.gpu !== undefined && !showLoad ? [[t.gpu, `${a.gpu}%`]] : []),
     [t.lastProgress, a.progress === undefined ? t.progressUnknown : ago(a.progress)],
     ...(a.interval ? [[t.interval, duration(a.interval)]] : []),
     [t.heartbeat, ago(a.heartbeat)],
@@ -52,28 +104,42 @@ export function JobActivity({ job, node, connected }: Props) {
     [t.lastCPU, ago(a.cpu)],
   ];
   return (
-    <Popover>
+    <Popover {...panel.root}>
       <PopoverTrigger asChild>
         <button
           type="button"
           aria-label={t.title}
-          className="relative flex max-w-full cursor-pointer flex-wrap items-center gap-x-2 gap-y-0.5 rounded text-left text-[11px] tabular-nums text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+          {...panel.trigger}
+          className={`relative inline-flex min-w-0 cursor-pointer items-center gap-1 rounded text-left text-[11px] tabular-nums hover:text-[var(--text-primary)] ${showLoad ? 'shrink-0' : ''}`}
         >
-          <span
-            className={`inline-flex items-center gap-1 font-medium ${active ? 'text-[var(--success-text)]' : warning ? 'text-[var(--warning-text)]' : ''}`}
-          >
-            <Icon aria-hidden className="h-3 w-3" />
-            {activityLabel()}
-          </span>
-          {a.gpu !== undefined && (
-            <span title={t.gpu} className={a.state === 'unchanged' ? '@max-[460px]:hidden' : ''}>GPU {a.gpu}%</span>
+          <Icon
+            aria-hidden
+            className={`size-3 shrink-0 ${active ? 'text-[var(--success-text)]' : warning ? 'text-[var(--warning-text)]' : ''}`}
+          />
+          {showLoad ? (
+            <span className="whitespace-nowrap" aria-label={t.gpu}>
+              GPU {a.gpu}%
+            </span>
+          ) : (
+            <span
+              className={warning ? 'truncate font-medium text-[var(--warning-text)]' : 'truncate'}
+            >
+              {label}
+            </span>
           )}
-          {active && lastReport && <span>{lastReport}</span>}
-          <ChevronDown aria-hidden className="h-3 w-3" />
+          <ChevronDown aria-hidden className="size-3 shrink-0" />
         </button>
       </PopoverTrigger>
-      <PopoverContent align="start" aria-label={t.title} className="w-72 space-y-2 text-xs">
-        <div className="font-semibold">{t.title}</div>
+      <PopoverContent
+        {...panel.panel}
+        align="start"
+        aria-label={t.title}
+        className="w-72 space-y-2 text-xs"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-1">
+          <span className="font-semibold">{t.title}</span>
+          <span className="text-[var(--text-secondary)]">{label}</span>
+        </div>
         <dl className="space-y-1">
           {details.map(([name, value]) => (
             <div className="flex justify-between gap-2" key={name}>
@@ -85,9 +151,13 @@ export function JobActivity({ job, node, connected }: Props) {
         <div className="space-y-1 border-t border-[var(--border-hairline)] pt-2 text-[11px] leading-relaxed text-[var(--text-secondary)]">
           {a.state === 'stopped' && <p>{t.stoppedHint}</p>}
           {a.state === 'blocked' && <p>{t.blockedHint}</p>}
-          <p>{a.progress === undefined ? t.hint : interpolate(t.progressHint, { time: duration(a.warnAfter) })}</p>
+          <p>
+            {a.progress === undefined
+              ? t.hint
+              : interpolate(t.progressHint, { time: duration(a.warnAfter) })}
+          </p>
           {!a.processSampled && <p>{t.noProcess}</p>}
-          {job.gpus > 0 && <p>{t.gpuHint}</p>}
+          {gpu && <p>{t.gpuHint}</p>}
         </div>
       </PopoverContent>
     </Popover>

@@ -7,7 +7,6 @@ import {
   BarChart3,
   ChevronDown,
   ChevronRight,
-  Cpu,
   Copy,
   FolderGit2,
   Info,
@@ -18,7 +17,6 @@ import {
   Square,
 } from 'lucide-react';
 import { statuses, useBatchFilter } from '../hooks/useBatchFilter';
-import { assignedGpuLabel } from './analytics/assignedGpus';
 import { queueWarnings } from './analytics/queue';
 import { api } from '../api';
 import { interpolate, useI18n } from '../i18n';
@@ -26,7 +24,6 @@ import { JobActivity } from './JobActivity';
 import type { Batch, Job, Node } from '../types';
 import {
   canCancelJob,
-  formatDuration,
   formatRelativeTime,
   isOOMOrSigkill,
   isTerminalStatus,
@@ -478,14 +475,15 @@ export function BatchesView({
                           const isSelected = selectedJobId === job.id;
                           const oom = isOOMOrSigkill(job);
                           const node = job.assigned_node ? nodesById.get(job.assigned_node) : undefined;
-                          const gpuLabel = assignedGpuLabel(job, node);
                           const position = job.progress?.epoch ?? job.progress?.step;
                           const unit = job.progress?.epoch !== undefined ? t.batches.epoch : t.batches.step;
+                          const running = job.status === 'running';
+                          const showProgress = running && (position !== undefined || job.progress?.percent !== undefined);
                           const [queueWarning] = queueWarnings(job, t.waiting);
                           return (
                             <div
                               key={job.id}
-                              className={`group relative flex cursor-pointer items-center justify-between gap-2 px-2.5 py-2.5 transition-colors @min-[460px]:px-3.5 ${
+                              className={`group relative flex cursor-pointer items-center gap-2 px-2.5 py-2 transition-colors @min-[460px]:px-3.5 ${
                                 isSelected ? 'bg-[var(--accent-soft)] shadow-[inset_3px_0_var(--accent)]' : 'hover:bg-[var(--bg-hover)]/60'
                               }`}
                             >
@@ -495,27 +493,24 @@ export function BatchesView({
                                   disabled={selection.working} checked={selection.ids.has(job.id)}
                                   onChange={() => selection.toggle([job])} />
                               )}
-                              <div className="min-w-0 flex-1 space-y-1">
-                                {/* Status, name and critical badges */}
-                                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                                  <div className="flex min-w-0 items-center gap-2">
-                                    <JobStatusBadge status={job.status} />
-                                    <button type="button" title={job.name} aria-current={isSelected || undefined}
-                                      disabled={selection.working}
-                                      aria-pressed={selection.ids?.has(job.id)}
-                                      onClick={() => selection.ids ? selection.toggle([job]) : onSelectJob(job.id)}
-                                      className="cursor-pointer truncate text-left text-xs font-semibold text-[var(--text-primary)] after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-[var(--accent)]">
-                                      {job.name}
-                                    </button>
-                                  </div>
+                              <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-0.5 @min-[420px]:grid-cols-[minmax(0,1fr)_auto_auto]">
+                                <div className="col-start-1 row-start-1 flex min-w-0 items-center gap-2">
+                                  <JobStatusBadge status={job.status} />
+                                  <button type="button" title={job.name} aria-current={isSelected || undefined}
+                                    disabled={selection.working}
+                                    aria-pressed={selection.ids?.has(job.id)}
+                                    onClick={() => selection.ids ? selection.toggle([job]) : onSelectJob(job.id)}
+                                    className="cursor-pointer truncate text-left text-xs font-semibold text-[var(--text-primary)] after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-[var(--accent)]">
+                                    {job.name}
+                                  </button>
                                   {oom && (
-                                    <Badge variant="destructive" className="shrink-0 rounded px-1.5 py-0 text-[10px]">
+                                    <Badge variant="destructive" title={t.batches.oomBadge} className="shrink-0 rounded px-1.5 py-0 text-[10px] @max-[420px]:px-1">
                                       <AlertTriangle className="h-3 w-3" />
-                                      {t.batches.oomBadge}
+                                      <span className="@max-[420px]:sr-only">{t.batches.oomBadge}</span>
                                     </Badge>
                                   )}
                                   {job.attempt > 1 && (
-                                    <Badge variant="warning" className="shrink-0 rounded px-1.5 py-0 font-mono text-[10px] tabular-nums">
+                                    <Badge variant="warning" className="shrink-0 rounded px-1.5 py-0 font-mono text-[10px] tabular-nums @max-[480px]:hidden">
                                       {interpolate(t.batches.retryCount, {
                                         n: job.attempt,
                                       })}
@@ -528,54 +523,31 @@ export function BatchesView({
                                   )}
                                 </div>
 
-                                {/* Line 2: node + duration + step/message or failure/command */}
-                                <div className="flex min-w-0 items-center gap-x-3 text-[11px] text-[var(--text-muted)]">
-                                  {job.assigned_node && (
-                                    <span className="inline-flex max-w-[45%] shrink-0 flex-wrap items-center gap-x-1.5 font-mono">
-                                      <span className="inline-flex min-w-0 items-center gap-1">
-                                        <Cpu className="h-3 w-3 shrink-0" />
-                                        <span className="truncate" title={job.assigned_node}>{job.assigned_node}</span>
-                                      </span>
-                                      {gpuLabel && <span>{gpuLabel}</span>}
-                                    </span>
-                                  )}
-                                  {!!job.started_at && (
-                                    <span className="shrink-0 tabular-nums">
-                                      {formatDuration(job.started_at, job.finished_at)}
-                                    </span>
-                                  )}
+                                <div className={`@container/runtime col-start-1 row-start-2 flex min-w-0 items-center gap-2 text-[11px] text-[var(--text-muted)] empty:hidden ${showProgress ? '' : '@max-[420px]:col-span-2'}`}>
+                                  <JobActivity job={job} node={node} connected={connected} />
                                   {queueWarning ? (
                                     <span className="truncate text-[var(--warning-text)]">{queueWarning}</span>
                                   ) : job.status === 'collecting' && job.exit_code !== undefined ? (
                                     <span>{t.jobDetail.exitCode} {job.exit_code}</span>
-                                  ) : job.status === 'running' && (position !== undefined || job.progress?.message) ? (
-                                    <span className="min-w-0 truncate font-mono text-[var(--text-secondary)]">
-                                      {position !== undefined && `${unit} ${position}`}
-                                      {position !== undefined && job.progress?.message && ' · '}
-                                      {job.progress?.message}
-                                    </span>
                                   ) : job.status === 'failed' && job.failure_reason ? (
-                                    <span className="min-w-0 truncate text-[var(--danger-text)]/90">
+                                    <span className="truncate text-[var(--danger-text)]/90">
                                       {oom ? `${t.jobDetail.exitCode} ${job.exit_code}` : job.failure_reason}
                                     </span>
-                                  ) : (
-                                    <code className="min-w-0 truncate font-mono text-[var(--text-secondary)]">
-                                      {job.command.join(' ')}
-                                    </code>
+                                  ) : running && !showProgress && job.progress?.message && (
+                                    <span className="min-w-0 truncate @max-[440px]/runtime:hidden">{job.progress.message}</span>
                                   )}
                                 </div>
-                                {job.status === 'running' && (
-                                  <JobActivity job={job} node={node} connected={connected} />
+                                {showProgress && (
+                                  <div className="col-start-2 row-start-2 flex items-center justify-end gap-2 whitespace-nowrap text-[11px] tabular-nums text-[var(--text-secondary)] @min-[420px]:row-span-2 @min-[420px]:row-start-1">
+                                    {position !== undefined && <span>{unit} {position}</span>}
+                                    {job.progress?.percent !== undefined && (
+                                      <span className="min-w-[4ch] text-right text-xs font-semibold text-[var(--text-primary)]">
+                                        {Number(job.progress.percent.toFixed(1))}%
+                                      </span>
+                                    )}
+                                  </div>
                                 )}
-                              </div>
-
-                              <div className="flex shrink-0 items-center gap-1">
-                                {job.status === 'running' && job.progress?.percent !== undefined && (
-                                  <span className="min-w-[4ch] text-right text-xs font-medium tabular-nums text-[var(--text-secondary)]">
-                                    {Math.round(job.progress.percent)}%
-                                  </span>
-                                )}
-                                {!selection.ids && <div className="relative flex items-center gap-0.5 opacity-80 transition-opacity group-hover:opacity-100">
+                                {!selection.ids && <div className="relative col-start-2 row-start-1 flex items-center justify-end gap-0.5 opacity-80 transition-opacity group-hover:opacity-100 @min-[420px]:col-start-3 @min-[420px]:row-span-2">
                                   <Tooltip>
                                     <TooltipTrigger asChild>
                                       <Button size="icon-sm" variant="ghost" aria-label={t.jobActions.copy}

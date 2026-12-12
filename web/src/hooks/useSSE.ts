@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Batch, Job, JobProgressEvent, Node } from '../types';
+import type { Batch, Job, JobProgressEvent, Node, SystemSettings } from '../types';
 
 export interface SSEHandlers {
   onNodeUpdated?: (node: Node) => void;
@@ -7,6 +7,7 @@ export interface SSEHandlers {
   onBatchUpdated?: (batch: Batch) => void;
   onJobUpdated?: (job: Job) => void;
   onJobProgress?: (ev: JobProgressEvent) => void;
+  onSettingsUpdated: (settings: SystemSettings) => void;
   onReconnect?: () => void;
 }
 
@@ -34,6 +35,11 @@ export function useGlobalSSE(handlers: SSEHandlers) {
         hadConnectedOnce = true;
         backoffMs = 1000;
       };
+
+      es.addEventListener('settings_updated', (e) => {
+        const settings: SystemSettings = JSON.parse((e as MessageEvent).data);
+        handlersRef.current.onSettingsUpdated(settings);
+      });
 
       es.addEventListener('node_updated', (e) => {
         try {

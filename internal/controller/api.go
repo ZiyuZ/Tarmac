@@ -75,6 +75,7 @@ func (c *Controller) routes() http.Handler {
 	mux.HandleFunc("POST /api/notifiers/{name}/test", c.handleTestNotifier)
 	mux.HandleFunc("DELETE /api/notifiers/{name}", c.handleDeleteNotifier)
 	mux.HandleFunc("GET /api/notifications", c.handleListNotifications)
+	mux.HandleFunc("PUT /api/notifications/archive", c.handleArchiveNotifications)
 
 	// Settings
 	mux.HandleFunc("GET /api/settings", c.handleGetSettings)
@@ -1433,14 +1434,33 @@ func (c *Controller) handleTestNotifier(w http.ResponseWriter, r *http.Request) 
 }
 
 func (c *Controller) handleListNotifications(w http.ResponseWriter, r *http.Request) {
-	limit := 100
-	if raw := r.URL.Query().Get("limit"); raw != "" {
-		if v, err := strconv.Atoi(raw); err == nil && v > 0 {
-			limit = v
+	q := r.URL.Query()
+	filter := store.NotificationFilter{BatchID: q.Get("batch_id"), Limit: 100}
+	if raw := q.Get("limit"); raw != "" {
+		v, err := strconv.Atoi(raw)
+		if err != nil || v <= 0 {
+			writeJSONError(w, http.StatusBadRequest, "limit must be a positive integer")
+			return
 		}
+		filter.Limit = v
 	}
-	batchID := r.URL.Query().Get("batch_id")
-	logs, err := c.store.ListNotificationLogs(r.Context(), batchID, limit)
+	if raw := q.Get("before_id"); raw != "" {
+		v, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || v <= 0 {
+			writeJSONError(w, http.StatusBadRequest, "before_id must be a positive integer")
+			return
+		}
+		filter.BeforeID = v
+	}
+	if raw := q.Get("archived"); raw != "" {
+		v, err := strconv.ParseBool(raw)
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, "archived must be true or false")
+			return
+		}
+		filter.Archived = &v
+	}
+	logs, err := c.store.ListNotificationLogs(r.Context(), filter)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -1449,6 +1469,23 @@ func (c *Controller) handleListNotifications(w http.ResponseWriter, r *http.Requ
 		logs = []*model.NotificationLog{}
 	}
 	writeJSON(w, http.StatusOK, logs)
+}
+
+func (c *Controller) handleArchiveNotifications(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		IDs      []int64 `json:"ids"`
+		Archived *bool   `json:"archived"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Archived == nil {
+		writeJSONError(w, http.StatusBadRequest, "provide ids and archived")
+		return
+	}
+	count, err := c.store.SetNotificationsArchived(r.Context(), req.IDs, *req.Archived)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int64{"count": count})
 }
 
 // --- Global SSE handler ---

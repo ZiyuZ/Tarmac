@@ -1,33 +1,13 @@
 import { useEffect, useState } from 'react';
-import { controllerNow } from '../clock';
-import {
-  AlertTriangle,
-  Check,
-  ChevronDown,
-  ChevronRight,
-  Copy,
-  GitCommit,
-  LineChart,
-  RotateCcw,
-  Square,
-  Table2,
-  Terminal,
-  X,
-} from 'lucide-react';
+import { AlertTriangle, LineChart, RotateCcw, Square, Table2, X } from 'lucide-react';
 import { QueueReasons } from './QueueReasons';
-import { assignedGpuLabel } from './analytics/assignedGpus';
+import { RunDetails } from './job-detail/RunDetails';
 import { api } from '../api';
 import { interpolate, useI18n } from '../i18n';
 import { useChartPrefs } from '../hooks/useChartPrefs';
 import { JobActivity } from './JobActivity';
 import type { Job, Node } from '../types';
-import {
-  canCancelJob,
-  formatDuration,
-  formatTimestamp,
-  isOOMOrSigkill,
-  isTerminalStatus,
-} from '../utils';
+import { canCancelJob, isOOMOrSigkill, isTerminalStatus } from '../utils';
 import { useJobLogs, useJobMetrics } from '../hooks/useJobData';
 import { FilesPanel } from './job-detail/FilesPanel';
 import { allLogs } from '../logViewer';
@@ -35,7 +15,6 @@ import { LogsPanel } from './job-detail/LogsPanel';
 import { MessagesPanel } from './job-detail/MessagesPanel';
 import { MetricsPanel } from './job-detail/MetricsPanel';
 import { JobStatusBadge } from './StatusBadge';
-import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Card } from './ui/card';
 import { ProgressBar } from './ui/progress';
@@ -59,9 +38,6 @@ export function JobDetailView({ job, node, connected, onClose, onRefresh }: JobD
   const [tab, setTab] = useState<DetailTab>('logs');
   const [currentPath, setCurrentPath] = useState('');
   const [syncOpen, setSyncOpen] = useState(false);
-  const [gitOpen, setGitOpen] = useState(false);
-  const [cmdOpen, setCmdOpen] = useState(false);
-  const [copiedCmd, setCopiedCmd] = useState(false);
 
   // Logs state
   const { logs, logError, logsLoading } = useJobLogs(job, tab === 'logs');
@@ -71,19 +47,10 @@ export function JobDetailView({ job, node, connected, onClose, onRefresh }: JobD
 
   // Metrics state
   const { metadata, curveMetrics, summaries, messageEntries, metricsLoading, metricsError } = useJobMetrics(job);
-  const { prefs, updatePrefs } = useChartPrefs();
+  const { prefs, updatePrefs, canEdit } = useChartPrefs();
+  const [metricSlot, setMetricSlot] = useState<HTMLDivElement | null>(null);
 
-  // Live duration tick
-  const [nowSec, setNowSec] = useState(controllerNow);
-  useEffect(() => {
-    if (job.finished_at || isTerminalStatus(job.status)) return;
-    const timer = window.setInterval(() => setNowSec(controllerNow()), 1000);
-    return () => window.clearInterval(timer);
-  }, [job.status, job.finished_at]);
-
-  const command = job.command.join(' ');
   const oom = isOOMOrSigkill(job);
-  const gpuLabel = assignedGpuLabel(job, node);
 
   useEffect(() => {
     if (tab === 'messages' && messageEntries.length === 0) {
@@ -93,162 +60,97 @@ export function JobDetailView({ job, node, connected, onClose, onRefresh }: JobD
 
   return (
     <Card className="@container flex h-full min-h-0 flex-col overflow-y-auto">
-      {/* Header */}
-      <div className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 gap-y-1 border-b border-[var(--border-hairline)] px-3 py-2.5 @min-[520px]:px-4 @min-[520px]:py-3">
-        <div className="flex min-h-7 min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-          <JobStatusBadge status={job.status} />
-          <h2 className="text-sm font-semibold [overflow-wrap:anywhere]">{job.name}</h2>
-          <span className="font-mono text-[11px] text-[var(--text-muted)] [overflow-wrap:anywhere]">{job.id}</span>
-        </div>
-        <div className="flex shrink-0 items-center gap-1.5">
-          {canCancelJob(job.status) && (
-            <Button
-              size="sm"
-              variant="destructive"
-              onClick={async () => {
-                const ok = await feedback.confirm({
-                  title: interpolate(t.common.cancelJobConfirm, { name: job.name || job.id }),
-                  confirmLabel: t.common.cancelJobAction,
-                  destructive: true,
-                });
-                if (!ok) return;
-                try {
-                  await api.cancelJob(job.id);
-                  onRefresh();
-                } catch (err) {
-                  feedback.error(`${t.common.actionFailed}: ${errMessage(err)}`);
-                }
-              }}
-            >
-              <Square className="h-3 w-3" />
-              {t.batches.cancel}
-            </Button>
-          )}
-          {isTerminalStatus(job.status) && (
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={async () => {
-                try {
-                  await api.retryJob(job.id);
-                  onRefresh();
-                } catch (err) {
-                  feedback.error(`${t.common.actionFailed}: ${errMessage(err)}`);
-                }
-              }}
-            >
-              <RotateCcw className="h-3 w-3" />
-              {t.batches.retry}
-            </Button>
-          )}
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                onClick={onClose}
-                aria-label={t.jobDetail.close}
-              >
-                <X className="h-4 w-4" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>{t.jobDetail.close}</TooltipContent>
-          </Tooltip>
-        </div>
-        <div className="col-span-2 min-w-0 space-y-1">
-          <button
-            type="button"
-            aria-expanded={cmdOpen}
-            aria-label={cmdOpen ? t.jobDetail.hideFullCommand : t.jobDetail.viewFullCommand}
-            title={cmdOpen ? t.jobDetail.hideFullCommand : t.jobDetail.viewFullCommand}
-            onClick={() => setCmdOpen((v) => !v)}
-            className="flex min-h-6 w-full cursor-pointer items-center gap-2 rounded text-left text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-          >
-            <Terminal className="h-3.5 w-3.5 shrink-0" />
-            {cmdOpen ? <span>{t.jobDetail.hideFullCommand}</span> : <code className="truncate">{command}</code>}
-            {cmdOpen ? <ChevronDown className="h-3.5 w-3.5 shrink-0" /> : <ChevronRight className="h-3.5 w-3.5 shrink-0" />}
-          </button>
-          {cmdOpen && (
-            <div className="relative mt-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--code-bg)] p-2.5 pr-9">
-              <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed text-[var(--text-primary)]">
-                {command}
-              </pre>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    size="icon-sm"
-                    aria-label={copiedCmd ? t.jobDetail.copied : t.jobDetail.copyCommand}
-                    variant="ghost"
-                    onClick={() => {
-                      navigator.clipboard?.writeText(command);
-                      setCopiedCmd(true);
-                      window.setTimeout(() => setCopiedCmd(false), 1500);
-                    }}
-                    className="absolute right-1.5 top-1.5"
-                  >
-                    {copiedCmd ? (
-                      <Check className="h-3.5 w-3.5 text-[var(--success-text)]" />
-                    ) : (
-                      <Copy className="h-3.5 w-3.5" />
-                    )}
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>
-                  {copiedCmd ? t.jobDetail.copied : t.jobDetail.copyCommand}
-                </TooltipContent>
-              </Tooltip>
+      <div className="flex shrink-0 flex-col gap-1.5 border-b border-[var(--border-hairline)] px-3 py-2.5 @min-[520px]:px-4">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 gap-y-1.5">
+          <div className="contents @min-[540px]:flex @min-[540px]:flex-wrap @min-[540px]:items-center @min-[540px]:gap-x-4 @min-[540px]:gap-y-1.5">
+            <div className="flex min-h-7 min-w-0 items-center gap-2">
+              <JobStatusBadge status={job.status} />
+              <h2 className="line-clamp-2 min-w-0 text-sm font-semibold [overflow-wrap:anywhere]" title={job.name}>
+                {job.name}
+              </h2>
             </div>
-          )}
-          <QueueReasons job={job} />
-          {job.status === 'collecting' && (
-            <p role="status" className="text-xs text-[var(--text-secondary)]">
-              {job.exit_code !== undefined && `${t.jobDetail.exitCode} ${job.exit_code} · `}
-              {t.jobDetail.collectingHint}
-            </p>
-          )}
-          {job.status === 'running' && <JobActivity job={job} node={node} connected={connected} />}
-          {job.progress && job.status !== 'queued' && job.status !== 'collecting' && (
-            <ProgressBar
-              percent={job.progress.percent}
-              step={job.progress.epoch ?? job.progress.step}
-              message={job.progress.message}
-              stepLabel={job.progress.epoch !== undefined ? t.batches.epoch : t.batches.step}
-              className="pt-1.5"
-            />
-          )}
-        </div>
-      </div>
-
-      {/* Metadata Grid */}
-      <div className="grid shrink-0 grid-cols-2 gap-x-3 gap-y-1.5 border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 px-3 py-2 text-xs @min-[520px]:grid-cols-4 @min-[520px]:px-4">
-        <div>
-          <div className="text-[11px] text-[var(--text-muted)]">{t.jobDetail.nodeAndGpus}</div>
-          <div className="mt-0.5 flex flex-wrap gap-x-1.5 font-mono text-[var(--text-primary)]">
-            <span className="truncate" title={job.assigned_node}>{job.assigned_node || t.jobDetail.unassigned}</span>
-            {gpuLabel && <span className="text-[var(--text-muted)]">{gpuLabel}</span>}
+            <div className="col-span-2 row-start-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[var(--text-muted)] empty:hidden">
+              <JobActivity job={job} node={node} connected={connected} />
+              {job.attempt > 1 && (
+                <span>{interpolate(t.batches.retryCount, { n: job.attempt })}</span>
+              )}
+            </div>
           </div>
-        </div>
-        <div>
-          <div className="text-[11px] text-[var(--text-muted)]">{t.jobDetail.attempt}</div>
-          <div className="mt-0.5 tabular-nums text-[var(--text-primary)]">
-            {job.attempt || '—'}
-            {job.attempt > 0 && job.attempt <= job.max_retries + 1 && job.max_retries > 0 && (
-              <span className="text-[var(--text-muted)]"> / {job.max_retries + 1}</span>
+          <div className="col-start-2 row-start-1 flex items-center gap-1.5">
+            <RunDetails job={job} />
+            {canCancelJob(job.status) && (
+              <Button
+                size="sm"
+                className="@max-[390px]:w-7 @max-[390px]:px-0"
+                variant="destructive"
+                onClick={async () => {
+                  const ok = await feedback.confirm({
+                    title: interpolate(t.common.cancelJobConfirm, { name: job.name || job.id }),
+                    confirmLabel: t.common.cancelJobAction,
+                    destructive: true,
+                  });
+                  if (!ok) return;
+                  try {
+                    await api.cancelJob(job.id);
+                    onRefresh();
+                  } catch (err) {
+                    feedback.error(`${t.common.actionFailed}: ${errMessage(err)}`);
+                  }
+                }}
+              >
+                <Square className="h-3 w-3" />
+                <span className="@max-[390px]:sr-only">{t.batches.cancel}</span>
+              </Button>
             )}
+            {isTerminalStatus(job.status) && (
+              <Button
+                size="sm"
+                className="@max-[390px]:w-7 @max-[390px]:px-0"
+                variant="outline"
+                onClick={async () => {
+                  try {
+                    await api.retryJob(job.id);
+                    onRefresh();
+                  } catch (err) {
+                    feedback.error(`${t.common.actionFailed}: ${errMessage(err)}`);
+                  }
+                }}
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span className="@max-[390px]:sr-only">{t.batches.retry}</span>
+              </Button>
+            )}
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  onClick={onClose}
+                  aria-label={t.jobDetail.close}
+                >
+                  <X className="h-4 w-4" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{t.jobDetail.close}</TooltipContent>
+            </Tooltip>
           </div>
         </div>
-        <div>
-          <div className="text-[11px] text-[var(--text-muted)]">{t.jobDetail.elapsed}</div>
-          <div className="mt-0.5 tabular-nums text-[var(--text-primary)]">
-            {formatDuration(job.started_at, job.finished_at, nowSec)}
-          </div>
-        </div>
-        <div>
-          <div className="text-[11px] text-[var(--text-muted)]">{t.jobDetail.started}</div>
-          <div className="mt-0.5 tabular-nums text-[var(--text-primary)]">
-            {formatTimestamp(job.started_at)}
-          </div>
-        </div>
+        <QueueReasons job={job} />
+        {job.status === 'collecting' && (
+          <p role="status" className="text-xs text-[var(--text-secondary)]">
+            {job.exit_code !== undefined && `${t.jobDetail.exitCode} ${job.exit_code} · `}
+            {t.jobDetail.collectingHint}
+          </p>
+        )}
+        {job.progress && job.status !== 'queued' && job.status !== 'collecting' && (
+          <ProgressBar
+            label={job.name}
+            percent={job.progress.percent}
+            step={job.progress.epoch ?? job.progress.step}
+            stepLabel={job.progress.epoch !== undefined ? t.batches.epoch : t.batches.step}
+            message={job.progress.message}
+          />
+        )}
       </div>
 
       {/* Failure / OOM Banner */}
@@ -274,41 +176,6 @@ export function JobDetailView({ job, node, connected, onClose, onRefresh }: JobD
         </div>
       )}
 
-      {/* Collapsible Git Snapshot */}
-      {job.git_commit && (
-        <div className="shrink-0 border-b border-[var(--border-hairline)] px-3 py-2 @min-[520px]:px-4">
-          <button
-            type="button"
-            aria-expanded={gitOpen}
-            onClick={() => setGitOpen((v) => !v)}
-            className="flex items-center gap-2 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-          >
-            {gitOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-            <GitCommit className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-            <span className="font-mono">{job.git_commit.slice(0, 10)}</span>
-            {job.git_dirty && (
-              <Badge variant="warning" className="rounded px-1.5 py-0 text-[10px]">
-                {t.jobDetail.dirtyDiff}
-              </Badge>
-            )}
-          </button>
-          {gitOpen && (
-            <div className="mt-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--code-bg)] p-3">
-              <div className="mb-1.5 break-all font-mono text-[11px] text-[var(--text-muted)]">
-                {t.jobDetail.commit}: {job.git_commit}
-              </div>
-              {job.git_diff ? (
-                <pre className="max-h-48 overflow-auto font-mono text-[11px] leading-relaxed text-[var(--text-primary)]">
-                  {job.git_diff}
-                </pre>
-              ) : (
-                <div className="text-[11px] text-[var(--text-muted)]">{t.jobDetail.cleanTree}</div>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-
       {/* Tabs Bar */}
       <div className="shrink-0 border-b border-[var(--border-hairline)] px-3 py-2 @min-[520px]:px-4">
         <Tabs
@@ -316,7 +183,7 @@ export function JobDetailView({ job, node, connected, onClose, onRefresh }: JobD
           onValueChange={(v) => setTab(v as DetailTab)}
           className="flex flex-wrap items-center justify-between gap-2"
         >
-          <TabsList className="max-w-full @max-[440px]:w-full @max-[440px]:[&>button]:grow @max-[440px]:[&>button]:px-1.5">
+          <TabsList className="max-w-full @max-[580px]:[&>button]:px-1.5 @max-[460px]:[&>button]:px-1">
             <TabsTrigger value="logs">{t.jobDetail.tabLogs}</TabsTrigger>
             {messageEntries.length > 0 && (
               <TabsTrigger value="messages" className="gap-1">
@@ -337,6 +204,7 @@ export function JobDetailView({ job, node, connected, onClose, onRefresh }: JobD
           <div className="flex items-center gap-1 empty:hidden">
             {tab === 'metrics' && curveMetrics.length > 0 && (
               <div className="flex items-center gap-1">
+                <div ref={setMetricSlot} className="min-w-0 empty:hidden" />
                 {(['chart', 'table'] as const).map((mode) => {
                   const label = mode === 'chart' ? t.jobDetail.viewChart : t.jobDetail.viewTable;
                   const Icon = mode === 'chart' ? LineChart : Table2;
@@ -348,6 +216,7 @@ export function JobDetailView({ job, node, connected, onClose, onRefresh }: JobD
                           variant="ghost"
                           size="icon-sm"
                           aria-label={label}
+                          disabled={!canEdit}
                           aria-pressed={prefs.metricsView === mode}
                           onClick={() => updatePrefs({ metricsView: mode })}
                           className="text-[var(--text-muted)] aria-pressed:bg-[var(--text-primary)] aria-pressed:text-[var(--bg-surface)]"
@@ -387,6 +256,7 @@ export function JobDetailView({ job, node, connected, onClose, onRefresh }: JobD
             loading={metricsLoading}
             error={metricsError}
             metadata={metadata}
+            metricSlot={metricSlot}
             curveMetrics={curveMetrics}
             job={job}
             summaries={summaries}

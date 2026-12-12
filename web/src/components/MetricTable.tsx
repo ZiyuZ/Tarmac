@@ -1,3 +1,4 @@
+import { useChartPrefs } from '../hooks/useChartPrefs';
 import { useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, ChevronDown, ChevronUp, ChevronsUpDown } from 'lucide-react';
 import { useI18n } from '../i18n';
@@ -19,10 +20,14 @@ interface Props {
 
 export function MetricTable({ rows, columns, axis, decimals, bestX, pinned, onPin }: Props) {
   const { t } = useI18n();
-  const [sort, setSort] = useState({ key: '', ascending: false });
+  const {
+    prefs: { sort },
+    updatePrefs,
+    canEdit,
+  } = useChartPrefs();
   const [hovered, setHovered] = useState(-1);
   const sortKey = columns.some((c) => c.id === sort.key) ? sort.key : '';
-  const ascending = sortKey === sort.key && sort.ascending;
+  const ascending = sortKey !== sort.key || sort.ascending;
 
   const ranked = useMemo(
     () =>
@@ -132,7 +137,12 @@ export function MetricTable({ rows, columns, axis, decimals, bestX, pinned, onPi
         <button
           type="button"
           title={goal}
-          onClick={() => setSort({ key, ascending: active ? !ascending : column?.goal === 'min' })}
+          disabled={!canEdit}
+          onClick={() =>
+            updatePrefs({
+              sort: { key, ascending: active ? !ascending : !column || column.goal === 'min' },
+            })
+          }
           className={cn(
             'flex w-full cursor-pointer items-center justify-end gap-1 px-3 py-2.5 hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--accent)]',
             active && 'text-[var(--accent)]',

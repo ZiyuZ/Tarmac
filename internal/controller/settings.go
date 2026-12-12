@@ -13,6 +13,7 @@ import (
 
 func defaultSettings() model.Settings {
 	return model.Settings{
+		UI:                       defaultUISettings(),
 		UsageSampleIntervalSec:   30,
 		UsageRetentionHours:      72,
 		DefaultMaxRetries:        1,
@@ -33,6 +34,9 @@ func loadSettings(st *store.Store) model.Settings {
 	kv, err := st.GetSettings(context.Background())
 	if err != nil {
 		return cfg
+	}
+	if raw, ok := kv["ui"]; ok {
+		cfg.UI, _ = mergeUISettings(cfg.UI, json.RawMessage(raw))
 	}
 	if raw, ok := kv["usage_sample_interval_sec"]; ok {
 		if v, err := strconv.Atoi(raw); err == nil && v >= 5 && v <= 300 {
@@ -118,6 +122,8 @@ func (c *Controller) handleUpdateSettings(w http.ResponseWriter, r *http.Request
 		CancelGraceSeconds       *int    `json:"cancel_grace_seconds"`
 		ExternalGPUBusyPercent   *int    `json:"external_gpu_busy_percent"`
 		ArtifactMaxMB            *int    `json:"artifact_max_mb"`
+
+		UI json.RawMessage `json:"ui"`
 	}
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
@@ -129,12 +135,14 @@ func (c *Controller) handleUpdateSettings(w http.ResponseWriter, r *http.Request
 	c.settingsWriteMu.Lock()
 	defer c.settingsWriteMu.Unlock()
 	cur := c.getSettings()
+	changes := make(map[string]string)
 	if req.UsageSampleIntervalSec != nil {
 		if *req.UsageSampleIntervalSec < 5 || *req.UsageSampleIntervalSec > 300 {
 			writeJSONError(w, http.StatusBadRequest, "usage_sample_interval_sec must be between 5 and 300")
 			return
 		}
 		cur.UsageSampleIntervalSec = *req.UsageSampleIntervalSec
+		changes["usage_sample_interval_sec"] = strconv.Itoa(cur.UsageSampleIntervalSec)
 	}
 	if req.UsageRetentionHours != nil {
 		if *req.UsageRetentionHours < 1 || *req.UsageRetentionHours > 720 {
@@ -142,6 +150,7 @@ func (c *Controller) handleUpdateSettings(w http.ResponseWriter, r *http.Request
 			return
 		}
 		cur.UsageRetentionHours = *req.UsageRetentionHours
+		changes["usage_retention_hours"] = strconv.Itoa(cur.UsageRetentionHours)
 	}
 	if req.AutoArchiveHours != nil {
 		if !validAutoArchiveHours(*req.AutoArchiveHours) {
@@ -149,6 +158,7 @@ func (c *Controller) handleUpdateSettings(w http.ResponseWriter, r *http.Request
 			return
 		}
 		cur.AutoArchiveHours = *req.AutoArchiveHours
+		changes["auto_archive_hours"] = strconv.Itoa(cur.AutoArchiveHours)
 	}
 	if req.DefaultMaxRetries != nil {
 		if *req.DefaultMaxRetries < 0 || *req.DefaultMaxRetries > 10 {
@@ -156,6 +166,7 @@ func (c *Controller) handleUpdateSettings(w http.ResponseWriter, r *http.Request
 			return
 		}
 		cur.DefaultMaxRetries = *req.DefaultMaxRetries
+		changes["default_max_retries"] = strconv.Itoa(cur.DefaultMaxRetries)
 	}
 	if req.DefaultOnFailure != nil {
 		if !isValidOnFailure(*req.DefaultOnFailure) {
@@ -163,6 +174,7 @@ func (c *Controller) handleUpdateSettings(w http.ResponseWriter, r *http.Request
 			return
 		}
 		cur.DefaultOnFailure = *req.DefaultOnFailure
+		changes["default_on_failure"] = cur.DefaultOnFailure
 	}
 	if req.DefaultNotifyOn != nil {
 		if !isValidNotifyOn(*req.DefaultNotifyOn) {
@@ -170,6 +182,7 @@ func (c *Controller) handleUpdateSettings(w http.ResponseWriter, r *http.Request
 			return
 		}
 		cur.DefaultNotifyOn = *req.DefaultNotifyOn
+		changes["default_notify_on"] = cur.DefaultNotifyOn
 	}
 	if req.DefaultNotifyDebounceSec != nil {
 		if *req.DefaultNotifyDebounceSec < 0 || *req.DefaultNotifyDebounceSec > 600 {
@@ -177,6 +190,7 @@ func (c *Controller) handleUpdateSettings(w http.ResponseWriter, r *http.Request
 			return
 		}
 		cur.DefaultNotifyDebounceSec = *req.DefaultNotifyDebounceSec
+		changes["default_notify_debounce_sec"] = strconv.Itoa(cur.DefaultNotifyDebounceSec)
 	}
 	if req.CancelGraceSeconds != nil {
 		if *req.CancelGraceSeconds < 1 || *req.CancelGraceSeconds > 120 {
@@ -184,6 +198,7 @@ func (c *Controller) handleUpdateSettings(w http.ResponseWriter, r *http.Request
 			return
 		}
 		cur.CancelGraceSeconds = *req.CancelGraceSeconds
+		changes["cancel_grace_seconds"] = strconv.Itoa(cur.CancelGraceSeconds)
 	}
 	if req.ExternalGPUBusyPercent != nil {
 		if *req.ExternalGPUBusyPercent < 0 || *req.ExternalGPUBusyPercent > 100 {
@@ -191,6 +206,7 @@ func (c *Controller) handleUpdateSettings(w http.ResponseWriter, r *http.Request
 			return
 		}
 		cur.ExternalGPUBusyPercent = *req.ExternalGPUBusyPercent
+		changes["external_gpu_busy_percent"] = strconv.Itoa(cur.ExternalGPUBusyPercent)
 	}
 	if req.ArtifactMaxMB != nil {
 		if *req.ArtifactMaxMB < 1 || *req.ArtifactMaxMB > 2048 {
@@ -198,20 +214,24 @@ func (c *Controller) handleUpdateSettings(w http.ResponseWriter, r *http.Request
 			return
 		}
 		cur.ArtifactMaxMB = *req.ArtifactMaxMB
+		changes["artifact_max_mb"] = strconv.Itoa(cur.ArtifactMaxMB)
 	}
 
-	if err := c.store.SetSettings(r.Context(), map[string]string{
-		"usage_sample_interval_sec":   strconv.Itoa(cur.UsageSampleIntervalSec),
-		"usage_retention_hours":       strconv.Itoa(cur.UsageRetentionHours),
-		"auto_archive_hours":          strconv.Itoa(cur.AutoArchiveHours),
-		"default_max_retries":         strconv.Itoa(cur.DefaultMaxRetries),
-		"default_on_failure":          cur.DefaultOnFailure,
-		"default_notify_on":           cur.DefaultNotifyOn,
-		"default_notify_debounce_sec": strconv.Itoa(cur.DefaultNotifyDebounceSec),
-		"cancel_grace_seconds":        strconv.Itoa(cur.CancelGraceSeconds),
-		"external_gpu_busy_percent":   strconv.Itoa(cur.ExternalGPUBusyPercent),
-		"artifact_max_mb":             strconv.Itoa(cur.ArtifactMaxMB),
-	}); err != nil {
+	if req.UI != nil {
+		ui, err := mergeUISettings(cur.UI, req.UI)
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		encoded, err := json.Marshal(ui)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		cur.UI = ui
+		changes["ui"] = string(encoded)
+	}
+	if err := c.store.SetSettings(r.Context(), changes); err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -234,5 +254,6 @@ func (c *Controller) handleUpdateSettings(w http.ResponseWriter, r *http.Request
 			}
 		}
 	}
+	c.events.Publish("settings_updated", cur)
 	writeJSON(w, http.StatusOK, cur)
 }

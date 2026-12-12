@@ -1,4 +1,5 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
+import { useLogWindow } from '../../hooks/useLogWindow';
 import { ChevronDown, ChevronUp, Search, Terminal } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import {
@@ -7,8 +8,6 @@ import {
   filterLogs,
   indexMatches,
   lineForMatch,
-  logWindow,
-  ROW_HEIGHT,
 } from '../../logViewer';
 import type { Job } from '../../types';
 import { isTerminalStatus } from '../../utils';
@@ -34,17 +33,18 @@ export function LogsPanel({ job, loading, logs, logError, filter, onFilter }: Lo
   const [autoScroll, setAutoScroll] = useState(true);
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState(0);
-  const [scrollTop, setScrollTop] = useState(0);
-  const [height, setHeight] = useState(0);
-  const container = useRef<HTMLDivElement>(null);
-
   const [raw, setRaw] = useState(false);
   const { lines: logLines, options } = logs;
-  const records = useMemo(() => filterLogs(logLines, filter), [logLines, filter]);
-  const matches = useMemo(
-    () => indexMatches(records, query, raw),
-    [records, raw, query],
-  );
+  const records = useMemo(() => {
+    const lines = filterLogs(logLines, filter);
+    // Progress libraries often leave empty lines between formatted records.
+    if (raw || !options.loggers.length) return lines;
+    return lines.filter(
+      (line, i) =>
+        line !== '' || (i > 0 && lines[i - 1] !== '' && typeof lines[i - 1] === 'string'),
+    );
+  }, [logLines, filter, raw, options.loggers.length]);
+  const matches = useMemo(() => indexMatches(records, query, raw), [records, raw, query]);
   const total = matches?.total ?? 0;
   const current = Math.min(selected, total - 1);
   const activeLine = matches && total ? lineForMatch(matches.counts, current) : -1;
@@ -55,48 +55,16 @@ export function LogsPanel({ job, loading, logs, logError, filter, onFilter }: Lo
     setSelected((current + direction + total) % total);
   };
 
-  // Fixed-height rows keep the DOM bounded. Long terminal lines scroll horizontally.
-  const {
-    first,
-    last,
-    top,
-    height: pageHeight,
-    scale,
-  } = logWindow(records.length, height, scrollTop);
-
-  useLayoutEffect(() => {
-    const el = container.current!;
-    const observer = new ResizeObserver(([entry]) => setHeight(entry.contentRect.height));
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-
-  useLayoutEffect(() => {
-    const el = container.current!;
-    if (autoScroll) {
-      el.scrollTop = el.scrollHeight;
-      setScrollTop(el.scrollTop);
-    }
-  }, [records, height, autoScroll]);
-
-  useLayoutEffect(() => {
-    const el = container.current!;
-    if (activeLine < 0 || autoScroll) return;
-    el.scrollTop = (activeLine * ROW_HEIGHT - (height - ROW_HEIGHT) / 2) / scale;
-    setScrollTop(el.scrollTop);
-  }, [query, filter, raw, activeLine, current, autoScroll, height]);
-
-  useLayoutEffect(() => {
-    const el = container.current!;
-    if (activeLine < 0 || autoScroll) return;
-    const mark = el.querySelector('mark[aria-current]');
-    if (!mark) return;
-    const box = el.getBoundingClientRect();
-    const target = mark.getBoundingClientRect();
-    if (target.right > box.right || target.left < box.left) {
-      el.scrollLeft += target.left - box.left - el.clientWidth / 3;
-    }
-  }, [query, filter, raw, activeLine, current, first, autoScroll]);
+  const { container, slice, onScroll, view } = useLogWindow(
+    records.length,
+    JSON.stringify([filter, raw]),
+    autoScroll,
+    () => setAutoScroll(false),
+    activeLine,
+    JSON.stringify([query, current]),
+    loading,
+  );
+  const { first, last, top, height: pageHeight } = view;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2">
@@ -191,17 +159,8 @@ export function LogsPanel({ job, loading, logs, logError, filter, onFilter }: Lo
         ref={container}
         tabIndex={0}
         aria-label={t.jobDetail.tabLogs}
-        onScroll={(event) => {
-          const el = event.currentTarget;
-          setScrollTop(el.scrollTop);
-          if (
-            el.scrollTop < scrollTop &&
-            el.scrollHeight - el.scrollTop - el.clientHeight > ROW_HEIGHT
-          ) {
-            setAutoScroll(false);
-          }
-        }}
-        className="min-h-0 flex-1 overflow-auto rounded-lg border border-[var(--border-hairline)] bg-[var(--log-bg)] py-1 font-mono text-[11.5px] text-[var(--text-primary)] [overflow-anchor:none]"
+        onScroll={onScroll}
+        className="@container/logs min-h-0 flex-1 overflow-x-hidden overflow-y-auto rounded-lg border border-[var(--border-hairline)] bg-[var(--log-bg)] font-mono text-[11.5px] text-[var(--text-primary)] [overflow-anchor:none] [scrollbar-gutter:stable]"
       >
         {loading ? (
           <LoadingState variant="logs" />
@@ -220,7 +179,7 @@ export function LogsPanel({ job, loading, logs, logError, filter, onFilter }: Lo
           )
         ) : (
           <div className="relative overflow-y-clip" style={{ height: pageHeight }}>
-            <div className="absolute left-0 min-w-full" style={{ top }}>
+            <div ref={slice} className="absolute inset-x-0" style={{ top }}>
               {records.slice(first, last).map((line, i) => {
                 const row = first + i;
                 const matched = matches && matches.counts[row + 1] > matches.counts[row];

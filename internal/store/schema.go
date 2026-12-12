@@ -3,6 +3,9 @@ package store
 const metricSourceIndex = `CREATE UNIQUE INDEX IF NOT EXISTS idx_job_metric_source
     ON job_metrics(job_id, execution_id, report_index);`
 
+const notificationArchiveIndex = `CREATE INDEX IF NOT EXISTS idx_notification_logs_archive
+    ON notification_logs(archived, id);`
+
 const schemaSQL = `
 CREATE TABLE IF NOT EXISTS nodes (
 	id TEXT PRIMARY KEY,
@@ -136,10 +139,12 @@ CREATE TABLE IF NOT EXISTS notification_logs (
 	status TEXT NOT NULL,
 	payload TEXT DEFAULT '',
 	error TEXT DEFAULT '',
-	created_at INTEGER NOT NULL
+	created_at INTEGER NOT NULL,
+	archived INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_notification_logs_batch ON notification_logs(batch_id, id);
+` + notificationArchiveIndex + `
 
 CREATE TABLE IF NOT EXISTS node_usage (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,

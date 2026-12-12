@@ -1,34 +1,10 @@
 import { useState } from 'react';
 import { Bookmark, Trash2 } from 'lucide-react';
-import { statuses, type StatusFilter } from '../hooks/useBatchFilter';
+import type { SavedFilter as Filter } from '../types';
 import { interpolate, useI18n } from '../i18n';
 import { Button } from './ui/button';
-import { useFeedback } from './ui/feedback';
+import { useSystemSettings } from '../hooks/useSystemSettings';
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
-
-interface Filter {
-  tab: 'archived' | 'active';
-  search: string;
-  status: StatusFilter;
-}
-const key = 'tarmac-job-filters-v1';
-
-function read(): Filter[] {
-  try {
-    const parsed = JSON.parse(localStorage.getItem(key) ?? '[]');
-    return Array.isArray(parsed)
-      ? parsed.filter(
-          (f) =>
-            f &&
-            ['archived', 'active'].includes(f.tab) &&
-            typeof f.search === 'string' &&
-            (f.status === 'all' || statuses.includes(f.status)),
-        )
-      : [];
-  } catch {
-    return [];
-  }
-}
 
 export function SavedFilters({
   current,
@@ -38,20 +14,13 @@ export function SavedFilters({
   apply: (filter: Filter) => void;
 }) {
   const { t } = useI18n();
-  const feedback = useFeedback();
-  const [filters, setFilters] = useState(read);
+  const { settings, canEdit, updateUI } = useSystemSettings();
+  const filters = settings?.ui.filters ?? [];
   const [open, setOpen] = useState(false);
   const exists = filters.some(
     (f) => f.search === current.search && f.tab === current.tab && f.status === current.status,
   );
-  function write(next: Filter[]) {
-    try {
-      localStorage.setItem(key, JSON.stringify(next));
-      setFilters(next);
-    } catch {
-      feedback.error(t.jobActions.storageError);
-    }
-  }
+  const write = (filters: Filter[]) => updateUI({ filters }, 'appearance');
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -71,7 +40,7 @@ export function SavedFilters({
           size="sm"
           variant="outline"
           className="w-full"
-          disabled={exists}
+          disabled={exists || !canEdit}
           onClick={() => write([current, ...filters])}
         >
           {exists ? t.jobActions.stored : t.jobActions.save}
@@ -103,6 +72,7 @@ export function SavedFilters({
                   <Button
                     variant="ghost"
                     size="icon-sm"
+                    disabled={!canEdit}
                     aria-label={interpolate(t.jobActions.remove, { label })}
                     onClick={() => write(filters.filter((item) => item !== f))}
                   >

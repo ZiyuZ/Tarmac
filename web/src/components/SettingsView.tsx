@@ -1,62 +1,56 @@
 import { WifiOff } from 'lucide-react';
 import { useI18n } from '../i18n';
-import { cn } from '../lib/utils';
 import { useSystemSettings } from '../hooks/useSystemSettings';
 import type { Theme } from '../hooks/useTheme';
 import { Alert } from './ui/alert';
 import { LoadingState } from './ui/loading-state';
-import { AppearanceSection } from './settings/AppearanceSection';
+import { AppearanceSection, ChartSection } from './settings/AppearanceSection';
 import { MonitoringSection } from './settings/MonitoringSection';
 import { NotificationsSection } from './settings/NotificationsSection';
 import { SchedulingSection } from './settings/SchedulingSection';
 
-interface SettingsViewProps {
+export function SettingsView({
+  theme,
+  onSetTheme,
+}: {
   theme: Theme;
   onSetTheme: (theme: Theme) => void;
-  connected: boolean;
-}
-
-export function SettingsView({ theme, onSetTheme, connected }: SettingsViewProps) {
+}) {
   const { t } = useI18n();
-  const { settings, savedSection, error, saving, backendDisabled, updateSetting } =
-    useSystemSettings(connected);
-  const sectionProps = settings && {
-    settings,
-    disabled: backendDisabled || saving,
-    saved: savedSection,
-    update: updateSetting,
-  };
-
+  const { settings, savedSection, canEdit, connected, fetchFailed, reload, updateSetting } =
+    useSystemSettings();
+  const controls = { disabled: !canEdit, saved: savedSection };
+  const operations = settings && { ...controls, settings, update: updateSetting };
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="min-h-0 flex-1 overflow-y-auto pr-1 pb-4">
-        <div className="mx-auto w-full max-w-2xl space-y-4">
-          {error && <Alert tone="danger">{error}</Alert>}
-
-          <AppearanceSection theme={theme} onSetTheme={onSetTheme} />
-
-          {backendDisabled && (
-            <Alert tone="warning" className="flex items-center gap-2.5">
-              <WifiOff className="h-3.5 w-3.5 shrink-0" />
-              <span>{t.settings.offlineNotice}</span>
-            </Alert>
-          )}
-
-          {!sectionProps && !backendDisabled && <LoadingState />}
-          {sectionProps && (
-            <div
-              className={cn(
-                'space-y-4 transition-opacity',
-                backendDisabled && 'pointer-events-none opacity-60',
-              )}
-              aria-disabled={backendDisabled}
-            >
-              <SchedulingSection {...sectionProps} />
-              <MonitoringSection {...sectionProps} />
-              <NotificationsSection {...sectionProps} />
+    <div className="@container h-full min-h-0 overflow-y-auto pb-4">
+      <div className="mx-auto max-w-5xl space-y-3">
+        <p className="text-xs text-[var(--text-muted)]">{t.settings.appearanceDesc}</p>
+        {(!connected || fetchFailed) && (
+          <Alert tone="warning" className="flex items-center gap-2.5">
+            <WifiOff className="size-3.5 shrink-0" />
+            {fetchFailed && connected ? (
+              <button type="button" className="cursor-pointer underline" onClick={reload}>
+                {t.settings.retryRead}
+              </button>
+            ) : (
+              t.settings.offlineNotice
+            )}
+          </Alert>
+        )}
+        {!settings && connected && !fetchFailed && <LoadingState />}
+        {operations && (
+          <div className="grid items-start gap-3 @min-[900px]:grid-cols-2">
+            <div className="space-y-3">
+              <AppearanceSection {...controls} theme={theme} onSetTheme={onSetTheme} />
+              <ChartSection {...controls} />
+              <MonitoringSection {...operations} />
             </div>
-          )}
-        </div>
+            <div className="space-y-3">
+              <SchedulingSection {...operations} />
+              <NotificationsSection {...operations} />
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

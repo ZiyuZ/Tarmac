@@ -6,6 +6,7 @@ export interface StructuredLine {
   time: string;
   level: string;
   logger: string;
+  location?: string;
   message: string;
   fields: [string, string][];
 }
@@ -14,10 +15,19 @@ export type LogLine = string | StructuredLine;
 
 const singleLine = (s: string) => s.replace(/\r/g, '\\r').replace(/\n/g, '\\n');
 
-// Only opt in explicitly tagged records. Ordinary JSON and malformed records
-// remain readable exactly like other terminal output.
+// Loguru's timestamp, severity and call site form a reliable header. Keep
+// its original clock and source line available even when displaying a short row.
+const loguru =
+  /^\d{4}-\d\d-\d\d (\d\d:\d\d:\d\d(?:\.\d+)?)(?: ?(?:Z|[+-]\d\d:?\d\d))?\s+\|\s+(TRACE|DEBUG|INFO|SUCCESS|WARN|WARNING|ERROR|CRITICAL|FATAL)\s+\|\s+([^\s:|]+):([^\s:|]+):(\d+) - (.*)$/u;
+
 export function parseLogLine(raw: string): LogLine {
-  if (!raw.trimStart().startsWith('{') || !raw.includes('"tarmac_log"')) return raw;
+  const text = raw.trimStart();
+  if (!text.startsWith('{') || !text.includes('"tarmac_log"')) {
+    const match = loguru.exec(text);
+    if (!match) return raw;
+    const [, time, level, logger, fn, number, message] = match;
+    return { raw, time, level, logger, location: fn + ':' + number, message, fields: [] };
+  }
   try {
     const v = JSON.parse(raw);
     if (
@@ -27,20 +37,23 @@ export function parseLogLine(raw: string): LogLine {
       typeof v.logger !== 'string' ||
       typeof v.time !== 'string' ||
       !/(?:Z|[+-]\d{2}:\d{2})$/i.test(v.time) ||
-      !v.level.trim() || !v.logger.trim() ||
-      (v.fields !== undefined && (!v.fields || typeof v.fields !== 'object' || Array.isArray(v.fields)))
+      !v.level.trim() ||
+      !v.logger.trim() ||
+      (v.fields !== undefined &&
+        (!v.fields || typeof v.fields !== 'object' || Array.isArray(v.fields)))
     )
       return raw;
     const time = new Date(v.time).toISOString().slice(11);
-    const fields = Object.entries(v.fields ?? {}).map(
-      ([key, value]): [string, string] => [singleLine(key), JSON.stringify(value)],
-    );
+    const fields = Object.entries(v.fields ?? {}).map(([key, value]): [string, string] => [
+      singleLine(key),
+      JSON.stringify(value),
+    ]);
     return {
       raw,
       time,
       level: singleLine(v.level.trim().toUpperCase()),
       logger: singleLine(v.logger),
-      message: singleLine(v.message),
+      message: v.message,
       fields,
     };
   } catch {
@@ -52,7 +65,13 @@ export function parseLogLine(raw: string): LogLine {
 // Matches can span token boundaries without discarding the record's styling.
 export function logTokens(line: StructuredLine) {
   return [
-    line.time, '  ', line.level, '  ', line.logger, '  ', line.message,
+    line.time,
+    '  ',
+    line.level,
+    '  ',
+    line.logger,
+    '  ',
+    line.message,
     ...line.fields.flatMap(([key, value]) => ['  ', key, '=', value]),
   ];
 }
@@ -65,7 +84,8 @@ export function displayLine(line: LogLine, raw: boolean): string {
 // The record's explicit severity takes precedence over words in the message.
 export function logSeverity(line: LogLine): string | undefined {
   if (typeof line !== 'string') return line.level === 'WARN' ? 'WARNING' : line.level;
-  if (/\b(?:ERROR|FATAL|CRITICAL)\b|Traceback|Exception|[A-Z][A-Za-z0-9]*Error\b/.test(line)) return 'ERROR';
+  if (/\b(?:ERROR|FATAL|CRITICAL)\b|Traceback|Exception|[A-Z][A-Za-z0-9]*Error\b/.test(line))
+    return 'ERROR';
   if (/\b(?:WARN|WARNING)\b/i.test(line)) return 'WARNING';
   return line.match(/^\[?(INFO|DEBUG|TRACE)\b/i)?.[1].toUpperCase();
 }
@@ -90,9 +110,11 @@ export function matchesLevel(line: LogLine, filter: string) {
 
 export function filterLogs(lines: LogLine[], { level, source }: LogFilter) {
   if (level === 'all' && source === 'all') return lines;
-  return lines.filter((line) =>
-    (source === 'all' || (typeof line === 'string' ? source === 'plain' : source === 'logger:' + line.logger))
-    && matchesLevel(line, level),
+  return lines.filter(
+    (line) =>
+      (source === 'all' ||
+        (typeof line === 'string' ? source === 'plain' : source === 'logger:' + line.logger)) &&
+      matchesLevel(line, level),
   );
 }
 
@@ -125,8 +147,9 @@ function indexLine(index: LogIndex, line: LogLine) {
   if (level) index.levels.add(level);
 }
 
-const levelOrder = ['TRACE', 'DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL', 'FATAL'];
-const rank = (level: string) => levelOrder.includes(level) ? levelOrder.indexOf(level) : levelOrder.length;
+const levelOrder = ['TRACE', 'DEBUG', 'INFO', 'SUCCESS', 'WARNING', 'ERROR', 'CRITICAL', 'FATAL'];
+const rank = (level: string) =>
+  levelOrder.includes(level) ? levelOrder.indexOf(level) : levelOrder.length;
 
 // The server cursor counts bytes, whereas JS strings count UTF-16 code units.
 // Keep the unfinished line raw so an ANSI escape, CRLF or progress bar overwrite
@@ -205,20 +228,61 @@ export function lineForMatch(counts: Uint32Array, ordinal: number) {
   return lo;
 }
 
-export const ROW_HEIGHT = 24;
+export const ESTIMATED_HEIGHT = 24;
 const OVERSCAN = 8;
 
-// Browsers clamp element heights. Scale only the scrollbar for very large logs
-// so the last line remains reachable without shrinking the text.
-export function logWindow(rows: number, viewport: number, scrollTop: number) {
-  const fullHeight = rows * ROW_HEIGHT;
+// A sparse Fenwick tree stores only deviations from the single-line estimate.
+// Appending a page needs no rebuild. Prefix heights and row lookup are logarithmic.
+export class LogHeights {
+  private deltas = new Map<number, number>();
+  private tree = new Map<number, number>();
+
+  measure(row: number, height: number) {
+    const delta = height - ESTIMATED_HEIGHT;
+    const change = delta - (this.deltas.get(row) ?? 0);
+    if (!change) return false;
+    if (delta) this.deltas.set(row, delta);
+    else this.deltas.delete(row);
+    for (let i = row + 1; i > 0 && i <= 0x40000000; i += i & -i) {
+      const sum = (this.tree.get(i) ?? 0) + change;
+      if (sum) this.tree.set(i, sum);
+      else this.tree.delete(i);
+    }
+    return true;
+  }
+
+  offset(row: number) {
+    let total = row * ESTIMATED_HEIGHT;
+    for (let i = row; i > 0; i -= i & -i) total += this.tree.get(i) ?? 0;
+    return total;
+  }
+
+  rowAt(y: number, count: number) {
+    let index = 0;
+    for (let step = 2 ** Math.floor(Math.log2(count)); step >= 1; step /= 2) {
+      const next = index + step;
+      if (next > count) continue;
+      const height = step * ESTIMATED_HEIGHT + (this.tree.get(next) ?? 0);
+      if (height <= y) {
+        y -= height;
+        index = next;
+      }
+    }
+    return index;
+  }
+}
+
+// Cap the physical scroll range, leaving text and measured heights unscaled.
+export function logWindow(rows: number, viewport: number, scrollTop: number, sizes: LogHeights) {
+  const fullHeight = sizes.offset(rows);
   const height = Math.min(fullHeight, 8_000_000);
   const range = Math.max(0, height - viewport);
   const scale = range ? (fullHeight - viewport) / range : 1;
   const physicalTop = Math.min(range, Math.max(0, scrollTop));
   const logicalTop = physicalTop * scale;
-  const first = Math.max(0, Math.floor(logicalTop / ROW_HEIGHT) - OVERSCAN);
-  const last = Math.ceil((logicalTop + viewport) / ROW_HEIGHT) + OVERSCAN;
-  const top = physicalTop - logicalTop + first * ROW_HEIGHT;
-  return { first, last, height, top, scale };
+  const anchor = sizes.rowAt(logicalTop, rows);
+  const first = Math.max(0, anchor - OVERSCAN);
+  const last = Math.min(rows, sizes.rowAt(logicalTop + viewport, rows) + OVERSCAN + 1);
+  const top = physicalTop - logicalTop + sizes.offset(first);
+  return { first, last, height, top, scale, anchor, logicalTop, physicalTop };
 }

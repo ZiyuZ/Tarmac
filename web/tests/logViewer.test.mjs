@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { LogBuffer, indexMatches, lineForMatch, ROW_HEIGHT, logWindow } from '../src/logViewer.ts';
+import { LogBuffer, indexMatches, lineForMatch, ESTIMATED_HEIGHT, LogHeights, logWindow } from '../src/logViewer.ts';
 
 test('log pages merge partial lines, color escapes, carriage returns and UTF-8 byte cursors', () => {
   const buffer = new LogBuffer();
@@ -37,13 +37,13 @@ test('literal search tracks repeated matches across distant lines without interp
 test('multi-million-line logs reach the last page without exceeding browser height limits', () => {
   const rows = 2_000_000;
   const viewport = 427;
-  const start = logWindow(rows, viewport, 0);
-  const end = logWindow(rows, viewport, start.height - viewport);
+  const start = logWindow(rows, viewport, 0, new LogHeights());
+  const end = logWindow(rows, viewport, start.height - viewport, new LogHeights());
   assert.equal(start.first, 0);
-  assert(start.height < rows * ROW_HEIGHT);
+  assert(start.height < rows * ESTIMATED_HEIGHT);
   assert(end.first < rows && end.last >= rows);
   assert(end.last - end.first < 50);
-  assert.equal(end.top + (rows - end.first) * ROW_HEIGHT, end.height);
+  assert.equal(end.top + (rows - end.first) * ESTIMATED_HEIGHT, end.height);
 });
 
 test('structured lines preserve raw data, searchable fields and explicit severity', async () => {
@@ -60,7 +60,7 @@ test('structured lines preserve raw data, searchable fields and explicit severit
   assert.equal(displayLine(line, true), record);
   assert.equal(
     displayLine(line, false),
-    '12:34:00.000Z  INFO  train  ERROR count\\nreset  epoch=3',
+    '12:34:00.000Z  INFO  train  ERROR count\nreset  epoch=3',
   );
   assert.equal(matchesLevel(line, 'ERROR'), false);
   assert.equal(matchesLevel('ERROR classic', 'ERROR'), true);
@@ -102,4 +102,45 @@ test('tagged JSON streams can split within a field and finish without a newline'
   buf.append({data: raw.slice(-3), next_offset: Buffer.byteLength(raw), eof:true});
   assert.equal(buf.snapshot().lines[0].raw, raw);
   assert.deepEqual(buf.snapshot().lines[0].fields, [['step','3']]);
+});
+
+test('timestamped Loguru rows use the header, retain raw text and work across SSE pages', async () => {
+  const { displayLine, filterLogs, parseLogLine } = await import('../src/logViewer.ts');
+  const raw = '2026-12-12 22:57:45.530 +08:00 | INFO     | job.metrics:append:116 - ERROR count=0 | mAP=0.3';
+  const logs = new LogBuffer();
+  logs.append({ data: raw.slice(0, 40), next_offset: 40, eof: false });
+  logs.append({ data: raw.slice(40) + '\n', next_offset: raw.length + 1, eof: false });
+  const { options, lines } = logs.snapshot();
+  assert.deepEqual(options, { levels: ['INFO'], loggers: ['job.metrics'], plain: false });
+  assert.equal(filterLogs(lines, { level: 'INFO', source: 'logger:job.metrics' }).length, 1);
+  assert.equal(displayLine(lines[0], true), raw);
+  assert.equal(lines[0].location, 'append:116');
+  assert.equal(lines[0].message, 'ERROR count=0 | mAP=0.3');
+  assert.equal(parseLogLine('2026-12-12 22:57:45.530 | SUCCESS | x:<module>:1 - ok').level, 'SUCCESS');
+  assert.equal(parseLogLine('abc | INFO | anything'), 'abc | INFO | anything');
+});
+
+test('wrapped blocks retain accurate positions through resize, appends and large jumps', () => {
+  const sizes = new LogHeights();
+  const heights = Array.from({length: 500}, (_, i) => i % 13 === 0 ? 2048 : i % 5 === 0 ? 66 : 24);
+  for (const i of heights.keys()) {
+    sizes.measure(i, 32);
+    sizes.measure(i, heights[i]);
+    assert.equal(sizes.measure(i, heights[i]), false);
+  }
+  let y = 0;
+  for (const [i, h] of heights.entries()) {
+    assert.equal(sizes.offset(i), y);
+    assert.equal(sizes.rowAt(y, heights.length), i);
+    assert.equal(sizes.rowAt(y + h - 1, heights.length), i);
+    const view = logWindow(heights.length, 300, y + h - 1, sizes);
+    assert.ok(view.first <= i && view.last > i);
+    y += h;
+  }
+  assert.equal(sizes.offset(501), y + 24);
+  sizes.measure(1_999_999, 600);
+  const last = logWindow(2_000_000, 420, Infinity, sizes);
+  assert.equal(last.anchor, 1_999_999);
+  assert.equal(last.last, 2_000_000);
+  assert.ok(Math.abs(last.top + sizes.offset(last.last) - sizes.offset(last.first) - last.height) < 1e-6);
 });

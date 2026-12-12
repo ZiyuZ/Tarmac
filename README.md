@@ -96,7 +96,9 @@ tarmac service install worker --listen 0.0.0.0:7701 --password <secret>
 
 Open `http://127.0.0.1:7700` to manage nodes, monitor queues, and view metrics. A local worker is registered automatically on first launch; SSH and direct worker nodes can be added and tested directly from the **Nodes** view.
 
-To install the dashboard on your desktop, open it over HTTPS or a loopback address and check **Settings → Appearance & Language** or your browser's install menu. Live data requires a controller connection. If offline, use Reconnect. Save open forms before reloading after an update.
+Open the dashboard over HTTPS or a loopback address. Use your browser’s install menu or choose **Install Tarmac** in the command palette when the browser offers installation. Live data requires a controller connection.
+
+The controller saves appearance, language, chart preferences, table sorting and saved filters in SQLite. All devices on this controller share those choices. The sidebar width is device-specific. Notification history supports archiving and restoring individual receipts or the currently loaded rows. Archived receipts still count for delivery deduplication.
 
 Before upgrading, let active jobs finish and back up the database. The controller migrates to schema version 3 on first start. Use the same release on the controller and workers.
 
@@ -277,7 +279,7 @@ curl -fsS --max-time 3 --noproxy '*' "$TARMAC_REPORT_URL" -H 'Content-Type: appl
 
 ### Structured logs
 
-Plain stdout/stderr still streams to the Logs tab. Structured logs add color-coded levels, filters by level and source, field search and a raw JSON view. Logs go directly to stdout without an HTTP request.
+The Logs tab wraps each stdout or stderr record to the panel width. Tagged JSON and timestamped Loguru lines with a call site show the level and source separately. Search, filter by level or logger, or switch to the original text. SDK fields appear alongside the message. Logging goes to stdout without an HTTP request.
 
 ```python
 import tarmac_job as job

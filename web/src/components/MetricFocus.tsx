@@ -1,50 +1,29 @@
-import { useState } from 'react';
-import { ArrowDown, ArrowUp, Check, ChevronDown, Star } from 'lucide-react';
+import { useSystemSettings } from '../hooks/useSystemSettings';
+import type { MetricFocusPrefs as Focus } from '../types';
+import { ArrowDown, ArrowUp, Check, ChevronDown, Star, Target } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { cn } from '../lib/utils';
-import type { Goal, MetricColumn } from './analytics/metrics';
+import type { MetricColumn } from './analytics/metrics';
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
 
-interface Focus {
-  favorites: string[];
-  primary?: { id: string; goal: Goal };
-}
+const empty: Focus = { favorites: [] };
 
 export function useMetricFocus(project: string) {
-  const key = 'tarmac-metrics:' + project;
-  const [focus, setFocus] = useState<Focus>(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem(key) ?? 'null');
-      if (Array.isArray(saved?.favorites)) {
-        const primary = saved.primary;
-        return {
-          favorites: saved.favorites.filter((id: unknown) => typeof id === 'string'),
-          primary: primary?.goal === 'min' || primary?.goal === 'max' ? primary : undefined,
-        };
-      }
-    } catch {
-      /* Private browsing may disable storage. */
-    }
-    return { favorites: [] };
-  });
-  function save(next: Focus) {
-    setFocus(next);
-    try {
-      localStorage.setItem(key, JSON.stringify(next));
-    } catch {
-      /* Keep the in-memory choice. */
-    }
-  }
-  return { focus, save };
+  const { settings, updateUI, canEdit } = useSystemSettings();
+  const projects = settings?.ui.projects;
+  const focus = projects && Object.hasOwn(projects, project) ? projects[project] : empty;
+  const save = (next: Focus) => updateUI({ projects: { [project]: next } });
+  return { focus, save, canEdit };
 }
 
 interface Props {
   columns: MetricColumn[];
   focus: Focus;
+  canEdit: boolean;
   save: (next: Focus) => void;
 }
 
-export function MetricFocus({ columns, focus, save }: Props) {
+export function MetricFocus({ columns, focus, save, canEdit }: Props) {
   const { t } = useI18n();
   const primary = columns.find((c) => c.id === focus.primary?.id);
   return (
@@ -52,18 +31,21 @@ export function MetricFocus({ columns, focus, save }: Props) {
       <PopoverTrigger asChild>
         <button
           type="button"
-          className="inline-flex h-7 min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-md border border-[var(--border-hairline)] px-2 text-xs hover:bg-[var(--bg-hover)]"
+          aria-label={t.metrics.primary}
+          title={primary ? primary.name : t.metrics.primary}
+          disabled={!canEdit}
+          className="flex h-7 min-w-7 max-w-36 cursor-pointer items-center justify-center gap-1 rounded-md px-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
         >
-          <span className="shrink-0 text-[var(--text-muted)]">{t.metrics.primary}</span>
-          {primary && (
-            <span className="truncate font-medium">
-              {primary.name} {focus.primary?.goal === 'min' ? '↓' : '↑'}
-            </span>
-          )}
-          <ChevronDown className="size-3 shrink-0" />
+          <Target className={cn('size-3.5 shrink-0', primary && 'text-[var(--accent)]')} />
+          <span className="hidden truncate @min-[620px]:block">
+            {primary
+              ? primary.name + (focus.primary?.goal === 'min' ? ' ↓' : ' ↑')
+              : t.metrics.primary}
+          </span>
+          <ChevronDown className="hidden size-3 shrink-0 @min-[620px]:block" />
         </button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-72 p-2 text-xs">
+      <PopoverContent align="end" className="w-72 p-2 text-xs">
         <div className="flex items-center justify-between gap-2 px-1.5 py-1.5">
           <span className="font-medium">{t.metrics.primary}</span>
           {primary && (

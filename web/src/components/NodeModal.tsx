@@ -59,13 +59,13 @@ export function NodeModal({ open, editingNode, onClose, onSaved }: NodeModalProp
               ? interpolate(t.nodes.modalEditTitle, { id: editingNode?.id ?? '' })
               : t.nodes.modalAddTitle}
           </DialogTitle>
-          <DialogDescription>{t.nodes.modalSubtitle}</DialogDescription>
+          <DialogDescription className="sr-only">{t.nodes.modalSubtitle}</DialogDescription>
         </DialogHeader>
         <DialogBody>
           <form onSubmit={handleSubmit} className="space-y-4">
             {error && <Alert tone="danger">{error}</Alert>}
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-3 sm:grid-cols-2">
               <div>
                 <FieldLabel htmlFor="node-id" required={!isEdit}>
                   {t.nodes.nodeId}
@@ -150,7 +150,7 @@ export function NodeModal({ open, editingNode, onClose, onSaved }: NodeModalProp
                 <Button type="button" variant="outline" onClick={onClose}>
                   {t.nodes.cancel}
                 </Button>
-                <Button type="submit" disabled={submitting}>
+                <Button type="submit" disabled={submitting || testing}>
                   {submitting ? t.nodes.saving : isEdit ? t.nodes.saveChanges : t.nodes.createNode}
                 </Button>
               </div>

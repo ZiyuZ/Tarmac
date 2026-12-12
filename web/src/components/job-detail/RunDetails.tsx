@@ -1,0 +1,101 @@
+import { Copy, GitCommit, Terminal } from 'lucide-react';
+import { useI18n } from '../../i18n';
+import type { Job } from '../../types';
+import { formatTimestamp } from '../../utils';
+import { Badge } from '../ui/badge';
+import { Button } from '../ui/button';
+import { errMessage, useFeedback } from '../ui/feedback';
+import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover';
+
+export function RunDetails({ job }: { job: Job }) {
+  const { t } = useI18n();
+  const feedback = useFeedback();
+  const command = job.command.join(' ');
+  async function copyCommand() {
+    try {
+      await navigator.clipboard.writeText(command);
+      feedback.success(t.jobDetail.copied);
+    } catch (error) {
+      feedback.error(`${t.common.actionFailed}: ${errMessage(error)}`);
+    }
+  }
+
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button
+          size="sm"
+          variant="ghost"
+          aria-label={t.metrics.details}
+          title={t.jobDetail.viewFullCommand}
+          className="px-1.5 @max-[520px]:w-7"
+        >
+          <Terminal className="size-3.5" />
+          <span className="@max-[520px]:hidden">{t.metrics.details}</span>
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent aria-label={t.metrics.details} className="w-[30rem] space-y-3 text-xs">
+        <div>
+          <h3 className="font-semibold [overflow-wrap:anywhere]">{job.name}</h3>
+          <span className="font-mono text-[11px] text-[var(--text-muted)]">{job.id}</span>
+        </div>
+        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-[var(--text-secondary)] [&>dd]:text-right">
+          <dt>{t.jobDetail.nodeAndGpus}</dt>
+          <dd className="font-mono [overflow-wrap:anywhere]">{job.assigned_node || t.jobDetail.unassigned}</dd>
+          <dt>{t.jobDetail.attempt}</dt>
+          <dd className="tabular-nums">
+            {job.attempt || '—'}
+            {job.attempt > 0 && job.attempt <= job.max_retries + 1 && job.max_retries > 0 && (
+              <span className="text-[var(--text-muted)]"> / {job.max_retries + 1}</span>
+            )}
+          </dd>
+          {!!job.started_at && (
+            <>
+              <dt>{t.jobDetail.started}</dt>
+              <dd>{formatTimestamp(job.started_at)}</dd>
+            </>
+          )}
+        </dl>
+        <div className="relative rounded-lg border border-[var(--border-hairline)] bg-[var(--code-bg)] p-2.5 pr-10">
+          <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed">
+            {command}
+          </pre>
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label={t.jobDetail.copyCommand}
+            title={t.jobDetail.copyCommand}
+            disabled={!navigator.clipboard}
+            onClick={copyCommand}
+            className="absolute right-1 top-1"
+          >
+            <Copy className="size-3.5" />
+          </Button>
+        </div>
+        {job.git_commit && (
+          <details>
+            <summary className="cursor-pointer text-[var(--text-secondary)]">
+              <GitCommit className="mx-1 inline-block size-3.5" />
+              <span className="font-mono">{job.git_commit.slice(0, 10)}</span>
+              {job.git_dirty && (
+                <Badge variant="warning" className="ml-2 rounded px-1.5 py-0 text-[10px]">
+                  {t.jobDetail.dirtyDiff}
+                </Badge>
+              )}
+            </summary>
+            <div className="my-2 break-all font-mono text-[11px] text-[var(--text-muted)]">
+              {t.jobDetail.commit} · {job.git_commit}
+            </div>
+            {job.git_diff ? (
+              <pre className="max-h-48 overflow-auto font-mono text-[11px] leading-relaxed">
+                {job.git_diff}
+              </pre>
+            ) : (
+              <div className="text-[11px] text-[var(--text-muted)]">{t.jobDetail.cleanTree}</div>
+            )}
+          </details>
+        )}
+      </PopoverContent>
+    </Popover>
+  );
+}

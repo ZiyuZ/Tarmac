@@ -1,35 +1,21 @@
-import { useEffect, useState } from 'react';
+import { useLayoutEffect } from 'react';
+import { useSystemSettings } from './useSystemSettings';
 
 export type Theme = 'light' | 'dark';
 
-const STORAGE_KEY = 'tarmac-theme';
-
 export function useTheme() {
-  const [theme, setTheme] = useState<Theme>(() => {
+  const { settings, updateUI } = useSystemSettings();
+  const theme =
+    settings?.ui.theme ?? (document.documentElement.classList.contains('dark') ? 'dark' : 'light');
+  useLayoutEffect(() => {
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+    // Cache only the launch colors for the next first paint.
     try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved === 'dark' || saved === 'light') return saved;
+      localStorage.setItem('tarmac-theme', theme);
     } catch {
-      // ignore
-    }
-    return 'light';
-  });
-
-  useEffect(() => {
-    const root = document.documentElement;
-    if (theme === 'dark') {
-      root.classList.add('dark');
-    } else {
-      root.classList.remove('dark');
-    }
-    try {
-      localStorage.setItem(STORAGE_KEY, theme);
-    } catch {
-      // ignore
+      /* Storage is optional. */
     }
   }, [theme]);
-
-  const toggle = () => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
-
-  return { theme, setTheme, toggle };
+  const setTheme = (value: Theme) => updateUI({ theme: value }, 'appearance');
+  return { theme, setTheme, toggle: () => setTheme(theme === 'light' ? 'dark' : 'light') };
 }

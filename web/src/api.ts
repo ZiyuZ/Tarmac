@@ -12,6 +12,7 @@ import type {
   NotificationLog,
   Notifier,
   SubmitBatchRequest,
+  SettingsPatch,
   SystemSettings,
   WorkerFilesListResponse,
   WorkerLogsResponse,
@@ -172,13 +173,23 @@ export const api = {
       `/api/notifiers/${encodeURIComponent(name)}/test`,
       { method: 'POST' },
     ),
-  listNotifications: (limit = 100) =>
-    request<NotificationLog[]>(`/api/notifications?limit=${limit}`),
+  listNotifications: (archived: boolean, limit: number, beforeId?: number) => {
+    const query = new URLSearchParams({ archived: String(archived), limit: String(limit) });
+    if (beforeId) query.set('before_id', String(beforeId));
+    return request<NotificationLog[]>(`/api/notifications?${query}`);
+  },
+  setNotificationsArchived: (ids: number[], archived: boolean) =>
+    request<{ count: number }>('/api/notifications/archive', {
+      signal: AbortSignal.timeout(15000),
+      method: 'PUT',
+      body: JSON.stringify({ ids, archived }),
+    }),
 
   // Settings
   getSettings: () => request<SystemSettings>('/api/settings'),
-  updateSettings: (payload: Partial<SystemSettings>) =>
+  updateSettings: (payload: SettingsPatch) =>
     request<SystemSettings>('/api/settings', {
+      signal: AbortSignal.timeout(15000),
       method: 'PUT',
       body: JSON.stringify(payload),
     }),
