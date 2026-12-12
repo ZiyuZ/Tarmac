@@ -108,3 +108,19 @@ func TestProgressPersistsPerExecutionAndReplays(t *testing.T) {
 	sample(600, "train", 1)
 	merge(restarted, 600, 0)
 }
+
+func TestProgressPositionUsesLatestExplicitCoordinates(t *testing.T) {
+	var cursor metricCursor
+	var p model.JobProgress
+	step, percent := 12., 60.
+	cursor.mergeProgress(&p, model.WorkerMetricEntry{Metrics: map[string]float64{"epoch": 1}})
+	cursor.mergeProgress(&p, model.WorkerMetricEntry{Step: &step})
+	cursor.mergeProgress(&p, model.WorkerMetricEntry{Percent: &percent})
+	if p.Epoch != nil || p.Step == nil || *p.Step != step {
+		t.Fatalf("stale epoch overshadowed step: %+v", p)
+	}
+	cursor.mergeProgress(&p, model.WorkerMetricEntry{Metrics: map[string]float64{"epoch": 2}})
+	if p.Step != nil || p.Epoch == nil || *p.Epoch != 2 {
+		t.Fatalf("stale step: %+v", p)
+	}
+}

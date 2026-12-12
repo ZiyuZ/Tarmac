@@ -7,7 +7,7 @@ import { interpolate, useI18n } from '../i18n';
 import { useChartPrefs } from '../hooks/useChartPrefs';
 import { JobActivity } from './JobActivity';
 import type { Job, JobAttempt, Node } from '../types';
-import { canCancelJob, isOOMOrSigkill, isTerminalStatus } from '../utils';
+import { canCancelJob, isOOMOrSigkill, isTerminalStatus, progressPosition } from '../utils';
 import { useJobLogs, useJobMetrics } from '../hooks/useJobData';
 import { FilesPanel } from './job-detail/FilesPanel';
 import { allLogs } from '../logViewer';
@@ -170,8 +170,7 @@ export function JobDetailView({ job, node, connected, onClose, onRefresh }: JobD
           <ProgressBar
             label={job.name}
             percent={job.progress.percent}
-            step={job.progress.epoch ?? job.progress.step}
-            stepLabel={job.progress.epoch !== undefined ? t.batches.epoch : t.batches.step}
+            position={progressPosition(job.progress, t.batches)}
             message={job.progress.message}
           />
         )}
@@ -246,7 +245,7 @@ export function JobDetailView({ job, node, connected, onClose, onRefresh }: JobD
                           disabled={!canEdit}
                           aria-pressed={prefs.metricsView === mode}
                           onClick={() => updatePrefs({ metricsView: mode })}
-                          className="text-[var(--text-muted)] aria-pressed:bg-[var(--text-primary)] aria-pressed:text-[var(--bg-surface)]"
+                          className="text-[var(--text-muted)] aria-pressed:bg-[var(--accent-soft)] aria-pressed:text-[var(--accent)]"
                         >
                           <Icon className="h-3.5 w-3.5" />
                         </Button>

@@ -92,6 +92,20 @@ class TarmacJobTest(unittest.TestCase):
         )
         self.assertIsInstance(payload["metrics"]["epoch"], int)
 
+    def test_epoch_progress(self):
+        reporter = tarmac_job.Reporter(report_url=self.url, strict=True)
+        self.assertTrue(reporter.progress(epoch=0))
+        self.assertTrue(reporter.progress(epoch=1, total=8))
+        self.assertTrue(reporter.progress(epoch=2, percent=30))
+        self.assertEqual(
+            [body for _, _, body in _Handler.received],
+            [
+                {"metrics": {"epoch": 0}},
+                {"metrics": {"epoch": 1}, "percent": 12.5},
+                {"metrics": {"epoch": 2}, "percent": 30},
+            ],
+        )
+
     def test_reports_to_local_worker(self):
         reporter = tarmac_job.Reporter(report_url=self.url, timeout=5)
         self.assertTrue(
@@ -103,29 +117,24 @@ class TarmacJobTest(unittest.TestCase):
         self.assertTrue(reporter.metrics({"val/AP": 0.5}, step=4, fps=10))
         self.assertTrue(reporter.summary({"val/AP": 0.6}, loss=0.2))
         self.assertTrue(reporter.message("done", step=5))
-        self.assertEqual(len(_Handler.received), 5)
-        self.assertEqual({item[0] for item in _Handler.received}, {"/report"})
-        self.assertEqual({item[1] for item in _Handler.received}, {"application/json"})
-        bodies = [item[2] for item in _Handler.received]
+        for path, content_type, _ in _Handler.received:
+            self.assertEqual((path, content_type), ("/report", "application/json"))
         self.assertEqual(
-            bodies[0],
-            {
-                "step": 3,
-                "percent": 50,
-                "message": "half",
-                "metrics": {"loss": 1.5},
-                "phase": "train",
-            },
+            [body for _, _, body in _Handler.received],
+            [
+                {
+                    "step": 3,
+                    "percent": 50,
+                    "message": "half",
+                    "metrics": {"loss": 1.5},
+                    "phase": "train",
+                },
+                {"step": 2, "percent": 25.0},
+                {"step": 4, "metrics": {"val/AP": 0.5, "fps": 10}, "phase": "train"},
+                {"metrics": {"val/AP": 0.6, "loss": 0.2}, "phase": "summary"},
+                {"step": 5, "message": "done"},
+            ],
         )
-        self.assertEqual(bodies[1], {"step": 2, "percent": 25.0})
-        self.assertEqual(
-            bodies[2],
-            {"step": 4, "metrics": {"val/AP": 0.5, "fps": 10}, "phase": "train"},
-        )
-        self.assertEqual(
-            bodies[3], {"metrics": {"val/AP": 0.6, "loss": 0.2}, "phase": "summary"}
-        )
-        self.assertEqual(bodies[4], {"step": 5, "message": "done"})
 
     def test_metrics_preserve_integers_in_json(self):
         reporter = tarmac_job.Reporter(report_url=self.url)
@@ -167,12 +176,21 @@ class TarmacJobTest(unittest.TestCase):
                 self.assertRaises((TypeError, ValueError)),
             ):
                 reporter.report(**kwargs)
-        with self.assertRaises(ValueError):
-            reporter.progress(total=10)
-        with self.assertRaises(ValueError):
-            reporter.progress(percent=5, step=1, total=10)
-        with self.assertRaises(ValueError):
-            reporter.progress(step=1, total=0)
+        for kwargs in (
+            {"total": 10},
+            {"percent": 5, "step": 1, "total": 10},
+            {"step": 1, "total": 0},
+            {"step": 0, "epoch": 0},
+            {"step": 1, "epoch": 1, "total": 10},
+            {"percent": 5, "epoch": 1, "total": 10},
+            {"epoch": 1, "total": 0},
+            {"epoch": 3, "total": 2},
+            {"epoch": float("nan")},
+        ):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                reporter.progress(**kwargs)
+        with self.assertRaises(TypeError):
+            reporter.progress(epoch=True)
 
     def test_artifact_paths(self):
         with TemporaryDirectory() as tmp:
@@ -224,6 +242,8 @@ class TarmacJobTest(unittest.TestCase):
             list(range(10)),
         )
         self.assertEqual(list(reporter.track([])), [])
+        # An underestimated total cannot produce 100% before normal exhaustion.
+        self.assertEqual(list(reporter.track(items, unit="epoch", total=1)), items)
         self.assertEqual(
             [body for _, _, body in _Handler.received],
             [
@@ -233,6 +253,7 @@ class TarmacJobTest(unittest.TestCase):
                 {"percent": 100, "metrics": {"epoch": 2}},
                 {"step": 1},
                 {"step": 10},
+                {"percent": 100, "metrics": {"epoch": 2}},
             ],
         )
         for options in (
@@ -321,6 +342,8 @@ class TarmacJobTest(unittest.TestCase):
             config["layers"].append(5)
             for i in range(1, 1000):
                 assert job.progress(step=i)
+            for i in range(1, 5):
+                assert job.progress(epoch=i, total=4)
             for i in range(3):
                 assert job.metrics(step=i, loss=i)
             assert job.progress(100)
@@ -338,6 +361,7 @@ class TarmacJobTest(unittest.TestCase):
                 {"message": "start"},
                 {"config": {"layers": [3]}},
                 {"step": 999},
+                *[{"metrics": {"epoch": i}, "percent": i * 25} for i in range(1, 5)],
                 *[
                     {"step": i, "metrics": {"loss": i}, "phase": "train"}
                     for i in range(3)

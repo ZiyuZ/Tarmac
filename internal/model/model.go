@@ -200,7 +200,7 @@ type Batch struct {
 	UpdatedAt         int64              `json:"updated_at"`
 }
 
-// JobProgress captures the latest step/percent/message reported by a running job.
+// JobProgress captures the latest coordinates, percentage and message reported by a running job.
 type JobProgress struct {
 	Epoch     *float64           `json:"epoch,omitempty"`
 	Step      *float64           `json:"step,omitempty"`

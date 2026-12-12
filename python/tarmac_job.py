@@ -214,15 +214,29 @@ class Reporter:
         percent: float | None = None,
         *,
         step: float | None = None,
+        epoch: float | None = None,
         total: float | None = None,
     ) -> bool:
-        """Send percentage (0–100), step, or compute percentage from step and total."""
+        """Report a percentage (0–100), a step, or an epoch.
+
+        Pair either coordinate with percent, or supply total to compute it.
+        Epochs use the same metrics.epoch field as metrics(epoch=...).
+        """
+        if step is not None and epoch is not None:
+            raise ValueError("supply either step or epoch")
         if total is not None:
             total = _number(total)
-            if total <= 0 or step is None or percent is not None:
-                raise ValueError("total requires step, a positive total and no percent")
-            percent = _number(step) / total * 100
-        return self.report(percent=percent, step=step)
+            count = step if step is not None else epoch
+            if total <= 0 or count is None or percent is not None:
+                raise ValueError(
+                    "total must be positive and requires step or epoch without percent"
+                )
+            percent = _number(count) / total * 100
+        return self.report(
+            percent=percent,
+            step=step,
+            metrics={"epoch": epoch} if epoch is not None else None,
+        )
 
     def track(
         self,
@@ -250,10 +264,10 @@ class Reporter:
             raise ValueError("supply total or unit for unsized iterables")
 
         def update(count: int) -> None:
-            self.report(
+            self.progress(
                 percent=min(count / total * 100, 100) if total else None,
                 step=count if unit == "step" else None,
-                metrics={"epoch": count} if unit == "epoch" else None,
+                epoch=count if unit == "epoch" else None,
             )
 
         completed = last_reported = 0

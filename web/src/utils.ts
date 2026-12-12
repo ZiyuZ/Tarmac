@@ -14,6 +14,16 @@ export function isTerminalStatus(status: JobStatus): boolean {
   );
 }
 
+// The queue and progress bar share one position. Detailed metric history
+// still keeps both coordinates when a job measures steps within an epoch.
+export function progressPosition(
+  progress: Job['progress'],
+  labels: { epoch: string; step: string },
+): string | undefined {
+  if (progress?.epoch !== undefined) return `${labels.epoch} ${progress.epoch}`;
+  if (progress?.step !== undefined) return `${labels.step} ${progress.step}`;
+}
+
 export function formatDuration(startedAt?: number, finishedAt?: number, nowSec?: number): string {
   if (!startedAt) return '—';
   const end = finishedAt && finishedAt > 0 ? finishedAt : (nowSec ?? controllerNow());

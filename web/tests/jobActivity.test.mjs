@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { formatAge, formatDuration, isOOMOrSigkill } from '../src/utils.ts';
+import { formatAge, formatDuration, isOOMOrSigkill, progressPosition } from '../src/utils.ts';
 import { jobActivity } from '../src/components/analytics/activity.ts';
 
 const job = { id: 'j1', execution_id: 'e1', started_at: 100 };
@@ -134,4 +134,12 @@ test('failure labels use the actual exit code and exclude manual cancellations',
   assert.equal(isOOMOrSigkill({ status: 'failed', exit_code: 137 }), true);
   assert.equal(isOOMOrSigkill({ status: 'cancelled', exit_code: 137 }), false);
   assert.equal(isOOMOrSigkill({ status: 'failed', exit_code: 1, failure_reason: 'room 137' }), false);
+});
+
+test('the reporting unit determines the single queue and job progress label', () => {
+  const labels = { epoch: 'Epoch', step: 'Step' };
+  assert.equal(progressPosition({ step: 0 }, labels), 'Step 0');
+  assert.equal(progressPosition({ epoch: 5 }, labels), 'Epoch 5');
+  assert.equal(progressPosition({ epoch: 5, step: 123 }, labels), 'Epoch 5');
+  assert.equal(progressPosition({ percent: 10 }, labels), undefined);
 });

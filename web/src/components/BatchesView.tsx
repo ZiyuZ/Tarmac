@@ -25,6 +25,7 @@ import type { Batch, Job, Node } from '../types';
 import {
   canCancelJob,
   formatRelativeTime,
+  progressPosition,
   isOOMOrSigkill,
   isTerminalStatus,
 } from '../utils';
@@ -227,7 +228,7 @@ export function BatchesView({
               return (
                 <button type="button" key={key} aria-pressed={status === key}
                   onClick={() => setStatus(key)}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] aria-pressed:bg-[var(--accent-soft)] aria-pressed:text-blue-700 dark:aria-pressed:text-blue-300 @max-[540px]:gap-1 @max-[540px]:px-1.5">
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] aria-pressed:bg-[var(--accent-soft)] aria-pressed:text-[var(--accent)] @max-[540px]:gap-1 @max-[540px]:px-1.5">
                   {key !== 'all' && <StatusDot status={key} />}
                   {key === 'all' ? t.batches.allJobs : t.status[key]}
                   <span className="text-[11px] font-medium tabular-nums">{totals[key]}</span>
@@ -472,8 +473,7 @@ export function BatchesView({
                           const isSelected = selectedJobId === job.id;
                           const oom = isOOMOrSigkill(job);
                           const node = job.assigned_node ? nodesById.get(job.assigned_node) : undefined;
-                          const position = job.progress?.epoch ?? job.progress?.step;
-                          const unit = job.progress?.epoch !== undefined ? t.batches.epoch : t.batches.step;
+                          const position = progressPosition(job.progress, t.batches);
                           const running = job.status === 'running';
                           const showProgress = running && (position !== undefined || job.progress?.percent !== undefined);
                           const [queueWarning] = queueWarnings(job, t.waiting);
@@ -537,7 +537,7 @@ export function BatchesView({
                                     )}
                                     {showProgress && (
                                       <div className="ml-auto flex shrink-0 items-center gap-2 whitespace-nowrap tabular-nums text-[var(--text-secondary)]">
-                                        {position !== undefined && <span>{unit} {position}</span>}
+                                        {position !== undefined && <span>{position}</span>}
                                         {job.progress?.percent !== undefined && (
                                           <span className="min-w-[4ch] text-right text-xs font-semibold text-[var(--text-primary)]">
                                             {Number(job.progress.percent.toFixed(1))}%

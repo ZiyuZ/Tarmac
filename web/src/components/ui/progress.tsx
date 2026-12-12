@@ -3,17 +3,15 @@ import { Hint } from './tooltip';
 interface ProgressBarProps {
   label: string;
   percent?: number;
-  step?: number;
+  position?: string;
   message?: string;
-  stepLabel: string;
 }
 
-export function ProgressBar({ label, percent, step, message, stepLabel }: ProgressBarProps) {
+export function ProgressBar({ label, percent, position, message }: ProgressBarProps) {
   const value =
     typeof percent === 'number' && Number.isFinite(percent)
       ? Math.min(100, Math.max(0, percent))
       : undefined;
-  const position = step === undefined ? undefined : `${stepLabel} ${step}`;
   if (value === undefined && !position && !message) return null;
 
   return (
@@ -35,7 +33,7 @@ export function ProgressBar({ label, percent, step, message, stepLabel }: Progre
             className="h-1.5 flex-1 overflow-hidden rounded-full bg-[var(--bg-subtle)] ring-1 ring-inset ring-[var(--border-hairline)]"
           >
             <div
-              className="h-full rounded-full bg-zinc-900 motion-safe:transition-[width] motion-safe:duration-300 dark:bg-zinc-100"
+              className="h-full rounded-full bg-[var(--progress)] motion-safe:transition-[width] motion-safe:duration-300"
               style={{ width: `${value}%` }}
             />
           </div>
