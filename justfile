@@ -26,7 +26,14 @@ dev-restart: install
 test:
     go test -count=1 ./...
 
-check: test web-build
+vet:
+    go vet ./...
+
+race:
+    CGO_ENABLED=1 go test -race -count=1 ./...
+
+# Build embedded assets before compiling Go packages on a clean checkout.
+check: web-build vet test
 
 clean:
     rm -f {{binary}}
