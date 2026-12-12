@@ -18,6 +18,7 @@ import {
   Square,
 } from 'lucide-react';
 import { statuses, useBatchFilter } from '../hooks/useBatchFilter';
+import { assignedGpuLabel } from './analytics/assignedGpus';
 import { queueWarnings } from './analytics/queue';
 import { api } from '../api';
 import { interpolate, useI18n } from '../i18n';
@@ -179,6 +180,7 @@ export function BatchesView({
   const activeCount = batches.filter((b) => !b.archived).length;
   const archivedCount = batches.length - activeCount;
   const showArchive = tab === 'active' && !selection.ids && completedIds.length > 0;
+  const nodesById = new Map(nodes.map((node) => [node.id, node]));
 
   return (
     <div className="@container flex h-full min-h-0 flex-col gap-2.5">
@@ -475,7 +477,8 @@ export function BatchesView({
                         visibleJobs.map((job) => {
                           const isSelected = selectedJobId === job.id;
                           const oom = isOOMOrSigkill(job);
-                          const gpuCount = job.assigned_gpus?.length ?? 0;
+                          const node = job.assigned_node ? nodesById.get(job.assigned_node) : undefined;
+                          const gpuLabel = assignedGpuLabel(job, node);
                           const position = job.progress?.epoch ?? job.progress?.step;
                           const unit = job.progress?.epoch !== undefined ? t.batches.epoch : t.batches.step;
                           const [queueWarning] = queueWarnings(job, t.waiting);
@@ -514,8 +517,7 @@ export function BatchesView({
                                   {job.attempt > 1 && (
                                     <Badge variant="warning" className="shrink-0 rounded px-1.5 py-0 font-mono text-[10px] tabular-nums">
                                       {interpolate(t.batches.retryCount, {
-                                        n: job.attempt - 1,
-                                        max: job.max_retries,
+                                        n: job.attempt,
                                       })}
                                     </Badge>
                                   )}
@@ -529,10 +531,12 @@ export function BatchesView({
                                 {/* Line 2: node + duration + step/message or failure/command */}
                                 <div className="flex min-w-0 items-center gap-x-3 text-[11px] text-[var(--text-muted)]">
                                   {job.assigned_node && (
-                                    <span className="inline-flex max-w-[40%] shrink-0 items-center gap-1 font-mono">
-                                      <Cpu className="h-3 w-3" />
-                                      <span className="truncate">{job.assigned_node}</span>
-                                      {gpuCount > 1 && ` ×${gpuCount}`}
+                                    <span className="inline-flex max-w-[45%] shrink-0 flex-wrap items-center gap-x-1.5 font-mono">
+                                      <span className="inline-flex min-w-0 items-center gap-1">
+                                        <Cpu className="h-3 w-3 shrink-0" />
+                                        <span className="truncate" title={job.assigned_node}>{job.assigned_node}</span>
+                                      </span>
+                                      {gpuLabel && <span>{gpuLabel}</span>}
                                     </span>
                                   )}
                                   {!!job.started_at && (
@@ -561,7 +565,7 @@ export function BatchesView({
                                   )}
                                 </div>
                                 {job.status === 'running' && (
-                                  <JobActivity job={job} node={nodes.find((n) => n.id === job.assigned_node)} connected={connected} />
+                                  <JobActivity job={job} node={node} connected={connected} />
                                 )}
                               </div>
 

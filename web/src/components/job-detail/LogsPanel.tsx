@@ -204,7 +204,7 @@ export function LogsPanel({ job, loading, logs, logError, filter, onFilter }: Lo
         className="min-h-0 flex-1 overflow-auto rounded-lg border border-[var(--border-hairline)] bg-[var(--log-bg)] py-1 font-mono text-[11.5px] text-[var(--text-primary)] [overflow-anchor:none]"
       >
         {loading ? (
-          <LoadingState />
+          <LoadingState variant="logs" />
         ) : !records.length ? (
           !logError && (
             <div className="flex h-full min-h-20 flex-col items-center justify-center gap-2 text-center font-sans text-xs text-[var(--text-muted)]">

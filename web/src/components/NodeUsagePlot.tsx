@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import * as Plot from '@observablehq/plot';
 import { controllerNow } from '../clock';
 import { LoadingState } from './ui/loading-state';
@@ -10,6 +10,7 @@ import { useChartPrefs } from '../hooks/useChartPrefs';
 import type { Theme } from '../hooks/useTheme';
 import { computeEMA } from '../utils';
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
+import { SeriesLegend } from './SeriesLegend';
 
 const SERIES_PALETTE = [
   '#0072B2', // CPU %
@@ -17,15 +18,21 @@ const SERIES_PALETTE = [
   '#D55E00', // GPU Util %
   '#CC79A7', // VRAM %
 ];
+const TIP_WIDTH = 168;
 
 type NodeUsagePlotProps = { theme: Theme } & (
   { nodeId: string; clusterIds?: never } | { nodeId?: never; clusterIds: string[] }
 );
 
-interface UsagePlotPoint {
+interface UsageSample {
   time: Date;
-  value: number;
-  series: string;
+  values: number[];
+}
+
+interface UsageTip {
+  left: number;
+  time: Date;
+  rows: { name: string; color: string; value?: number }[];
 }
 
 export function NodeUsagePlot({ nodeId, clusterIds, theme }: NodeUsagePlotProps) {
@@ -42,8 +49,17 @@ export function NodeUsagePlot({ nodeId, clusterIds, theme }: NodeUsagePlotProps)
   const [failures, setFailures] = useState(0);
   const idsKey = JSON.stringify(clusterIds?.slice().sort() ?? [nodeId]);
   const isCluster = !!clusterIds;
+  const chartLabel = isCluster ? t.analytics.trend : t.nodes.usageHistory;
   const containerRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
+  const [tip, setTip] = useState<UsageTip | null>(null);
+  const focused = useRef<string | null>(null);
+  const updateFocus = useRef<(() => void) | null>(null);
+  const onFocusChange = useCallback((name: string | null) => {
+    focused.current = name;
+    updateFocus.current?.();
+  }, []);
+  const hasChart = points.length > 0 && sampledAt !== undefined;
 
   useLayoutEffect(() => {
     const el = containerRef.current;
@@ -55,7 +71,7 @@ export function NodeUsagePlot({ nodeId, clusterIds, theme }: NodeUsagePlotProps)
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [loading, points.length > 0]);
+  }, [hasChart]);
 
   useEffect(() => {
     let cancelled = false;
@@ -95,147 +111,82 @@ export function NodeUsagePlot({ nodeId, clusterIds, theme }: NodeUsagePlotProps)
     };
   }, [idsKey, isCluster, hours]);
 
-  const seriesNames = useMemo(
-    () => [`${t.nodes.cpu} %`, `${t.nodes.ram} %`, `${t.nodes.gpuUtil} %`, `${t.nodes.vram} %`],
-    [t.nodes.cpu, t.nodes.ram, t.nodes.gpuUtil, t.nodes.vram],
-  );
-
-  const plotData = useMemo(() => {
-    const out: UsagePlotPoint[] = [];
-    for (const p of points) {
-      const time = new Date(p.created_at * 1000);
-      const ramPct = p.mem_total_mb > 0 ? Math.min(100, (p.mem_used_mb / p.mem_total_mb) * 100) : 0;
-      const vramPct =
-        p.vram_total_mb > 0 ? Math.min(100, (p.vram_used_mb / p.vram_total_mb) * 100) : 0;
-
-      out.push({ time, value: p.cpu_percent, series: seriesNames[0] });
-      out.push({ time, value: ramPct, series: seriesNames[1] });
+  const { series, samples } = useMemo(() => {
+    // Keep one timestamp per sample so pointer moves only need to update
+    // the crosshair. Missing GPU samples do not enter the smoothing window.
+    const samples: UsageSample[] = points.map((p) => {
+      const ram = p.mem_total_mb > 0 ? Math.min(100, (p.mem_used_mb / p.mem_total_mb) * 100) : 0;
+      const values = [p.cpu_percent, ram];
       if (p.vram_total_mb > 0 || p.gpu_util_avg > 0) {
-        out.push({ time, value: p.gpu_util_avg, series: seriesNames[2] });
-        out.push({ time, value: vramPct, series: seriesNames[3] });
+        const vram =
+          p.vram_total_mb > 0 ? Math.min(100, (p.vram_used_mb / p.vram_total_mb) * 100) : 0;
+        values.push(p.gpu_util_avg, vram);
       }
-    }
-    return out;
-  }, [points, seriesNames]);
-
-  const smoothedData = useMemo(() => {
-    if (!emaEnabled) return plotData;
-    const bySeries = new Map<string, UsagePlotPoint[]>();
-    for (const pt of plotData) {
-      const list = bySeries.get(pt.series) ?? [];
-      list.push(pt);
-      bySeries.set(pt.series, list);
-    }
-    const out: UsagePlotPoint[] = [];
-    for (const [, list] of bySeries) {
-      const vals = computeEMA(
-        list.map((p) => p.value),
-        emaAlpha,
-      );
-      for (let i = 0; i < list.length; i++) {
-        out.push({ ...list[i], value: vals[i] });
-      }
-    }
-    return out;
-  }, [plotData, emaEnabled, emaAlpha]);
+      return { time: new Date(p.created_at * 1000), values };
+    });
+    const names = [t.nodes.cpu, t.nodes.ram, t.nodes.gpuUtil, t.nodes.vram];
+    const series = names.flatMap((name, index) => {
+      const present = samples.filter((sample) => sample.values[index] !== undefined);
+      if (!present.length) return [];
+      const raw = present.map((sample) => sample.values[index]);
+      const display = emaEnabled ? computeEMA(raw, emaAlpha) : raw;
+      const data = present.map((sample, i) => {
+        sample.values[index] = display[i];
+        return { time: sample.time, raw: raw[i], value: display[i] };
+      });
+      return [{ name, index, color: SERIES_PALETTE[index], data }];
+    });
+    return { series, samples };
+  }, [points, emaEnabled, emaAlpha, t.nodes]);
 
   useLayoutEffect(() => {
     const el = containerRef.current;
-    if (!el || plotData.length === 0 || sampledAt === undefined) return;
+    if (!el || !width || !series.length || sampledAt === undefined) return;
 
     const isDark = theme === 'dark';
     const fg = isDark ? '#d1d5db' : '#374151';
     const gridColor = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.07)';
     const domainStart = new Date((sampledAt - range * 3600) * 1000);
     const domainEnd = new Date(sampledAt * 1000);
-
-    const activeData = emaEnabled ? smoothedData : plotData;
     const marks: Plot.Markish[] = [
       Plot.gridY({ stroke: gridColor, strokeDasharray: '2,3' }),
       Plot.gridX({ stroke: gridColor, strokeDasharray: '2,3' }),
     ];
 
-    if (emaEnabled) {
-      marks.push(
-        Plot.lineY(plotData, {
-          x: 'time',
-          y: 'value',
-          z: 'series',
-          stroke: 'series',
-          strokeWidth: 1,
-          strokeOpacity: 0.22,
-        }),
-      );
-    }
-
-    marks.push(
-      Plot.lineY(activeData, {
-        x: 'time',
-        y: 'value',
-        z: 'series',
-        stroke: 'series',
-        strokeWidth: 1.75,
-      }),
-    );
-
-    if (points.length <= 100) {
-      marks.push(
-        Plot.dot(activeData, {
-          x: 'time',
-          y: 'value',
-          r: 2.5,
-          fill: 'series',
-          stroke: 'var(--bg-surface)',
-          strokeWidth: 1,
-        }),
-      );
-    }
-
-    // Build one summary entry per timestamp so the floating tooltip shows all series cleanly.
-    const byTime = new Map<number, { time: Date; maxVal: number; lines: string[] }>();
-    for (const pt of activeData) {
-      const ts = pt.time.getTime();
-      let bucket = byTime.get(ts);
-      if (!bucket) {
-        bucket = { time: pt.time, maxVal: pt.value, lines: [] };
-        byTime.set(ts, bucket);
+    for (const { data, index, color } of series) {
+      const style = { x: 'time', stroke: color, className: 'usage-series-' + index };
+      if (emaEnabled) {
+        marks.push(Plot.lineY(data, { ...style, y: 'raw', strokeWidth: 1, strokeOpacity: 0.22 }));
       }
-      if (pt.value > bucket.maxVal) bucket.maxVal = pt.value;
-      bucket.lines.push(`${pt.series}: ${pt.value.toFixed(1)}%`);
+      marks.push(Plot.lineY(data, { ...style, y: 'value', strokeWidth: 1.75 }));
+      if (samples.length <= 100) {
+        marks.push(
+          Plot.dot(data, {
+            ...style,
+            y: 'value',
+            r: 2.5,
+            fill: color,
+            stroke: 'var(--bg-surface)',
+            strokeWidth: 1,
+          }),
+        );
+      }
     }
-    const tipData = Array.from(byTime.values()).map((b) => ({
-      time: b.time,
-      y: b.maxVal,
-      label: `${b.time.toLocaleTimeString([], { hour12: false })}\n${b.lines.join('\n')}`,
-    }));
-
-    const tipBg = isDark ? '#181b21' : '#ffffff';
-    const tipStroke = isDark ? '#343a46' : '#d0d0ca';
 
     marks.push(
       Plot.ruleX(
-        tipData,
+        samples,
         Plot.pointerX({
           x: 'time',
           stroke: isDark ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.18)',
           strokeDasharray: '2,2',
         }),
       ),
-      Plot.tip(
-        tipData,
-        Plot.pointerX({
-          x: 'time',
-          y: 'y',
-          title: 'label',
-          fill: tipBg,
-          stroke: tipStroke,
-          fontSize: 11,
-        }),
-      ),
     );
 
     const chart = Plot.plot({
-      width: Math.max(width || el.clientWidth || 480, 210),
+      ariaLabel: chartLabel,
+      width: Math.max(width, 210),
       height: 200,
       marginLeft: 44,
       marginRight: 20,
@@ -260,31 +211,65 @@ export function NodeUsagePlot({ nodeId, clusterIds, theme }: NodeUsagePlotProps)
         label: t.nodes.percentAxis,
         domain: [0, 100],
       },
-      color: {
-        domain: seriesNames,
-        range: SERIES_PALETTE,
-        legend: true,
-      },
       marks,
     });
 
-    el.innerHTML = '';
-    el.appendChild(chart);
+    const x = chart.scale('x')!;
+    const groups = series.map(({ index, name }) => ({
+      name,
+      marks: chart.querySelectorAll<SVGElement>('.usage-series-' + index),
+    }));
+    const showTip = () => {
+      const sample = chart.value as UsageSample | null;
+      if (!sample) {
+        setTip(null);
+        return;
+      }
+      const px = x.apply(sample.time);
+      const rows = series.flatMap(({ name, color, index }) => {
+        if (focused.current ? focused.current !== name : sample.values[index] === undefined)
+          return [];
+        return [{ name, color, value: sample.values[index] }];
+      });
+      const left = px > width / 2 ? px - TIP_WIDTH - 12 : px + 12;
+      setTip({
+        time: sample.time,
+        left: Math.max(0, Math.min(width - TIP_WIDTH, left)),
+        rows,
+      });
+    };
+
+    // Apply legend changes directly to the original SVG groups. Neither
+    // pointer movement nor a tap on the legend rebuilds Plot or the EMA.
+    updateFocus.current = () => {
+      if (!groups.some((group) => group.name === focused.current)) focused.current = null;
+      for (const { name, marks } of groups) {
+        const dim = focused.current && name !== focused.current;
+        marks.forEach((mark) => {
+          mark.style.opacity = dim ? '0.15' : '1';
+        });
+      }
+      showTip();
+    };
+    chart.addEventListener('input', showTip);
+    el.replaceChildren(chart);
+    updateFocus.current();
 
     return () => {
+      updateFocus.current = null;
+      chart.removeEventListener('input', showTip);
       chart.remove();
     };
   }, [
-    plotData,
-    smoothedData,
+    series,
+    samples,
     sampledAt,
     emaEnabled,
-    points.length,
     range,
-    seriesNames,
     theme,
     width,
     t.nodes.percentAxis,
+    chartLabel,
   ]);
 
   return (
@@ -323,14 +308,40 @@ export function NodeUsagePlot({ nodeId, clusterIds, theme }: NodeUsagePlotProps)
       )}
       {loading && !points.length ? (
         <LoadingState variant="chart" label={t.nodes.usageLoading} className="h-64" />
-      ) : plotData.length === 0 && failures > 0 ? null : plotData.length === 0 ||
-        sampledAt === undefined ? (
+      ) : !points.length && failures > 0 ? null : !hasChart ? (
         <div className="rounded-lg border border-dashed border-[var(--border-hairline)] py-6 text-center text-[11px] text-[var(--text-muted)]">
-          {plotData.length === 0 ? t.nodes.usageEmpty : t.nodes.usageClockMissing}
+          {!points.length ? t.nodes.usageEmpty : t.nodes.usageClockMissing}
         </div>
       ) : (
         <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2.5">
-          <div ref={containerRef} className="tarmac-plot w-full overflow-x-auto" />
+          <SeriesLegend items={series} onFocusChange={onFocusChange} />
+          <div className="relative">
+            <div ref={containerRef} className="tarmac-plot w-full overflow-x-auto" />
+            {tip && (
+              <div
+                role="tooltip"
+                style={{ left: tip.left, width: TIP_WIDTH }}
+                className="pointer-events-none absolute top-3 z-10 max-w-full space-y-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-2 text-[11px] tabular-nums shadow-md"
+              >
+                <div className="font-medium">
+                  {tip.time.toLocaleTimeString([], { hour12: false })}
+                  {emaEnabled && ' · EMA'}
+                </div>
+                {tip.rows.map(({ name, color, value }) => (
+                  <div key={name} className="flex items-center gap-2 text-[var(--text-secondary)]">
+                    <span
+                      className="size-2 shrink-0 rounded-full"
+                      style={{ backgroundColor: color }}
+                    />
+                    <span className="truncate">{name}</span>
+                    <strong className="ml-auto text-[var(--text-primary)]">
+                      {value === undefined ? '—' : value.toFixed(1) + '%'}
+                    </strong>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       )}
     </div>

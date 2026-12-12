@@ -52,7 +52,7 @@ export function useJobLogs(job: Job, enabled: boolean) {
     async function catchUp() {
       // Drain history over HTTP before switching to the paced live stream.
       // Publish batches rather than re-rendering the full index for each page.
-      let lastPublish = performance.now();
+      let lastPublish = -Infinity;
       try {
         while (!cancelled) {
           const page = await api.getJobLogs(job.id, buffer.offset);

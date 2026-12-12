@@ -58,6 +58,43 @@ export function SchedulingSection({ settings, disabled, saved, update }: Props) 
         </Tabs>
       </SettingRow>
 
+      <SettingRow grow label={t.settings.autoArchiveLabel} desc={t.settings.autoArchiveDesc}>
+        <Tabs
+          value={String(settings.auto_archive_hours)}
+          activationMode="manual"
+          onValueChange={(value) =>
+            update(
+              'scheduling',
+              'auto_archive_hours',
+              Number(value) as SystemSettings['auto_archive_hours'],
+            )
+          }
+        >
+          <TabsList
+            aria-label={t.settings.autoArchiveLabel}
+            className="h-auto max-w-full flex-wrap"
+          >
+            {(
+              [
+                [0, t.settings.autoArchiveOff],
+                [24, t.settings.autoArchive24],
+                [72, t.settings.autoArchive72],
+                [168, t.settings.autoArchive168],
+              ] as const
+            ).map(([hours, label]) => (
+              <TabsTrigger
+                key={hours}
+                value={String(hours)}
+                disabled={disabled}
+                className="px-2 py-1.5"
+              >
+                {label}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
+      </SettingRow>
+
       <SettingRow
         label={t.settings.cancelGraceLabel}
         tip={t.settings.cancelGraceTip}

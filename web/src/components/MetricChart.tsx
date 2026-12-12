@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { useI18n } from '../i18n';
 import { formatMetric } from '../utils';
 import * as Plot from '@observablehq/plot';
@@ -35,6 +35,7 @@ export interface MetricSeries {
 interface Props {
   series: MetricSeries[];
   axis: string;
+  highlight?: string | null;
   compact?: boolean;
   domain?: [number, number];
   onCursor?: (x: number | null) => void;
@@ -58,6 +59,7 @@ export function MetricChart({
   series,
   axis,
   compact,
+  highlight = null,
   smooth,
   pinned,
   onPin,
@@ -72,7 +74,14 @@ export function MetricChart({
   const [xScale, setXScale] = useState<Plot.Scale>();
   const [tip, setTip] = useState<Tip | null>(null);
 
-  useEffect(() => {
+  const highlightRef = useRef(highlight);
+  const inspect = useRef<((event?: PointerEvent) => void) | null>(null);
+  useLayoutEffect(() => {
+    highlightRef.current = highlight;
+    inspect.current?.();
+  }, [highlight]);
+
+  useLayoutEffect(() => {
     const host = ref.current;
     if (!host) return;
     const height = compact ? 158 : 290;
@@ -112,34 +121,21 @@ export function MetricChart({
           );
         }
       }
-      const data = series.flatMap((line, i) => line.points.map((point) => ({ ...point, i })));
-      const outliers = data.filter((p) => p.outlier);
-      if (outliers.length) {
-        marks.push(
-          Plot.dot(outliers, {
-            x: 'x',
-            y: 'value',
-            r: (p) => (p.focused ? 7 : 4.5),
-            stroke: 'var(--danger-text)',
-            strokeWidth: 1.5,
-          }),
-        );
+      for (const [i, line] of series.entries()) {
+        const outliers = line.points.filter((p) => p.outlier);
+        if (outliers.length) {
+          marks.push(
+            Plot.dot(outliers, {
+              className: 'curve-' + i,
+              x: 'x',
+              y: 'value',
+              r: (p) => (p.focused ? 7 : 4.5),
+              stroke: 'var(--danger-text)',
+              strokeWidth: 1.5,
+            }),
+          );
+        }
       }
-      const pointer = compact ? Plot.pointerX : Plot.pointer;
-      marks.push(
-        Plot.dot(
-          data,
-          pointer({
-            x: 'x',
-            y: 'value',
-            fill: 'var(--text-primary)',
-            r: 4,
-            stroke: 'var(--bg-surface)',
-            strokeWidth: 1.5,
-            maxRadius: 40,
-          }),
-        ),
-      );
       const chart = Plot.plot({
         width,
         height,
@@ -182,42 +178,101 @@ export function MetricChart({
         marks,
       });
 
-      // Keep the tooltip inside the panel even with long names and many series.
-      setXScale(chart.scale('x'));
-      const paths = series.map((_, i) => chart.querySelectorAll<SVGElement>('.curve-' + i));
-      chart.addEventListener('input', () => {
-        const point = chart.value as (typeof data)[number] | null;
-        nearest.current = point?.x ?? null;
+      const xScale = chart.scale('x')!;
+      const yScale = chart.scale('y')!;
+      setXScale(xScale);
+      const groups = series.map((line, i) => ({
+        line,
+        marks: chart.querySelectorAll<SVGElement>('.curve-' + i),
+        points: line.points.map((p) => ({ p, x: xScale.apply(p.x), y: yScale.apply(p.value) })),
+      }));
+      const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      dot.setAttribute('r', '4');
+      dot.setAttribute('fill', 'var(--text-primary)');
+      dot.setAttribute('stroke', 'var(--bg-surface)');
+      dot.setAttribute('stroke-width', '1.5');
+      dot.style.pointerEvents = 'none';
+      chart.appendChild(dot);
+      let previous: (typeof groups)[number]['points'][number] | null | undefined;
+      let active: string | null | undefined;
+      inspect.current = (event) => {
+        const locked = highlightRef.current;
+        let best: typeof previous = null;
+        let target = locked;
+        if (event) {
+          const box = chart.getBoundingClientRect();
+          const mx = event.clientX - box.left,
+            my = event.clientY - box.top;
+          let distance = 40 ** 2;
+          for (const { line, points } of groups) {
+            if (locked && line.name !== locked) continue;
+            for (const point of points) {
+              const d = (point.x - mx) ** 2 + (compact || locked ? 0 : (point.y - my) ** 2);
+              if (d >= distance) continue;
+              distance = d;
+              best = point;
+              target = line.name;
+            }
+          }
+        }
+        if (target !== active) {
+          active = target;
+          for (const { line, marks } of groups) {
+            const opacity = !target || target === line.name ? '1' : '0.14';
+            marks.forEach((el) => {
+              el.style.opacity = opacity;
+            });
+          }
+        }
+        if (previous === best) return;
+        previous = best;
+        nearest.current = best?.p.x ?? null;
+        dot.style.display = best ? '' : 'none';
+        if (best) {
+          dot.setAttribute('cx', String(best.x));
+          dot.setAttribute('cy', String(best.y));
+        }
         if (onCursor) {
-          onCursor(point?.x ?? null);
+          onCursor(nearest.current);
           return;
         }
-        paths.forEach((group, i) =>
-          group.forEach((el) => {
-            el.style.opacity = !point || point.i === i ? '1' : '0.18';
-          }),
-        );
-        if (!point) {
+        if (!best) {
           setTip(null);
           return;
         }
-        const x = chart.scale('x')!.apply(point.x);
-        const y = chart.scale('y')!.apply(point.value);
+        const { x, y, p } = best;
         setTip({
-          label: series[point.i].name + (smooth ? ' · EMA' : ''),
-          x: point.x,
-          value: point.value,
-          raw: point.raw,
-          detail: point.detail,
+          label: target + (smooth ? ' · EMA' : ''),
+          x: p.x,
+          value: p.value,
+          raw: p.raw,
+          detail: p.detail,
           left: Math.min(Math.max(0, x - 80), Math.max(0, width - 205)),
           top: y < 102 ? y + 9 : y - 102,
         });
-      });
+      };
       host.replaceChildren(chart);
+      inspect.current();
     });
+    const move = (event: PointerEvent) => inspect.current?.(event);
+    // Touch generates pointerleave before click. Keep the reading available
+    // through the tap so it can be pinned, including on linked small charts.
+    const leave = (event: PointerEvent) => {
+      if (event.pointerType === 'mouse') inspect.current?.();
+    };
+    const clear = () => inspect.current?.();
+    host.addEventListener('pointermove', move);
+    host.addEventListener('pointerdown', move);
+    host.addEventListener('pointerleave', leave);
+    host.addEventListener('pointercancel', clear);
     observer.observe(host);
     return () => {
       observer.disconnect();
+      inspect.current = null;
+      host.removeEventListener('pointermove', move);
+      host.removeEventListener('pointerdown', move);
+      host.removeEventListener('pointerleave', leave);
+      host.removeEventListener('pointercancel', clear);
     };
   }, [series, compact, smooth, domain, onCursor, axis]);
 
@@ -231,7 +286,10 @@ export function MetricChart({
       <div
         ref={ref}
         onClick={() => {
-          if (nearest.current != null) onPin(nearest.current);
+          const x = nearest.current;
+          if (x == null) return;
+          onPin(x);
+          if (compact || x === pinned) inspect.current?.();
         }}
         className={compact ? 'tarmac-plot h-[158px]' : 'tarmac-plot h-[290px]'}
       />

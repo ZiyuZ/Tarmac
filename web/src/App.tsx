@@ -29,6 +29,7 @@ import type { Batch, Job, JobProgressEvent, Node, Notifier } from './types';
 import { useTheme } from './hooks/useTheme';
 import { useGlobalSSE } from './hooks/useSSE';
 import { CommandPalette } from './components/CommandPalette';
+import { JobDetailView } from './components/JobDetailView';
 import { BatchesView } from './components/BatchesView';
 import { NewJobModal } from './components/NewJobModal';
 import { Badge } from './components/ui/badge';
@@ -48,10 +49,6 @@ const NotifiersView = lazy(() =>
 
 const NodesView = lazy(() =>
   import('./components/NodesView').then((m) => ({ default: m.NodesView })),
-);
-
-const JobDetailView = lazy(() =>
-  import('./components/JobDetailView').then((m) => ({ default: m.JobDetailView })),
 );
 
 type NavTab = 'batches' | 'nodes' | 'notifiers' | 'settings';
@@ -112,8 +109,7 @@ export function App() {
   const [failures, setFailures] = useState<Partial<Record<NavTab, string>>>({});
   const error = failures[nav];
 
-  const [selectedJobId, selectJob] = useState<string | null>(null);
-  const setSelectedJobId = (id: string | null) => transition(() => selectJob(id));
+  const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
   const [source, setSource] = useState<Job>();
   const [searchRequest, setSearchRequest] = useState(0);
   const [newJobOpen, setNewJobOpen] = useState(false);
@@ -717,8 +713,9 @@ export function App() {
                         />
                       </div>
                       {selectedJob && (
-                        <div key={selectedJob.id} className="min-h-0 overflow-hidden xl:col-span-7">
+                        <div className="min-h-0 overflow-hidden xl:col-span-7">
                           <JobDetailView
+                            key={selectedJob.id}
                             job={selectedJob}
                             node={nodes.find((n) => n.id === selectedJob.assigned_node)}
                             connected={connected}

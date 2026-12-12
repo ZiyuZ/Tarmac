@@ -5,6 +5,7 @@ import type { JobMetric } from '../types';
 import { computeEMA, formatMetric } from '../utils';
 import type { ChartPrefs } from '../hooks/useChartPrefs';
 import { MetricFocus, useMetricFocus } from './MetricFocus';
+import { SeriesLegend, SeriesPicker } from './SeriesLegend';
 import { MetricGrid } from './MetricGrid';
 import { bestObservation, metricGroups, preferSplit, trainingView } from './analytics/metrics';
 import { MetricChart, palette, type MetricSeries } from './MetricChart';
@@ -28,7 +29,7 @@ export function MetricsPlot({ project, metrics, prefs, updatePrefs }: MetricsPlo
   const { focus, save } = useMetricFocus(project);
   const [pin, setPin] = useState<{ axis: string; x: number } | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
-  const [preview, setPreview] = useState<string | null>(null);
+  const [highlight, setHighlight] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
 
   const { columns, observations, axis } = useMemo(
@@ -86,26 +87,17 @@ export function MetricsPlot({ project, metrics, prefs, updatePrefs }: MetricsPlo
     });
   }, [keys, columns, observations, metricsView, emaAlpha, emaEnabled]);
   const filtered = useMemo(() => {
-    const subset = visible.filter((s) =>
-      preview ? s.name === preview : selected.includes(s.name),
-    );
+    const subset = visible.filter((s) => selected.includes(s.name));
     return subset.length ? subset : visible;
-  }, [visible, selected, preview]);
+  }, [visible, selected]);
   const autoSplit = useMemo(() => preferSplit(visible), [visible]);
   const split = prefs.layout === 'auto' ? autoSplit : prefs.layout === 'split';
   const enlarged = useMemo(() => visible.filter((s) => s.name === expanded), [visible, expanded]);
   const reset = () => {
-    setPreview(null);
+    setHighlight(null);
     setSelected([]);
     setExpanded(null);
   };
-  function choose(name: string) {
-    setSelected((current) =>
-      current.includes(name) ? current.filter((k) => k !== name) : [...current, name],
-    );
-    setPreview(null);
-  }
-
   if (!metrics.length || !columns.length) {
     return (
       <Card className="border-dashed px-5 py-8 text-center text-xs">
@@ -228,46 +220,15 @@ export function MetricsPlot({ project, metrics, prefs, updatePrefs }: MetricsPlo
         <MetricGrid {...chartProps} series={visible} onExpand={setExpanded} />
       ) : (
         <Card className="min-w-0 overflow-hidden p-2.5">
-          <div
-            className="flex max-h-[13rem] flex-wrap gap-1 overflow-y-auto pb-1"
-            role="group"
-            aria-label={t.metrics.solo}
-          >
-            {visible.map((line) => (
-              <button
-                type="button"
-                key={line.name}
-                aria-pressed={selected.includes(line.name)}
-                title={line.name + ' · ' + t.metrics.solo}
-                onPointerEnter={(e) => {
-                  if (e.pointerType === 'mouse') setPreview(line.name);
-                }}
-                onPointerLeave={() => setPreview(null)}
-                onFocus={(e) => {
-                  if (e.currentTarget.matches(':focus-visible')) setPreview(line.name);
-                }}
-                onBlur={() => setPreview(null)}
-                onClick={() => choose(line.name)}
-                className={`inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-[11.5px] font-medium hover:bg-[var(--bg-hover)] aria-pressed:bg-[var(--bg-subtle)] aria-pressed:ring-1 aria-pressed:ring-inset aria-pressed:ring-[var(--border-strong)] ${filtered.includes(line) ? 'text-[var(--text-primary)]' : 'text-[var(--text-muted)] opacity-60'}`}
-              >
-                <span
-                  className="h-0.5 w-3 shrink-0 rounded-full"
-                  style={{ backgroundColor: line.color }}
-                />
-                <span className="truncate">{line.name}</span>
-              </button>
-            ))}
-            {selected.length > 0 && (
-              <button
-                type="button"
-                onClick={reset}
-                className="cursor-pointer px-2 text-[11px] text-[var(--accent)]"
-              >
-                {t.metrics.reset}
-              </button>
-            )}
+          <div className="flex items-start justify-between gap-1">
+            <SeriesLegend items={filtered} onFocusChange={setHighlight} />
+            <SeriesPicker
+              names={visible.map((s) => s.name)}
+              selected={filtered.map((s) => s.name)}
+              onChange={setSelected}
+            />
           </div>
-          <MetricChart {...chartProps} series={filtered} />
+          <MetricChart {...chartProps} series={filtered} highlight={highlight} />
         </Card>
       )}
     </div>

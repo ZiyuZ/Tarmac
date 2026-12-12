@@ -3,13 +3,25 @@ import { useI18n } from '../../i18n';
 import { cn } from '../../lib/utils';
 
 interface LoadingStateProps {
-  variant?: 'rows' | 'chart';
+  variant?: 'rows' | 'chart' | 'logs';
   label?: string;
   className?: string;
 }
 
 export function LoadingState({ variant = 'rows', label, className }: LoadingStateProps) {
   const { t } = useI18n();
+  if (variant === 'logs') {
+    return (
+      <div role="status" aria-label={t.app.loading} className="space-y-2.5 p-3">
+        {['w-3/5', 'w-4/5', 'w-1/2', 'w-2/3', 'w-2/5', 'w-3/4'].map((width) => (
+          <div key={width} aria-hidden="true" className="flex items-center gap-3">
+            <div className="h-2 w-5 rounded bg-[var(--border-hairline)]" />
+            <div className={cn('h-2 max-w-lg rounded bg-[var(--border-hairline)]', width)} />
+          </div>
+        ))}
+      </div>
+    );
+  }
   return (
     <div
       role="status"

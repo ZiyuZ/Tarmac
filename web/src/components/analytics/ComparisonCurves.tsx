@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { SeriesLegend, SeriesPicker } from '../SeriesLegend';
 import { MetricChart, palette, type MetricSeries } from '../MetricChart';
 import { ChevronLeft, ChevronRight, Download, RefreshCw } from 'lucide-react';
 import { api } from '../../api';
@@ -31,11 +32,12 @@ export function ComparisonCurves({ summary, columns, prefs, onSelectJob }: Props
     () => summary.rows.filter((row) => Number.isFinite(metric.sample(row)?.value)),
     [summary, metric],
   );
+  const [highlight, setHighlight] = useState<string | null>(null);
   const [selection, setSelection] = useState<string[] | null>(null);
   const jobs = useMemo(
     () =>
       selection
-        ? candidates.filter((j) => selection.includes(j.job_id))
+        ? candidates.filter((j) => selection.includes(j.job_name))
         : candidates.slice(0, colors.length),
     [selection, candidates],
   );
@@ -90,7 +92,6 @@ export function ComparisonCurves({ summary, columns, prefs, onSelectJob }: Props
   const chosen = outliers[index];
   const x = useMemo(() => curveAxis(points), [points]);
   const axis = x === 'epoch' ? 'Epoch' : x === 'step' ? 'Step' : t.analytics.sample;
-  const selectedIds = jobs.map((j) => j.job_id);
   const [pin, setPin] = useState<number | null>(null);
   const series = useMemo<MetricSeries[]>(
     () =>
@@ -150,6 +151,7 @@ export function ComparisonCurves({ summary, columns, prefs, onSelectJob }: Props
           onValueChange={(index) => {
             setMetricIndex(Number(index));
             setSelection(null);
+            setHighlight(null);
           }}
         >
           <SelectTrigger aria-label={t.analytics.metric} className="w-full sm:w-64">
@@ -174,41 +176,20 @@ export function ComparisonCurves({ summary, columns, prefs, onSelectJob }: Props
           }}
         >
           <RefreshCw className="h-3.5 w-3.5" />
-          {t.app.refresh}
+          <span className="max-sm:sr-only">{t.app.refresh}</span>
         </Button>
         <Button variant="outline" size="sm" onClick={save} disabled={loading || !points.length}>
           <Download className="h-3.5 w-3.5" />
-          {t.analytics.csv}
+          <span className="max-sm:sr-only">{t.analytics.csv}</span>
         </Button>
+        <SeriesPicker
+          names={candidates.map((j) => j.job_name)}
+          selected={jobs.map((j) => j.job_name)}
+          limit={colors.length}
+          onChange={setSelection}
+        />
       </div>
-      <p className="text-[11px] text-[var(--text-muted)]">{t.analytics.pick}</p>
-      <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto">
-        {candidates.map(({ job_id, job_name }) => {
-          const i = selectedIds.indexOf(job_id);
-          return (
-            <Button
-              key={job_id}
-              variant="outline"
-              size="sm"
-              aria-pressed={i >= 0}
-              className="max-w-full aria-pressed:bg-[var(--bg-subtle)]"
-              title={job_name}
-              disabled={i < 0 && jobs.length >= colors.length}
-              onClick={() =>
-                setSelection(
-                  i >= 0 ? selectedIds.filter((id) => id !== job_id) : [...selectedIds, job_id],
-                )
-              }
-            >
-              <span
-                className="h-2 w-2 shrink-0 rounded-full"
-                style={{ background: i >= 0 ? colors[i] : 'var(--border-strong)' }}
-              />
-              <span className="truncate">{job_name}</span>
-            </Button>
-          );
-        })}
-      </div>
+      <SeriesLegend items={series} onFocusChange={setHighlight} />
       {failed.length > 0 && (
         <p role="alert" className="break-all text-[var(--warning-text)]">
           {t.analytics.failed} {failed.join(', ')}
@@ -221,6 +202,7 @@ export function ComparisonCurves({ summary, columns, prefs, onSelectJob }: Props
       ) : (
         <>
           <MetricChart
+            highlight={highlight}
             series={series}
             axis={axis}
             smooth={false}

@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { QueueReasons } from './QueueReasons';
+import { assignedGpuLabel } from './analytics/assignedGpus';
 import { api } from '../api';
 import { interpolate, useI18n } from '../i18n';
 import { useChartPrefs } from '../hooks/useChartPrefs';
@@ -82,6 +83,7 @@ export function JobDetailView({ job, node, connected, onClose, onRefresh }: JobD
 
   const command = job.command.join(' ');
   const oom = isOOMOrSigkill(job);
+  const gpuLabel = assignedGpuLabel(job, node);
 
   useEffect(() => {
     if (tab === 'messages' && messageEntries.length === 0) {
@@ -221,19 +223,18 @@ export function JobDetailView({ job, node, connected, onClose, onRefresh }: JobD
       <div className="grid shrink-0 grid-cols-2 gap-x-3 gap-y-1.5 border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 px-3 py-2 text-xs @min-[520px]:grid-cols-4 @min-[520px]:px-4">
         <div>
           <div className="text-[11px] text-[var(--text-muted)]">{t.jobDetail.nodeAndGpus}</div>
-          <div className="mt-0.5 truncate font-mono text-[var(--text-primary)]">
-            {job.assigned_node || t.jobDetail.unassigned}
-            {job.assigned_gpus?.length > 0 && (
-              <span className="ml-1 text-[var(--text-muted)]">
-                ({job.assigned_gpus.length} {t.batches.gpuUnit})
-              </span>
-            )}
+          <div className="mt-0.5 flex flex-wrap gap-x-1.5 font-mono text-[var(--text-primary)]">
+            <span className="truncate" title={job.assigned_node}>{job.assigned_node || t.jobDetail.unassigned}</span>
+            {gpuLabel && <span className="text-[var(--text-muted)]">{gpuLabel}</span>}
           </div>
         </div>
         <div>
           <div className="text-[11px] text-[var(--text-muted)]">{t.jobDetail.attempt}</div>
           <div className="mt-0.5 tabular-nums text-[var(--text-primary)]">
-            #{job.attempt} <span className="text-[var(--text-muted)]">/ {job.max_retries + 1}</span>
+            {job.attempt || '—'}
+            {job.attempt > 0 && job.attempt <= job.max_retries + 1 && job.max_retries > 0 && (
+              <span className="text-[var(--text-muted)]"> / {job.max_retries + 1}</span>
+            )}
           </div>
         </div>
         <div>

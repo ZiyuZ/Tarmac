@@ -319,6 +319,7 @@ export interface JobProgressEvent {
 export interface SystemSettings {
   usage_sample_interval_sec: number;
   usage_retention_hours: number;
+  auto_archive_hours: 0 | 24 | 72 | 168;
   default_max_retries: number;
   default_on_failure: BatchFailurePolicy;
   cancel_grace_seconds: number;
