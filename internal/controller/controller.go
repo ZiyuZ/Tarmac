@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"net"
 	"net/http"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ZiyuZ/Tarmac/internal/artifacts"
 	"github.com/ZiyuZ/Tarmac/internal/gpu"
 	"github.com/ZiyuZ/Tarmac/internal/model"
 	"github.com/ZiyuZ/Tarmac/internal/notify"
@@ -48,6 +50,7 @@ type Controller struct {
 	mux        *http.ServeMux
 
 	settingsWriteMu sync.Mutex
+	dispatchLocks   [64]sync.Mutex
 	mu              sync.RWMutex
 	listenAddr      string
 	queueReasons    map[string][]model.QueueReason
@@ -476,43 +479,39 @@ func (c *Controller) collectArtifacts(ctx context.Context, client transport.Work
 		limitBytes = int64(s.ArtifactMaxMB) * 1024 * 1024
 	}
 
-	// 1. Collect everything from TARMAC_ARTIFACTS_DIR (relative "artifacts" under output_dir).
-	if list, err := client.FilesList(ctx, execID, "artifacts"); err == nil && len(list.Entries) > 0 {
-		for _, entry := range list.Entries {
-			if entry.IsDir {
-				continue
-			}
-			if totalBytes+entry.SizeBytes > limitBytes {
-				break
-			}
-			n, err := c.downloadArtifact(ctx, client, execID, entry.Path, filepath.Join(destBase, entry.Name))
-			if err == nil {
-				totalBytes += n
-				collected = append(collected, model.ArtifactInfo{Path: entry.Name, SizeBytes: n})
-			}
+	list := func(dir string) (*model.WorkerFilesListResponse, error) {
+		return client.FilesList(ctx, execID, dir)
+	}
+	collect := func(rel string, entry model.WorkerFileEntry) error {
+		if entry.SizeBytes < 0 || entry.SizeBytes > limitBytes-totalBytes {
+			return nil
 		}
+		f, err := artifacts.Create(destBase, rel)
+		if err != nil {
+			return nil
+		}
+		defer f.Close()
+		n, err := client.DownloadFile(ctx, execID, entry.Path, f)
+		if err == nil {
+			totalBytes += n
+			collected = append(collected, model.ArtifactInfo{Path: rel, SizeBytes: n})
+		}
+		return ctx.Err()
 	}
 
-	// 2. Fallback collect_glob from output_dir root.
+	// Artifact collection is best effort. Share the byte budget across directories.
+	if files, err := list("artifacts"); err == nil {
+		_ = artifacts.Walk(files.Entries, list, collect)
+	}
 	if job.CollectGlob != "" {
 		globs := strings.Split(job.CollectGlob, ",")
-		if list, err := client.FilesList(ctx, execID, ""); err == nil {
-			for _, entry := range list.Entries {
-				if entry.IsDir {
-					continue
+		if files, err := list(""); err == nil {
+			_ = artifacts.Walk(files.Entries, nil, func(rel string, entry model.WorkerFileEntry) error {
+				if matchesAnyGlob(entry.Name, globs) {
+					return collect(rel, entry)
 				}
-				if !matchesAnyGlob(entry.Name, globs) {
-					continue
-				}
-				if totalBytes+entry.SizeBytes > limitBytes {
-					break
-				}
-				n, err := c.downloadArtifact(ctx, client, execID, entry.Path, filepath.Join(destBase, entry.Name))
-				if err == nil {
-					totalBytes += n
-					collected = append(collected, model.ArtifactInfo{Path: entry.Name, SizeBytes: n})
-				}
-			}
+				return nil
+			})
 		}
 	}
 
@@ -544,18 +543,6 @@ func (c *Controller) collectFinalLog(ctx context.Context, client transport.Worke
 		}
 		offset = resp.NextOffset
 	}
-}
-
-func (c *Controller) downloadArtifact(ctx context.Context, client transport.WorkerClient, execID, relPath, dstPath string) (int64, error) {
-	if err := os.MkdirAll(filepath.Dir(dstPath), 0o755); err != nil {
-		return 0, err
-	}
-	f, err := os.Create(dstPath)
-	if err != nil {
-		return 0, err
-	}
-	defer f.Close()
-	return client.DownloadFile(ctx, execID, relPath, f)
 }
 
 func matchesAnyGlob(name string, globs []string) bool {
@@ -646,38 +633,73 @@ func applyGPUThreshold(node *model.Node, settings model.Settings) {
 	}
 }
 
-func (c *Controller) dispatchJob(ctx context.Context, job *model.Job, node *model.Node, gpus []string) error {
+// Bound lock storage while allowing cancellation of unrelated jobs during a
+// worker request. Never hold a dispatch lock during workspace synchronization.
+func (c *Controller) dispatchLock(id string) *sync.Mutex {
+	return &c.dispatchLocks[crc32.ChecksumIEEE([]byte(id))%uint32(len(c.dispatchLocks))]
+}
+
+func (c *Controller) claimJob(ctx context.Context, candidate *model.Job, node *model.Node, gpus []string) (*model.Job, error) {
+	lock := c.dispatchLock(candidate.ID)
+	lock.Lock()
+	defer lock.Unlock()
+	job, err := c.store.GetJob(ctx, candidate.ID)
+	if err != nil {
+		return nil, err
+	}
+	if job.Status != model.JobStatusQueued || job.ExecutionID != "" || job.Attempt != candidate.Attempt {
+		return nil, errors.New("job is no longer awaiting dispatch")
+	}
+	job.Status = model.JobStatusSyncing
+	job.AssignedNode = node.ID
+	job.AssignedGPUs = gpus
+	job.Attempt++
+	job.ExecutionID = fmt.Sprintf("%s-%d-%d", job.ID, job.Attempt, time.Now().UnixNano())
+	job.OutputDir = filepath.Join(node.DataDir, "jobs", job.BatchID, job.Name)
+	job.StartedAt = model.NowUnix()
+	if job.CleanWorkspace && node.Kind == model.NodeKindLocal && job.WorkDir != "" {
+		job.Status = model.JobStatusFailed
+		job.FailureReason = "clean_workspace cannot be used when local node shares the source work_dir"
+		job.FinishedAt = model.NowUnix()
+	}
+	if err := c.store.UpdateJob(ctx, job); err != nil {
+		return nil, err
+	}
+	c.events.Publish("job_updated", job)
+	if job.Status == model.JobStatusFailed {
+		c.handleJobTerminal(ctx, job)
+		return nil, errors.New(job.FailureReason)
+	}
+	return job, nil
+}
+
+func (c *Controller) dispatchJob(ctx context.Context, candidate *model.Job, node *model.Node, gpus []string) error {
 	client, ok := c.transport.Client(node.ID)
 	if !ok {
 		return fmt.Errorf("no worker client for node %s", node.ID)
 	}
-
-	execID := fmt.Sprintf("%s-%d-%d", job.ID, job.Attempt+1, time.Now().UnixNano())
+	job, err := c.claimJob(ctx, candidate, node, gpus)
+	if err != nil {
+		return err
+	}
+	execID, outputDir := job.ExecutionID, job.OutputDir
 	targetWorkDir := job.WorkDir
 	if node.Kind != model.NodeKindLocal && job.WorkDir != "" {
 		targetWorkDir = filepath.Join(node.WorkRoot, syncer.ResolveProjectName(job.WorkDir))
 	}
-	outputDir := filepath.Join(node.DataDir, "jobs", job.BatchID, job.Name)
-	job.Status = model.JobStatusSyncing
-	job.AssignedNode = node.ID
-	job.AssignedGPUs = gpus
-	job.ExecutionID = execID
-	job.Attempt++
-	job.OutputDir = outputDir
-	job.StartedAt = model.NowUnix()
-	_ = c.store.UpdateJob(ctx, job)
-	c.events.Publish("job_updated", job)
-	if job.CleanWorkspace && node.Kind == model.NodeKindLocal && job.WorkDir != "" && filepath.Clean(targetWorkDir) == filepath.Clean(job.WorkDir) {
-		job.Status = model.JobStatusFailed
-		job.FailureReason = "clean_workspace cannot be used when local node shares the source work_dir"
-		job.FinishedAt = model.NowUnix()
-		_ = c.store.UpdateJob(ctx, job)
-		c.events.Publish("job_updated", job)
-		c.handleJobTerminal(ctx, job)
-		return fmt.Errorf("%s", job.FailureReason)
-	}
-
 	syncRes, err := c.syncer.SyncWithReset(ctx, client, node, job.WorkDir, targetWorkDir, job.CleanWorkspace)
+	lock := c.dispatchLock(job.ID)
+	lock.Lock()
+	defer lock.Unlock()
+	// A cancellation or retry could have superseded this attempt during sync.
+	current, readErr := c.store.GetJob(ctx, job.ID)
+	if readErr != nil {
+		return readErr
+	}
+	if current.Status != model.JobStatusSyncing || current.ExecutionID != execID {
+		return errors.New("job is no longer awaiting execution")
+	}
+	job = current
 	if err != nil {
 		job.Status = model.JobStatusFailed
 		job.FailureReason = fmt.Sprintf("sync failed: %v", err)

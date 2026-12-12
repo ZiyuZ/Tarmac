@@ -10,10 +10,11 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/ZiyuZ/Tarmac/internal/artifacts"
 )
 
 type apiClient struct {
@@ -115,7 +116,7 @@ func (c *apiClient) streamLogsSSE(ctx context.Context, jobID string, offset int6
 	return sc.Err()
 }
 
-func (c *apiClient) downloadToFile(ctx context.Context, jobID, relPath, destPath string) error {
+func (c *apiClient) downloadToFile(ctx context.Context, jobID, relPath, destDir, name string) error {
 	q := url.Values{}
 	q.Set("path", relPath)
 	q.Set("download", "1")
@@ -133,10 +134,7 @@ func (c *apiClient) downloadToFile(ctx context.Context, jobID, relPath, destPath
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
 	}
-	if err := os.MkdirAll(filepath.Dir(destPath), 0o755); err != nil {
-		return err
-	}
-	f, err := os.Create(destPath)
+	f, err := artifacts.Create(destDir, name)
 	if err != nil {
 		return err
 	}

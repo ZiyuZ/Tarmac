@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/ZiyuZ/Tarmac/internal/model"
@@ -54,5 +55,34 @@ func TestUnhealthyGPUSampleDoesNotBlockCPUJobs(t *testing.T) {
 	scheduler.nodeStatuses["local"].GPUProbeError = ""
 	if chosen, _, _ := scheduler.matchNode(&model.Job{GPUs: 1}, nodes, nil, nil); chosen == nil {
 		t.Fatal("GPU did not recover")
+	}
+}
+
+func TestCancelledQueueSnapshotCannotDispatch(t *testing.T) {
+	env := setupTestController(t)
+	registerAndStartLocalNode(t, env)
+	// Keep the background scheduler from claiming the job during this test.
+	code, data := doJSONReq(t, "POST", env.baseURL+"/api/jobs", map[string]any{
+		"batch_id": "cancel", "name": "queued", "command": []string{"true"},
+		"require_tags": []string{"unavailable"},
+	})
+	var candidate model.Job
+	if code != 201 || json.Unmarshal(data, &candidate) != nil || candidate.Status != model.JobStatusQueued {
+		t.Fatalf("submit: %d %s", code, data)
+	}
+	code, data = doJSONReq(t, "POST", env.baseURL+"/api/jobs/"+candidate.ID+"/cancel", nil)
+	if code != 200 {
+		t.Fatalf("cancel: %d %s", code, data)
+	}
+	node, err := env.store.GetNode(t.Context(), "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.ctrl.claimJob(t.Context(), &candidate, node, nil); err == nil {
+		t.Fatal("claimed a cancelled job using a stale queue snapshot")
+	}
+	stored, err := env.store.GetJob(t.Context(), candidate.ID)
+	if err != nil || stored.Status != model.JobStatusCancelled || stored.Attempt != 0 {
+		t.Fatalf("cancel overwritten: %+v, %v", stored, err)
 	}
 }

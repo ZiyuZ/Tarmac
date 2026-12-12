@@ -131,7 +131,7 @@ func TestCLIEndToEndWorkflow(t *testing.T) {
 		"--name", "hello",
 		"--gpus", "0",
 		"--",
-		`echo "cli-log-ok" && mkdir -p "$TARMAC_ARTIFACTS_DIR" && echo "art1" > "$TARMAC_ARTIFACTS_DIR/res.txt"`,
+		`echo "cli-log-ok" && mkdir -p "$TARMAC_ARTIFACTS_DIR/results" && echo "art1" > "$TARMAC_ARTIFACTS_DIR/res.txt" && echo "art2" > "$TARMAC_ARTIFACTS_DIR/results/res.txt"`,
 	)
 	var job model.Job
 	if err := json.Unmarshal([]byte(out), &job); err != nil {
@@ -182,6 +182,10 @@ func TestCLIEndToEndWorkflow(t *testing.T) {
 		t.Fatalf("unexpected pulled file: err=%v content=%q", err, string(b))
 	}
 
+	if b, err := os.ReadFile(filepath.Join(pullDir, "results", "res.txt")); err != nil || strings.TrimSpace(string(b)) != "art2" {
+		t.Fatalf("unexpected nested file: err=%v content=%q", err, string(b))
+	}
+
 	// 5. tarmac submit (YAML) + cancel + retry + archive
 	yamlPath := filepath.Join(t.TempDir(), "batch.yaml")
 	yamlContent := `batch_id: cli-b2
@@ -204,9 +208,27 @@ jobs:
 	sleeperID := subResp.Jobs[0].ID
 
 	// Cancel sleeper, then retry, then cancel again, then archive batch.
-	runCLI(t, "cancel", "--address", serverURL, sleeperID)
+	cancelAndWait := func() {
+		t.Helper()
+		runCLI(t, "cancel", "--address", serverURL, sleeperID)
+		// A job already accepted by the worker cancels asynchronously.
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+			shown := runCLI(t, "show", "--address", serverURL, sleeperID)
+			var result struct {
+				Job model.Job `json:"job"`
+			}
+			if err := json.Unmarshal([]byte(shown), &result); err != nil {
+				t.Fatal(err)
+			}
+			if result.Job.Status == model.JobStatusCancelled {
+				return
+			}
+		}
+		t.Fatal("sleeper was not cancelled")
+	}
+	cancelAndWait()
 	runCLI(t, "retry", "--address", serverURL, sleeperID)
-	runCLI(t, "cancel", "--address", serverURL, sleeperID)
+	cancelAndWait()
 	runCLI(t, "archive", "--address", serverURL, "cli-b2")
 
 	// 6. node list (JSON by default, also testing global --address before subcommand)

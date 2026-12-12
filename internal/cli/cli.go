@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"text/tabwriter"
 
+	"github.com/ZiyuZ/Tarmac/internal/artifacts"
 	"github.com/ZiyuZ/Tarmac/internal/controller"
 	"github.com/ZiyuZ/Tarmac/internal/model"
 	"github.com/ZiyuZ/Tarmac/internal/notify"
@@ -477,7 +478,7 @@ func cmdSubmit(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	if fs.NArg() < 1 {
-		return fmt.Errorf("usage: tarmac submit <file|-> [--text]")
+		return fmt.Errorf("usage: tarmac submit [--text] <file|->")
 	}
 	target := fs.Arg(0)
 
@@ -525,7 +526,7 @@ func cmdExport(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	if fs.NArg() < 1 {
-		return fmt.Errorf("usage: tarmac export <batch_id> [--format yaml|json]")
+		return fmt.Errorf("usage: tarmac export [--format yaml|json] <batch_id>")
 	}
 	batchID := fs.Arg(0)
 
@@ -722,7 +723,7 @@ func cmdLogs(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	if fs.NArg() < 1 {
-		return fmt.Errorf("usage: tarmac logs <job_id> [-f|--follow] [--offset 0]")
+		return fmt.Errorf("usage: tarmac logs [-f|--follow] [--offset 0] <job_id>")
 	}
 	jobID := fs.Arg(0)
 	client := newAPIClient(*address)
@@ -761,7 +762,7 @@ func cmdPull(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	if fs.NArg() < 1 {
-		return fmt.Errorf("usage: tarmac pull <job_id> [subpath] [-o dest]")
+		return fmt.Errorf("usage: tarmac pull [-o dest] <job_id> [subpath]")
 	}
 	jobID := fs.Arg(0)
 	subpath := ""
@@ -774,30 +775,37 @@ func cmdPull(args []string, stdout, stderr io.Writer) error {
 
 	if subpath != "" {
 		dstFile := filepath.Join(*dest, filepath.Base(subpath))
-		if err := client.downloadToFile(ctx, jobID, subpath, dstFile); err != nil {
+		if err := client.downloadToFile(ctx, jobID, subpath, *dest, filepath.Base(subpath)); err != nil {
 			return err
 		}
 		fmt.Fprintf(stdout, "Downloaded %s -> %s\n", subpath, dstFile)
 		return nil
 	}
 
-	var list model.WorkerFilesListResponse
-	if _, _, err := client.doJSON(ctx, http.MethodGet, "/api/jobs/"+url.PathEscape(jobID)+"/files?path=artifacts", nil, &list); err != nil {
-		if _, _, err2 := client.doJSON(ctx, http.MethodGet, "/api/jobs/"+url.PathEscape(jobID)+"/files", nil, &list); err2 != nil {
-			return err2
-		}
+	var list artifacts.ListFunc = func(dir string) (*model.WorkerFilesListResponse, error) {
+		var result model.WorkerFilesListResponse
+		endpoint := "/api/jobs/" + url.PathEscape(jobID) + "/files?path=" + url.QueryEscape(dir)
+		_, _, err := client.doJSON(ctx, http.MethodGet, endpoint, nil, &result)
+		return &result, err
 	}
-
-	count := 0
-	for _, entry := range list.Entries {
-		if entry.IsDir {
-			continue
+	files, err := list("artifacts")
+	if err != nil {
+		files, err = list("")
+		if err != nil {
+			return err
 		}
-		dstFile := filepath.Join(*dest, entry.Name)
-		if err := client.downloadToFile(ctx, jobID, entry.Path, dstFile); err != nil {
+		list = nil
+	}
+	count := 0
+	err = artifacts.Walk(files.Entries, list, func(rel string, entry model.WorkerFileEntry) error {
+		if err := client.downloadToFile(ctx, jobID, entry.Path, *dest, rel); err != nil {
 			return err
 		}
 		count++
+		return nil
+	})
+	if err != nil {
+		return err
 	}
 	fmt.Fprintf(stdout, "Downloaded %d file(s) to %s\n", count, *dest)
 	return nil
@@ -840,7 +848,7 @@ func cmdReorder(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	if fs.NArg() < 1 {
-		return fmt.Errorf("usage: tarmac reorder <job_id> [--front|--back|--up|--down|--pos N]")
+		return fmt.Errorf("usage: tarmac reorder [--front|--back|--up|--down|--pos N] <job_id>")
 	}
 	action := ""
 	switch {

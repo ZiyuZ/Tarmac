@@ -3,7 +3,9 @@ package controller
 import (
 	"encoding/json"
 	"net/http"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -25,7 +27,7 @@ assert job.progress(step=1, total=2)
 assert job.metrics(step=1, loss=0.25)
 assert job.message("evaluating")
 assert job.summary({"test/acc": 0.9})
-job.artifact("score.txt").write_text("0.9")
+job.artifact("results/score.txt").write_text("0.9")
 `
 	code, data := doJSONReq(t, "POST", env.baseURL+"/api/jobs", map[string]any{
 		"batch_id": "sdk", "name": "example", "command": []string{py, "-c", script}, "max_retries": 0,
@@ -47,6 +49,13 @@ job.artifact("score.txt").write_text("0.9")
 		if j.Status != model.JobStatusSucceeded || j.Progress == nil || j.Progress.Message != "evaluating" || j.Progress.Percent == nil || *j.Progress.Percent != 50 || len(j.Artifacts) == 0 {
 			_, logs := doJSONReq(t, "GET", url+"/logs", nil)
 			t.Fatalf("job: %+v logs: %s", j, logs)
+		}
+		if len(j.Artifacts) != 1 || j.Artifacts[0].Path != "results/score.txt" {
+			t.Fatalf("unexpected artifacts: %+v", j.Artifacts)
+		}
+		local := filepath.Join(env.ctrlDir, "artifacts", j.BatchID, j.ID, "results", "score.txt")
+		if contents, err := os.ReadFile(local); err != nil || string(contents) != "0.9" {
+			t.Fatalf("collected file: %q, %v", contents, err)
 		}
 		for query, n := range map[string]int{"": 2, "?include_messages=1": 4} {
 			code, data = doJSONReq(t, "GET", url+"/metrics"+query, nil)

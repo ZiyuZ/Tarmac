@@ -1067,6 +1067,9 @@ func (c *Controller) handleGetJob(w http.ResponseWriter, r *http.Request) {
 
 func (c *Controller) handleCancelJob(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	lock := c.dispatchLock(id)
+	lock.Lock()
+	defer lock.Unlock()
 	job, err := c.store.GetJob(r.Context(), id)
 	if err != nil {
 		writeErr(w, err)
@@ -1076,15 +1079,14 @@ func (c *Controller) handleCancelJob(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, job)
 		return
 	}
-	if job.Status == model.JobStatusQueued || job.Status == model.JobStatusSyncing {
-		if job.AssignedNode != "" && job.ExecutionID != "" {
-			if client, ok := c.transport.Client(job.AssignedNode); ok {
-				_ = client.Cancel(r.Context(), job.ExecutionID)
-			}
-		}
+	// Worker-queued jobs, like running ones, become terminal on acknowledgement.
+	if (job.Status == model.JobStatusQueued && job.ExecutionID == "") || job.Status == model.JobStatusSyncing {
 		job.Status = model.JobStatusCancelled
 		job.FinishedAt = model.NowUnix()
-		_ = c.store.UpdateJob(r.Context(), job)
+		if err := c.store.UpdateJob(r.Context(), job); err != nil {
+			writeErr(w, err)
+			return
+		}
 		c.events.Publish("job_updated", job)
 		c.handleJobTerminal(r.Context(), job)
 		writeJSON(w, http.StatusOK, job)
