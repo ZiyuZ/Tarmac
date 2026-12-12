@@ -2,6 +2,9 @@ import { useCallback, useEffect, useState } from 'react';
 
 export interface ChartPrefs {
   metricsView: 'chart' | 'table';
+  layout: 'auto' | 'overlay' | 'split';
+  metricDecimals: number;
+  stepLabel: 'Epoch' | 'Step';
   emaEnabled: boolean;
   emaAlpha: number;
 }
@@ -11,9 +14,18 @@ const SYNC_EVENT = 'tarmac-chart-prefs-change';
 
 const DEFAULT_PREFS: ChartPrefs = {
   metricsView: 'chart',
+  layout: 'auto',
+  metricDecimals: 4,
+  stepLabel: 'Epoch',
   emaEnabled: false,
   emaAlpha: 0.6,
 };
+
+function decimals(value?: number): number {
+  return value !== undefined && Number.isInteger(value) && value >= 1 && value <= 6
+    ? value
+    : DEFAULT_PREFS.metricDecimals;
+}
 
 function clampAlpha(val: number): number {
   if (!Number.isFinite(val)) return DEFAULT_PREFS.emaAlpha;
@@ -30,6 +42,9 @@ function readPrefs(): ChartPrefs {
     if (!raw) return DEFAULT_PREFS;
     const parsed = JSON.parse(raw) as Partial<ChartPrefs>;
     return {
+      layout: parsed.layout === 'overlay' || parsed.layout === 'split' ? parsed.layout : 'auto',
+      metricDecimals: decimals(parsed.metricDecimals),
+      stepLabel: parsed.stepLabel === 'Step' ? 'Step' : 'Epoch',
       metricsView: parsed.metricsView === 'table' ? 'table' : 'chart',
       emaEnabled:
         typeof parsed.emaEnabled === 'boolean' ? parsed.emaEnabled : DEFAULT_PREFS.emaEnabled,
@@ -80,6 +95,9 @@ export function useChartPrefs() {
   const updatePrefs = useCallback((patch: Partial<ChartPrefs>) => {
     const prev = readPrefs();
     writePrefs({
+      layout: patch.layout ?? prev.layout,
+      metricDecimals: decimals(patch.metricDecimals ?? prev.metricDecimals),
+      stepLabel: patch.stepLabel ?? prev.stepLabel,
       metricsView: patch.metricsView ?? prev.metricsView,
       emaEnabled: patch.emaEnabled ?? prev.emaEnabled,
       emaAlpha: patch.emaAlpha !== undefined ? clampAlpha(patch.emaAlpha) : prev.emaAlpha,

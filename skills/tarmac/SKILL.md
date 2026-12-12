@@ -143,11 +143,11 @@ Every job receives:
 import tarmac_job as job
 
 job.message("training")
-for step in range(1, 11):
-    loss = 1 / step  # replace with the measured value
-    job.progress(step=step, total=10)
-    job.metrics(step=step, loss=loss)
-    job.log("batch finished", step=step, loss=loss)
+for epoch in range(1, 11):
+    loss = 1 / epoch  # replace with the measured value
+    job.progress(step=epoch, total=10)
+    job.metrics(step=epoch, loss=loss)
+    job.log("epoch finished", epoch=epoch, loss=loss)
 job.message("evaluating")
 job.summary({"test/accuracy": 0.93})
 job.artifact("results/score.txt").write_text("0.93\n")
@@ -179,7 +179,9 @@ For a single GPU add `-g 1` before `--`. The equivalent batch job uses `command:
 #### Reporting details
 
 - Use `job.job_id`, `job.job_name`, `job.batch_id`, `job.output_dir` and `job.artifacts_dir`. Both directories are pathlib paths. `artifact()` creates parent directories and returns a file path.
-- `progress(45, step=7)` accepts an explicit percentage. `report(step=7, percent=45, metrics={"loss": 0.62})` combines updates into one request. Emit from rank zero for distributed training. Throttle tight loops.
+- Pass the epoch or training step as `step` to `job.metrics()`. The training table and curves share this value. In **Settings → Appearance & Language**, choose **Epoch** (default) or **Step** and 1–6 decimal places (default 4). Integers display without decimals. Keep the full precision when reporting.
+- `percent` only updates job progress. `report(step=7, percent=45, metrics={"loss": 0.62})` combines updates into one request. Emit from rank zero for distributed training. Throttle tight loops.
+- After a retry, the dashboard shows only the current attempt's metrics. `GET /api/jobs/{id}/metrics` includes earlier attempts. Append `?attempt=current` to match the dashboard.
 - Reports return a delivery boolean. No URL or network failure returns False by default. Use `job.Reporter.from_env(strict=True)` for diagnostics. Invalid data such as non-finite metrics raises.
 - Plain stdout/stderr works. For structured logs use `job.log("retry", level="WARNING", attempt=2)`, `job.get_logger("train").info("step %d", step)` or `job.LogFormatter()` on an existing logging handler. Logs stay in the log stream. `message()` records stage history separately.
 

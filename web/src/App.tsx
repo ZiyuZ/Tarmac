@@ -606,7 +606,6 @@ export function App() {
                           job={selectedJob}
                           node={nodes.find((n) => n.id === selectedJob.assigned_node)}
                           connected={connected}
-                          theme={theme}
                           onClose={() => setSelectedJobId(null)}
                           onRefresh={refreshAll}
                         />

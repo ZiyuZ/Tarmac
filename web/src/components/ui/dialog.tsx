@@ -33,7 +33,7 @@ export const DialogContent = React.forwardRef<
     <DialogPrimitive.Content
       ref={ref}
       className={cn(
-        'tarmac-dialog fixed left-1/2 top-1/2 z-50 flex max-h-[calc(100dvh-1.5rem)] w-[calc(100%-2rem)] sm:max-h-[90dvh] max-w-xl -translate-x-1/2 -translate-y-1/2 flex-col rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-2xl focus:outline-none',
+        'tarmac-dialog fixed inset-0 z-50 m-auto flex h-fit max-h-[calc(100dvh-1.5rem)] w-[calc(100%-2rem)] sm:max-h-[90dvh] max-w-xl flex-col rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-2xl focus:outline-none',
         className,
       )}
       {...props}

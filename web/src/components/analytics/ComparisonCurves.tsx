@@ -4,6 +4,7 @@ import { ChevronLeft, ChevronRight, Download, RefreshCw } from 'lucide-react';
 import { api } from '../../api';
 import { useI18n } from '../../i18n';
 import type { BatchMetricsSummary, JobMetric } from '../../types';
+import type { ChartPrefs } from '../../hooks/useChartPrefs';
 import { formatMetric } from '../../utils';
 import { Button } from '../ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
@@ -13,11 +14,12 @@ import { curvePoints, type Point } from './curves';
 const colors = ['#3b82f6', '#ea580c', '#059669', '#a855f7', '#db2777', '#0891b2'];
 
 interface Props {
+  prefs: ChartPrefs;
   summary: BatchMetricsSummary;
   onSelectJob: (id: string) => void;
 }
 
-export function ComparisonCurves({ summary, onSelectJob }: Props) {
+export function ComparisonCurves({ summary, prefs, onSelectJob }: Props) {
   const { t } = useI18n();
   const [metric, setMetric] = useState(summary.latest_columns[0]);
   const candidates = useMemo(
@@ -79,7 +81,7 @@ export function ComparisonCurves({ summary, onSelectJob }: Props) {
   const outliers = useMemo(() => points.filter((p) => p.outlier), [points]);
   const chosen = outliers[index];
   const byStep = points.every((p) => Number.isFinite(p.step));
-  const axis = byStep ? t.batches.step : t.analytics.sample;
+  const axis = byStep ? prefs.stepLabel : t.analytics.sample;
   const selectedIds = jobs.map((j) => j.job_id);
 
   function save() {
@@ -177,7 +179,7 @@ export function ComparisonCurves({ summary, onSelectJob }: Props) {
         <p>{t.batches.compareEmpty}</p>
       ) : (
         <>
-          <CurvePlot points={points} jobs={jobs} chosen={chosen} byStep={byStep} axis={axis} />
+          <CurvePlot points={points} jobs={jobs} chosen={chosen} byStep={byStep} axis={axis} decimals={prefs.metricDecimals} />
           {points.some((p) => p.phase === 'val') && (
             <p className="text-[11px] text-[var(--text-muted)]">{t.analytics.dashed}</p>
           )}
@@ -214,7 +216,7 @@ export function ComparisonCurves({ summary, onSelectJob }: Props) {
                 </button>
                 <span className="font-mono">
                   {chosen.phase} · {axis} {byStep ? chosen.step : chosen.sample} ·{' '}
-                  {formatMetric(chosen.value)}
+                  {formatMetric(chosen.value, prefs.metricDecimals)}
                 </span>
               </>
             )}
@@ -232,7 +234,9 @@ function CurvePlot({
   chosen,
   byStep,
   axis,
+  decimals,
 }: {
+  decimals: number;
   points: Point[];
   jobs: BatchMetricsSummary['rows'];
   chosen?: Point;
@@ -262,7 +266,7 @@ function CurvePlot({
           fontFamily: 'var(--font-sans)',
         },
         x: { label: axis, ticks: Math.max(2, Math.floor(width / 90)) },
-        y: { grid: true, label: null, ticks: 5, tickFormat: (n) => formatMetric(n) },
+        y: { grid: true, label: null, ticks: 5, tickFormat: (n) => formatMetric(n, decimals) },
         color: { domain: jobs.map((j) => j.job_id), range: colors },
         marks: [
           ...['train', 'val'].map((phase) =>
@@ -303,7 +307,7 @@ function CurvePlot({
               fill: 'var(--bg-surface)',
               stroke: 'var(--border-strong)',
               title: (p: Point) =>
-                `${p.name}\n${p.phase} · ${axis} ${p[x]}\n${formatMetric(p.value)}`,
+                `${p.name}\n${p.phase} · ${axis} ${p[x]}\n${formatMetric(p.value, decimals)}`,
             }),
           ),
         ],
@@ -312,6 +316,6 @@ function CurvePlot({
     });
     observer.observe(element);
     return () => observer.disconnect();
-  }, [points, jobs, chosen, byStep, axis]);
+  }, [points, jobs, chosen, byStep, axis, decimals]);
   return <div className="tarmac-plot w-full" ref={ref} />;
 }

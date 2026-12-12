@@ -15,7 +15,7 @@ export function AppearanceSection({
   onSetTheme: (theme: Theme) => void;
 }) {
   const { lang, setLang, t } = useI18n();
-  const { prefs: chartPrefs, setEmaEnabled, setEmaAlpha } = useChartPrefs();
+  const { prefs: chartPrefs, setEmaEnabled, setEmaAlpha, updatePrefs } = useChartPrefs();
   return (
     <Card className="divide-y divide-[var(--border-hairline)] overflow-hidden">
       <SectionHeader
@@ -48,7 +48,39 @@ export function AppearanceSection({
         </Tabs>
       </SettingRow>
 
-      <SettingRow grow label={t.settings.emaSmoothingLabel} tip={t.settings.emaSmoothingTip} desc={t.settings.emaSmoothingDesc}>
+      <SettingRow label={t.settings.metricDecimals} desc={t.settings.metricDecimalsDesc}>
+        <Tabs
+          value={String(chartPrefs.metricDecimals)}
+          onValueChange={(v) => updatePrefs({ metricDecimals: Number(v) })}
+        >
+          <TabsList aria-label={t.settings.metricDecimals}>
+            {[1, 2, 3, 4, 5, 6].map((n) => (
+              <TabsTrigger key={n} value={String(n)} className="w-7 px-0 tabular-nums">
+                {n}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
+      </SettingRow>
+
+      <SettingRow label={t.settings.stepLabel} desc={t.settings.stepLabelDesc}>
+        <Tabs
+          value={chartPrefs.stepLabel}
+          onValueChange={(v) => updatePrefs({ stepLabel: v === 'Step' ? 'Step' : 'Epoch' })}
+        >
+          <TabsList aria-label={t.settings.stepLabel}>
+            <TabsTrigger value="Epoch">Epoch</TabsTrigger>
+            <TabsTrigger value="Step">Step</TabsTrigger>
+          </TabsList>
+        </Tabs>
+      </SettingRow>
+
+      <SettingRow
+        grow
+        label={t.settings.emaSmoothingLabel}
+        tip={t.settings.emaSmoothingTip}
+        desc={t.settings.emaSmoothingDesc}
+      >
         <div className="flex items-center gap-3">
           {chartPrefs.emaEnabled && (
             <div className="flex items-center gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 py-1">

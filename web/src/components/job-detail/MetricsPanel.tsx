@@ -2,7 +2,6 @@ import { lazy, Suspense } from 'react';
 import { useI18n } from '../../i18n';
 import type { JobMetric } from '../../types';
 import type { ChartPrefs } from '../../hooks/useChartPrefs';
-import type { Theme } from '../../hooks/useTheme';
 import { formatMetric } from '../../utils';
 
 const MetricsPlot = lazy(() => import('../MetricsPlot').then((m) => ({ default: m.MetricsPlot })));
@@ -10,14 +9,14 @@ const MetricsPlot = lazy(() => import('../MetricsPlot').then((m) => ({ default: 
 interface MetricsPanelProps {
   curveMetrics: JobMetric[];
   testSummaryEntries: [string, number][];
-  theme: Theme;
+  updatePrefs: (patch: Partial<ChartPrefs>) => void;
   prefs: ChartPrefs;
 }
 
 export function MetricsPanel({
   curveMetrics,
   testSummaryEntries,
-  theme,
+  updatePrefs,
   prefs,
 }: MetricsPanelProps) {
   const { t } = useI18n();
@@ -33,7 +32,7 @@ export function MetricsPanel({
               <div key={key} className="min-w-[80px]">
                 <div className="font-mono text-[10px] text-[var(--text-muted)]">{key}</div>
                 <div className="font-mono text-sm font-semibold tabular-nums text-[var(--text-primary)]">
-                  {formatMetric(val)}
+                  {formatMetric(val, prefs.metricDecimals)}
                 </div>
               </div>
             ))}
@@ -41,7 +40,7 @@ export function MetricsPanel({
         </div>
       )}
       <Suspense fallback={<span role="status">{t.app.loading}</span>}>
-        <MetricsPlot metrics={curveMetrics} theme={theme} prefs={prefs} />
+        <MetricsPlot metrics={curveMetrics} updatePrefs={updatePrefs} prefs={prefs} />
       </Suspense>
     </div>
   );

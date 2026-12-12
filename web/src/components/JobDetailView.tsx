@@ -25,7 +25,6 @@ import {
   isOOMOrSigkill,
   isTerminalStatus,
 } from '../utils';
-import type { Theme } from '../hooks/useTheme';
 import { useJobLogs, useJobMetrics } from '../hooks/useJobData';
 import { FilesPanel } from './job-detail/FilesPanel';
 import { LogsPanel, type LogLevelFilter } from './job-detail/LogsPanel';
@@ -44,14 +43,13 @@ interface JobDetailViewProps {
   job: Job;
   node?: Node;
   connected: boolean;
-  theme: Theme;
   onClose: () => void;
   onRefresh: () => void;
 }
 
 type DetailTab = 'logs' | 'messages' | 'metrics' | 'files';
 
-export function JobDetailView({ job, node, connected, theme, onClose, onRefresh }: JobDetailViewProps) {
+export function JobDetailView({ job, node, connected, onClose, onRefresh }: JobDetailViewProps) {
   const { t } = useI18n();
   const feedback = useFeedback();
   const [tab, setTab] = useState<DetailTab>('logs');
@@ -388,7 +386,7 @@ export function JobDetailView({ job, node, connected, theme, onClose, onRefresh 
           <MetricsPanel
             curveMetrics={curveMetrics}
             testSummaryEntries={testSummaryEntries}
-            theme={theme}
+            updatePrefs={updatePrefs}
             prefs={prefs}
           />
         )}

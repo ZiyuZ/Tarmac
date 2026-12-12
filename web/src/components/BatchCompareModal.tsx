@@ -2,6 +2,8 @@ import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { Download } from 'lucide-react';
 import { Button } from './ui/button';
 import { exportCsv } from './analytics/csv';
+import { useChartPrefs } from '../hooks/useChartPrefs';
+import { isMinimizeMetric } from './analytics/metrics';
 import { formatMetric } from '../utils';
 import { api } from '../api';
 import { interpolate, useI18n } from '../i18n';
@@ -30,15 +32,9 @@ interface BatchCompareModalProps {
   onSelectJob: (jobId: string) => void;
 }
 
-const MINIMIZE_PATTERNS = ['loss', 'err', 'mse', 'mae', 'perplexity'];
-
-function isMinimizeMetric(key: string): boolean {
-  const lower = key.toLowerCase();
-  return MINIMIZE_PATTERNS.some((p) => lower.includes(p));
-}
-
 export function BatchCompareModal({ batchId, onClose, onSelectJob }: BatchCompareModalProps) {
   const { t } = useI18n();
+  const { prefs } = useChartPrefs();
   const [summary, setSummary] = useState<BatchMetricsSummary | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -150,7 +146,8 @@ export function BatchCompareModal({ batchId, onClose, onSelectJob }: BatchCompar
 
   return (
     <Dialog open={!!batchId} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-4xl">
+      {/* Reserve space before the summary and the chart bundle arrive. */}
+      <DialogContent className="h-[min(85dvh,34rem)] max-w-4xl">
         <DialogHeader>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="min-w-0 [overflow-wrap:anywhere]">
@@ -177,7 +174,7 @@ export function BatchCompareModal({ batchId, onClose, onSelectJob }: BatchCompar
             </Tabs>
           </div>
         </DialogHeader>
-        <DialogBody>
+        <DialogBody className="flex flex-col">
           {error && (
             <Alert tone="danger" className="mb-3">
               {error}
@@ -201,6 +198,7 @@ export function BatchCompareModal({ batchId, onClose, onSelectJob }: BatchCompar
               }
             >
               <ComparisonCurves
+                prefs={prefs}
                 summary={summary}
                 onSelectJob={(id) => {
                   onSelectJob(id);
@@ -216,7 +214,7 @@ export function BatchCompareModal({ batchId, onClose, onSelectJob }: BatchCompar
                   {t.analytics.csv}
                 </Button>
               </div>
-              <div className="max-h-[60vh] overflow-auto rounded-lg border border-[var(--border-hairline)]">
+              <div className="min-h-0 overflow-auto rounded-lg border border-[var(--border-hairline)]">
                 <Table>
                   <TableHeader>
                     <TableRow>
@@ -287,7 +285,7 @@ export function BatchCompareModal({ batchId, onClose, onSelectJob }: BatchCompar
                                     : 'text-[var(--text-secondary)]'
                                 }`}
                               >
-                                {typeof val === 'number' ? formatMetric(val) : '—'}
+                                {typeof val === 'number' ? formatMetric(val, prefs.metricDecimals) : '—'}
                               </TableCell>
                             );
                           })}

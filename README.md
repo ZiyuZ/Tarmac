@@ -202,15 +202,15 @@ test -e tarmac_job.py || tarmac python > tarmac_job.py
 
 ### Reporting example
 
-Use `message` for stage changes, `progress` for the progress bar and `metrics` for numeric curves. Final values from `summary` or `phase="test"` appear in Test Summary and Batch Comparison.
+Use `message` for stage changes and `metrics` for training measurements. A percentage sent with `job.progress(45)` only updates job progress. Final values from `summary` or `phase="test"` appear in Test Summary and Batch Comparison.
 
 ```python
 import tarmac_job as job
 
+epoch = 7
+job.progress(step=epoch, total=100)                    # 7% progress bar
+job.metrics(step=epoch, loss=0.62, lr=1e-7)            # phase="train" by default
 job.message("evaluating")                              # stage transition
-job.progress(step=7, total=100)                        # 7% progress bar
-job.progress(45, step=45)                              # explicit percentage
-job.metrics({"loss": 0.62, "val/AP": 0.83}, step=7)    # train curve/table (phase="train" default)
 job.metrics({"test/AP": 0.87}, phase="test")           # Test Summary & Batch Compare
 job.summary({"test/AP": 0.87, "test/loss": 0.19})      # final summary values
 
@@ -218,9 +218,17 @@ path = job.artifact("predictions.json")                # inside $TARMAC_ARTIFACT
 path.write_text('{"ok": true}')
 
 print("plain stdout/stderr is streamed to the Logs tab")
-job.log("training", level="INFO", epoch=1, loss=0.3)
+job.log("training", level="INFO", epoch=epoch, loss=0.62)
 job.get_logger("train").warning("high learning rate")
 ```
+
+The training table and curves use the same `step`, labeled **Epoch** by default. If you report per training step, select **Step** in **Settings → Appearance & Language**. You can also choose 1–6 decimal places (default 4). Integers display without decimals. These settings leave the raw values unchanged.
+
+Use names such as `train/loss` and `val/AP` to group metrics by prefix. Reports for the same phase and step share a row, with the latest value for each key. Auto layout splits more than five curves or widely different scales into panels. Hover to inspect the same step across panels. In overlay mode, hover over a legend item to preview one series or click to select several. Table header arrows indicate whether lower or higher values win.
+
+Select the activity indicator in the queue to inspect the worker heartbeat, log writes, reports and CPU activity. Updated Linux and WSL workers sample process groups every two seconds. After two quiet minutes the UI shows a reminder. The job may still be waiting for data. GPU load includes other processes on the same device.
+
+After a retry, the dashboard shows only the current attempt's metrics. `GET /api/jobs/{id}/metrics` includes earlier attempts. Append `?attempt=current` for the current attempt only.
 
 Reporting calls are no-ops when `TARMAC_REPORT_URL` is unset, so the same script runs locally unchanged (`job.artifact()` still works and writes into the local artifacts directory). Use `job.Reporter.from_env(strict=True)` when you instead want missing configuration or delivery failures to raise:
 

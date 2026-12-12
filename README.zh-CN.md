@@ -202,15 +202,15 @@ test -e tarmac_job.py || tarmac python > tarmac_job.py
 
 ### 上报示例
 
-用 `message` 记录阶段切换，用 `progress` 更新进度，用 `metrics` 记录数值曲线。用 `summary` 或 `phase="test"` 上报的最终指标会出现在测试摘要和批次对比中。
+用 `message` 记录阶段切换，用 `metrics` 上报训练指标。`job.progress(45)` 上报的百分比只用于更新任务进度。用 `summary` 或 `phase="test"` 上报的最终指标会出现在测试摘要和批次对比中。
 
 ```python
 import tarmac_job as job
 
+epoch = 7
+job.progress(step=epoch, total=100)                    # 按 7% 更新进度条
+job.metrics(step=epoch, loss=0.62, lr=1e-7)            # 默认 phase="train"
 job.message("evaluating")                              # 阶段切换提示
-job.progress(step=7, total=100)                        # 按 7% 更新进度条
-job.progress(45, step=45)                              # 直接指定百分比
-job.metrics({"loss": 0.62, "val/AP": 0.83}, step=7)    # 训练曲线/数据表（默认 phase="train"）
 job.metrics({"test/AP": 0.87}, phase="test")           # 测试摘要与批次对比
 job.summary({"test/AP": 0.87, "test/loss": 0.19})      # 最终汇总指标
 
@@ -218,9 +218,17 @@ path = job.artifact("predictions.json")                # 位于 $TARMAC_ARTIFACT
 path.write_text('{"ok": true}')
 
 print("普通 stdout/stderr 会实时进入 Logs 面板")
-job.log("training", level="INFO", epoch=1, loss=0.3)
+job.log("training", level="INFO", epoch=epoch, loss=0.62)
 job.get_logger("train").warning("学习率偏高")
 ```
+
+训练表格和曲线共用上报的 `step`，默认标为 **Epoch**。按训练步上报时，可在「设置 → 外观与语言」中切换为 **Step**。指标可显示 1–6 位小数，默认 4 位，整数直接显示。这些设置不改变原始数据。
+
+指标名可用 `train/loss` 和 `val/AP` 这类前缀分组。同一阶段和同一 `step` 的分次上报合并展示，重复字段取最新值。自动布局在曲线超过 5 条或数值跨度相差过大时切换为分图。分图共用横轴，悬停可同步查看同一轮的数值。叠加模式下悬停图例可预览单条曲线，点击可多选。表头箭头标出每列取最小值还是最大值。
+
+在任务队列点击活动提示可查看节点心跳、最近日志、任务上报和 CPU 活动。新版 Linux 和 WSL Worker 每 2 秒采样进程组。连续静默 2 分钟只会提示，任务仍可能在等待数据。GPU 利用率包含同卡的其他进程。
+
+任务重试后，页面只显示本次运行的指标。`GET /api/jobs/{id}/metrics` 可查询历次运行的指标，追加 `?attempt=current` 可只查本次。
 
 当 `TARMAC_REPORT_URL` 未设置时，上报调用均为静默 no-op，因此同一脚本可在本地直接运行（`job.artifact()` 仍会正常写入本地产物目录）。若希望缺少配置或上报失败时直接抛错，可使用 `job.Reporter.from_env(strict=True)`：
 
