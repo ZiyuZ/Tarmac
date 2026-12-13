@@ -326,6 +326,20 @@ func TestCLISkillAndHelpFlags(t *testing.T) {
 		t.Fatalf("installed skill content mismatch")
 	}
 
+	for _, topic := range []string{"submit", "callbacks", "results", "operations", "reporting"} {
+		link := "references/" + topic + ".md"
+		if !strings.Contains(skillOut, "]("+link+")") {
+			t.Fatalf("missing skill link to %s", link)
+		}
+		installed, err := os.ReadFile(filepath.Join(tmpDir, "tarmac", link))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(installed) == 0 || string(installed) != runCLI(t, "skill", topic) {
+			t.Fatalf("installed guide differs from CLI for %s", topic)
+		}
+	}
+
 	// Re-install targeting <tmp>/tarmac directly with -j should not nest tarmac/tarmac
 	reinstOut := runCLI(t, "skill", "install", "-d", filepath.Join(tmpDir, "tarmac"), "-j")
 	var resp struct {

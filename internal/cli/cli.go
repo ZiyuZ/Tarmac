@@ -185,11 +185,11 @@ Commands:
   purge      Permanently delete archived batches and their files (--dry-run to preview)
   service    Install, uninstall, restart, or inspect server/worker daemon
   python     Show the Python SDK source or vendor it into a project (see --help)
-  skill      Print or install the bundled Agent Skill (SKILL.md)
+  skill      Print or install the bundled Agent Skill
   update     Check for and install the latest tarmac release
   version    Print tarmac version
 
-Run 'tarmac <command> -h' for command flags, or 'tarmac skill' for the full agent guide.`)
+Run 'tarmac <command> -h' for command flags, or 'tarmac skill' for the agent guide.`)
 }
 
 func defaultDataDir() string {
