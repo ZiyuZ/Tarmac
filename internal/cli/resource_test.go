@@ -204,6 +204,14 @@ func TestResourceValidation(t *testing.T) {
 		{"rm", "--node", "gpu", "x"}, {"rm", "--node", "gpu", "--yes", "x", "y"},
 		{"rm", "--node", "gpu", "--yes", "."}, {"rm", "--node", "gpu", "--yes", "../x"},
 		{"get", "--node", "gpu", "/x"}, {"ls", "--node", "gpu", "--project", "../x"},
+		{"add", "--node", "gpu", "name"}, {"add", "--node", "gpu", "a/b", "/x"},
+		{"add", "--node", "gpu", "name", "relative"}, {"unlink", "--node", "gpu", "a/b"},
+		{"ls", "--node", "gpu", "--all"}, {"ls", "--node", "gpu", "--paths", "-t"},
+		{"ls", "--node", "gpu", "--external", "--all", "--shared"},
+		{"ls", "--node", "gpu", "--external", "--all", "--project", "x"},
+		{"ls", "--node", "gpu", "--external", "--all", "--paths"},
+		{"ls", "--node", "gpu", "--external", "--sizes"},
+		{"ls", "--node", "gpu", "--external", "subdir"},
 	} {
 		resourceFailure(t, server.URL, args...)
 	}
@@ -231,6 +239,15 @@ func TestResourceRoundTrip(t *testing.T) {
 	}
 	if got := run("ls", "--sizes"); !strings.Contains(got, `"size":7`) {
 		t.Fatalf("unexpected directory size: %s", got)
+	}
+	var paths map[string]string
+	if err := json.Unmarshal([]byte(run("ls", "--paths", "--query", "MODEL", "dataset")), &paths); err != nil {
+		t.Fatal(err)
+	}
+	nodePath, err := filepath.EvalSymlinks(paths["model.bin"])
+	expected, errExpected := filepath.EvalSymlinks(filepath.Join(root, "projects", "demo", "dataset", "model.bin"))
+	if err != nil || errExpected != nil || nodePath != expected {
+		t.Fatalf("invalid managed paths: %v %v", paths, err)
 	}
 	dst := filepath.Join(t.TempDir(), "copy")
 	run("get", "dataset/model.bin", dst)

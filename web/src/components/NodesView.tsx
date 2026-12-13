@@ -284,6 +284,7 @@ export function NodesView({ nodes, onRefresh }: NodesViewProps) {
                               onClick={async () => {
                                 const ok = await feedback.confirm({
                                   title: <ConfirmQuestion template={t.nodes.confirmDelete} name={node.id} />,
+                                  description: t.nodes.deleteReferences,
                                   confirmLabel: t.common.delete,
                                   destructive: true,
                                 });

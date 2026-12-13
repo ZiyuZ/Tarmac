@@ -179,7 +179,7 @@ func (s *Server) listResources(w http.ResponseWriter, r *http.Request, owner str
 		if !info.IsDir() && !info.Mode().IsRegular() {
 			continue
 		}
-		entry := model.ResourceEntry{Name: item.Name(), IsDir: info.IsDir(), ModTime: info.ModTime().Unix()}
+		entry := model.ResourceEntry{Path: filepath.Join(root.Name(), item.Name()), Name: item.Name(), IsDir: info.IsDir(), ModTime: info.ModTime().Unix()}
 		if !info.IsDir() {
 			entry.Size = info.Size()
 		} else if sizes {
@@ -189,7 +189,7 @@ func (s *Server) listResources(w http.ResponseWriter, r *http.Request, owner str
 			}
 		}
 		if !projects {
-			entry.Token = s.resourceToken(owner, filepath.Join(root.Name(), item.Name()), info)
+			entry.Token = s.resourceToken(owner, entry.Path, info)
 		}
 		list.Entries = append(list.Entries, entry)
 	}

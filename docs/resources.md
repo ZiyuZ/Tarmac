@@ -31,11 +31,27 @@ data = job.project_resources_dir / "events-v1.csv"
 
 Both SDK paths are `pathlib.Path` objects when set and `None` otherwise. For a generated cache, write to a versioned directory and use [dependencies](jobs.md#submit-dependent-jobs) so consumers wait for preparation. Specify the same node for every job. Tarmac does not replicate files between nodes.
 
-## Manage files
+## Register files already on the node
+
+In **Resources → External** or with the CLI, give an existing file or directory a name. The controller saves its absolute path even when the node is offline. Tarmac does not check, copy, browse or download these files.
+
+```sh
+tarmac resource add --node worker-01 imagenet /datasets/imagenet
+tarmac resource add --node worker-01 --shared bert /models/bert
+tarmac resource ls --node worker-01 --external --all --query image
+```
+
+Each job receives the current paths at dispatch as a JSON object in `TARMAC_EXTERNAL_RESOURCES`. In Python, `job.external_resources["imagenet"]` and `job.external_resources["shared/bert"]` return `pathlib.Path` values. The dictionary is empty when unset. Check access and the dataset version before use.
+
+After moving files, run `tarmac resource add --node worker-01 --replace imagenet /new/path`. To remove just the registration, run `tarmac resource unlink --node worker-01 imagenet`. Jobs already dispatched keep their original paths.
+
+Deleting the node removes its registrations and leaves the original files in place. Registration cannot protect files from cleanup at their original location. Avoid job output and resettable workspaces. Each project and the shared scope have separate 60 KiB limits on the JSON-encoded path map.
+
+## Manage uploaded files
 
 In **Resources**, select a connected node to browse, create folders, upload or download a file, or confirm permanent deletion. To upload a directory, use `tarmac resource put`. Uploads do not overwrite existing entries.
 
-Add `--sizes` to `ls` or `projects` to calculate directory sizes on demand.
+Use `ls --query TEXT` to filter names and paths, or `ls --paths` to get a JSON map of names to absolute paths in one scope. Both work with `--external`. For managed files, add `--sizes` to `ls` or `projects` to calculate directory sizes on demand.
 
 ```sh
 tarmac resource projects --node worker-01

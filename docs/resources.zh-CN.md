@@ -31,11 +31,27 @@ data = job.project_resources_dir / "events-v1.csv"
 
 SDK 读取到路径时返回 `pathlib.Path`，缺少对应环境变量时返回 `None`。如果缓存由任务生成，建议用版本号区分目录，并设置[任务依赖](jobs.zh-CN.md#提交有依赖关系的任务)，等缓存写完再读取。准备和使用缓存的任务都应指定同一个节点，Tarmac 不会跨节点复制资源。
 
-## 管理文件
+## 登记节点上已有的文件
+
+在「资源 → 外部资源」或命令行中，给已有的文件或目录起个名字。控制端只保存节点上的绝对路径，节点离线时也能登记。Tarmac 不检查或复制源文件，也不提供这些文件的浏览和下载。
+
+```sh
+tarmac resource add --node worker-01 imagenet /datasets/imagenet
+tarmac resource add --node worker-01 --shared bert /models/bert
+tarmac resource ls --node worker-01 --external --all --query image
+```
+
+派发任务时，Tarmac 把当时的路径映射写入环境变量 `TARMAC_EXTERNAL_RESOURCES`（JSON 对象）。在 Python 中，用 `job.external_resources["imagenet"]` 和 `job.external_resources["shared/bert"]` 读取对应的 `pathlib.Path`。未设置环境变量时，字典为空。使用前请检查访问权限和数据版本。
+
+搬移文件后，用 `tarmac resource add --node worker-01 --replace imagenet /new/path` 更新路径。执行 `tarmac resource unlink --node worker-01 imagenet` 只取消登记，源文件保留。已派发的任务仍使用原路径。
+
+删除节点会移除该节点的外部资源登记，原始文件保留。登记不会保护原文件免受所在目录的清理规则影响，请避开任务输出和会重置的工作区。每个项目和节点共享区的路径映射各限 60 KiB，按 JSON 编码后的大小计算。
+
+## 管理上传的文件
 
 在「资源」页选择已连接的节点，可以浏览资源、新建文件夹、上传或下载单个文件，也可以确认后永久删除文件或目录。上传整个目录请用 `tarmac resource put`，上传不会覆盖已有资源。
 
-在 `ls` 或 `projects` 后加 `--sizes` 可按需统计目录占用。
+在 `ls` 后加 `--query TEXT` 可按名称或路径筛选，加 `--paths` 可获取单个范围内名称到绝对路径的 JSON 映射。两者也适用于 `--external`。查询托管资源时，在 `ls` 或 `projects` 后加 `--sizes` 可按需统计目录占用。
 
 ```sh
 tarmac resource projects --node worker-01

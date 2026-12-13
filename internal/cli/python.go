@@ -51,7 +51,15 @@ Persistent paths on the execution node
   job.project_resources_dir   Current project's datasets and caches
   job.resources_dir           Shared across projects on this node
 
-Each is a pathlib.Path or None if unset. See "tarmac skill resources".
+Both are pathlib.Path values or None if unset.
+
+External paths registered on this node
+  job.external_resources["imagenet"]      Current project
+  job.external_resources["shared/bert"]   Shared across projects
+
+The worker supplies TARMAC_EXTERNAL_RESOURCES as JSON. The SDK returns a
+dictionary of paths, empty if unset. Verify the paths before use.
+See "tarmac skill resources".
 
 Reports use the worker environment automatically. Outside Tarmac, job.enabled
 is False. Iteration, logs and local artifact files still work.

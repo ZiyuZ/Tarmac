@@ -4,6 +4,7 @@ The worker sets these variables for each job.
 
 - `TARMAC_JOB_ID`, `TARMAC_JOB_NAME` and `TARMAC_BATCH_ID` identify the job and batch.
 - `TARMAC_PROJECT_RESOURCES_DIR` and `TARMAC_RESOURCES_DIR` locate [project and shared resources](resources.md). Read them in Python as `job.project_resources_dir` and `job.resources_dir`.
+- `TARMAC_EXTERNAL_RESOURCES` maps registered names to node paths as JSON. Python exposes `job.external_resources` with project keys like `imagenet` and shared keys like `shared/bert`.
 - `TARMAC_OUTPUT_DIR` stores persistent job output available via `tarmac pull`.
 - `TARMAC_ARTIFACTS_DIR` holds lightweight files collected at completion. Use the Files tab or `tarmac pull` to retrieve them.
 - `TARMAC_REPORT_URL` accepts JSON reports for this execution. Read the value inside the job and keep it out of logs.

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { resourceExpression, resourceURL, validResourceName } from '../src/resources.ts';
+import {
+  externalURL, filterExternal, resourceExpression, resourceURL, validExternalPath, validResourceName,
+} from '../src/resources.ts';
 
 const project = (...parts) => ({ node: 'gpu#1', scope: 'project', parts });
 const shared = (...parts) => ({ node: 'gpu#1', scope: 'shared', parts });
@@ -59,4 +61,29 @@ test('recursive sizes are opt-in on each listing, including the projects index',
     assert.deepEqual(params(target, { sizes: '1' }), { ...normal, sizes: '1' });
     assert.deepEqual(params(target), normal);
   }
+});
+
+test('external references use a separate controller endpoint and absolute POSIX paths', () => {
+  assert.equal(externalURL('gpu #1'), '/api/nodes/gpu%20%231/resources/external');
+  for (const value of ['', 'dataset.pt', './data', '~/datasets', 'C:\\data', '/', '//./', '/../x', '/x/..', '/data\nset', '/x\u0085']) {
+    assert.equal(validExternalPath(value), false, value);
+  }
+  for (const value of ['/mnt/data', '/mnt/models v2/模型.pt', '/mnt/..other', '/not/mounted/yet']) {
+    assert.equal(validExternalPath(value), true, value);
+  }
+});
+
+test('external search intersects scope with names or paths even for projects named like filter options', () => {
+  const entries = [
+    { project: 'shared', name: 'Checkpoint', path: '/mnt/run' },
+    { project: '', name: 'Checkpoint', path: '/mnt/backup' },
+    { project: 'projects', name: 'Inputs', path: '/data/Training' },
+  ];
+  const search = (scope, query = '') => filterExternal(entries, scope, query);
+  assert.deepEqual(search('all', ' CHECK '), entries.slice(0, 2));
+  assert.deepEqual(search('shared'), [entries[1]]);
+  assert.deepEqual(search('projects'), [entries[0], entries[2]]);
+  assert.deepEqual(search('projects', '/backup'), []);
+  assert.deepEqual(search('project:shared'), [entries[0]]);
+  assert.deepEqual(search('project:projects', 'training'), [entries[2]]);
 });

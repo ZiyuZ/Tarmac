@@ -195,6 +195,16 @@ func TestWorkerUpgradeWaitsForAck(t *testing.T) {
 			t.Fatalf("unexpected dispatch during update: %+v %+v", plan, why)
 		}
 	}
+	for path, want := range map[string]int{
+		"/api/nodes/local/resources?scope=shared": http.StatusServiceUnavailable,
+		"/api/nodes/local/resources/external":     http.StatusOK,
+	} {
+		rec := httptest.NewRecorder()
+		c.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != want {
+			t.Fatalf("resource access during upgrade: %s: got %d, want %d", path, rec.Code, want)
+		}
+	}
 	if acks.Load() != 2 {
 		t.Fatalf("ack attempts: %d", acks.Load())
 	}

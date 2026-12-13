@@ -889,7 +889,7 @@ func (c *Controller) dispatchJob(ctx context.Context, candidate *model.Job, plan
 		mergedEnv[k] = v
 	}
 
-	execResp, err := client.Exec(ctx, model.WorkerExecRequest{
+	request := model.WorkerExecRequest{
 		ResourceRoot: node.ResourceRoot,
 		Project:      plan.project,
 		StorageID:    job.StorageID,
@@ -904,7 +904,14 @@ func (c *Controller) dispatchJob(ctx context.Context, candidate *model.Job, plan
 		GPUs:         gpus,
 		OutputDir:    outputDir,
 		ArtifactsDir: filepath.Join(outputDir, "artifacts"),
-	})
+	}
+	// Snapshot the selected node's references after sync, without persisting
+	// machine-specific paths in the submitted job or carrying them into retries.
+	var execResp *model.WorkerExecResponse
+	request.Env["TARMAC_EXTERNAL_RESOURCES"], err = c.store.ExternalResourceEnv(ctx, node.ID, plan.project)
+	if err == nil {
+		execResp, err = client.Exec(ctx, request)
+	}
 	if err != nil {
 		job.Status = model.JobStatusFailed
 		job.FailureReason = fmt.Sprintf("worker exec failed: %v", err)

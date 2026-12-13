@@ -4,6 +4,7 @@ import { api } from '../api';
 import { interpolate, useI18n } from '../i18n';
 import { resourceExpression, type ResourceEntry, type ResourceLocation } from '../resources';
 import type { Node } from '../types';
+import { ExternalResources } from './resources/ExternalResources';
 import { FolderSizes } from './resources/FolderSizes';
 import { FolderDialog } from './resources/FolderDialog';
 import { ResourceList } from './resources/ResourceList';
@@ -22,15 +23,23 @@ export function ResourcesView({ nodes }: { nodes: Node[] }) {
   const { t } = useI18n();
   const online = nodes.filter(node => node.status === 'online');
   const preferred = online.find(node => node.is_default) ?? online[0] ?? nodes[0];
+  const [external, setExternal] = useState(false);
   const [selected, select] = useState(preferred?.id);
   const node = nodes.find(node => node.id === selected) ?? preferred;
   if (!node) {
     return <Card className="p-8 text-center text-xs text-[var(--text-muted)]">{t.app.noNodesConfigured}</Card>;
   }
-  return <ResourceBrowser key={JSON.stringify([node.id, node.resource_root])} node={node} nodes={nodes} select={select} />;
+  return <ResourceBrowser key={JSON.stringify([node.id, node.resource_root])} node={node} nodes={nodes}
+    select={select} external={external} setExternal={setExternal} />;
 }
 
-function ResourceBrowser({ node, nodes, select }: { node: Node; nodes: Node[]; select: (id: string) => void }) {
+function ResourceBrowser({ node, nodes, select, external, setExternal }: {
+  node: Node;
+  nodes: Node[];
+  select: (id: string) => void;
+  external: boolean;
+  setExternal: (external: boolean) => void;
+}) {
   const { t } = useI18n();
   const r = t.resources;
   const feedback = useFeedback();
@@ -47,7 +56,7 @@ function ResourceBrowser({ node, nodes, select }: { node: Node; nodes: Node[]; s
     error?: string;
   }>();
   const current = listing?.location === location ? listing : undefined;
-  const online = node.status === 'online';
+  const online = !external && node.status === 'online';
   const loading = online && current?.revision !== revision;
   const [busy, setBusy] = useState('');
   const [create, setCreate] = useState(false);
@@ -132,7 +141,7 @@ function ResourceBrowser({ node, nodes, select }: { node: Node; nodes: Node[]; s
     <div className="@container h-full space-y-3 overflow-y-auto">
       <div className="flex flex-wrap items-center gap-2">
         <Select value={node.id} onValueChange={select} disabled={!!busy}>
-          <SelectTrigger aria-label={r.node} className="min-w-0 flex-1 bg-[var(--bg-surface)] @min-[500px]:max-w-52">
+          <SelectTrigger aria-label={r.node} className="min-w-0 flex-1 bg-[var(--bg-surface)] @max-[420px]:basis-full @min-[500px]:max-w-52">
             <SelectValue />
           </SelectTrigger>
           <SelectContent className="max-w-[calc(100vw-2rem)]">
@@ -147,15 +156,19 @@ function ResourceBrowser({ node, nodes, select }: { node: Node; nodes: Node[]; s
             ))}
           </SelectContent>
         </Select>
-        <Tabs value={scope} onValueChange={value => navigate({ ...location, scope: value === 'shared' ? 'shared' : 'project', parts: [] })}>
-          <TabsList>
+        <Tabs className="@max-[420px]:w-full" value={external ? 'external' : scope} onValueChange={value => {
+          setExternal(value === 'external');
+          if (value === 'project' || value === 'shared') navigate({ ...location, scope: value, parts: [] });
+        }}>
+          <TabsList className="@max-[420px]:w-full @max-[420px]:[&>button]:flex-1">
             <TabsTrigger value="project" disabled={!!busy} className="px-2.5">{r.projects}</TabsTrigger>
             <TabsTrigger value="shared" disabled={!!busy} className="px-2.5">{r.shared}</TabsTrigger>
+            <TabsTrigger value="external" disabled={!!busy} className="px-2.5">{r.external}</TabsTrigger>
           </TabsList>
         </Tabs>
         {online && (
-          <div className="ml-auto flex items-center justify-end gap-2 @max-[680px]:w-full">
-            <div className="flex @max-[680px]:mr-auto">
+          <div className="ml-auto flex items-center justify-end gap-2 @max-[790px]:w-full">
+            <div className="flex @max-[790px]:mr-auto">
               <Hint text={t.app.refresh}>
                 <Button variant="ghost" size="icon" aria-label={t.app.refresh} disabled={loading || !!busy} onClick={refresh}>
                   <RefreshCw className={`size-3.5 ${loading ? 'motion-safe:animate-spin' : ''}`} />
@@ -186,7 +199,9 @@ function ResourceBrowser({ node, nodes, select }: { node: Node; nodes: Node[]; s
           </div>
         )}
       </div>
-      {!online ? (
+      {external ? (
+        <ExternalResources node={node.id} onCopy={copy} />
+      ) : !online ? (
         <Card className="p-8 text-center text-xs text-[var(--text-muted)]">{r.offline}</Card>
       ) : (
         <>
@@ -246,7 +261,7 @@ function ResourceBrowser({ node, nodes, select }: { node: Node; nodes: Node[]; s
       <Dialog open={!!manualCopy} onOpenChange={open => { if (!open) setManualCopy(''); }}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>{r.copy}</DialogTitle>
+            <DialogTitle>{external ? r.copyPath : r.copy}</DialogTitle>
             <DialogDescription>{r.manualCopy}</DialogDescription>
           </DialogHeader>
           <DialogBody>

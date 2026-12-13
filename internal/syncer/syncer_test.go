@@ -108,6 +108,10 @@ func TestPureGoIncrementalSync(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(src, "run.sh"), []byte("#!/bin/sh\necho ok\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// The source permission being tested must not depend on the caller's umask.
+	if err := os.Chmod(filepath.Join(src, "run.sh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.MkdirAll(filepath.Join(src, "sub"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -167,8 +171,11 @@ func TestPureGoIncrementalSync(t *testing.T) {
 		t.Fatalf("expected .git to be excluded")
 	}
 	runInfo, err := os.Stat(filepath.Join(dst, "run.sh"))
-	if err != nil || runInfo.Mode().Perm() != 0o755 {
-		t.Fatalf("expected run.sh mode 0755, got %v (err=%v)", runInfo.Mode().Perm(), err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runInfo.Mode().Perm() != 0o755 {
+		t.Fatalf("expected run.sh mode 0755, got %v", runInfo.Mode().Perm())
 	}
 
 	// 2. No-op second sync -> 0 uploads, 0 deletes.

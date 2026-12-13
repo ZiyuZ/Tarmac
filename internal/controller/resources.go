@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"mime"
@@ -45,6 +46,11 @@ func (c *Controller) handleResources(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusServiceUnavailable, "worker is not connected")
 		return
 	}
+	// Do not start a file transfer on a worker waiting for replacement.
+	if c.transport.Draining(id) {
+		writeJSONError(w, http.StatusServiceUnavailable, "managed resources unavailable until the worker finishes its current jobs and updates")
+		return
+	}
 	c.mu.RLock()
 	status := c.nodeStatuses[id]
 	c.mu.RUnlock()
@@ -83,4 +89,63 @@ func (c *Controller) handleResources(w http.ResponseWriter, r *http.Request) {
 	if _, err := io.Copy(w, resp.Body); err != nil {
 		panic(http.ErrAbortHandler)
 	}
+}
+
+// External resources are node configuration. This handler never forwards an
+// arbitrary path to worker filesystem operations, even when a node is online.
+func (c *Controller) handleExternalResources(w http.ResponseWriter, r *http.Request) {
+	ctx, node := r.Context(), r.PathValue("id")
+	if _, err := c.store.GetNode(ctx, node); err != nil {
+		writeErr(w, err)
+		return
+	}
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		var project *string
+		q := r.URL.Query()
+		if q.Has("project") {
+			value := q.Get("project")
+			if len(q["project"]) != 1 || value != "" && !model.ValidProjectName(value) {
+				writeJSONError(w, http.StatusBadRequest, "invalid project")
+				return
+			}
+			project = &value
+		}
+		entries, err := c.store.ListExternalResources(ctx, node, project)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"entries": entries})
+		return
+	}
+	var body struct {
+		Project *string `json:"project"`
+		Name    string  `json:"name"`
+		Path    string  `json:"path"`
+		Token   string  `json:"token"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&body) != nil || dec.Decode(new(any)) != io.EOF || body.Project == nil || !model.ValidExternalName(body.Name) ||
+		(*body.Project != "" && !model.ValidProjectName(*body.Project)) {
+		writeJSONError(w, http.StatusBadRequest, "expected project (empty for shared) and a resource name")
+		return
+	}
+	ref := model.ExternalResource{Project: *body.Project, Name: body.Name, Path: body.Path, Token: body.Token}
+	var err error
+	switch r.Method {
+	case http.MethodPut:
+		err = c.store.SaveExternalResource(ctx, node, ref)
+	case http.MethodDelete:
+		if ref.Token == "" {
+			writeJSONError(w, http.StatusBadRequest, "missing registration token")
+			return
+		}
+		err = c.store.UnlinkExternalResource(ctx, node, ref)
+	}
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

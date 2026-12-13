@@ -25,6 +25,7 @@ __all__ = [
     "batch_id",
     "config",
     "enabled",
+    "external_resources",
     "flush",
     "job_id",
     "job_name",
@@ -46,6 +47,21 @@ def _resource_dir(name: str) -> Path | None:
     return Path(value) if value and value.strip() else None
 
 
+def _external_resources(raw: str) -> dict[str, Path]:
+    if not raw.strip():
+        return {}
+    try:
+        paths = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError("TARMAC_EXTERNAL_RESOURCES must be a JSON object") from exc
+    if not isinstance(paths, dict) or any(
+        not name.strip() or not isinstance(path, str) or not path.startswith("/")
+        for name, path in paths.items()
+    ):
+        raise ValueError("TARMAC_EXTERNAL_RESOURCES must map names to absolute paths")
+    return {name: Path(path) for name, path in paths.items()}
+
+
 job_id = os.getenv("TARMAC_JOB_ID", "")
 job_name = os.getenv("TARMAC_JOB_NAME", "")
 batch_id = os.getenv("TARMAC_BATCH_ID", "")
@@ -53,6 +69,7 @@ output_dir = Path(os.getenv("TARMAC_OUTPUT_DIR") or ".")
 artifacts_dir = Path(os.getenv("TARMAC_ARTIFACTS_DIR") or output_dir / "artifacts")
 project_resources_dir = _resource_dir("TARMAC_PROJECT_RESOURCES_DIR")
 resources_dir = _resource_dir("TARMAC_RESOURCES_DIR")
+external_resources = _external_resources(os.getenv("TARMAC_EXTERNAL_RESOURCES", ""))
 _url = os.getenv("TARMAC_REPORT_URL", "").strip()
 enabled = bool(_url)
 

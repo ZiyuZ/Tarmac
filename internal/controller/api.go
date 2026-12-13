@@ -45,6 +45,7 @@ func (c *Controller) routes() http.Handler {
 	mux.HandleFunc("GET /api/nodes/{id}/usage", c.handleNodeUsage)
 	for _, method := range []string{"GET", "PUT", "DELETE"} {
 		mux.HandleFunc(method+" /api/nodes/{id}/resources", c.handleResources)
+		mux.HandleFunc(method+" /api/nodes/{id}/resources/external", c.handleExternalResources)
 	}
 
 	// Batches

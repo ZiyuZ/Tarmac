@@ -8,6 +8,7 @@ These notes describe each release at the time it shipped. Check intervening rele
 
 | 版本 · Version | 重点 · Highlights |
 | --- | --- |
+| [v0.8.0](v0.8.0.md) | 资源管理、队列排序和批次暂停 · Resources, queue ordering and batch pause |
 | [v0.7.1](v0.7.1.md) | 进度标签、独立消息、SDK 接口变更 · Progress labels, messages and breaking SDK changes |
 | [v0.7.0](v0.7.0.md) | Worker 协议、永久清理、单文件 SDK · Worker protocol, purge and vendored SDK |
 | [v0.6.1](v0.6.1.md) | 配色与对比表 · Themes and comparison tables |

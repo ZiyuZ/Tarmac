@@ -66,19 +66,20 @@ func Open(dbPath string) (*Store, error) {
 	return &Store{db: db}, nil
 }
 
-const currentSchemaVersion = 12
+const currentSchemaVersion = 13
 
 var requiredSchemaColumns = map[string][]string{
-	"nodes":             {"id", "kind", "auto_connect", "resource_root", "worker_url", "cpu_percent", "mem_used_mb", "disk_free_gb", "os_info", "hostname"},
-	"batches":           {"id", "on_failure", "notify_on", "summary_cursor_at", "archived_at", "archive_token", "purge_pending", "purge_error", "paused"},
-	"jobs":              {"storage_id", "id", "batch_id", "name", "sync_summary_json", "status", "clean_workspace", "inject_python", "attempt", "execution_id", "silent_cancel"},
-	"job_attempts":      {"storage_id", "job_id", "output_dir", "output_removed", "attempt", "execution_id", "status", "assigned_node", "exit_code", "failure_reason", "started_at", "finished_at"},
-	"job_deps":          {"job_id", "depends_on_job_id"},
-	"job_metrics":       {"id", "job_id", "execution_id", "report_index", "phase", "message", "metrics_json", "config_json", "conclusion"},
-	"notifiers":         {"name", "kind", "config_json"},
-	"notification_logs": {"id", "batch_id", "notifier_name", "status", "archived"},
-	"node_usage":        {"id", "node_id", "cpu_percent", "vram_used_mb"},
-	"settings":          {"key", "value"},
+	"external_resources": {"node_id", "project", "name", "path", "token"},
+	"nodes":              {"id", "kind", "auto_connect", "resource_root", "worker_url", "cpu_percent", "mem_used_mb", "disk_free_gb", "os_info", "hostname"},
+	"batches":            {"id", "on_failure", "notify_on", "summary_cursor_at", "archived_at", "archive_token", "purge_pending", "purge_error", "paused"},
+	"jobs":               {"storage_id", "id", "batch_id", "name", "sync_summary_json", "status", "clean_workspace", "inject_python", "attempt", "execution_id", "silent_cancel"},
+	"job_attempts":       {"storage_id", "job_id", "output_dir", "output_removed", "attempt", "execution_id", "status", "assigned_node", "exit_code", "failure_reason", "started_at", "finished_at"},
+	"job_deps":           {"job_id", "depends_on_job_id"},
+	"job_metrics":        {"id", "job_id", "execution_id", "report_index", "phase", "message", "metrics_json", "config_json", "conclusion"},
+	"notifiers":          {"name", "kind", "config_json"},
+	"notification_logs":  {"id", "batch_id", "notifier_name", "status", "archived"},
+	"node_usage":         {"id", "node_id", "cpu_percent", "vram_used_mb"},
+	"settings":           {"key", "value"},
 }
 
 func initOrValidateSchema(db *sql.DB, dsn string) error {
@@ -102,7 +103,7 @@ func initOrValidateSchema(db *sql.DB, dsn string) error {
 		if tables != 0 {
 			return fmt.Errorf("incompatible database schema at %s (unversioned): please remove or rename this file and restart tarmac server", dbLoc)
 		}
-		if _, err := tx.Exec(schemaSQL + purgeSchema + storageSchema + nodeConnectionSchema + batchPauseSchema + resourceSchema); err != nil {
+		if _, err := tx.Exec(schemaSQL + purgeSchema + storageSchema + nodeConnectionSchema + batchPauseSchema + resourceSchema + externalResourceSchema); err != nil {
 			return fmt.Errorf("init schema: %w", err)
 		}
 	case 1:
@@ -175,6 +176,11 @@ func initOrValidateSchema(db *sql.DB, dsn string) error {
 	case 11:
 		if _, err := tx.Exec(resourceSchema); err != nil {
 			return fmt.Errorf("upgrade node resource directories in %s: %w", dbLoc, err)
+		}
+		fallthrough
+	case 12:
+		if _, err := tx.Exec(externalResourceSchema); err != nil {
+			return fmt.Errorf("upgrade external resources in %s: %w", dbLoc, err)
 		}
 	case currentSchemaVersion:
 	default:

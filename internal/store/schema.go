@@ -52,6 +52,17 @@ const batchPauseSchema = `ALTER TABLE batches ADD COLUMN paused INTEGER NOT NULL
 
 const resourceSchema = `ALTER TABLE nodes ADD COLUMN resource_root TEXT NOT NULL DEFAULT '';`
 
+const externalResourceSchema = `
+CREATE TABLE external_resources (
+	node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+	project TEXT NOT NULL,
+	name TEXT NOT NULL,
+	path TEXT NOT NULL,
+	token TEXT NOT NULL,
+	PRIMARY KEY (node_id, project, name)
+);
+`
+
 const schemaSQL = `
 CREATE TABLE IF NOT EXISTS nodes (
 	id TEXT PRIMARY KEY,

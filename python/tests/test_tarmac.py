@@ -110,19 +110,41 @@ class TarmacTest(unittest.TestCase):
             from pathlib import Path
             assert job.project_resources_dir == Path("/data/project files")
             assert job.resources_dir == Path("/data/shared")
+            assert job.external_resources == {
+                "imagenet": Path("/mnt/data/图像 v1"),
+                "shared/imagenet": Path("/mnt/public/imagenet"),
+            }
             assert not job.enabled
             """,
             TARMAC_PROJECT_RESOURCES_DIR="/data/project files",
             TARMAC_RESOURCES_DIR="/data/shared",
+            TARMAC_EXTERNAL_RESOURCES=json.dumps(
+                {
+                    "imagenet": "/mnt/data/图像 v1",
+                    "shared/imagenet": "/mnt/public/imagenet",
+                }
+            ),
             TARMAC_REPORT_URL="",
         )
         self.run_job(
             """
             assert job.project_resources_dir is None
             assert job.resources_dir is None
+            assert job.external_resources == {}
             """,
             TARMAC_RESOURCES_DIR="",
         )
+
+    def test_invalid_external_resources(self):
+        for raw in (
+            "{",
+            "[]",
+            '{"dataset": null}',
+            '{"dataset": ""}',
+            '{"dataset": "local"}',
+        ):
+            with self.assertRaisesRegex(ValueError, "TARMAC_EXTERNAL_RESOURCES"):
+                tarmac._external_resources(raw)
 
     def test_offline_and_artifact_paths(self):
         with TemporaryDirectory() as tmp:

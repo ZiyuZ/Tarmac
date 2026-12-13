@@ -21,9 +21,26 @@ func TestBundledPythonReports(t *testing.T) {
 	}
 	env := setupTestController(t)
 	registerAndStartLocalNode(t, env)
+	projectDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(projectDir, ".tarmac.toml"), []byte("project = 'vision'"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, project := range []string{"", "vision", "another"} {
+		path := filepath.Join(t.TempDir(), "input data")
+		if err := os.WriteFile(path, []byte("owner="+project), 0600); err != nil {
+			t.Fatal(err)
+		}
+		ref := model.ExternalResource{Project: project, Name: "sample", Path: path}
+		if err := env.store.SaveExternalResource(t.Context(), "local", ref); err != nil {
+			t.Fatal(err)
+		}
+	}
 	script := `import tarmac as job
 assert job.project_resources_dir.is_dir() and job.resources_dir.is_dir()
 assert job.project_resources_dir != job.resources_dir
+assert set(job.external_resources) == {"sample", "shared/sample"}
+assert job.external_resources["sample"].read_text() == "owner=vision"
+assert job.external_resources["shared/sample"].read_text() == "owner="
 assert job.enabled and job.batch_id == "sdk" and job.job_id and job.job_name == "example"
 assert job.message("started" + "x" * 70000)
 assert job.progress(25, label="Epoch 1/4")
@@ -36,8 +53,8 @@ assert job.config({"build": ["test", 42]})
 job.artifact("results/score.txt").write_text("0.9", encoding="utf-8")
 `
 	code, data := doJSONReq(t, "POST", env.baseURL+"/api/jobs", map[string]any{
-		"batch_id": "sdk", "name": "example", "inject_python": true, "command": []string{py, "-c", script}, "max_retries": 0,
-		"env": map[string]string{"PYTHONPATH": t.TempDir(), "HTTP_PROXY": "http://127.0.0.1:1", "NO_PROXY": ""},
+		"batch_id": "sdk", "name": "example", "work_dir": projectDir, "inject_python": true, "command": []string{py, "-c", script}, "max_retries": 0,
+		"env": map[string]string{"TARMAC_EXTERNAL_RESOURCES": "override", "PYTHONPATH": t.TempDir(), "HTTP_PROXY": "http://127.0.0.1:1", "NO_PROXY": ""},
 	})
 	var submitted model.Job
 	if code != http.StatusCreated || json.Unmarshal(data, &submitted) != nil {

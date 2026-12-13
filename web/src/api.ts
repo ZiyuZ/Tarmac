@@ -1,4 +1,7 @@
-import { resourceURL, type ResourceEntry, type ResourceLocation } from './resources';
+import {
+  externalURL, resourceURL, type ExternalRegistration, type ExternalResource,
+  type ResourceEntry, type ResourceLocation,
+} from './resources';
 import { controllerClock } from './clock';
 import type {
   Batch,
@@ -107,6 +110,15 @@ export const api = {
     request<{ ok: boolean }>(resourceURL(location, { mkdir: '1' }), { method: 'PUT' }),
   deleteResource: (location: ResourceLocation, token: string) =>
     request<{ ok: boolean }>(resourceURL(location, { token }), { method: 'DELETE' }),
+
+  listExternal: (node: string) =>
+    request<{ entries: ExternalResource[] }>(externalURL(node)),
+  saveExternal: (node: string, entry: ExternalRegistration) =>
+    request<{ ok: boolean }>(externalURL(node), { method: 'PUT', body: JSON.stringify(entry) }),
+  removeExternal: (node: string, { project, name, token }: ExternalResource) =>
+    request<{ ok: boolean }>(externalURL(node), {
+      method: 'DELETE', body: JSON.stringify({ project, name, token }),
+    }),
 
   // Batches
   listBatches: (archived?: boolean) => {

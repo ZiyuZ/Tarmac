@@ -2,7 +2,9 @@ package model
 
 import (
 	"io/fs"
+	"path"
 	"strings"
+	"unicode"
 )
 
 // Resource paths use slash separators on all platforms. The empty path
@@ -49,7 +51,28 @@ func ValidProjectName(name string) bool {
 	return true
 }
 
+func ValidExternalName(name string) bool {
+	return ValidResourcePath(name) && !strings.Contains(name, "/") && strings.IndexFunc(name, unicode.IsControl) < 0
+}
+
+// A reference names a path on the execution node. Never resolve it on the
+// controller or interpret it as shell input.
+func ValidExternalPath(value string) bool {
+	return path.IsAbs(value) && path.Clean(value) != "/" && strings.IndexFunc(value, unicode.IsControl) < 0 &&
+		!strings.Contains(value+"/", "/../")
+}
+
+// ExternalResource is a reference to an existing node path. A blank project
+// denotes node-wide sharing. Token guards edits against a stale listing.
+type ExternalResource struct {
+	Project string `json:"project"`
+	Name    string `json:"name"`
+	Path    string `json:"path"`
+	Token   string `json:"token,omitempty"`
+}
+
 type ResourceEntry struct {
+	Path    string `json:"path"`
 	Name    string `json:"name"`
 	IsDir   bool   `json:"is_dir"`
 	Size    int64  `json:"size"`
