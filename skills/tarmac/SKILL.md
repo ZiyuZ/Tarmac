@@ -221,7 +221,7 @@ The worker sets these variables for each job.
 
 Check that the worker user can run `uv` from its login shell. An interactive PATH on the submitting machine does not establish worker availability.
 
-**1. Instrument the entry point.** For Python 3.9+, add `import tarmac_job as job` to the script the project already runs. Workers append the bundled module to `PYTHONPATH`. The SDK reads the environment above automatically. This example requires tarmac-job 0.3. With an older worker, consult the skill bundled with that version (`tarmac skill`). Keep the existing training loop, adapting this runnable example to its real steps and measurements.
+**1. Instrument the entry point.** For Python 3.9+, add `import tarmac_job as job` to the script the project already runs. Workers append the bundled module to `PYTHONPATH`. The SDK reads the environment above automatically. Keep the existing training loop, adapting this runnable example to its real steps and measurements.
 
 ```python
 import tarmac_job as job
@@ -257,7 +257,7 @@ For a single GPU add `-g 1` before `--`. The equivalent batch job uses `command:
 
 ### Record configuration, progress and results
 
-Use only the calls needed by the job. For one measurement, `job.metrics({"loss": loss})` is sufficient. Pass application data as dictionaries. Use keyword arguments for controls such as `step` and `phase`. When updating an existing script to tarmac-job 0.3, migrate the script together with its worker.
+Use only the calls needed by the job. For one measurement, `job.metrics({"loss": loss})` is sufficient. Pass application data as dictionaries. Use keyword arguments for controls such as `step` and `phase`.
 
 - Call `job.config(mapping)` with a JSON object. The project chooses all fields and nesting. Include settings that help reproduce this run. Exclude secrets, tokens, private URLs and environment dumps. Each new object replaces the entire current configuration, including `{}` to clear it. Earlier objects remain in history.
 - Use `job.progress(50, message="Validating")` for progress or `job.progress(message="Validating")` for a stage change alone. Send final values and a written finding together with `job.result({"score": score}, conclusion=text)`. Either part can be omitted. The latest conclusion for this execution wins. The process exit code determines success.

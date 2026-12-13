@@ -14,8 +14,6 @@ Worker 通过 `PYTHONPATH` 提供内置模块。把代码保存为 `train.py`，
 
 ## 进度和结果
 
-以下示例使用 tarmac-job 0.3。若 Worker 内置的还是 0.2，请先看[迁移说明](#迁移到-tarmac-job-03)。
-
 用 `track` 包裹循环即可自动上报百分比。训练和验证使用同名指标，便于对比。以下示例使用模拟数据。
 
 ```python
@@ -46,18 +44,3 @@ curl -fsS --noproxy '*' --max-time 3 "$TARMAC_REPORT_URL" \
 ```
 
 环境变量、结构化日志和投递确认详见[上报协议](../skills/tarmac/SKILL.md#5-in-job-environment--reporting-contract)。
-
-## 迁移到 tarmac-job 0.3
-
-这次 SDK 接口变更会影响已有脚本。请将脚本和 Worker 一起更新。HTTP 格式保持不变。
-
-| 原调用 | 新调用 |
-| --- | --- |
-| `metrics(loss=x)` | `metrics({"loss": x})` |
-| `message(text)` | `progress(message=text)` |
-| `summary(score=x)` 和 `conclusion(text)` | `result({"score": x}, conclusion=text)` |
-| `report(...)` | 根据数据使用上面的对应方法，配置用 `config(mapping)` |
-| `log("read", size=n)` | `log("read", {"size": n})` |
-| `Reporter.from_env()` | 直接调用模块函数，用 `job.flush(timeout=5)` 确认投递。需要同步请求时使用 HTTP。 |
-| `get_logger`、`LogFormatter` | 用 `job.log("ready", logger="train")` 或沿用项目原有的标准输出日志。 |
-| `save_text`、`save_json`、`save_artifact` | 用 `artifact(name)` 获取路径，通过 pathlib、json 或 shutil 写入 |

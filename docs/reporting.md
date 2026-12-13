@@ -14,8 +14,6 @@ Workers expose the bundled module on `PYTHONPATH`. Save the code as `train.py` a
 
 ## Progress and results
 
-The following example uses tarmac-job 0.3. If your worker still bundles 0.2, see the [migration guide](#migrating-to-tarmac-job-03).
-
 For a loop, `track` updates the percentage. Use the same metric name across phases to compare training and validation. This example uses synthetic data.
 
 ```python
@@ -46,18 +44,3 @@ curl -fsS --noproxy '*' --max-time 3 "$TARMAC_REPORT_URL" \
 ```
 
 See the [reporting contract](../skills/tarmac/SKILL.md#5-in-job-environment--reporting-contract) for environment variables, structured logs and delivery guarantees.
-
-## Migrating to tarmac-job 0.3
-
-This is a breaking SDK change. Update scripts and workers together. The HTTP format is unchanged.
-
-| Previous call | Replacement |
-| --- | --- |
-| `metrics(loss=x)` | `metrics({"loss": x})` |
-| `message(text)` | `progress(message=text)` |
-| `summary(score=x)` and `conclusion(text)` | `result({"score": x}, conclusion=text)` |
-| `report(...)` | Use the operation above that matches the data, or `config(mapping)` for settings |
-| `log("read", size=n)` | `log("read", {"size": n})` |
-| `Reporter.from_env()` | Call module functions and check `job.flush(timeout=5)` for delivery. Use HTTP for synchronous requests. |
-| `get_logger`, `LogFormatter` | Use `job.log("ready", logger="train")` or keep your existing stdout logger. |
-| `save_text`, `save_json`, `save_artifact` | Write to the path returned by `artifact(name)` with pathlib, json or shutil |
