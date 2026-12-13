@@ -110,6 +110,10 @@ func (c *Controller) scheduleQueuedJobs(ctx context.Context) {
 			c.notify.OnJobTerminal(ctx, job)
 			continue
 		}
+		if job.BatchPaused {
+			reasons[job.ID] = []model.QueueReason{{Code: "batch_paused"}}
+			continue
+		}
 		if waiting != "" {
 			reasons[job.ID] = []model.QueueReason{{Code: "dependency", Detail: waiting}}
 			continue
@@ -157,9 +161,17 @@ func (c *Controller) attachQueueReasons(jobs ...*model.Job) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	for _, j := range jobs {
-		if j.Status == model.JobStatusQueued {
-			j.QueueReasons = c.queueReasons[j.ID]
+		if j.Status != model.JobStatusQueued {
+			continue
 		}
+		// The batch flag is authoritative even between scheduler ticks.
+		reasons := c.queueReasons[j.ID]
+		if j.BatchPaused && j.ExecutionID == "" {
+			reasons = []model.QueueReason{{Code: "batch_paused"}}
+		} else if len(reasons) > 0 && reasons[0].Code == "batch_paused" {
+			reasons = nil
+		}
+		j.QueueReasons = reasons
 	}
 }
 

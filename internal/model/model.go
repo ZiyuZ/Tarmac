@@ -202,6 +202,7 @@ type Batch struct {
 	PurgePending      bool               `json:"purge_pending,omitempty"`
 	PurgeError        string             `json:"purge_error,omitempty"`
 	Archived          bool               `json:"archived"`
+	Paused            bool               `json:"paused"`
 	CreatedAt         int64              `json:"created_at"`
 	UpdatedAt         int64              `json:"updated_at"`
 }
@@ -257,6 +258,7 @@ type JobAttempt struct {
 
 // Job represents a single execution task within a batch.
 type Job struct {
+	BatchPaused    bool              `json:"-"` // Read from the batch for pending dispatches.
 	StorageID      string            `json:"-"`
 	ID             string            `json:"id"`
 	BatchID        string            `json:"batch_id"`

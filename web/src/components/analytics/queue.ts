@@ -1,4 +1,4 @@
-import type { Job } from '../../types';
+import type { Batch, Job } from '../../types';
 import { isTerminalStatus } from '../../utils.ts';
 
 // SSE updates replace individual rows in place. Rebuild the controller's global
@@ -33,7 +33,17 @@ export function queueOrder(jobs: Job[]) {
   return { positions, firstByBatch, jobsByBatch, batchRank };
 }
 
-const temporary = new Set(['workspace', 'dependency', 'worker', 'gpu_busy', 'external', 'vram']);
+// Use the entire batch and queue, even when the current filter hides some jobs.
+export function batchQueueActions(batch: Batch, busy: boolean, firstByBatch: ReadonlyMap<string, number>) {
+  const active = !batch.archived && !batch.purge_pending;
+  return {
+    canSchedule: active && (busy || !!batch.paused),
+    canMove: active && firstByBatch.size > 1 && firstByBatch.has(batch.id),
+    canArchive: active && !busy,
+  };
+}
+
+const temporary = new Set(['batch_paused', 'workspace', 'dependency', 'worker', 'gpu_busy', 'external', 'vram']);
 
 // A viable candidate can wait for resources even if other nodes are offline.
 export function queueWarnings(job: Job, labels: Record<string, string>): string[] {

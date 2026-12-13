@@ -416,7 +416,7 @@ func TestMigrateNodeConnectionIntent(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := s.db.Exec("ALTER TABLE nodes DROP COLUMN auto_connect; PRAGMA user_version=9;"); err != nil {
+	if _, err := s.db.Exec(dropNodeConnection + "PRAGMA user_version=9;"); err != nil {
 		t.Fatal(err)
 	}
 	if err := initOrValidateSchema(s.db, "test"); err != nil {
@@ -431,5 +431,50 @@ func TestMigrateNodeConnectionIntent(t *testing.T) {
 		if node.AutoConnect != want || !node.Paused {
 			t.Fatalf("%s: auto_connect=%v, paused=%v", node.ID, node.AutoConnect, node.Paused)
 		}
+	}
+}
+
+func TestBatchPauseMigrationAndRestart(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "v10.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.CreateBatch(ctx, &model.Batch{ID: "demo"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(dropBatchPause + "PRAGMA user_version=10;"); err != nil {
+		t.Fatal(err)
+	}
+	if err := initOrValidateSchema(s.db, path); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := s.GetBatch(ctx, "demo"); err != nil || b.Paused {
+		t.Fatal(b, err)
+	}
+	if _, err := s.SetBatchPaused(ctx, "demo", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if b, err := db.GetBatch(ctx, "demo"); err != nil || !b.Paused {
+		t.Fatal(b, err)
+	}
+	if _, err := db.SetBatchPaused(ctx, "missing", true); !errors.Is(err, model.ErrNotFound) {
+		t.Fatal(err)
+	}
+	if err := db.CreateBatch(ctx, &model.Batch{ID: "archived", Archived: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SetBatchPaused(ctx, "archived", true); !errors.Is(err, model.ErrConflict) {
+		t.Fatal(err)
 	}
 }

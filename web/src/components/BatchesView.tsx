@@ -16,7 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { statuses, useBatchFilter } from '../hooks/useBatchFilter';
-import { queueWarnings } from './analytics/queue';
+import { batchQueueActions, queueWarnings } from './analytics/queue';
 import { api } from '../api';
 import { interpolate, useI18n } from '../i18n';
 import { CancelJobButton } from './CancelJobButton';
@@ -118,42 +118,7 @@ export function BatchesView({
     }
   };
 
-  const handleArchiveBatch = async (id: string) => {
-    setBusyId(id);
-    try {
-      await api.archiveBatch(id);
-      onRefresh();
-    } catch (err) {
-      feedback.error(`${t.common.actionFailed}: ${errMessage(err)}`);
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  const handleUnarchiveBatch = async (id: string) => {
-    setBusyId(id);
-    try {
-      await api.unarchiveBatch(id);
-      onRefresh();
-    } catch (err) {
-      feedback.error(`${t.common.actionFailed}: ${errMessage(err)}`);
-    } finally {
-      setBusyId(null);
-    }
-  };
-  const handleRetryJob = async (id: string) => {
-    setBusyId(id);
-    try {
-      await api.retryJob(id);
-      onRefresh();
-    } catch (err) {
-      feedback.error(`${t.common.actionFailed}: ${errMessage(err)}`);
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  const reorder = async (id: string, request: Promise<void>) => {
+  const runAction = async (id: string, request: Promise<unknown>) => {
     setBusyId(id);
     try {
       await request;
@@ -272,6 +237,7 @@ export function BatchesView({
           <div className="space-y-3 pb-2">
             {filteredBatches.map(({ batch, visibleJobs, counts, busy }) => {
               const first = firstByBatch.get(batch.id);
+              const { canSchedule, canMove, canArchive } = batchQueueActions(batch, busy, firstByBatch);
               const purgeLabel = batch.purge_pending ? t.purge.retry : t.purge.remove;
               const collapsed = !!(filtering ? filteredCollapsed : collapsedBatches)[batch.id];
               return (
@@ -300,6 +266,11 @@ export function BatchesView({
                           {batch.id}
                         </span>
                       </button>
+                      {batch.paused && !batch.archived && (
+                        <Badge variant="muted" className="shrink-0 px-1.5 py-0 text-[10px]">
+                          {t.status.paused}
+                        </Badge>
+                      )}
                     </div>
                     <div className="flex items-center gap-0.5 @min-[460px]:gap-1 @min-[820px]:order-last">
                       <Tooltip>
@@ -350,13 +321,13 @@ export function BatchesView({
                           </Button>
                         </Hint>
                       )}
-                      {batch.archived ? (
+                      {batch.archived && (
                         <>
                           {!batch.purge_pending && (
                             <Hint text={t.batches.unarchiveTooltip}>
                               <Button size="icon-sm" aria-label={t.batches.unarchiveTooltip}
                                 variant="ghost" disabled={busyId === batch.id}
-                                onClick={() => handleUnarchiveBatch(batch.id)}
+                                onClick={() => runAction(batch.id, api.unarchiveBatch(batch.id))}
                                 className="text-[var(--text-muted)] hover:text-[var(--text-primary)]">
                                 <ArchiveRestore className="h-3.5 w-3.5" />
                               </Button>
@@ -374,33 +345,23 @@ export function BatchesView({
                             </Hint>
                           )}
                         </>
-                      ) : first && firstByBatch.size > 1 && !selection.ids ? (
-                        <QueueMenu target="batch" disabled={busyId !== null}
-                          onMove={(action) => reorder(batch.id, api.reorderBatch(batch.id, action))} />
-                      ) : (
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <span>
-                              <Button
-                                size="icon-sm"
-                                aria-label={busy ? t.batches.archiveActiveTooltip : t.batches.archiveTooltip}
-                                variant="ghost"
-                                disabled={
-                                  busyId === batch.id || busy
-                                }
-                                onClick={() => handleArchiveBatch(batch.id)}
-                                className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                              >
-                                <Archive className="h-3.5 w-3.5" />
-                              </Button>
-                            </span>
-                          </TooltipTrigger>
-                          <TooltipContent>
-                            {busy
-                              ? t.batches.archiveActiveTooltip
-                              : t.batches.archiveTooltip}
-                          </TooltipContent>
-                        </Tooltip>
+                      )}
+                      {canArchive && (
+                        <Hint text={t.batches.archiveTooltip}>
+                          <Button size="icon-sm" variant="ghost" aria-label={t.batches.archiveTooltip}
+                            disabled={busyId === batch.id}
+                            onClick={() => runAction(batch.id, api.archiveBatch(batch.id))}
+                            className="text-[var(--text-muted)] hover:text-[var(--text-primary)]">
+                            <Archive className="h-3.5 w-3.5" />
+                          </Button>
+                        </Hint>
+                      )}
+                      {canSchedule && !selection.ids && (
+                        <QueueMenu target="batch" paused={!!batch.paused} disabled={busyId !== null}
+                          onTogglePause={() => runAction(batch.id, api.setBatchPaused(batch.id, !batch.paused))}
+                          onMove={canMove
+                            ? (action) => runAction(batch.id, api.reorderBatch(batch.id, action))
+                            : undefined} />
                       )}
                     </div>
 
@@ -577,7 +538,7 @@ export function BatchesView({
                                   {position !== undefined && positions.size > 1 && (
                                     <QueueMenu target="job" disabled={busyId !== null}
                                       canMoveWithinBatch={firstByBatch.size > 1 && position !== first}
-                                      onMove={(action, scope) => reorder(job.id, api.reorderJob(job.id, action, scope))} />
+                                      onMove={(action, scope) => runAction(job.id, api.reorderJob(job.id, action, scope))} />
                                   )}
                                   {canCancelJob(job.status) && (
                                     <CancelJobButton compact job={job} disabled={busyId === job.id} onRefresh={onRefresh} />
@@ -590,7 +551,7 @@ export function BatchesView({
                                           aria-label={t.batches.retryTooltip}
                                           variant="ghost"
                                           disabled={busyId === job.id}
-                                          onClick={() => handleRetryJob(job.id)}
+                                          onClick={() => runAction(job.id, api.retryJob(job.id))}
                                         >
                                           <RotateCcw className="h-3.5 w-3.5" />
                                         </Button>

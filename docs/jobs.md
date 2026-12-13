@@ -58,7 +58,7 @@ For a project on a remote worker, set `project_dir` to the project’s absolute 
 
 ## Change queue order
 
-In the dashboard, `#N` shows a job’s global queue position. Use the arrows beside a job or batch to move it. For a quick check, move a single job to the front, or put it first within its batch before moving the batch.
+In the dashboard, `#N` shows a job’s global queue position. Use the arrows beside a job or the batch’s **…** menu to move it. For a quick check, move a single job to the front, or put it first within its batch before moving the batch.
 
 ```sh
 tarmac reorder --front <job_id>                 # first across all batches
@@ -67,6 +67,17 @@ tarmac reorder --batch --front <batch_id>       # move the batch to the front
 ```
 
 Use `--back` to move to the end. A batch move preserves internal order and affects only jobs currently awaiting dispatch. Running jobs continue. Dependencies and resource requirements still apply.
+
+## Pause and resume a batch
+
+To run a quick check first, choose **Pause batch** from the original batch’s **…** menu. The controller holds pending jobs, new submissions to the batch and retries. Jobs already sent to workers continue. Other batches can still run.
+
+```sh
+tarmac pause <batch_id>
+tarmac resume <batch_id>
+```
+
+The pause survives restarts. You can reorder jobs while paused. Resuming uses the current order. To stop a running job, use `tarmac cancel <job_id>`.
 
 ## Inspect results
 

@@ -123,6 +123,7 @@ export interface PurgeResponse {
 }
 
 export interface Batch {
+  paused?: boolean;
   archived_at?: number;
   purge_pending?: boolean;
   purge_error?: string;

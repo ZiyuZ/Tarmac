@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { queueOrder, queueWarnings } from '../src/components/analytics/queue.ts';
+import { batchQueueActions, queueOrder, queueWarnings } from '../src/components/analytics/queue.ts';
 import { en } from '../src/i18n/en.ts';
 import { zh } from '../src/i18n/zh.ts';
 
@@ -9,7 +9,7 @@ const warnings = (reasons, lang = zh, job = {}) =>
 
 test('ordinary waits need only the queued badge, including when another node is paused', () => {
   assert.equal(zh.status.queued, '等待中');
-  for (const code of ['dependency', 'worker', 'workspace', 'gpu_busy', 'external', 'vram']) {
+  for (const code of ['batch_paused', 'dependency', 'worker', 'workspace', 'gpu_busy', 'external', 'vram']) {
     assert.deepEqual(warnings([{ code }]), []);
     assert.deepEqual(warnings([{ node: 'local', code: 'paused' }, { node: 'gpu', code }]), []);
   }
@@ -66,4 +66,30 @@ test('dispatched and finished jobs stay outside the controller queue', () => {
   assert.deepEqual(jobsByBatch.get('A').map(j => j.id), ['running', 'waiting', 'done']);
   assert.ok(batchRank('A') < batchRank('C'));
   assert.ok(batchRank('B') < batchRank('C'));
+});
+
+test('batch pause and resume are independent of reordering and do not prevent archiving', () => {
+  const actions = (batch, busy, ids = []) => batchQueueActions(
+    { id: 'A', ...batch }, busy, new Map(ids.map((id, i) => [id, i + 1])),
+  );
+  const pauseOnly = { canSchedule: true, canMove: false, canArchive: false };
+  assert.deepEqual(actions({}, true), pauseOnly); // only running jobs
+  assert.deepEqual(actions({}, true, ['A']), pauseOnly);
+  assert.deepEqual(actions({ paused: true }, true, ['A', 'B']), { ...pauseOnly, canMove: true });
+  assert.deepEqual(actions({ paused: true }, false), { ...pauseOnly, canArchive: true });
+  assert.deepEqual(actions({}, false), { canSchedule: false, canMove: false, canArchive: true });
+  for (const flags of [{ archived: true }, { purge_pending: true }]) {
+    assert.deepEqual(actions({ paused: true, ...flags }, false), {
+      canSchedule: false, canMove: false, canArchive: false,
+    });
+  }
+});
+
+test('paused batch keeps global queue positions without repeating a warning for every job', () => {
+  const jobs = ['A1', 'B1', 'A2'].map((id, i) => ({
+    id, batch_id: id[0], status: 'queued', priority: 0, created_at: i,
+    queue_reasons: id[0] === 'A' ? [{ code: 'batch_paused' }] : [],
+  }));
+  assert.deepEqual([...queueOrder(jobs).positions], [['A1', 1], ['B1', 2], ['A2', 3]]);
+  assert.deepEqual(warnings([...jobs[0].queue_reasons, { code: 'offline' }]), []);
 });

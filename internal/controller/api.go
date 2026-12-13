@@ -51,6 +51,8 @@ func (c *Controller) routes() http.Handler {
 	mux.HandleFunc("POST /api/batches/archive-completed", c.handleArchiveCompletedBatches)
 	mux.HandleFunc("POST /api/batches/purge", c.handlePurge)
 	mux.HandleFunc("POST /api/batches/{id}/reorder", c.handleReorderBatch)
+	mux.HandleFunc("POST /api/batches/{id}/pause", c.handlePauseBatch(true))
+	mux.HandleFunc("POST /api/batches/{id}/resume", c.handlePauseBatch(false))
 	mux.HandleFunc("POST /api/batches/{id}/archive", c.handleArchiveBatch)
 	mux.HandleFunc("POST /api/batches/{id}/unarchive", c.handleUnarchiveBatch)
 	mux.HandleFunc("POST /api/batches/submit", c.handleSubmitBatch)

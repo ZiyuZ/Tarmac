@@ -118,6 +118,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ batch_ids: ids }),
     }),
+  setBatchPaused: (id: string, paused: boolean) =>
+    request<Batch>(`/api/batches/${encodeURIComponent(id)}/${paused ? 'pause' : 'resume'}`, { method: 'POST' }),
   reorderBatch: (id: string, action: 'front' | 'back') =>
     request<void>(`/api/batches/${encodeURIComponent(id)}/reorder`, {
       method: 'POST',

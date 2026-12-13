@@ -66,11 +66,11 @@ func Open(dbPath string) (*Store, error) {
 	return &Store{db: db}, nil
 }
 
-const currentSchemaVersion = 10
+const currentSchemaVersion = 11
 
 var requiredSchemaColumns = map[string][]string{
 	"nodes":             {"id", "kind", "auto_connect", "worker_url", "cpu_percent", "mem_used_mb", "disk_free_gb", "os_info", "hostname"},
-	"batches":           {"id", "on_failure", "notify_on", "summary_cursor_at", "archived_at", "archive_token", "purge_pending", "purge_error"},
+	"batches":           {"id", "on_failure", "notify_on", "summary_cursor_at", "archived_at", "archive_token", "purge_pending", "purge_error", "paused"},
 	"jobs":              {"storage_id", "id", "batch_id", "name", "sync_summary_json", "status", "clean_workspace", "inject_python", "attempt", "execution_id", "silent_cancel"},
 	"job_attempts":      {"storage_id", "job_id", "output_dir", "output_removed", "attempt", "execution_id", "status", "assigned_node", "exit_code", "failure_reason", "started_at", "finished_at"},
 	"job_deps":          {"job_id", "depends_on_job_id"},
@@ -102,7 +102,7 @@ func initOrValidateSchema(db *sql.DB, dsn string) error {
 		if tables != 0 {
 			return fmt.Errorf("incompatible database schema at %s (unversioned): please remove or rename this file and restart tarmac server", dbLoc)
 		}
-		if _, err := tx.Exec(schemaSQL + purgeSchema + storageSchema + nodeConnectionSchema); err != nil {
+		if _, err := tx.Exec(schemaSQL + purgeSchema + storageSchema + nodeConnectionSchema + batchPauseSchema); err != nil {
 			return fmt.Errorf("init schema: %w", err)
 		}
 	case 1:
@@ -165,6 +165,11 @@ func initOrValidateSchema(db *sql.DB, dsn string) error {
 	case 9:
 		if _, err := tx.Exec(nodeConnectionSchema); err != nil {
 			return fmt.Errorf("upgrade node connection preferences in %s: %w", dbLoc, err)
+		}
+		fallthrough
+	case 10:
+		if _, err := tx.Exec(batchPauseSchema); err != nil {
+			return fmt.Errorf("upgrade batch scheduling in %s: %w", dbLoc, err)
 		}
 	case currentSchemaVersion:
 	default:
@@ -595,15 +600,15 @@ func insertBatch(ctx context.Context, db executor, b *model.Batch, ifMissing boo
 	query := `
 		INSERT INTO batches (
 			id, project_dir, on_failure, notify_on, notifier_ref,
-			notify_debounce_sec, summary_cursor_at, archived, created_at, updated_at, archived_at, archive_token
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? THEN ? ELSE 0 END,
+			notify_debounce_sec, summary_cursor_at, archived, created_at, updated_at, paused, archived_at, archive_token
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? THEN ? ELSE 0 END,
 			CASE WHEN ? THEN hex(randomblob(16)) ELSE '' END)`
 	if ifMissing {
 		query += " ON CONFLICT(id) DO NOTHING"
 	}
 	_, err := db.ExecContext(ctx, query,
 		b.ID, b.ProjectDir, string(b.OnFailure), string(b.NotifyOn), b.NotifierRef,
-		b.NotifyDebounceSec, b.SummaryCursorAt, boolToInt(b.Archived), b.CreatedAt, b.UpdatedAt, b.Archived, now, b.Archived,
+		b.NotifyDebounceSec, b.SummaryCursorAt, boolToInt(b.Archived), b.CreatedAt, b.UpdatedAt, b.Paused, b.Archived, now, b.Archived,
 	)
 	if err != nil {
 		if isUniqueConstraintErr(err) {
@@ -615,7 +620,7 @@ func insertBatch(ctx context.Context, db executor, b *model.Batch, ifMissing boo
 }
 
 const batchSelectCols = `id, project_dir, on_failure, notify_on, notifier_ref,
-	notify_debounce_sec, summary_cursor_at, archived, created_at, updated_at, archived_at, archive_token, purge_pending, purge_error`
+	notify_debounce_sec, summary_cursor_at, archived, created_at, updated_at, archived_at, archive_token, purge_pending, purge_error, paused`
 
 // GetBatch fetches a batch by ID.
 func (s *Store) GetBatch(ctx context.Context, id string) (*model.Batch, error) {
@@ -623,6 +628,21 @@ func (s *Store) GetBatch(ctx context.Context, id string) (*model.Batch, error) {
 	b, err := scanBatch(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("%w: batch %s", model.ErrNotFound, id)
+	}
+	return b, err
+}
+
+// SetBatchPaused gates future dispatches, including appends and retries.
+// Preserve updated_at, which is used as the last restore time by retention.
+func (s *Store) SetBatchPaused(ctx context.Context, id string, paused bool) (*model.Batch, error) {
+	b, err := scanBatch(s.db.QueryRowContext(ctx, `
+		UPDATE batches SET paused = ? WHERE id = ? AND archived = 0 AND purge_pending = 0
+		RETURNING `+batchSelectCols, paused, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		if _, err := s.GetBatch(ctx, id); err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("%w: restore the archived batch before changing scheduling", model.ErrConflict)
 	}
 	return b, err
 }
@@ -713,7 +733,7 @@ func scanBatch(row scanner) (*model.Batch, error) {
 	var archived int
 	err := row.Scan(
 		&b.ID, &b.ProjectDir, &onFailure, &notifyOn, &b.NotifierRef,
-		&b.NotifyDebounceSec, &b.SummaryCursorAt, &archived, &b.CreatedAt, &b.UpdatedAt, &b.ArchivedAt, &b.ArchiveToken, &b.PurgePending, &b.PurgeError,
+		&b.NotifyDebounceSec, &b.SummaryCursorAt, &archived, &b.CreatedAt, &b.UpdatedAt, &b.ArchivedAt, &b.ArchiveToken, &b.PurgePending, &b.PurgeError, &b.Paused,
 	)
 	if err != nil {
 		return nil, err
@@ -820,7 +840,8 @@ const jobSelectCols = `
 	assigned_node, assigned_gpus_json, execution_id, attempt, max_retries,
 	exit_code, failure_reason, git_commit, git_dirty, git_diff, sync_summary_json,
 	storage_id, output_dir, artifacts_json, progress_json,
-	started_at, finished_at, created_at, updated_at, silent_cancel`
+	started_at, finished_at, created_at, updated_at, silent_cancel,
+	CASE WHEN status IN ('queued','syncing') THEN (SELECT paused FROM batches WHERE id = jobs.batch_id) ELSE 0 END`
 
 // GetJob fetches a job by ID (including its DependsOn list).
 func (s *Store) GetJob(ctx context.Context, id string) (*model.Job, error) {
@@ -996,7 +1017,7 @@ func scanJob(row scanner) (*model.Job, error) {
 		&j.AssignedNode, &assignedGPUsJSON, &j.ExecutionID, &j.Attempt, &j.MaxRetries,
 		&exitCode, &j.FailureReason, &j.GitCommit, &gitDirty, &j.GitDiff, &syncSummaryJSON,
 		&j.StorageID, &j.OutputDir, &artifactsJSON, &progressJSON,
-		&j.StartedAt, &j.FinishedAt, &j.CreatedAt, &j.UpdatedAt, &j.SilentCancel,
+		&j.StartedAt, &j.FinishedAt, &j.CreatedAt, &j.UpdatedAt, &j.SilentCancel, &j.BatchPaused,
 	)
 	if err != nil {
 		return nil, err

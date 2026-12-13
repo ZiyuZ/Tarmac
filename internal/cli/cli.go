@@ -109,10 +109,8 @@ parsedGlobal:
 		err = cmdSimpleJobAction("retry", rest, stdout, stderr)
 	case "reorder":
 		err = cmdReorder(rest, stdout, stderr)
-	case "archive":
-		err = cmdArchive(rest, true, stdout, stderr)
-	case "unarchive":
-		err = cmdArchive(rest, false, stdout, stderr)
+	case "pause", "resume", "archive", "unarchive":
+		err = cmdBatchAction(sub, rest, stdout, stderr)
 	case "purge":
 		err = cmdPurge(rest, stdout, stderr)
 	case "node":
@@ -180,9 +178,12 @@ Commands:
   cancel     Cancel a queued or running job
   retry      Retry a job
   reorder    Move a queued job globally or within its batch, or move a whole batch
+  pause      Pause new dispatches for a batch without interrupting running jobs
+  resume     Resume dispatching queued jobs from a batch
   archive    Archive one batch or all completed batches (--completed)
   unarchive  Restore an archived batch
   purge      Permanently delete archived batches and their files (--dry-run to preview)
+  node       Manage nodes or pause and resume dispatch on a node
   service    Install, uninstall, restart, or inspect server/worker daemon
   python     Show the Python SDK source or vendor it into a project (see --help)
   skill      Print or install the bundled Agent Skill
@@ -670,6 +671,15 @@ func cmdStatus(args []string, stdout, stderr io.Writer) error {
 	for _, n := range nodes {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%v\t%d\n", n.ID, n.Kind, n.Status, n.Paused, len(n.GPUSnapshot))
 	}
+	var paused []string
+	for _, b := range batches {
+		if b.Paused {
+			paused = append(paused, b.ID)
+		}
+	}
+	if len(paused) > 0 {
+		fmt.Fprintln(tw, "\nPAUSED BATCHES:", strings.Join(paused, ", "))
+	}
 	fmt.Fprintln(tw, "\nJOBS:")
 	fmt.Fprintln(tw, "ID\tBATCH\tNAME\tSTATUS\tNODE\tATTEMPT")
 	for _, j := range jobs {
@@ -986,18 +996,23 @@ func cmdReorder(args []string, stdout, stderr io.Writer) error {
 	return nil
 }
 
-func cmdArchive(args []string, archive bool, stdout, stderr io.Writer) error {
-	action := "archive"
-	if !archive {
-		action = "unarchive"
-	}
+func cmdBatchAction(action string, args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet(action, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	address := fs.String("address", "", "Controller URL")
 	fs.StringVar(address, "a", "", "Shorthand for --address")
-	var completed bool
-	if archive {
+	var completed, text bool
+	switch action {
+	case "archive":
 		fs.BoolVar(&completed, "completed", false, "Archive every nonempty batch whose jobs have all ended")
+	case "pause", "resume":
+		fs.BoolVar(&text, "text", false, "Human-readable text output (default: JSON)")
+		fs.BoolVar(&text, "t", false, "Shorthand for --text")
+		fs.Usage = func() {
+			fmt.Fprintf(stderr, "Usage: tarmac %s [flags] <batch_id>\n", action)
+			fmt.Fprintln(stderr, "Only affects future dispatches. Jobs already sent to workers continue normally.")
+			fs.PrintDefaults()
+		}
 	}
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -1014,13 +1029,22 @@ func cmdArchive(args []string, archive bool, stdout, stderr io.Writer) error {
 		fmt.Fprintln(stdout, string(raw))
 		return nil
 	}
-	if fs.NArg() != 1 {
+	if fs.NArg() != 1 || strings.TrimSpace(fs.Arg(0)) == "" {
 		return fmt.Errorf("usage: tarmac %s <batch_id>", action)
 	}
 	id := fs.Arg(0)
-	_, raw, err := client.doJSON(context.Background(), http.MethodPost, fmt.Sprintf("/api/batches/%s/%s", url.PathEscape(id), action), nil, nil)
+	var batch model.Batch
+	_, raw, err := client.doJSON(context.Background(), http.MethodPost, fmt.Sprintf("/api/batches/%s/%s", url.PathEscape(id), action), nil, &batch)
 	if err != nil {
 		return err
+	}
+	if text {
+		state := "enabled"
+		if batch.Paused {
+			state = "paused"
+		}
+		fmt.Fprintf(stdout, "Batch %s: dispatch %s\n", batch.ID, state)
+		return nil
 	}
 	fmt.Fprintln(stdout, string(raw))
 	return nil
