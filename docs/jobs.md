@@ -81,6 +81,17 @@ tarmac resume <batch_id>
 
 The pause survives restarts. You can reorder jobs while paused. Resuming uses the current order. To stop a running job, use `tarmac cancel <job_id>`.
 
+## Edit a queued job
+
+Use `tarmac edit` to change a job in place while it waits on the controller, including a pending retry. The job must be `queued` with no assigned node or execution ID. A job already in a worker's queue cannot be edited.
+
+```sh
+tarmac edit -g 1 --env BATCH_SIZE=16 <job_id> -- uv run python train.py
+tarmac history -t <job_id>
+```
+
+Omit `--` and the command to keep the current command. Each execution records the `config_revision` it used. `history -t` lists revisions and their attempts, newest revision first. Omit `-t` for full JSON, including commands and job environment values. Redact secrets before sharing.
+
 ## Inspect results
 
 `tarmac result <job_id>` returns the current attempt’s measurements, conclusion and artifacts. For jobs that [report metrics](reporting.md), compare runs with `tarmac compare --objective val/loss --goal min <batch_id>`.

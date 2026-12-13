@@ -1,4 +1,5 @@
 import type { WorkerLogsResponse } from './types';
+import { formatLogMessage } from './logHighlight.ts';
 import { processLogLines } from './utils.ts';
 
 import {
@@ -6,12 +7,13 @@ import {
   logSeverity,
   parseLogLine,
   type LogLine,
-  type StructuredLine,
 } from './logRecord.ts';
 
 // Both the search index and the colored row renderer use these exact tokens.
 // Matches can span token boundaries without discarding the record's styling.
-export function logTokens(line: StructuredLine) {
+export function logTokens(line: LogLine, raw = false) {
+  if (typeof line === 'string') return [raw ? line : formatLogMessage(line)];
+  if (raw) return [line.raw];
   return [
     line.time,
     '  ',
@@ -19,14 +21,13 @@ export function logTokens(line: StructuredLine) {
     '  ',
     line.logger,
     '  ',
-    line.message,
+    formatLogMessage(line.message),
     ...line.fields.flatMap(([key, value]) => ['  ', key, '=', value]),
   ];
 }
 
 export function displayLine(line: LogLine, raw: boolean): string {
-  if (typeof line === 'string') return line;
-  return raw ? line.raw : logTokens(line).join('');
+  return logTokens(line, raw).join('');
 }
 
 export interface LogFilter {

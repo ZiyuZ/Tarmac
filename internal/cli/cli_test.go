@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"github.com/ZiyuZ/Tarmac/internal/syncer"
 	"github.com/ZiyuZ/Tarmac/internal/transport"
 	"github.com/ZiyuZ/Tarmac/internal/worker"
+	"github.com/ZiyuZ/Tarmac/skills"
 	"github.com/ZiyuZ/Tarmac/web"
 )
 
@@ -302,7 +304,7 @@ func TestCLISkillAndHelpFlags(t *testing.T) {
 		runCLI(t, args...)
 	}
 
-	// tarmac skill prints embedded SKILL.md
+	// The CLI guide preserves the skill header and gives runnable follow-up commands.
 	skillOut := runCLI(t, "skill")
 	if !strings.HasPrefix(skillOut, "---\nname: tarmac\n") {
 		t.Fatalf("unexpected skill output header: %q", skillOut[:min(60, len(skillOut))])
@@ -322,23 +324,35 @@ func TestCLISkillAndHelpFlags(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read installed skill: %v", err)
 	}
-	if string(data) != skillOut {
-		t.Fatalf("installed skill content mismatch")
+	if string(data) != skills.TarmacSkill {
+		t.Fatal("installation changed the bundled Markdown")
 	}
 
-	for _, topic := range []string{"submit", "resources", "callbacks", "results", "operations", "reporting"} {
-		link := "references/" + topic + ".md"
-		if !strings.Contains(skillOut, "]("+link+")") {
-			t.Fatalf("missing skill link to %s", link)
+	guides, err := skills.References.ReadDir("tarmac/references")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, guide := range guides {
+		topic := strings.TrimSuffix(guide.Name(), ".md")
+		link := "references/" + guide.Name()
+		if !strings.Contains(string(data), "]("+link+")") {
+			t.Errorf("missing installed link for %s", topic)
 		}
 		installed, err := os.ReadFile(filepath.Join(tmpDir, "tarmac", link))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(installed) == 0 || string(installed) != runCLI(t, "skill", topic) {
-			t.Fatalf("installed guide differs from CLI for %s", topic)
+		original, err := skills.References.ReadFile("tarmac/" + link)
+		if err != nil || len(installed) == 0 || !bytes.Equal(installed, original) {
+			t.Fatalf("installed guide differs from bundled %s: %v", topic, err)
 		}
+		output := runCLI(t, "skill", topic)
+		if strings.TrimSpace(output) == "" {
+			t.Errorf("empty CLI guide for %s", topic)
+		}
+		checkSkillLinks(t, string(installed), output)
 	}
+	checkSkillLinks(t, string(data), skillOut)
 
 	// Re-install targeting <tmp>/tarmac directly with -j should not nest tarmac/tarmac
 	reinstOut := runCLI(t, "skill", "install", "-d", filepath.Join(tmpDir, "tarmac"), "-j")
@@ -351,6 +365,24 @@ func TestCLISkillAndHelpFlags(t *testing.T) {
 	}
 	if resp.Path != expectedPath || !resp.Updated {
 		t.Fatalf("unexpected reinstall json: %+v", resp)
+	}
+}
+
+func checkSkillLinks(t *testing.T, source, output string) {
+	t.Helper()
+	links := regexp.MustCompile(`\]\(((?:references/)?[^/()\s]+\.md)\)`)
+	if links.MatchString(output) {
+		t.Errorf("CLI guide still contains a relative link: %s", links.FindString(output))
+	}
+	for _, link := range links.FindAllStringSubmatch(source, -1) {
+		file := filepath.Base(link[1])
+		topic := strings.TrimSuffix(file, ".md")
+		if _, err := skills.References.ReadFile("tarmac/references/" + file); err != nil {
+			t.Errorf("broken skill link %q: %v", link[1], err)
+		}
+		if !strings.Contains(output, "`tarmac skill "+topic+"`") {
+			t.Errorf("missing CLI command for %q", link[1])
+		}
 	}
 }
 

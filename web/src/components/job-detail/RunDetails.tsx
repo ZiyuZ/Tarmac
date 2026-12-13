@@ -1,106 +1,110 @@
+import { useRef, useState } from 'react';
+import { canEditJob } from '../../jobConfig';
+import { CommandBlock } from './CommandBlock';
+import { EditJobDialog } from './EditJobDialog';
+import { JobHistoryDialog } from './JobHistoryDialog';
 import { Hint } from '../ui/tooltip';
-import { Copy, GitCommit, Terminal } from 'lucide-react';
+import { History, GitCommit, Pencil, Terminal } from 'lucide-react';
 import { useI18n } from '../../i18n';
-import type { Job } from '../../types';
+import type { Job, Node } from '../../types';
 import { formatTimestamp } from '../../utils';
 import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
-import { errMessage, useFeedback } from '../ui/feedback';
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover';
 
-export function RunDetails({ job }: { job: Job }) {
+export function RunDetails({ job, nodes, selectedRevision, onRefresh }: {
+  job: Job;
+  nodes: Node[];
+  selectedRevision?: number;
+  onRefresh: () => void;
+}) {
   const { t } = useI18n();
-  const feedback = useFeedback();
-  const command = job.command.join(' ');
-  async function copyCommand() {
-    try {
-      await navigator.clipboard.writeText(command);
-      feedback.success(t.jobDetail.copied);
-    } catch (error) {
-      feedback.error(`${t.common.actionFailed}: ${errMessage(error)}`);
-    }
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [open, setOpen] = useState(false);
+  const [dialog, setDialog] = useState<'edit' | 'history'>();
+  function show(value: 'edit' | 'history') {
+    setOpen(false);
+    setDialog(value);
   }
-
   return (
-    <Popover>
-      <Hint text={t.jobDetail.viewFullCommand}>
-        <PopoverTrigger asChild>
-          <Button
-            size="sm"
-            variant="ghost"
-            aria-label={t.metrics.details}
-            className="px-1.5 @max-[520px]:w-7"
-          >
-            <Terminal className="size-3.5" />
-            <span className="@max-[520px]:hidden">{t.metrics.details}</span>
-          </Button>
-        </PopoverTrigger>
-      </Hint>
-      <PopoverContent aria-label={t.metrics.details} className="w-[30rem] space-y-3 text-xs">
-        <div>
-          <h3 className="font-semibold [overflow-wrap:anywhere]">{job.name}</h3>
-          <span className="font-mono text-[11px] text-[var(--text-muted)]">{job.id}</span>
-        </div>
-        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-[var(--text-secondary)] [&>dd]:text-right">
-          <dt>{t.jobDetail.nodeAndGpus}</dt>
-          <dd className="font-mono [overflow-wrap:anywhere]">
-            {job.assigned_node || t.jobDetail.unassigned}
-          </dd>
-          <dt>{t.jobDetail.attempt}</dt>
-          <dd className="tabular-nums">
-            {job.attempt || '—'}
-            {job.attempt > 0 && job.attempt <= job.max_retries + 1 && job.max_retries > 0 && (
-              <span className="text-[var(--text-muted)]"> / {job.max_retries + 1}</span>
-            )}
-          </dd>
-          {!!job.started_at && (
-            <>
-              <dt>{t.jobDetail.started}</dt>
-              <dd>{formatTimestamp(job.started_at)}</dd>
-            </>
-          )}
-        </dl>
-        <div className="relative rounded-lg border border-[var(--border-hairline)] bg-[var(--code-bg)] p-2.5 pr-10">
-          <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed">
-            {command}
-          </pre>
-          <Hint text={t.jobDetail.copyCommand}>
+    <>
+      <Popover open={open} onOpenChange={setOpen}>
+        <Hint text={t.jobDetail.viewFullCommand}>
+          <PopoverTrigger asChild>
             <Button
-              size="icon-sm"
+              size="sm"
               variant="ghost"
-              aria-label={t.jobDetail.copyCommand}
-              disabled={!navigator.clipboard}
-              onClick={copyCommand}
-              className="absolute right-1 top-1"
+              aria-label={t.metrics.details}
+              className="px-1.5 @max-[520px]:w-7"
             >
-              <Copy className="size-3.5" />
+              <Terminal className="size-3.5" />
+              <span className="@max-[520px]:hidden">{t.metrics.details}</span>
             </Button>
-          </Hint>
-        </div>
-        {job.git_commit && (
-          <details>
-            <summary className="cursor-pointer text-[var(--text-secondary)]">
-              <GitCommit className="mx-1 inline-block size-3.5" />
-              <span className="font-mono">{job.git_commit.slice(0, 10)}</span>
-              {job.git_dirty && (
-                <Badge variant="warning" className="ml-2 rounded px-1.5 py-0 text-[10px]">
-                  {t.jobDetail.dirtyDiff}
-                </Badge>
+          </PopoverTrigger>
+        </Hint>
+        <PopoverContent aria-label={t.metrics.details} className="w-[30rem] space-y-3 text-xs"
+          onOpenAutoFocus={event => { event.preventDefault(); heading.current?.focus(); }}>
+          <div>
+            <h3 ref={heading} tabIndex={-1} className="font-semibold outline-none [overflow-wrap:anywhere]">{job.name}</h3>
+            <span className="font-mono text-[11px] text-[var(--text-muted)]">{job.id}</span>
+          </div>
+          <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-[var(--text-secondary)] [&>dd]:text-right">
+            <dt>{t.jobDetail.nodeAndGpus}</dt>
+            <dd className="font-mono [overflow-wrap:anywhere]">
+              {job.assigned_node || t.jobDetail.unassigned}
+            </dd>
+            <dt>{t.jobDetail.attempt}</dt>
+            <dd className="tabular-nums">
+              {job.attempt || '—'}
+              {job.attempt > 0 && job.attempt <= job.max_retries + 1 && job.max_retries > 0 && (
+                <span className="text-[var(--text-muted)]"> / {job.max_retries + 1}</span>
               )}
-            </summary>
-            <div className="my-2 break-all font-mono text-[11px] text-[var(--text-muted)]">
-              {t.jobDetail.commit} · {job.git_commit}
-            </div>
-            {job.git_diff ? (
-              <pre className="max-h-48 overflow-auto font-mono text-[11px] leading-relaxed">
-                {job.git_diff}
-              </pre>
-            ) : (
-              <div className="text-[11px] text-[var(--text-muted)]">{t.jobDetail.cleanTree}</div>
+            </dd>
+            {!!job.started_at && (
+              <>
+                <dt>{t.jobDetail.started}</dt>
+                <dd>{formatTimestamp(job.started_at)}</dd>
+              </>
             )}
-          </details>
-        )}
-      </PopoverContent>
-    </Popover>
+          </dl>
+          <CommandBlock command={job.command} />
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <Button size="sm" variant="ghost" onClick={() => show('history')}>
+              <History className="size-3.5" />{t.jobConfig.history}
+            </Button>
+            {canEditJob(job) && (
+              <Button size="sm" variant="outline" onClick={() => show('edit')}>
+                <Pencil className="size-3.5" />{t.jobConfig.edit}
+              </Button>
+            )}
+          </div>
+          {job.git_commit && (
+            <details>
+              <summary className="cursor-pointer text-[var(--text-secondary)]">
+                <GitCommit className="mx-1 inline-block size-3.5" />
+                <span className="font-mono">{job.git_commit.slice(0, 10)}</span>
+                {job.git_dirty && (
+                  <Badge variant="warning" className="ml-2 rounded px-1.5 py-0 text-[10px]">
+                    {t.jobDetail.dirtyDiff}
+                  </Badge>
+                )}
+              </summary>
+              <div className="my-2 break-all font-mono text-[11px] text-[var(--text-muted)]">
+                {t.jobDetail.commit} · {job.git_commit}
+              </div>
+              {job.git_diff ? (
+                <pre className="max-h-48 overflow-auto font-mono text-[11px] leading-relaxed">
+                  {job.git_diff}
+                </pre>
+              ) : (
+                <div className="text-[11px] text-[var(--text-muted)]">{t.jobDetail.cleanTree}</div>
+              )}
+            </details>
+          )}
+        </PopoverContent>
+      </Popover>
+      {dialog === 'edit' && <EditJobDialog job={job} nodes={nodes} onClose={() => setDialog(undefined)} onRefresh={onRefresh} />}
+      {dialog === 'history' && <JobHistoryDialog job={job} selectedRevision={selectedRevision} onClose={() => setDialog(undefined)} />}
+    </>
   );
 }

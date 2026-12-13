@@ -3,7 +3,7 @@
 The worker sets these variables for each job.
 
 - `TARMAC_JOB_ID`, `TARMAC_JOB_NAME` and `TARMAC_BATCH_ID` identify the job and batch.
-- `TARMAC_RESOURCES` maps visible [resource names](resources.md) to absolute node paths as JSON. In Python, use `job.resource("imagenet") / "train"`. Missing names raise `KeyError`.
+- `TARMAC_RESOURCES` maps visible resource names to absolute node paths as JSON. See [resources](resources.md) for lookup rules. In Python, use `job.resource("imagenet") / "train"`. Missing names raise `KeyError`.
 - `TARMAC_PROJECT_RESOURCES_DIR` and `TARMAC_RESOURCES_DIR` are roots for new project and shared caches. In Python, use `job.project_resources_dir` and `job.resources_dir`.
 - `TARMAC_OUTPUT_DIR` stores persistent job output available via `tarmac pull`.
 - `TARMAC_ARTIFACTS_DIR` holds lightweight files collected at completion. Use the Files tab or `tarmac pull` to retrieve them.
@@ -64,7 +64,7 @@ Report numeric measurements at full precision from rank zero. Chart coordinates 
 | Updates within each epoch | `job.metrics({"epoch": epoch, "loss": loss}, step=batch)` |
 | No explicit counter | `job.metrics({"loss": loss})` |
 
-Charts use the first coordinate that increases within each phase (epoch, then step), otherwise observation order. For [progress diagnostics](results.md), only increasing epoch, step or percent counts as forward movement. Changing the label or posting messages alone leaves the last advance time unchanged.
+Charts use the first coordinate that increases within each phase (epoch, then step), otherwise observation order. Only increasing epoch, step or percent counts as forward movement. See [results](results.md) for progress diagnostics. Changing the label or posting messages alone leaves the last advance time unchanged.
 
 ## Interpret metrics and outputs
 

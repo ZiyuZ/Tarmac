@@ -7,15 +7,25 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/ZiyuZ/Tarmac/skills"
 )
 
+// Only render links to bundled guides. Installed Markdown keeps its relative
+// links so file-based readers can navigate without invoking the CLI.
+var skillTopicLink = regexp.MustCompile(`\[[^\]\n]+\]\((?:references/)?([a-z0-9_-]+)\.md\)`)
+
+func printSkill(w io.Writer, markdown string) error {
+	text := skillTopicLink.ReplaceAllString(markdown, "`tarmac skill ${1}`")
+	_, err := io.WriteString(w, text)
+	return err
+}
+
 func cmdSkill(args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		_, err := io.WriteString(stdout, skills.TarmacSkill)
-		return err
+		return printSkill(stdout, skills.TarmacSkill)
 	}
 
 	switch args[0] {
@@ -32,14 +42,13 @@ func cmdSkill(args []string, stdout, stderr io.Writer) error {
 		if err != nil {
 			return fmt.Errorf("unknown skill topic %q (see tarmac skill --help)", args[0])
 		}
-		_, err = stdout.Write(data)
-		return err
+		return printSkill(stdout, string(data))
 	}
 }
 
 func printSkillUsage(w io.Writer) {
 	fmt.Fprintln(w, `Usage:
-  tarmac skill                    Print the bundled Agent Skill (SKILL.md)
+  tarmac skill                    Print the agent guide with commands for each topic
   tarmac skill <topic>            Print submit, resources, callbacks, results, reporting or operations
   tarmac skill install [flags]    Install SKILL.md and its references
 

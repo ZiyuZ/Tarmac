@@ -1,0 +1,194 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/ZiyuZ/Tarmac/internal/model"
+)
+
+func cmdEdit(args []string, stdout, stderr io.Writer) error {
+	const usage = "tarmac edit [flags] JOB_ID [-- command ...]"
+	fs := flag.NewFlagSet("edit", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() {
+		fmt.Fprintln(stderr, "Usage:", usage)
+		fmt.Fprintln(stderr, "Only specified fields change. Use --node '' or --require '' to clear a constraint.")
+		fmt.Fprintln(stderr, "Environment edits apply in order. Editing does not retry the job.")
+		fs.PrintDefaults()
+	}
+	var address string
+	var text bool
+	fs.StringVar(&address, "address", "", "Controller URL")
+	fs.StringVar(&address, "a", "", "Shorthand for --address")
+	fs.BoolVar(&text, "text", false, "Human-readable summary (default: JSON)")
+	fs.BoolVar(&text, "t", false, "Shorthand for --text")
+	placement := addPlacementFlags(fs, "")
+	type change struct {
+		key, value string
+		unset      bool
+	}
+	var env []change
+	fs.Func("env", "Set KEY=VALUE (repeatable)", func(s string) error {
+		key, value, ok := strings.Cut(s, "=")
+		if !ok {
+			key = ""
+		}
+		env = append(env, change{key: key, value: value})
+		return nil
+	})
+	fs.Func("unset-env", "Remove KEY (repeatable)", func(key string) error {
+		env = append(env, change{key: key, unset: true})
+		return nil
+	})
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	id := fs.Arg(0)
+	if strings.TrimSpace(id) == "" || fs.NArg() > 1 && (fs.Arg(1) != "--" || strings.TrimSpace(fs.Arg(2)) == "") {
+		return fmt.Errorf("usage: %s", usage)
+	}
+	if placement.gpus < 0 || placement.minVRAM < 0 || placement.minDisk < 0 {
+		return errors.New("resource requirements must be non-negative")
+	}
+	// flag.Func includes the argument in a parse error. Validate here so even
+	// malformed input cannot print a secret to stderr.
+	for _, e := range env {
+		if e.key == "" || strings.TrimSpace(e.key) != e.key || strings.ContainsAny(e.key, "=\x00") || strings.ContainsRune(e.value, 0) {
+			return errors.New("expected --env KEY=VALUE or --unset-env KEY")
+		}
+	}
+	payload := map[string]any{}
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "node":
+			payload["node"] = placement.node
+		case "require":
+			payload["require_tags"] = append([]string{}, placement.tags...)
+		case "gpus", "g":
+			payload["gpus"] = placement.gpus
+		case "min-vram":
+			payload["min_vram_mb"] = placement.minVRAM
+		case "min-disk":
+			payload["min_disk_gb"] = placement.minDisk
+		}
+	})
+	if fs.NArg() > 1 {
+		payload["command"] = fs.Args()[2:]
+	}
+	if len(payload) == 0 && len(env) == 0 {
+		return errors.New("specify at least one job change")
+	}
+
+	client := newAPIClient(address)
+	current, err := client.editJobRequest(http.MethodGet, id, nil)
+	if err != nil {
+		return err
+	}
+	payload["expected_revision"] = current.ConfigRevision
+	payload["expected_attempt"] = current.Attempt
+	if len(env) > 0 {
+		if current.Env == nil {
+			current.Env = make(map[string]string)
+		}
+		for _, e := range env {
+			if e.unset {
+				delete(current.Env, e.key)
+			} else {
+				current.Env[e.key] = e.value
+			}
+		}
+		payload["env"] = current.Env
+	}
+
+	updated, err := client.editJobRequest(http.MethodPatch, id, payload)
+	if err != nil {
+		return err
+	}
+	if text {
+		_, err := fmt.Fprintf(stdout, "Job %s revision %d (%s, attempt %d)\n", id, updated.ConfigRevision, updated.Status, updated.Attempt)
+		return err
+	}
+	return json.NewEncoder(stdout).Encode(map[string]any{
+		"id": id, "config_revision": updated.ConfigRevision, "attempt": updated.Attempt, "status": updated.Status,
+	})
+}
+
+// A response may contain private command arguments or environment values.
+// Only the controller's error message is suitable for display on failure.
+func (c *apiClient) editJobRequest(method, id string, body any) (*model.Job, error) {
+	var job model.Job
+	code, raw, err := c.doJSON(context.Background(), method, "/api/jobs/"+url.PathEscape(id), body, &job)
+	if code >= 400 {
+		var failure struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(raw, &failure) != nil || failure.Error == "" {
+			failure.Error = http.StatusText(code)
+		}
+		return nil, fmt.Errorf("HTTP %d: %s", code, failure.Error)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if job.ID != id || job.ConfigRevision < 1 {
+		return nil, errors.New("missing or invalid job configuration revision")
+	}
+	return &job, nil
+}
+
+func cmdHistory(args []string, stdout, stderr io.Writer) error {
+	const usage = "tarmac history [flags] JOB_ID"
+	fs := flag.NewFlagSet("history", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() {
+		fmt.Fprintln(stderr, "Usage:", usage)
+		fmt.Fprintln(stderr, "Newest first. JSON includes commands and environment values. Use -t to omit them.")
+		fs.PrintDefaults()
+	}
+	var address string
+	var text bool
+	fs.StringVar(&address, "address", "", "Controller URL")
+	fs.StringVar(&address, "a", "", "Shorthand for --address")
+	fs.BoolVar(&text, "text", false, "Show revision numbers, creation times and attempts only")
+	fs.BoolVar(&text, "t", false, "Shorthand for --text")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 || strings.TrimSpace(fs.Arg(0)) == "" {
+		return fmt.Errorf("usage: %s", usage)
+	}
+	var rows []struct {
+		Revision  int   `json:"revision"`
+		CreatedAt int64 `json:"created_at"`
+		Attempts  []int `json:"attempts"`
+	}
+	_, raw, err := newAPIClient(address).doJSON(context.Background(), http.MethodGet, "/api/jobs/"+url.PathEscape(fs.Arg(0))+"/revisions", nil, &rows)
+	if err != nil {
+		return err
+	}
+	if !text {
+		_, err = stdout.Write(raw)
+		return err
+	}
+	tw := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "REVISION\tCREATED\tATTEMPTS")
+	for _, row := range rows {
+		var attempts []string
+		for _, n := range row.Attempts {
+			attempts = append(attempts, strconv.Itoa(n))
+		}
+		fmt.Fprintf(tw, "%d\t%s\t%s\n", row.Revision, time.Unix(row.CreatedAt, 0).Format(time.DateTime), strings.Join(attempts, ", "))
+	}
+	return tw.Flush()
+}

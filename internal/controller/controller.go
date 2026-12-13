@@ -672,26 +672,39 @@ func (c *Controller) blockDownstream(ctx context.Context, upstream *model.Job) {
 	if err != nil {
 		return
 	}
-	now := model.NowUnix()
 	for _, depID := range dependents {
-		depJob, err := c.store.GetJob(ctx, depID)
-		if err != nil || depJob.Status.IsTerminal() {
+		depJob := c.blockDependent(ctx, upstream, depID)
+		if depJob == nil {
 			continue
 		}
-		depJob.SilentCancel = upstream.CancelAcknowledged() && upstream.BatchID == depJob.BatchID
-		depJob.Status = model.JobStatusBlocked
-		depJob.FailureReason = "upstream job failed/cancelled"
-		depJob.FinishedAt = now
-		if err := c.store.UpdateJob(ctx, depJob); err != nil {
-			continue
-		}
-		c.events.Publish("job_updated", depJob)
 		c.blockDownstream(ctx, depJob)
 		c.notify.OnJobTerminal(ctx, depJob)
 	}
 }
 
+// A concurrent edit must not undo a dependency failure or suppress a batch
+// stop. Keep the queue lock only for the state transition, never for delivery.
+func (c *Controller) blockDependent(ctx context.Context, upstream *model.Job, id string) *model.Job {
+	c.queueMu.Lock()
+	defer c.queueMu.Unlock()
+	job, err := c.store.GetJob(ctx, id)
+	if err != nil || job.Status.IsTerminal() {
+		return nil
+	}
+	job.SilentCancel = upstream.CancelAcknowledged() && upstream.BatchID == job.BatchID
+	job.Status = model.JobStatusBlocked
+	job.FailureReason = "upstream job failed/cancelled"
+	job.FinishedAt = model.NowUnix()
+	if err := c.store.UpdateJob(ctx, job); err != nil {
+		return nil
+	}
+	c.events.Publish("job_updated", job)
+	return job
+}
+
 func (c *Controller) stopBatchQueuedJobs(ctx context.Context, batchID string) {
+	c.queueMu.Lock()
+	defer c.queueMu.Unlock()
 	jobs, err := c.store.ListJobs(ctx, store.JobFilter{BatchID: batchID, Status: model.JobStatusQueued})
 	if err != nil {
 		return
@@ -701,7 +714,9 @@ func (c *Controller) stopBatchQueuedJobs(ctx context.Context, batchID string) {
 		j.Status = model.JobStatusCancelled
 		j.FailureReason = "batch stopped on failure"
 		j.FinishedAt = now
-		_ = c.store.UpdateJob(ctx, j)
+		if err := c.store.UpdateJob(ctx, j); err != nil {
+			continue
+		}
 		c.events.Publish("job_updated", j)
 	}
 }
@@ -765,12 +780,24 @@ func (c *Controller) batchDispatchLock(id string) *sync.Mutex {
 }
 
 func (c *Controller) claimJob(ctx context.Context, candidate *model.Job, plan *placement) (*model.Job, error) {
-	node := plan.node
 	lock := c.dispatchLock(candidate.ID)
 	lock.Lock()
 	defer lock.Unlock()
-	// A move invalidates the entire scheduling pass, even if this particular
-	// job kept its old priority. Release before syncing or contacting the worker.
+	job, err := c.reserveJob(ctx, candidate, plan)
+	if err != nil {
+		return nil, err
+	}
+	if job.Status == model.JobStatusFailed {
+		c.handleJobTerminal(ctx, job)
+		return nil, errors.New(job.FailureReason)
+	}
+	return job, nil
+}
+
+// A move or an edit invalidates the entire scheduling pass, even if this
+// job kept its old priority. Release before syncing or handling a failure.
+func (c *Controller) reserveJob(ctx context.Context, candidate *model.Job, plan *placement) (*model.Job, error) {
+	node := plan.node
 	c.queueMu.Lock()
 	defer c.queueMu.Unlock()
 	if plan.queueRevision != c.queueRevision {
@@ -780,7 +807,8 @@ func (c *Controller) claimJob(ctx context.Context, candidate *model.Job, plan *p
 	if err != nil {
 		return nil, err
 	}
-	if job.Status != model.JobStatusQueued || job.ExecutionID != "" || job.BatchPaused || job.Attempt != candidate.Attempt {
+	if job.Status != model.JobStatusQueued || job.ExecutionID != "" || job.BatchPaused ||
+		job.Attempt != candidate.Attempt || job.ConfigRevision != candidate.ConfigRevision {
 		return nil, errors.New("job is no longer awaiting dispatch")
 	}
 	if err := c.archiveAttemptLog(job); err != nil {
@@ -805,10 +833,6 @@ func (c *Controller) claimJob(ctx context.Context, candidate *model.Job, plan *p
 		return nil, err
 	}
 	c.events.Publish("job_updated", job)
-	if job.Status == model.JobStatusFailed {
-		c.handleJobTerminal(ctx, job)
-		return nil, errors.New(job.FailureReason)
-	}
 	return job, nil
 }
 

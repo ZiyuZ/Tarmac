@@ -161,21 +161,43 @@ export interface SyncSummary {
   skipped_local?: boolean;
 }
 
-export interface Job {
-  id: string;
-  batch_id: string;
-  name: string;
+export interface EnvPair {
+  key: string;
+  value: string;
+}
+
+export interface JobConfig {
   command: string[];
-  work_dir?: string;
-  clean_workspace?: boolean;
-  inject_python?: boolean;
-  node_req: string;
+  env: Record<string, string>;
+  node: string;
   require_tags: string[];
   gpus: number;
   min_vram_mb: number;
   min_disk_gb: number;
+}
+
+export interface JobRevision {
+  revision: number;
+  created_at: number;
+  config: JobConfig;
+  attempts: number[];
+}
+
+export interface JobPatch extends Partial<JobConfig> {
+  expected_revision: number;
+  expected_attempt: number;
+}
+
+export interface Job extends Omit<JobConfig, 'node'> {
+  config_revision: number;
+  id: string;
+  batch_id: string;
+  name: string;
+  work_dir?: string;
+  clean_workspace?: boolean;
+  inject_python?: boolean;
+  node_req: string;
   collect_glob?: string;
-  env: Record<string, string>;
   priority: number;
   status: JobStatus;
   queue_reasons?: { code: string; node?: string; detail?: string }[];
@@ -201,6 +223,7 @@ export interface Job {
 }
 
 export interface JobAttempt {
+  config_revision: number;
   attempt: number;
   status?: JobStatus;
   assigned_node?: string;

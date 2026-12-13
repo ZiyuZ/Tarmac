@@ -7,9 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
-	"strings"
 	"sync"
 	"text/template"
 	"time"
@@ -18,13 +18,36 @@ import (
 	"github.com/ZiyuZ/Tarmac/internal/store"
 )
 
+// JobSummary is shared by callbacks and stored delivery receipts. Batch
+// deduplication uses the ID, status, attempt and execution ID, even when zero.
+type JobSummary struct {
+	ID           string          `json:"id"`
+	Name         string          `json:"name"`
+	Status       model.JobStatus `json:"status"`
+	Attempt      int             `json:"attempt"`
+	ExecutionID  string          `json:"execution_id"`
+	AssignedNode string          `json:"assigned_node,omitempty"`
+	ExitCode     *int            `json:"exit_code,omitempty"`
+}
+
+func summarize(job *model.Job) JobSummary {
+	s := JobSummary{
+		ID: job.ID, Name: job.Name, Status: job.Status, Attempt: job.Attempt,
+		ExecutionID: job.ExecutionID, AssignedNode: job.AssignedNode,
+	}
+	if job.ExitCode != nil {
+		s.ExitCode = new(*job.ExitCode)
+	}
+	return s
+}
+
 // Payload is the structured notification payload delivered to webhooks and templates.
 type Payload struct {
 	EventType      string       `json:"event_type"` // "failure_batch" | "batch_summary" | "job_done" | "test"
 	BatchID        string       `json:"batch_id"`
 	Target         string       `json:"target,omitempty"`
 	Message        string       `json:"message"`
-	Jobs           []*model.Job `json:"jobs"`
+	Jobs           []JobSummary `json:"jobs"`
 	FailedCount    int          `json:"failed_count"`
 	SucceededCount int          `json:"succeeded_count"`
 	Timestamp      int64        `json:"timestamp"`
@@ -32,7 +55,7 @@ type Payload struct {
 
 type batchPending struct {
 	timer      *time.Timer
-	failedJobs map[string]*model.Job
+	failedJobs map[string]JobSummary
 }
 
 // Engine evaluates notification policies, coalesces smart alerts, and delivers notifications.
@@ -85,12 +108,16 @@ func (e *Engine) OnJobTerminal(ctx context.Context, job *model.Job) {
 	switch batch.NotifyOn {
 	case model.NotifyFailureOnly:
 		if job.Status == model.JobStatusFailed {
-			e.send(ctx, batch, "job_done", []*model.Job{job}, fmt.Sprintf("Job %s (%s) failed: %s", job.Name, job.ID, job.FailureReason))
+			msg := fmt.Sprintf("Job %s (%s) failed", job.Name, job.ID)
+			if job.ExitCode != nil {
+				msg += fmt.Sprintf(" (exit code %d)", *job.ExitCode)
+			}
+			e.send(ctx, batch, "job_done", []JobSummary{summarize(job)}, msg)
 		}
 		return
 	case model.NotifyEveryJob:
 		if !job.CancelAcknowledged() {
-			e.send(ctx, batch, "job_done", []*model.Job{job}, fmt.Sprintf("Job %s (%s) finished: %s", job.Name, job.ID, job.Status))
+			e.send(ctx, batch, "job_done", []JobSummary{summarize(job)}, fmt.Sprintf("Job %s (%s) finished: %s", job.Name, job.ID, job.Status))
 		}
 	case model.NotifySmart, model.NotifyBatchOnly:
 	default:
@@ -122,14 +149,14 @@ func (e *Engine) scheduleSmartFailure(batch *model.Batch, job *model.Job) {
 	p, ok := e.pending[batch.ID]
 	if !ok {
 		p = &batchPending{
-			failedJobs: make(map[string]*model.Job),
+			failedJobs: make(map[string]JobSummary),
 		}
 		p.timer = time.AfterFunc(debounce, func() {
 			e.flushSmartFailure(batch.ID)
 		})
 		e.pending[batch.ID] = p
 	}
-	p.failedJobs[job.ID] = job
+	p.failedJobs[job.ID] = summarize(job)
 }
 
 func (e *Engine) flushSmartFailure(batchID string) {
@@ -151,7 +178,7 @@ func (e *Engine) flushSmartFailure(batchID string) {
 	if err != nil || batch.PurgePending {
 		return
 	}
-	failed := make([]*model.Job, 0, len(p.failedJobs))
+	failed := make([]JobSummary, 0, len(p.failedJobs))
 	for _, j := range p.failedJobs {
 		failed = append(failed, j)
 	}
@@ -201,10 +228,10 @@ func (e *Engine) checkBatch(ctx context.Context, batch *model.Batch, job *model.
 	if err != nil {
 		return
 	}
-	var delta []*model.Job
+	var delta []JobSummary
 	for _, j := range jobs {
 		if !sent[j.ID] && !j.CancelAcknowledged() {
-			delta = append(delta, j)
+			delta = append(delta, summarize(j))
 		}
 	}
 	if len(delta) > 0 {
@@ -212,7 +239,7 @@ func (e *Engine) checkBatch(ctx context.Context, batch *model.Batch, job *model.
 	}
 }
 
-func (e *Engine) send(ctx context.Context, batch *model.Batch, eventType string, jobs []*model.Job, msg string) {
+func (e *Engine) send(ctx context.Context, batch *model.Batch, eventType string, jobs []JobSummary, msg string) {
 	notifierName, target := model.ParseNotifierRef(batch.NotifierRef)
 	payload := Payload{
 		EventType: eventType,
@@ -242,7 +269,7 @@ func (e *Engine) SendTest(ctx context.Context, notifierName string) error {
 		EventType: "test",
 		BatchID:   "test",
 		Message:   fmt.Sprintf("Tarmac test notification for %s", notifierName),
-		Jobs:      []*model.Job{},
+		Jobs:      []JobSummary{},
 		Timestamp: model.NowUnix(),
 	})
 }
@@ -300,7 +327,7 @@ func (e *Engine) deliverWebhook(ctx context.Context, cfg model.NotifierConfig, p
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.URL, bytes.NewReader(payloadBytes))
 	if err != nil {
-		return err
+		return errors.New("invalid webhook URL")
 	}
 	req.Header.Set("Content-Type", "application/json")
 	for k, v := range cfg.Headers {
@@ -308,7 +335,13 @@ func (e *Engine) deliverWebhook(ctx context.Context, cfg model.NotifierConfig, p
 	}
 	resp, err := e.httpClient.Do(req)
 	if err != nil {
-		return err
+		// net/http wraps the failure with the request URL, which can
+		// contain a token in the path or query string.
+		var requestErr *url.Error
+		if errors.As(err, &requestErr) {
+			err = requestErr.Err
+		}
+		return fmt.Errorf("webhook request failed: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -333,8 +366,8 @@ func (e *Engine) deliverCommand(ctx context.Context, cfg model.NotifierConfig, p
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "bash", "-lc", rendered.String())
-	// Keep user-controlled strings out of the shell source. Existing template
-	// fields remain supported. The complete payload is available on stdin.
+	// Pass notification data via the environment and stdin so templates
+	// can keep user-controlled strings out of shell source.
 	cmd.Env = append(os.Environ(),
 		"TARMAC_NOTIFY_TARGET="+payload.Target,
 		"TARMAC_NOTIFY_EVENT="+payload.EventType,
@@ -343,8 +376,9 @@ func (e *Engine) deliverCommand(ctx context.Context, cfg model.NotifierConfig, p
 	)
 	cmd.WaitDelay = time.Second
 	cmd.Stdin = bytes.NewReader(payloadBytes)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("command failed: %w: %s", err, strings.TrimSpace(string(out)))
+	// A receiver may echo credentials or arbitrarily large diagnostics.
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("command failed: %w", err)
 	}
 	return nil
 }

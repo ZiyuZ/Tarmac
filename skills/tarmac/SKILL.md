@@ -13,11 +13,11 @@ Use the controller CLI for scheduling and queries. The default address is `http:
 tarmac run -n train -g 1 -- uv run python train.py
 ```
 
-GPU slots default to zero. For placement constraints, check `tarmac node ls`. The working directory defaults to the current project and remote sync respects `.gitignore`. See [submission](references/submit.md) for resource flags, retries, dependencies and the strict batch schema.
+GPU slots default to zero. For placement constraints, check `tarmac node ls`. The working directory defaults to the current project and remote sync respects `.gitignore`. See [submission](references/submit.md) for resource flags, retries, batch fields and editing queued jobs with `tarmac edit`.
 
-For [datasets and caches](references/resources.md), run `tarmac resource ls --node <node_id>` from the project. Pin preparation and consumers to the same node. In Python, use `job.resource("imagenet")` to look up a resource by name.
+For datasets and caches, run `tarmac resource ls --node <node_id>` from the project. See [the resource guide](references/resources.md) for uploads and path registration. Pin preparation and consumers to the same node. In Python, use `job.resource("imagenet")` to look up a resource by name.
 
-For a callback, verify the channel and recipient using [callbacks](references/callbacks.md) before submitting. Add `--notify-self` to the original run or submit command. A batch shares one route. Keep session IDs out of shared configuration.
+For completion notifications, see [callbacks](references/callbacks.md). Verify the channel and recipient before submitting. Add `--notify-self` to the original run or submit command. A batch shares one route. Keep session IDs out of shared configuration.
 
 Save the returned IDs. If submission times out, check whether the batch exists before resubmitting.
 
@@ -37,6 +37,4 @@ Run `tarmac python --help` for the installed SDK. See [reporting](references/rep
 
 ## Manage a cluster
 
-[Operations](references/operations.md) covers GPU capacity, upgrades, queue control, shared settings and retention. Starting or stopping nodes, cancelling running jobs and permanent deletion require explicit authorization. Preview purges with `--dry-run` and verify the selected IDs.
-
-When reading via the CLI, use `tarmac skill <topic>` with the linked filename stem, e.g. `tarmac skill callbacks`.
+See [operations](references/operations.md) for GPU capacity, upgrades, queue control, shared settings and retention. Starting or stopping nodes, cancelling running jobs and permanent deletion require explicit authorization. Preview purges with `--dry-run` and verify the selected IDs.

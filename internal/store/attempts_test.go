@@ -9,7 +9,11 @@ import (
 	"github.com/ZiyuZ/Tarmac/internal/model"
 )
 
-const dropExternalResources = `DROP TABLE external_resources;`
+const dropJobRevisions = `DROP TABLE job_revisions;
+ALTER TABLE jobs DROP COLUMN config_revision;
+ALTER TABLE job_attempts DROP COLUMN config_revision;
+`
+const dropExternalResources = dropJobRevisions + `DROP TABLE external_resources;`
 const dropResources = dropExternalResources + `ALTER TABLE nodes DROP COLUMN resource_root;`
 const dropBatchPause = dropResources + `ALTER TABLE batches DROP COLUMN paused;`
 const dropNodeConnection = dropBatchPause + `ALTER TABLE nodes DROP COLUMN auto_connect;`

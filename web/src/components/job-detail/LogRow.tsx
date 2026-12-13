@@ -72,7 +72,7 @@ const messageColors: Record<MessageTone, string> = {
 // Split just the message for coloring. Search the joined text once, then
 // restore the message slot so matches may cross any number of styled spans.
 function renderTokens({ line, raw, pattern, activeMatch }: Props) {
-  const tokens = typeof line === 'string' ? [line] : raw ? [line.raw] : logTokens(line);
+  const tokens = logTokens(line, raw);
   if (raw) return pattern ? markMatches(tokens, pattern, activeMatch) : tokens;
   const index = typeof line === 'string' ? 0 : 6;
   const parts = highlightMessage(tokens[index]);

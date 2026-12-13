@@ -1,3 +1,5 @@
+import { formatCommand, scriptIndex } from '../jobConfig';
+import { useJobRequirements } from './useJobRequirements';
 import { useSystemSettings } from './useSystemSettings';
 import { useEffect, useState, type FormEvent } from 'react';
 import { api } from '../api';
@@ -19,8 +21,8 @@ export interface BatchJobRow {
 
 // Keep the original argv on submit unless the user edits the shell representation.
 function commandForEditing(argv: string[]) {
-  if (argv.length === 3 && argv[0] === 'bash' && argv[1] === '-lc') return argv[2];
-  return argv.map(arg => /^[A-Za-z0-9_./:@+-]+$/.test(arg) ? arg : "'" + arg.replaceAll("'", "'\\''") + "'").join(' ');
+  const index = scriptIndex(argv);
+  return index < 0 ? formatCommand(argv) : argv[index];
 }
 
 interface Options {
@@ -43,14 +45,11 @@ export function useNewJobForm({ source, open, onClose, defaultBatchId, onCreated
   const [workDir, setWorkDir] = useState(source?.work_dir ?? '');
   const [cleanWorkspace, setCleanWorkspace] = useState(false);
   const [injectPython, setInjectPython] = useState(source?.inject_python ?? false);
-  const [nodeReq, setNodeReq] = useState(source?.node_req || 'auto');
-  const [gpus, setGpus] = useState(source?.gpus ?? 0);
-  const [minVramMb, setMinVramMb] = useState(source?.min_vram_mb ?? 0);
-  const [minDiskGb, setMinDiskGb] = useState(source?.min_disk_gb ?? 0);
+  const requirements = useJobRequirements(source);
+  const { nodeReq, gpus, minVramMb, minDiskGb, requireTagsText } = requirements;
   // A copied job should not inherit a queue position assigned by reordering.
   const [priority, setPriority] = useState(0);
   const [maxRetries, setMaxRetries] = useState(source?.max_retries);
-  const [requireTagsText, setRequireTagsText] = useState(source?.require_tags?.join(', ') ?? '');
   const [collectGlob, setCollectGlob] = useState(source?.collect_glob ?? '');
   const [dependsOnText, setDependsOnText] = useState('');
   const [onFailure, setOnFailure] = useState<BatchFailurePolicy>();
@@ -210,14 +209,10 @@ export function useNewJobForm({ source, open, onClose, defaultBatchId, onCreated
     workDir, setWorkDir,
     cleanWorkspace, setCleanWorkspace,
     injectPython, setInjectPython,
-    nodeReq, setNodeReq,
-    gpus, setGpus,
-    minVramMb, setMinVramMb,
-    minDiskGb, setMinDiskGb,
+    ...requirements,
     priority, setPriority,
     defaults,
     maxRetries, setMaxRetries,
-    requireTagsText, setRequireTagsText,
     collectGlob, setCollectGlob,
     dependsOnText, setDependsOnText,
     onFailure, setOnFailure,

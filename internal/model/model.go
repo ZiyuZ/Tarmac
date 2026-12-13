@@ -244,21 +244,23 @@ type QueueReason struct {
 // JobAttempt is an immutable outcome of one dispatch, including failures
 // before the worker started the command. A missing exit code is not success.
 type JobAttempt struct {
-	StorageID     string    `json:"-"`
-	OutputRemoved bool      `json:"-"`
-	OutputDir     string    `json:"-"`
-	Attempt       int       `json:"attempt"`
-	ExecutionID   string    `json:"execution_id,omitempty"`
-	Status        JobStatus `json:"status,omitempty"`
-	AssignedNode  string    `json:"assigned_node,omitempty"`
-	ExitCode      *int      `json:"exit_code,omitempty"`
-	FailureReason string    `json:"failure_reason,omitempty"`
-	StartedAt     int64     `json:"started_at,omitempty"`
-	FinishedAt    int64     `json:"finished_at,omitempty"`
+	ConfigRevision int       `json:"config_revision,omitempty"`
+	StorageID      string    `json:"-"`
+	OutputRemoved  bool      `json:"-"`
+	OutputDir      string    `json:"-"`
+	Attempt        int       `json:"attempt"`
+	ExecutionID    string    `json:"execution_id,omitempty"`
+	Status         JobStatus `json:"status,omitempty"`
+	AssignedNode   string    `json:"assigned_node,omitempty"`
+	ExitCode       *int      `json:"exit_code,omitempty"`
+	FailureReason  string    `json:"failure_reason,omitempty"`
+	StartedAt      int64     `json:"started_at,omitempty"`
+	FinishedAt     int64     `json:"finished_at,omitempty"`
 }
 
 // Job represents a single execution task within a batch.
 type Job struct {
+	ConfigRevision int               `json:"config_revision"`
 	BatchPaused    bool              `json:"-"` // Read from the batch for pending dispatches.
 	StorageID      string            `json:"-"`
 	ID             string            `json:"id"`

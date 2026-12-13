@@ -199,3 +199,39 @@ test('large value dumps limit styled fragments without clipping the remaining lo
   assert.ok(parts.length < 300);
   assert.equal(parts.map(part => part.text).join(''), text);
 });
+
+test('formatted logs compact floats to four significant digits while raw searches retain full precision', async () => {
+  const { displayLine, logTokens } = await import('../src/logViewer.ts');
+  const raw = 'loss=0.123456789 lr:1.23456789e-8 ratio=-0.0003456789 acc=+99.987654% n=123456789';
+  const compact = 'loss=0.1235 lr:1.235e-8 ratio=-0.0003457 acc=+99.99% n=123456789';
+  assert.equal(displayLine(raw, false), compact);
+  assert.equal(logTokens(raw).join(''), compact);
+  assert.equal(displayLine(raw, true), raw);
+  assert.equal(indexMatches([raw], 'loss=0.1235').total, 1);
+  assert.equal(indexMatches([raw], '0.123456789').total, 0);
+  assert.equal(indexMatches([raw], '0.123456789', true).total, 1);
+  assert.equal(displayLine('0.30000000000000004 0.000000000 1.00000000 1.0', false), '0.3 0 1 1.0');
+});
+
+test('structured log fields round nested numbers without changing strings or message headers', async () => {
+  const { displayLine } = await import('../src/logViewer.ts');
+  const raw = JSON.stringify({
+    tarmac_log: 1, time: '2026-12-01T03:04:05.123Z', logger: 'train', level: 'INFO',
+    message: 'score=0.4567891',
+    fields: { count: 12345678, loss: 0.123456789, nested: [1.23456789e-8, { label: '0.123456789', v: -12.34567 }] },
+  });
+  const line = parseLogLine(raw);
+  assert.equal(displayLine(line, true), raw);
+  assert.equal(displayLine(line, false),
+    '03:04:05.123Z  INFO  train  score=0.4568  count=12345678  loss=0.1235  nested=[1.235e-8,{"label":"0.123456789","v":-12.35}]');
+  assert.equal(indexMatches([line], 'loss=0.1235').total, 1);
+  assert.equal(indexMatches([line], '"loss":0.123456789', true).total, 1);
+  const loguru = '2026-12-12 22:57:45.123456 | INFO | train:main:8 - lr=0.000000001234567';
+  assert.equal(displayLine(parseLogLine(loguru), false), '22:57:45.123456  INFO  train  lr=1.235e-9');
+});
+
+test('ordinary log timestamps, identifiers, paths and quoted strings remain readable verbatim', async () => {
+  const { displayLine } = await import('../src/logViewer.ts');
+  const text = '03:04:05.123456 127.0.0.1 v2.123456.7 run-12.345678 /data/1.234567/a 0.123456.bin "0.12345678" 1.2e-5 .4';
+  assert.equal(displayLine(text, false), text);
+});

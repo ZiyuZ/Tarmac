@@ -2,6 +2,7 @@ import type { Notifier } from '../../types';
 import { useI18n } from '../../i18n';
 import type { NewJobForm } from '../../hooks/useNewJobForm';
 import { FieldLabel, Input } from '../ui/input';
+import { LimitFields, TagsField } from './RequirementFields';
 import { JobPolicies } from './JobPolicies';
 
 export function AdvancedOptions({ form, notifiers }: { form: NewJobForm; notifiers: Notifier[] }) {
@@ -11,14 +12,10 @@ export function AdvancedOptions({ form, notifiers }: { form: NewJobForm; notifie
     setDependsOnText,
     collectGlob,
     setCollectGlob,
-    minVramMb,
-    setMinVramMb,
     priority,
     setPriority,
     maxRetries,
     setMaxRetries,
-    requireTagsText,
-    setRequireTagsText,
     cleanWorkspace,
     setCleanWorkspace,
     injectPython,
@@ -50,29 +47,7 @@ export function AdvancedOptions({ form, notifiers }: { form: NewJobForm; notifie
       </div>
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <div>
-          <FieldLabel htmlFor="job-min-vram">{t.newJob.minVram}</FieldLabel>
-          <Input
-            id="job-min-vram"
-            type="number"
-            min={0}
-            step={1}
-            value={minVramMb}
-            onChange={(e) => setMinVramMb(Number(e.target.value))}
-            className="tabular-nums"
-          />
-        </div>
-        <div>
-          <FieldLabel htmlFor="job-min-disk">{t.jobActions.minDisk}</FieldLabel>
-          <Input
-            id="job-min-disk"
-            type="number"
-            className="tabular-nums"
-            min={0}
-            value={form.minDiskGb}
-            onChange={(e) => form.setMinDiskGb(Number(e.target.value))}
-          />
-        </div>
+        <LimitFields form={form} />
         <div>
           <FieldLabel htmlFor="job-priority">{t.newJob.priority}</FieldLabel>
           <Input
@@ -102,15 +77,7 @@ export function AdvancedOptions({ form, notifiers }: { form: NewJobForm; notifie
             className="tabular-nums"
           />
         </div>
-        <div className="col-span-full">
-          <FieldLabel htmlFor="job-require-tags">{t.newJob.requireTags}</FieldLabel>
-          <Input
-            id="job-require-tags"
-            value={requireTagsText}
-            onChange={(e) => setRequireTagsText(e.target.value)}
-            placeholder="4090, nvme"
-          />
-        </div>
+        <TagsField form={form} />
       </div>
 
       <JobPolicies form={form} notifiers={notifiers} />

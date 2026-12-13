@@ -26,7 +26,7 @@ import { errMessage, useFeedback } from './ui/feedback';
 
 interface JobDetailViewProps {
   job: Job;
-  node?: Node;
+  nodes: Node[];
   purgePending?: boolean;
   connected: boolean;
   onClose: () => void;
@@ -35,9 +35,10 @@ interface JobDetailViewProps {
 
 type DetailTab = 'logs' | 'messages' | 'metrics' | 'files';
 
-export function JobDetailView({ job, node, purgePending, connected, onClose, onRefresh }: JobDetailViewProps) {
+export function JobDetailView({ job, nodes, purgePending, connected, onClose, onRefresh }: JobDetailViewProps) {
   const { t } = useI18n();
   const feedback = useFeedback();
+  const node = nodes.find(n => n.id === job.assigned_node);
   const [tab, setTab] = useState<DetailTab>('logs');
   const [currentPath, setCurrentPath] = useState('');
   const [syncOpen, setSyncOpen] = useState(false);
@@ -115,7 +116,8 @@ export function JobDetailView({ job, node, purgePending, connected, onClose, onR
             </div>
           </div>
           <div className="col-start-2 row-start-1 flex items-center gap-1.5">
-            <RunDetails job={job} />
+            <RunDetails job={job} nodes={nodes} onRefresh={onRefresh}
+              selectedRevision={tab === 'logs' ? previous?.config_revision : undefined} />
             {canCancelJob(job.status) && (
               <CancelJobButton job={job} onRefresh={onRefresh} />
             )}

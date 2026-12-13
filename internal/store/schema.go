@@ -226,3 +226,17 @@ CREATE TABLE IF NOT EXISTS settings (
 	updated_at INTEGER NOT NULL
 );
 `
+
+// The jobs row holds the current revision. Only superseded configurations
+// need a snapshot. Before editing was supported, every attempt used revision 1.
+const jobRevisionSchema = `
+ALTER TABLE jobs ADD COLUMN config_revision INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE job_attempts ADD COLUMN config_revision INTEGER NOT NULL DEFAULT 1;
+CREATE TABLE job_revisions (
+    job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL,
+    changed_at INTEGER NOT NULL,
+    config_json TEXT NOT NULL,
+    PRIMARY KEY (job_id, revision)
+);
+`

@@ -2,7 +2,7 @@ import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import type { NodeForm } from '../../hooks/useNodeForm';
 import { FieldLabel, Input } from '../ui/input';
-import { EnvPairsEditor } from './EnvPairsEditor';
+import { EnvPairsEditor } from '../EnvPairsEditor';
 
 export function AdvancedSettings({ form }: { form: NodeForm }) {
   const { t } = useI18n();

@@ -76,6 +76,10 @@ func TestSmartFailureCoalescing(t *testing.T) {
 	// Two failures within 1s window while j3 is still running.
 	eng.OnJobTerminal(ctx, j1)
 	eng.OnJobTerminal(ctx, j2)
+	// A retry during debounce must not mutate the queued failure receipt.
+	j1.Attempt++
+	j1.ExecutionID = "next"
+	j1.Status = model.JobStatusRunning
 
 	// Wait for debounce window to flush.
 	deadline := time.Now().Add(3 * time.Second)
@@ -99,6 +103,11 @@ func TestSmartFailureCoalescing(t *testing.T) {
 
 	if p.EventType != "failure_batch" || p.FailedCount != 2 || len(p.Jobs) != 2 {
 		t.Fatalf("unexpected coalesced payload: %+v", p)
+	}
+	for _, j := range p.Jobs {
+		if j.Attempt != 0 || j.ExecutionID != "" || j.Status != model.JobStatusFailed {
+			t.Fatalf("queued failure changed: %+v", j)
+		}
 	}
 }
 
@@ -169,7 +178,7 @@ func TestSummaryFollowsAttemptsAcrossConcurrentCallbacksAndRestart(t *testing.T)
 	if len(received) != 3 {
 		t.Fatalf("expected 3 batch_summary notifications, got %d", len(received))
 	}
-	if len(received[2].Jobs) != 1 || received[2].Jobs[0].ExecutionID != "retry" {
+	if len(received[2].Jobs) != 1 || received[2].Jobs[0].ExecutionID != "retry" || received[2].Jobs[0].Attempt != j1.Attempt {
 		t.Fatalf("missing retry: %+v", received[2].Jobs)
 	}
 	if len(received[0].Jobs) != 1 || received[0].Jobs[0].ID != "j1" {

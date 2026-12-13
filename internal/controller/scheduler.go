@@ -106,7 +106,9 @@ func (c *Controller) scheduleQueuedJobs(ctx context.Context) {
 			job.Status = model.JobStatusBlocked
 			job.FailureReason = "upstream dependency failed"
 			job.FinishedAt = model.NowUnix()
-			_ = c.store.UpdateJob(ctx, job)
+			if err := c.store.UpdateJob(ctx, job); err != nil {
+				continue
+			}
 			c.events.Publish("job_updated", job)
 			c.notify.OnJobTerminal(ctx, job)
 			continue
@@ -142,15 +144,21 @@ func (c *Controller) scheduleQueuedJobs(ctx context.Context) {
 			}
 		}
 	}
+	c.queueMu.Lock()
+	if revision != c.queueRevision {
+		c.queueMu.Unlock()
+		return
+	}
 	c.mu.Lock()
 	previous := c.queueReasons
 	c.queueReasons = reasons
 	c.mu.Unlock()
+	c.queueMu.Unlock()
 	// Do not emit a full event on every tick, or replay a stale job after cancellation.
 	for _, j := range queued {
 		if reason := reasons[j.ID]; len(reason) > 0 && !slices.Equal(previous[j.ID], reason) {
 			current, err := c.store.GetJob(ctx, j.ID)
-			if err == nil && current.Status == model.JobStatusQueued && current.ExecutionID == j.ExecutionID {
+			if err == nil && current.Status == model.JobStatusQueued && current.ExecutionID == j.ExecutionID && current.ConfigRevision == j.ConfigRevision {
 				current.QueueReasons = reason
 				c.events.Publish("job_updated", current)
 			}

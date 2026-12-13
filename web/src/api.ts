@@ -10,6 +10,8 @@ import type {
   Job,
   JobMetric,
   JobAttempt,
+  JobRevision,
+  JobPatch,
   Node,
   NodePayload,
   NodeTestResult,
@@ -25,7 +27,7 @@ import type {
   WorkerLogsResponse,
 } from './types';
 
-class ApiError extends Error {
+export class ApiError extends Error {
   status: number;
   constructor(status: number, message: string) {
     super(message);
@@ -190,6 +192,10 @@ export const api = {
   createJob: (payload: CreateJobRequest) =>
     request<Job>('/api/jobs', { method: 'POST', body: JSON.stringify(payload) }),
   getJob: (id: string) => request<Job>(`/api/jobs/${encodeURIComponent(id)}`),
+  updateJob: (id: string, patch: JobPatch) =>
+    request<Job>(`/api/jobs/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  listJobRevisions: (id: string, signal: AbortSignal) =>
+    request<JobRevision[]>(`/api/jobs/${encodeURIComponent(id)}/revisions`, { signal }),
   cancelJob: (id: string) =>
     request<Job | { status: string; job_id: string }>(
       `/api/jobs/${encodeURIComponent(id)}/cancel`,

@@ -3,12 +3,7 @@ import { validResourceName } from '../resources';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import { canKeepCredentials, connectionTestPayload, type NodeConnection } from './nodeConnection';
-import type { AuthMode, Node, NodeKind, NodePayload, NodeTestResult } from '../types';
-
-export interface EnvPair {
-  key: string;
-  value: string;
-}
+import type { EnvPair, AuthMode, Node, NodeKind, NodePayload, NodeTestResult } from '../types';
 
 export type SSHMode = 'config' | 'manual';
 export type DirectAuthMode = 'keep' | 'password' | 'token';

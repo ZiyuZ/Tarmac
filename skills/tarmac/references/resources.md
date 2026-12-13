@@ -25,7 +25,7 @@ import tarmac as job
 train = job.resource("imagenet") / "train"
 ```
 
-The [SDK](reporting.md) returns a `pathlib.Path` for the exact root name. Pass subpaths separately as above. On `KeyError`, check node, project, spelling and preparation order. Verify access, format and version before use. Keep resource names stable in scripts so the underlying path can move.
+The SDK returns a `pathlib.Path` for the exact root name. See [reporting](reporting.md) for SDK setup. Pass subpaths separately as above. On `KeyError`, check node, project, spelling and preparation order. Verify access, format and version before use. Keep resource names stable in scripts so the underlying path can move.
 
 ## Prepare missing resources
 

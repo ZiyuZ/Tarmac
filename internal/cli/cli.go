@@ -101,6 +101,10 @@ parsedGlobal:
 		err = cmdResults(sub, rest, stdout, stderr)
 	case "show":
 		err = cmdShow(rest, stdout, stderr)
+	case "edit":
+		err = cmdEdit(rest, stdout, stderr)
+	case "history":
+		err = cmdHistory(rest, stdout, stderr)
 	case "logs":
 		err = cmdLogs(rest, stdout, stderr)
 	case "pull":
@@ -174,6 +178,8 @@ Commands:
   export     Export a batch manifest as YAML or JSON
   status     Show nodes, batches, and jobs
   show       Show details for a job or batch
+  edit       Edit a job's command, environment or resource requirements
+  history    Show job configuration revisions and their attempts
   result     Summarize a job or batch, including config, metrics and artifacts
   compare    Compare a batch or multiple jobs against a baseline
   diagnose   Inspect queue reasons, worker activity and recent errors
@@ -354,6 +360,23 @@ func (s *stringSliceFlag) Set(v string) error {
 	return nil
 }
 
+type placementFlags struct {
+	node                   string
+	tags                   stringSliceFlag
+	gpus, minVRAM, minDisk int
+}
+
+func addPlacementFlags(fs *flag.FlagSet, defaultNode string) *placementFlags {
+	var p placementFlags
+	fs.StringVar(&p.node, "node", defaultNode, "Target node ID or 'auto'")
+	fs.Var(&p.tags, "require", "Required node tags (repeatable or comma-separated)")
+	fs.IntVar(&p.gpus, "gpus", 0, "Optional GPU slots to allocate (0 for CPU-only)")
+	fs.IntVar(&p.gpus, "g", 0, "Shorthand for --gpus")
+	fs.IntVar(&p.minVRAM, "min-vram", 0, "Minimum free VRAM in MB")
+	fs.IntVar(&p.minDisk, "min-disk", 0, "Minimum free disk in GB")
+	return &p
+}
+
 func cmdRun(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -363,11 +386,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 	fs.StringVar(batchID, "b", "", "Shorthand for --batch")
 	name := fs.String("name", "", "Job name")
 	fs.StringVar(name, "n", "", "Shorthand for --name")
-	node := fs.String("node", "auto", "Target node ID or 'auto'")
-	gpus := fs.Int("gpus", 0, "Optional GPU slots to allocate (0 for CPU-only)")
-	fs.IntVar(gpus, "g", 0, "Shorthand for --gpus")
-	minVRAM := fs.Int("min-vram", 0, "Minimum free VRAM in MB")
-	minDisk := fs.Int("min-disk", 0, "Minimum free disk in GB")
+	placement := addPlacementFlags(fs, "auto")
 	retries := fs.Int("retries", 0, "Max retries on failure (default from controller)")
 	fs.IntVar(retries, "r", 0, "Shorthand for --retries")
 	collect := fs.String("collect", "", "Fallback artifact glob (e.g. '*.json,*.png')")
@@ -382,9 +401,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 	fs.BoolVar(textOut, "t", false, "Shorthand for --text")
 
 	var after stringSliceFlag
-	var requireTags stringSliceFlag
 	fs.Var(&after, "after", "Job name/ID dependency (repeatable or comma-separated)")
-	fs.Var(&requireTags, "require", "Required node tags (comma-separated)")
 
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -409,11 +426,11 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 		"command":         cmdArgs,
 		"work_dir":        *workDir,
 		"clean_workspace": *cleanWS,
-		"node":            *node,
-		"require_tags":    []string(requireTags),
-		"gpus":            *gpus,
-		"min_vram_mb":     *minVRAM,
-		"min_disk_gb":     *minDisk,
+		"node":            placement.node,
+		"require_tags":    []string(placement.tags),
+		"gpus":            placement.gpus,
+		"min_vram_mb":     placement.minVRAM,
+		"min_disk_gb":     placement.minDisk,
 		"collect_glob":    *collect,
 		"depends_on":      []string(after),
 	}

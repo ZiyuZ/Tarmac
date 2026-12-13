@@ -74,6 +74,8 @@ func (c *Controller) routes() http.Handler {
 	mux.HandleFunc("POST /api/jobs", c.handleCreateJob)
 	mux.HandleFunc("GET /api/jobs", c.handleListJobs)
 	mux.HandleFunc("GET /api/jobs/{id}", c.handleGetJob)
+	mux.HandleFunc("PATCH /api/jobs/{id}", c.handleEditJob)
+	mux.HandleFunc("GET /api/jobs/{id}/revisions", c.handleJobRevisions)
 	mux.HandleFunc("POST /api/jobs/{id}/cancel", c.handleCancelJob)
 	mux.HandleFunc("POST /api/jobs/{id}/retry", c.handleRetryJob)
 	mux.HandleFunc("POST /api/jobs/{id}/priority", c.handlePriorityJob)
@@ -874,9 +876,6 @@ func (c *Controller) submitJobs(ctx context.Context, opts batchOptions, requests
 		if !model.ValidPathComponent(req.Name) {
 			return nil, fmt.Errorf("%w: job name must be a single directory name", model.ErrInvalidInput)
 		}
-		if len(req.Command) == 0 || strings.TrimSpace(req.Command[0]) == "" {
-			return nil, fmt.Errorf("%w: job %q command is required", model.ErrInvalidInput, req.Name)
-		}
 		if req.WorkDir == "" {
 			req.WorkDir = opts.ProjectDir
 		}
@@ -891,8 +890,8 @@ func (c *Controller) submitJobs(ctx context.Context, opts batchOptions, requests
 		if req.MaxRetries != nil {
 			maxRetries = *req.MaxRetries
 		}
-		if req.GPUs < 0 || req.MinVRAMMB < 0 || req.MinDiskGB < 0 || maxRetries < 0 {
-			return nil, fmt.Errorf("%w: job %q gpus, min_vram_mb, min_disk_gb and max_retries must be >= 0", model.ErrInvalidInput, req.Name)
+		if maxRetries < 0 {
+			return nil, fmt.Errorf("%w: job %q max_retries must be >= 0", model.ErrInvalidInput, req.Name)
 		}
 		jobs = append(jobs, &model.Job{
 			ID:             "j-" + randomHex(6),

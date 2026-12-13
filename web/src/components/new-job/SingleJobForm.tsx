@@ -4,7 +4,7 @@ import { useI18n } from '../../i18n';
 import type { NewJobForm } from '../../hooks/useNewJobForm';
 import { Button } from '../ui/button';
 import { FieldLabel, Input, Textarea } from '../ui/input';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
+import { TargetFields } from './RequirementFields';
 import { AdvancedOptions } from './AdvancedOptions';
 
 interface Props {
@@ -26,9 +26,6 @@ export function SingleJobForm({ form, nodes, notifiers, onClose }: Props) {
     workDir,
     setWorkDir,
     nodeReq,
-    setNodeReq,
-    gpus,
-    setGpus,
     advancedOpen,
     setAdvancedOpen,
     submitting,
@@ -83,39 +80,7 @@ export function SingleJobForm({ form, nodes, notifiers, onClose }: Props) {
       {/* Target Section */}
       <div className="border-t border-[var(--border-hairline)] pt-3">
         <div className="grid grid-cols-[minmax(0,1fr)_5rem] gap-3 sm:grid-cols-[minmax(0,1fr)_6rem_minmax(0,1fr)]">
-          <div>
-            <FieldLabel htmlFor="job-target-node">{t.newJob.targetNode}</FieldLabel>
-            <Select value={nodeReq} onValueChange={setNodeReq}>
-              <SelectTrigger id="job-target-node">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="auto">{t.newJob.autoNode}</SelectItem>
-                {unavailable && (
-                  <SelectItem value={nodeReq}>
-                    {nodeReq} ({t.jobActions.missingNode})
-                  </SelectItem>
-                )}
-                {nodes.map((n) => (
-                  <SelectItem key={n.id} value={n.id}>
-                    {n.id} ({n.kind})
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div>
-            <FieldLabel htmlFor="job-gpus">{t.newJob.gpus}</FieldLabel>
-            <Input
-              id="job-gpus"
-              type="number"
-              min={0}
-              max={16}
-              value={gpus}
-              onChange={(e) => setGpus(Number(e.target.value))}
-              className="tabular-nums"
-            />
-          </div>
+          <TargetFields form={form} nodes={nodes} />
           <div className="col-span-full sm:col-span-1">
             <FieldLabel htmlFor="job-work-dir">{t.newJob.workDir}</FieldLabel>
             <Input

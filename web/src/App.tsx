@@ -198,6 +198,7 @@ export function App() {
     setJobs((prev) => {
       const idx = prev.findIndex((j) => j.id === job.id);
       if (idx === -1) return [job, ...prev];
+      if (job.config_revision < prev[idx].config_revision) return prev;
       const next = [...prev];
       next[idx] = job;
       return next;
@@ -569,7 +570,7 @@ export function App() {
                             key={selectedJob.id}
                             job={selectedJob}
                             purgePending={batches.find((b) => b.id === selectedJob.batch_id)?.purge_pending}
-                            node={nodes.find((n) => n.id === selectedJob.assigned_node)}
+                            nodes={nodes}
                             connected={connected}
                             onClose={() => setSelectedJobId(null)}
                             onRefresh={refreshAll}

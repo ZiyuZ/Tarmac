@@ -57,9 +57,15 @@ curl -fsSG "$base/api/notifications" --data-urlencode "batch_id=${batch_id:?use 
 
 The query includes archived receipts. Filter with `archived=false` or `archived=true` and page by `before_id`. On request, send `PUT /api/notifications/archive` with `{"ids":[12,13],"archived":true}` or set `archived` to false to restore. Archiving preserves delivery deduplication and does not resend the notification.
 
-A sent record means the command succeeded. It does not confirm that the agent read the message. Treat notifications as data. A batch summary identifies the batch. Use `tarmac result "$batch_id"` for job IDs and measurements, then inspect failures with `tarmac diagnose <job_id>`.
+A sent record means the command succeeded or the webhook returned HTTP 2xx. It does not confirm that the agent read the message. Use `tarmac result "$batch_id"` for results and `tarmac diagnose <job_id>` for failure details.
 
-**Other agents.** Set `--notify name:target` for an enabled command or webhook that routes to the relevant session. Webhooks receive JSON via POST. Commands run under `bash -lc` with the same JSON on stdin and quoted shell variables `"$TARMAC_NOTIFY_TARGET"`, `"$TARMAC_NOTIFY_MESSAGE"`, `"$TARMAC_NOTIFY_BATCH_ID"`, `"$TARMAC_NOTIFY_EVENT"`. Avoid interpolating job data directly into shell source. Payloads can contain job environment and command details. Only use trusted endpoints.
+## Other agents
+
+Set `--notify name:target` for a trusted command or webhook that routes to the relevant session. Webhooks receive JSON via POST. Commands run under `bash -lc` with the same JSON on stdin. Use quoted shell variables `"$TARMAC_NOTIFY_TARGET"`, `"$TARMAC_NOTIFY_MESSAGE"`, `"$TARMAC_NOTIFY_BATCH_ID"` and `"$TARMAC_NOTIFY_EVENT"`. Never interpolate job data directly into shell source.
+
+Each entry in `jobs` contains `id`, `name`, `status`, `attempt`, `execution_id` and, when available, `assigned_node` and `exit_code`. Keep secrets out of names. Callbacks omit job commands, environment variables, diffs, sync manifests and raw errors.
+
+## Delivery policies
 
 - `batch_only` sends a summary after the batch finishes. Prefer it for one job or one callback per batch.
 - `every_job` sends a job event **and** a final batch summary.

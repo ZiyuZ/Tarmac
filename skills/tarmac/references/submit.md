@@ -20,6 +20,23 @@ Key flags:
 
 Omit retry, failure and notification options to inherit controller defaults. Existing batches retain their own policies. One retry means up to two attempts, including the initial run. Use `--retries 0` to prevent automatic retries. For different projects with the same directory name, give each a distinct `project = "name"` in `.tarmac.toml`. The scheduler reserves the resolved workspace on each node, including during sync.
 
+## Edit a queued job in place
+
+Check `tarmac show <job_id>`. Only jobs still `queued` on the controller with neither `assigned_node` nor `execution_id` are editable, including pending retries. A requested node is allowed. Editing does not trigger a retry.
+
+```bash
+tarmac edit --node '' --require ssd -g 1 <job_id>
+tarmac edit --env BATCH_SIZE=16 --unset-env DEBUG <job_id> -- uv run python train.py
+tarmac history -t <job_id>
+```
+
+- Omitted settings stay unchanged. After `--`, multiple arguments preserve their boundaries and a single string runs through the shell. Omit `--` and the command to keep the original.
+- Clear a node preference with `--node ''` or all required tags with `--require ''`. Repeat `--require` or separate tags with commas. Use `-g`/`--gpus`, `--min-vram` (MB per GPU) and `--min-disk` (GB) as for `run`.
+- Repeat `--env KEY=VALUE` or `--unset-env KEY` as needed. The last operation for each key wins. `--env KEY=` sets an empty value.
+- `history -t` summarizes revisions newest first. Match an execution's `config_revision` to the revision it used. Full `tarmac history <job_id>` JSON includes commands and job environment values. Keep secrets out of shared output.
+
+For `PATCH /api/jobs/{id}`, set `expected_revision` to the job's current `config_revision` and `expected_attempt` to its `attempt`. Optional fields are `command` (string array), `env` (replaces the entire map), `node`, `require_tags`, `gpus`, `min_vram_mb` and `min_disk_gb`. Recheck the job on conflict. `GET /api/jobs/{id}/revisions` returns full history.
+
 ## Multi-job batch (`tarmac submit`)
 
 ```bash
