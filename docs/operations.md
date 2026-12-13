@@ -1,0 +1,51 @@
+# Troubleshooting and retention
+
+[Documentation](README.md) · [Jobs and batches](jobs.md) · [简体中文](operations.zh-CN.md)
+
+Find the job ID with `tarmac status -t`. Use a job ID to investigate a run and a batch ID to archive or delete data. Replace angle brackets with actual values.
+
+## A job stays queued
+
+```sh
+tarmac diagnose <job_id>
+tarmac node ls -t
+```
+
+Check `queue_reasons`. With automatic placement, each candidate can have a different reason.
+
+| Reason | What to check |
+| --- | --- |
+| `dependency` | Check upstream jobs. A final upstream failure can leave dependents in the terminal state `blocked`. |
+| `workspace` | Another job holds the target directory on this node. Sync or execution can reserve it even when GPUs are free. |
+| `no_node`, `tags` | Check the node ID and all required tags. |
+| `disabled`, `paused`, `offline`, `upgrading` | Check availability, connection and upgrade status under **Nodes**. |
+| `disk` | Compare free space with `--min-disk`. |
+| `gpu_probe`, `vram_capacity` | Check `nvidia-smi` and probe errors. An online worker may lack valid memory samples. |
+| `gpu_count`, `gpu_busy`, `external`, `vram`, `vram_limit` | Check card count, reservations, external memory usage and free memory per card. |
+
+## Progress stops or a job fails
+
+```sh
+tarmac show <job_id>
+tarmac logs --tail 40 <job_id>
+tarmac logs --list-attempts <job_id>
+tarmac logs --attempt 1 --tail 40 <job_id>
+```
+
+- **Running**. Compare heartbeats, process activity and logs in `diagnose`. Repeating a step or updating loss alone can leave the progress timestamp unchanged.
+- **Collecting**. The process has exited and the controller is gathering results. Check connectivity and the exit code.
+- **Failed**. Read `failure_reason` and `sync_summary`. Exit 137 can indicate a forced termination. Check system logs before concluding that memory ran out.
+
+Cancel with `tarmac cancel <job_id>`. If it returns `cancelling`, check `show` until the job reaches a terminal state. After checking for automatic retries, use `tarmac retry <job_id>` to rerun a terminal job. Save any files you need first because attempts share the output directory.
+
+## Archive and permanent deletion
+
+`tarmac archive <batch_id>` moves a finished batch out of the active list and preserves its files and records. Restore it with `tarmac unarchive <batch_id>`. Archiving alone frees no job storage.
+
+1. Copy results you need outside the job directory. Preview IDs and known sizes with `tarmac purge --dry-run -t <batch_id>`. Offline workers can leave estimates incomplete.
+2. For permanent deletion, run `tarmac purge <batch_id>` and type `yes` in the terminal. You can list several IDs. The `--archived` option selects every batch archived at execution time.
+3. Check each status. `blocked` means deletion could not start. `pending` means cleanup will retry and some files may already be gone. Only `deleted` confirms removal of logs, artifacts, job outputs and database records. Project files and shared workspaces remain.
+
+If a node moves, reconnect its original storage to verify deletion. Reusing the node name cannot establish that the original files are gone.
+
+Settings has separate policies for automatic archiving and deletion. Automatic deletion defaults to off. Choose 7, 30 or 90 days after archival. Enabling it can delete eligible batches immediately. For batches archived before this feature, the clock starts at upgrade. Turning the policy off leaves pending cleanup in progress.

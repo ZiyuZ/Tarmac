@@ -1,6 +1,8 @@
 # 任务与批次
 
-[快速开始](../README.zh-CN.md) · [English](jobs.md)
+[文档目录](README.md) · [快速开始](../README.zh-CN.md) · [English](jobs.md)
+
+每个任务都属于一个批次。`run` 默认创建新批次，`-b` 指定批次，`-n` 指定批内唯一的任务名。查日志用任务 ID，比较一组实验用批次 ID。将示例中的尖括号替换为实际值。
 
 ## 在远端执行命令
 
@@ -13,9 +15,24 @@ tarmac run -t --node worker-01 -g 1 -- uv run python train.py
 
 控制器会在派发前同步项目改动。CPU 任务可以省略 `-g 1`。用提交时返回的任务 ID 执行 `tarmac logs -f <job_id>` 查看实时日志。如果任务一直在排队，用 `tarmac diagnose <job_id>` 查看等待原因。
 
+省略 `--node` 可自动选节点。`--require dataset-a,ssd` 要求同时具备两个标签，`--min-vram 16384` 要求每张申请的卡至少有 16 GiB 空闲显存。用 `--retries 1` 允许失败后再试一次，省略时沿用默认策略。
+
+## 哪些文件会被执行？
+
+`run` 默认使用当前目录，可用 `-w` 指定。控制器需要能访问这个目录。本机任务直接使用源文件，远端任务在派发时同步。排队期间修改代码可能影响执行内容。
+
+在项目根目录创建可选的 `.tarmac.toml`。不同项目的目录同名时，分别设置不同的 `project`，避免共享远端工作区。
+
+```toml
+project = "vision-train"
+sync_exclude = [".venv/", "checkpoints/", ".env"]
+```
+
+同步器读取根目录的 `.gitignore`，再应用 `sync_exclude`。同步只传输普通文件，跳过符号链接以及 `.git`、`.tarmac`、`.cache` 和 `.local` 目录。提交前检查依赖文件是否齐全、密钥文件是否已排除。谨慎使用 `--clean`，它会在同步前重置远端工作区。
+
 ## 提交有依赖关系的任务
 
-将以下内容保存为 `batch.yaml`。第一个任务成功后，第二个任务才会运行。
+将以下内容保存为 `batch.yaml`。第一个任务成功后，第二个任务才会运行。重复试验时请更换 `batch_id`，避免任务名冲突。
 
 ```yaml
 batch_id: smoke-test
@@ -35,7 +52,9 @@ tarmac show -t smoke-test
 tarmac result smoke-test
 ```
 
-要在远端运行项目，请将顶层的 `project_dir` 设为项目在控制器上的绝对路径，并替换示例中的命令和节点。如果需要在批次完成后唤醒 Agent，请先[配置回调](../skills/tarmac/SKILL.md#notify-the-requesting-agent-on-completion)，再将上面的提交命令换成 `tarmac submit --notify-self batch.yaml`。
+等两个任务都显示 `succeeded`，批次就完成了。提交请求超时时，先查批次再决定是否重提。完整字段见[批次格式](../skills/tarmac/references/submit.md)。
+
+要在远端运行项目，请将顶层的 `project_dir` 设为项目在控制器上的绝对路径，并替换示例中的命令和节点。如果需要在批次完成后唤醒 Agent，请先[配置回调](../skills/tarmac/references/callbacks.md)，再将上面的提交命令换成 `tarmac submit --notify-self batch.yaml`。
 
 ## 查看结果
 
@@ -43,14 +62,6 @@ tarmac result smoke-test
 
 重试后，先用 `tarmac logs --list-attempts <job_id>` 查看执行历史，再用 `tarmac logs --attempt 1 --tail 40 <job_id>` 查看第一次执行的最后 40 行日志。运行 `tarmac pull -o ./out <job_id>` 拉取文件。多次执行会共用输出目录，请确认文件来自哪次执行。
 
-## 释放磁盘空间
+比较时至少需要两个任务。上面的示例只打印文本。对比验证损失时，请选择上报了 `val/loss` 的实验批次。指定目标可以查看该指标最优时的整组观测，各列单独的最优值可能来自不同轮次。
 
-用 `tarmac archive <batch_id>` 归档已结束的批次。归档保留数据，可用 `tarmac unarchive <batch_id>` 恢复。
-
-要永久删除，先用 `tarmac purge --dry-run -t <batch_id>` 查看已知文件大小，再运行 `tarmac purge <batch_id>` 并输入 `yes` 确认。可以一次指定多个批次 ID，或用 `--archived` 选择全部已归档批次。
-
-Tarmac 清理日志、产物和任务输出目录，保留项目文件和共享工作区。节点离线时，批次会保持待清理状态，部分文件可能已经删除。所有文件清理成功后，控制器才会删除数据库记录。
-
-永久删除会移除空的任务目录和清空后的批次目录。节点换机或更换数据目录后，请接回原存储再清理。缺少执行历史或无法核实输出位置时，Tarmac 会保留数据库记录。
-
-自动删除默认关闭。升级前已归档的批次从升级当天开始计时。可在设置中选择归档后 7、30 或 90 天自动删除。关闭后，已进入待清理状态的批次仍会继续清理。
+需要处理卡住的任务、重试或释放空间时，参阅[排障与数据管理](operations.zh-CN.md)。

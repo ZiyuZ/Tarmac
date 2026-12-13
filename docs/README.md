@@ -1,13 +1,32 @@
-# Tarmac 文档
+# Tarmac 文档 · Documentation
 
-初次使用请从[中文首页](../README.zh-CN.md)或 [English quick start](../README.md) 开始。
+第一次使用？从[安装到第一条日志](../README.zh-CN.md)只需两个终端和本机节点。
 
-| 任务 | 中文 | English |
-| --- | --- | --- |
-| 部署与升级 | [安装、节点与维护](setup.zh-CN.md) | [Setup and upgrades](setup.md) |
-| 运行任务 | [批次、依赖与结果](jobs.zh-CN.md) | [Jobs and batches](jobs.md) |
-| 接入脚本 | [Python SDK 与 HTTP 上报](reporting.zh-CN.md) | [Reporting from jobs](reporting.md) |
+New to Tarmac? [Run a local job](../README.md) in two terminals. No GPU or remote host required.
 
-- [Agent 操作指南](../skills/tarmac/SKILL.md)涵盖任务提交、会话回调和故障排查。
-- [架构设计](architecture.md)说明控制器、Worker、同步和调度如何协作。
-- [发布说明](releases/)记录各版本的改动与升级注意事项。
+| 你想做什么？ | What do you want to do? |
+| --- | --- |
+| [接入 SSH 或直连节点、安装服务、构建与升级](setup.zh-CN.md) | [Connect workers, install services, build or upgrade](setup.md) |
+| [同步代码、申请 GPU、提交批次、比较结果](jobs.zh-CN.md) | [Sync code, request GPUs, submit batches and compare runs](jobs.md) |
+| [上报进度、指标、结论和文件](reporting.zh-CN.md) | [Report progress, metrics, conclusions and files](reporting.md) |
+| [排查队列、失败和重试，管理归档与删除](operations.zh-CN.md) | [Diagnose waits and failures, retry, archive or purge](operations.md) |
+| [按任务查命令](features.md) | [Find a command by task](features.md) |
+
+## 编程 Agent · Coding agents
+
+运行 `tarmac skill` 查看概览，或用 `tarmac skill install` 安装到 `~/.agents/skills/tarmac/`。需要会话回调时，先确认控制器上存在可用渠道，再为批次指定接收者。
+
+Read the [agent guide](../skills/tarmac/SKILL.md) with `tarmac skill` or install it with `tarmac skill install`. For completion callbacks, verify the controller channel and select the recipient before submitting.
+
+| `tarmac skill <topic>` | 参考资料 · Reference |
+| --- | --- |
+| `submit` | [提交参数与批次字段 · Submission flags and batch schema](../skills/tarmac/references/submit.md) |
+| `callbacks` | [会话路由与投递记录 · Routing and receipts](../skills/tarmac/references/callbacks.md) |
+| `results` | [指标判优与执行历史 · Ranking and attempts](../skills/tarmac/references/results.md) |
+| `reporting` | [Python SDK、结构化日志与 HTTP · SDK, logs and HTTP](../skills/tarmac/references/reporting.md) |
+| `operations` | [资源、策略与清理 · Resources, policies and cleanup](../skills/tarmac/references/operations.md) |
+
+## 项目资料 · Project
+
+- [架构与代码导航 · Architecture (中文)](architecture.md)
+- [版本索引与升级提示 · Release notes](releases/README.md)

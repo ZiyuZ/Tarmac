@@ -1,6 +1,6 @@
 # Setup and upgrades
 
-[Quick start](../README.md) · [简体中文](setup.zh-CN.md)
+[Documentation](README.md) · [Quick start](../README.md) · [简体中文](setup.zh-CN.md)
 
 The Linux installer places `tarmac` in `~/.local/bin`. If your shell cannot find it, follow the installer's PATH instructions. On Windows, open a new terminal after installation.
 
@@ -16,6 +16,20 @@ Use `tarmac node ls -t` to check node IDs and availability. To keep the controll
 The controller reconnects started nodes after a restart. Pausing only suspends scheduling. Stopping a node turns off automatic reconnection.
 
 On Linux, the generated systemd controller unit leaves local workers running when the service stops. To refresh an existing unit, rerun `tarmac service install server` with your original options before restarting.
+
+## Verify connectivity
+
+The controller listens on `127.0.0.1:7700` by default. The CLI uses `-a`, then `TARMAC_ADDRESS`, then the default. Changing the address directs requests to another controller. That controller still needs access to the project path.
+
+Run this check from an empty directory to avoid syncing unrelated files. List the nodes first, then replace `worker-01` in the third command with an online node ID.
+
+```sh
+tarmac status -t
+tarmac node ls -t
+tarmac run -t --node worker-01 -- "echo connected"
+```
+
+Once the dashboard logs show `connected`, [submit a project job](jobs.md). If it stays queued, see [troubleshooting](operations.md).
 
 ## Build from source
 
@@ -34,9 +48,11 @@ Run `just check` from the checkout to build the dashboard and test the CLI, back
 
 The installers and `tarmac update` only upgrade from one `vX.Y.Z` release to a newer release. Rebuild development versions from source.
 
-1. Run `tarmac update --check` and read the [release notes](releases/). Check active jobs and their retry limits, then back up the controller database.
+The default database is `~/.local/share/tarmac/tarmac.db`. Check the running service for `TARMAC_DATA_DIR`, `--data-dir` or `--db` overrides. Use a SQLite online backup or stop the controller and back up the complete data directory and any external database.
+
+1. Run `tarmac update --check` and read the [release notes](releases/README.md). Check active jobs and their retry limits, then back up the controller database.
 2. Run `tarmac update`. Restart the controller with `tarmac service restart server` if it runs as a service.
-3. Check reconnections with `tarmac node ls -t`. Refresh the agent guide with `tarmac skill install`.
+3. Check reconnections with `tarmac node ls -t`. If you use an agent, refresh its guide with `tarmac skill install`.
 
 The worker protocol has its own version number. Different Tarmac releases can connect when their protocol numbers match.
 

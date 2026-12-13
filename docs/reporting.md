@@ -1,6 +1,6 @@
 # Reporting from a job
 
-[Jobs and batches](jobs.md) · [简体中文](reporting.zh-CN.md)
+[Documentation](README.md) · [Jobs and batches](jobs.md) · [简体中文](reporting.zh-CN.md)
 
 Tarmac captures stdout and stderr automatically. To report progress and measurements from Python, run `tarmac python --help` for SDK signatures and examples.
 
@@ -16,17 +16,29 @@ for epoch in job.track(range(1, 11)):
     job.metrics({"epoch": epoch, "loss": 1 / epoch})
     job.metrics({"epoch": epoch, "loss": 1.2 / epoch}, phase="val")
 
+job.artifact("score.txt").write_text("0.12", encoding="utf-8")
 job.result({"best_epoch": 10}, conclusion="Validation loss reached 0.12.")
 ```
 
 `track` reports the percentage as the loop runs. To report manually, `job.progress(step=3, total=10, message="Processing")` sends 30% and the current stage. `result` accepts final numbers, a written conclusion or both.
 
-Run the same uv command locally and on a worker with Python 3.9+ and uv. Make sure the project sync includes `tarmac.py` and `train.py`. Outside a job, reporting is disabled and local logs and artifacts still work.
+This example uses Python 3.9+ and uv. Run the script directly, then submit the same command to the local worker. Outside a job, reporting is disabled and local logs and artifacts still work. For a remote worker, check Python and uv there and include both `tarmac.py` and `train.py` in the sync.
 
 ```sh
 uv run python train.py
-tarmac run -- uv run python train.py
+tarmac run --node local -- uv run python train.py
 ```
+
+After the job finishes, use the returned ID to check delivery and retrieve the file.
+
+```sh
+tarmac result <job_id>
+tarmac pull -o ./out <job_id>
+```
+
+Look for validation loss `0.12`, the conclusion and the file `out/score.txt`. Use `job.artifact()` for small files under `TARMAC_ARTIFACTS_DIR`. Write large files to `TARMAC_OUTPUT_DIR` and fetch them by path, for example `tarmac pull -o ./out <job_id> checkpoint.pt`.
+
+Python reports use a background queue. Check the return value of `job.flush(timeout=5)` when delivery matters before exit. In distributed jobs, report from rank zero only.
 
 For a package, place the file inside it with `tarmac python vendor src/myapp` and use `from myapp import tarmac as job`. To refresh the SDK, `tarmac python vendor --update <dir>` only updates an unmodified generated file.
 
@@ -48,4 +60,4 @@ curl -fsS --noproxy '*' --max-time 3 "$TARMAC_REPORT_URL" \
   -d '{"phase":"val","percent":50,"metrics":{"epoch":5,"loss":0.24}}'
 ```
 
-See the [reporting contract](../skills/tarmac/SKILL.md#5-in-job-environment--reporting-contract) for environment variables, structured logs and delivery guarantees.
+See the [reporting contract](../skills/tarmac/references/reporting.md) for environment variables, structured logs and delivery guarantees.

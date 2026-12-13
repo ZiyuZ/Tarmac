@@ -1,6 +1,6 @@
 # 部署与升级
 
-[快速开始](../README.zh-CN.md) · [English](setup.md)
+[文档目录](README.md) · [快速开始](../README.zh-CN.md) · [English](setup.md)
 
 Linux 安装脚本会将可执行文件放到 `~/.local/bin`。如果终端找不到 `tarmac`，按安装脚本的提示设置 PATH。Windows 用户安装后请重新打开终端。
 
@@ -16,6 +16,20 @@ Linux 安装脚本会将可执行文件放到 `~/.local/bin`。如果终端找�
 运行 `tarmac node ls -t` 查看节点 ID 和状态。需要控制器常驻时，先退出前台服务，再执行 `tarmac service install server`。
 
 Linux 下，新生成的 systemd 控制器服务停止时会保留本机 Worker。已有服务可在重启前用原安装参数重新执行 `tarmac service install server`，更新服务配置。
+
+## 验证连接
+
+控制器默认监听 `127.0.0.1:7700`。CLI 依次使用命令行 `-a`、环境变量 `TARMAC_ADDRESS` 或默认地址。更换地址只改变请求的目的地，项目路径仍须由控制器读取。
+
+请在空目录里验证连接，避免将当前目录的无关文件同步到远端。先查看节点列表，再将第三条命令中的 `worker-01` 换成在线节点的 ID。
+
+```sh
+tarmac status -t
+tarmac node ls -t
+tarmac run -t --node worker-01 -- "echo connected"
+```
+
+在控制台查看日志，出现 `connected` 后即可[提交项目任务](jobs.zh-CN.md)。如果一直排队，查看[排障指南](operations.zh-CN.md)。
 
 ## 从源码构建
 
@@ -34,9 +48,11 @@ just build
 
 安装脚本和 `tarmac update` 只允许从 `vX.Y.Z` 正式版升级到更高的正式版。开发版请从源码重新构建。
 
-1. 运行 `tarmac update --check` 并阅读[发布说明](releases/)。升级前检查运行中的任务和剩余重试次数，备份控制器数据库。
+默认数据库位于 `~/.local/share/tarmac/tarmac.db`。若设置了 `TARMAC_DATA_DIR`、`--data-dir` 或 `--db`，请按运行中服务的实际路径备份。使用 SQLite 在线备份，或停服后备份完整数据目录及单独存放的数据库。
+
+1. 运行 `tarmac update --check` 并阅读[发布说明](releases/README.md)。升级前检查运行中的任务和剩余重试次数，备份控制器数据库。
 2. 运行 `tarmac update`。若控制器以后台服务运行，执行 `tarmac service restart server` 重启。
-3. 用 `tarmac node ls -t` 检查重连状态。执行 `tarmac skill install` 刷新 Agent 指南。
+3. 用 `tarmac node ls -t` 检查重连状态。若使用 Agent，再执行 `tarmac skill install` 刷新指南。
 
 Worker 协议号独立于程序版本。协议号相同的控制器和 Worker 可以跨版本连接。
 

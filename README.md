@@ -32,20 +32,23 @@ Start the controller in a terminal. It creates a local worker on first launch.
 tarmac server
 ```
 
-In a second terminal, submit a job and check the queue.
+Leave the controller running. In a second terminal, submit a job, note its ID and check the queue.
 
 ```sh
 tarmac run -t --node local -- "echo hello-tarmac"
 tarmac status -t
 ```
 
-Open [the dashboard](http://127.0.0.1:7700) and select the job to see `hello-tarmac` in its logs. To run your own project remotely, add a worker under **Nodes**.
+Open [the dashboard](http://127.0.0.1:7700) and select the job to see `hello-tarmac` in its logs. You can also run `tarmac logs <job_id>` with the ID returned above.
 
 ## Guides
+
+[Documentation](docs/README.md) · [CLI reference](docs/features.md) · [Release notes](docs/releases/README.md)
 
 - [Set up a worker, build from source or upgrade](docs/setup.md)
 - [Submit batches and retrieve results](docs/jobs.md)
 - [Report metrics from Python or over HTTP](docs/reporting.md)
+- [Troubleshoot jobs, retry and manage retention](docs/operations.md)
 - [Coding agent guide and completion callbacks](skills/tarmac/SKILL.md) · Install with `tarmac skill install`.
 
 [MIT License](LICENSE)

@@ -1,0 +1,51 @@
+# 排障与数据管理
+
+[文档目录](README.md) · [任务与批次](jobs.zh-CN.md) · [English](operations.md)
+
+先用 `tarmac status -t` 找到任务 ID。排查单次执行用任务 ID，归档和删除用批次 ID。下面的尖括号都要替换为实际值。
+
+## 任务一直在排队
+
+```sh
+tarmac diagnose <job_id>
+tarmac node ls -t
+```
+
+查看 `queue_reasons`。自动选节点时，不同节点可能有不同原因。
+
+| 原因 | 下一步 |
+| --- | --- |
+| `dependency` | 查上游任务。上游最终失败后，下游可能进入终态 `blocked`。 |
+| `workspace` | 同一节点的目标目录已被占用。查看正在同步或执行的任务，即使有空闲 GPU 也要等目录释放。 |
+| `no_node`、`tags` | 核对节点 ID 和全部必需标签。 |
+| `disabled`、`paused`、`offline`、`upgrading` | 在「节点」查看是否已启用、暂停、断线或正在升级。 |
+| `disk` | 核对节点剩余空间和 `--min-disk`。 |
+| `gpu_probe`、`vram_capacity` | 检查节点上的 `nvidia-smi` 和采样错误。节点在线时仍可能缺少有效的显存数据。 |
+| `gpu_count`、`gpu_busy`、`external`、`vram`、`vram_limit` | 核对卡数、已分配的卡、外部显存占用和每张卡的空闲显存。 |
+
+## 进度停住或执行失败
+
+```sh
+tarmac show <job_id>
+tarmac logs --tail 40 <job_id>
+tarmac logs --list-attempts <job_id>
+tarmac logs --attempt 1 --tail 40 <job_id>
+```
+
+- **运行中**。对照 `diagnose` 的心跳、进程活动和日志。重复上报同一步或只更新 loss 时，进度时间可能保持不变。
+- **收集中**。进入 `collecting` 时进程已经退出。控制器还在收取结果，先查连接状态和退出码。
+- **失败**。检查 `failure_reason` 和 `sync_summary`。退出码 137 可能与强制终止有关，判断内存耗尽还需要系统日志等证据。
+
+取消用 `tarmac cancel <job_id>`。若返回 `cancelling`，用 `show` 等待终态。确认没有自动重试在排队后，可用 `tarmac retry <job_id>` 重试已结束的任务。多次执行共用输出目录，重试前先保存要保留的文件。
+
+## 归档与永久删除
+
+`tarmac archive <batch_id>` 将已结束的批次移出活动列表，保留文件和记录。用 `tarmac unarchive <batch_id>` 恢复。归档本身不会释放任务文件占用的空间。
+
+1. 先将要保留的结果复制到任务目录以外。用 `tarmac purge --dry-run -t <batch_id>` 核对批次和已知文件大小。节点离线时估算可能不全。
+2. 确认要永久删除后，运行 `tarmac purge <batch_id>`，在终端输入 `yes`。可列出多个 ID。`--archived` 会选择执行时的全部归档批次。
+3. 逐批查看状态。`blocked` 表示未能开始，`pending` 表示会继续清理，部分文件可能已经删除。只有 `deleted` 表示日志、产物、任务输出及数据库记录均已删除。项目和共享工作区保留。
+
+节点换机或更换数据目录后，需要接回原存储才能核实清理结果。仅复用节点名无法证明旧文件已删除。
+
+设置中可分别配置自动归档和自动删除。自动删除默认关闭，可选归档后 7、30 或 90 天。启用后，已到期的批次可能立即删除。功能上线前已归档的批次从升级时起算。关闭策略后，已进入清理流程的批次仍会继续处理。

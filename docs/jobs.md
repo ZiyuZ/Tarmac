@@ -1,6 +1,8 @@
 # Jobs and batches
 
-[Quick start](../README.md) · [简体中文](jobs.zh-CN.md)
+[Documentation](README.md) · [Quick start](../README.md) · [简体中文](jobs.zh-CN.md)
+
+Every job belongs to a batch. By default `run` creates one. Use `-b` to select a batch and `-n` for a unique name within it. Use job IDs for logs and batch IDs for comparisons. Replace angle brackets with actual values.
 
 ## Run a command remotely
 
@@ -13,9 +15,24 @@ tarmac run -t --node worker-01 -g 1 -- uv run python train.py
 
 The controller syncs project changes before dispatch. Omit `-g 1` for a CPU job. Use the job ID returned by `run` to follow logs with `tarmac logs -f <job_id>`. If a job stays queued, `tarmac diagnose <job_id>` explains what it is waiting for.
 
+Omit `--node` for automatic placement. Use `--require dataset-a,ssd` to require both tags and `--min-vram 16384` for 16 GiB free on each requested card. Set `--retries 1` for one additional attempt or omit it to inherit the default.
+
+## Which files run?
+
+`run` uses the current directory unless you pass `-w`. The controller needs access to this directory. Local jobs use the source files directly. Remote sync happens at dispatch, so edits made while a job waits can affect what runs.
+
+Optionally add `.tarmac.toml` at the project root. Give projects with identical directory names distinct `project` values to separate their remote workspaces.
+
+```toml
+project = "vision-train"
+sync_exclude = [".venv/", "checkpoints/", ".env"]
+```
+
+The syncer reads the root `.gitignore` and applies `sync_exclude`. Sync transfers regular files only. It skips symlinks and directories named `.git`, `.tarmac`, `.cache` or `.local`. Check that required inputs are included and secrets excluded. Use `--clean` carefully because it resets the remote workspace before syncing.
+
 ## Submit dependent jobs
 
-Save this as `batch.yaml`. The second job runs only after the first succeeds.
+Save this as `batch.yaml`. The second job runs only after the first succeeds. Change `batch_id` for a fresh trial to avoid name collisions.
 
 ```yaml
 batch_id: smoke-test
@@ -35,7 +52,9 @@ tarmac show -t smoke-test
 tarmac result smoke-test
 ```
 
-For a project on a remote worker, set `project_dir` to the project’s absolute path on the controller and replace the example commands and nodes. To have an agent resume after completion, [configure the callback](../skills/tarmac/SKILL.md#notify-the-requesting-agent-on-completion) and use `tarmac submit --notify-self batch.yaml` in place of the submit command above.
+The batch is complete when both jobs show `succeeded`. If submission times out, check the batch before trying again. See the [batch schema](../skills/tarmac/references/submit.md) for all fields.
+
+For a project on a remote worker, set `project_dir` to the project’s absolute path on the controller and replace the example commands and nodes. To have an agent resume after completion, [configure the callback](../skills/tarmac/references/callbacks.md) and use `tarmac submit --notify-self batch.yaml` in place of the submit command above.
 
 ## Inspect results
 
@@ -43,14 +62,6 @@ For a project on a remote worker, set `project_dir` to the project’s absolute 
 
 After a retry, use `tarmac logs --list-attempts <job_id>` and `tarmac logs --attempt 1 --tail 40 <job_id>` to inspect the first execution. Retrieve files with `tarmac pull -o ./out <job_id>`. Retries share the output directory, so check which attempt wrote the files.
 
-## Reclaim disk space
+Comparison requires at least two jobs. The example above only prints text. For validation loss, choose a batch that reported `val/loss`. An objective selects a whole observation at its best value. Individual column extrema may come from different epochs.
 
-Archive a completed batch with `tarmac archive <batch_id>`. Archiving keeps its data and can be undone with `tarmac unarchive <batch_id>`.
-
-For permanent deletion, preview the known file sizes with `tarmac purge --dry-run -t <batch_id>`. Run `tarmac purge <batch_id>` and type `yes` to confirm. You can specify multiple IDs or select all archived batches with `--archived`.
-
-Tarmac removes logs, artifacts and job output directories while keeping project files and shared workspaces. If a worker is offline, the batch stays pending until cleanup succeeds. Some files may already be gone. The controller deletes the database records last.
-
-Permanent deletion removes empty job directories and prunes the batch directory when it becomes empty. If a node moved to another machine or data directory, reconnect the original storage. Tarmac keeps records when the execution history is incomplete or the output location cannot be verified.
-
-Automatic deletion is off by default. For batches archived before this feature, retention starts at upgrade. In Settings, choose 7, 30 or 90 days after archival. Turning it off stops new automatic deletions. Pending cleanup still runs.
+For stalled jobs, retries or disk cleanup, see [troubleshooting and retention](operations.md).

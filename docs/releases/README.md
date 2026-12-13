@@ -1,0 +1,18 @@
+# 发布说明 · Release notes
+
+[文档目录 · Documentation](../README.md) · [升级指南](../setup.zh-CN.md) · [Upgrade guide](../setup.md)
+
+下列说明对应各自版本。跨版本升级时，请检查经过的版本是否有数据库迁移、Worker 重启或 SDK 变更。
+
+These notes describe each release at the time it shipped. Check intervening releases for migrations, worker restarts and SDK changes.
+
+| 版本 · Version | 重点 · Highlights |
+| --- | --- |
+| [v0.7.0](v0.7.0.md) | Worker 协议、永久清理、单文件 SDK · Worker protocol, purge and vendored SDK |
+| [v0.6.1](v0.6.1.md) | 配色与对比表 · Themes and comparison tables |
+| [v0.6.0](v0.6.0.md) | 重试日志与进度 · Attempt logs and progress |
+| [v0.5.0](v0.5.0.md) | 自动归档与共享设置 · Auto-archive and shared preferences |
+| [v0.4.0](v0.4.0.md) | 结果对比与诊断 · Comparisons and diagnostics |
+| [v0.3.1](v0.3.1.md) | 节点历史与回调 · Node history and callbacks |
+| [v0.3.0](v0.3.0.md) | 指标与批量提交 · Metrics and batch submission |
+| [v0.2.0](v0.2.0.md) | GPU 调度与 Python 上报 · GPU scheduling and Python reporting |

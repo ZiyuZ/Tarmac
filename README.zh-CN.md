@@ -32,20 +32,23 @@ irm https://raw.githubusercontent.com/ZiyuZ/Tarmac/main/install.ps1 | iex
 tarmac server
 ```
 
-另开一个终端，提交任务并查看队列。
+保持控制器运行。另开一个终端，提交任务并查看队列。记下返回的任务 ID。
 
 ```sh
 tarmac run -t --node local -- "echo hello-tarmac"
 tarmac status -t
 ```
 
-打开[控制台](http://127.0.0.1:7700)，选中任务，在实时日志里就能看到 `hello-tarmac`。要在远端运行自己的项目，可以到「节点」页面添加 Worker。
+打开[控制台](http://127.0.0.1:7700)，选中任务，在实时日志里就能看到 `hello-tarmac`。也可以用 `tarmac logs <job_id>` 查看日志，将 `<job_id>` 换成刚才的任务 ID。
 
 ## 使用指南
+
+[文档目录](docs/README.md) · [命令速查](docs/features.md) · [发布说明](docs/releases/README.md)
 
 - [部署节点、源码构建与升级](docs/setup.zh-CN.md)
 - [提交批次与获取结果](docs/jobs.zh-CN.md)
 - [用 Python 或 HTTP 上报指标](docs/reporting.zh-CN.md)
+- [排查队列与失败、重试和清理数据](docs/operations.zh-CN.md)
 - [Agent 操作指南与完成回调](skills/tarmac/SKILL.md)，运行 `tarmac skill install` 安装。
 
 [MIT 许可证](LICENSE)
