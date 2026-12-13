@@ -98,6 +98,10 @@ func TestPurgeRestartWithPartialWorkerAcknowledgements(t *testing.T) {
 	if pending.Status != "pending" || !strings.Contains(pending.Error, "offline") {
 		t.Fatal(pending)
 	}
+	attempts, err := st.ListJobAttempts(ctx, job.ID)
+	if err != nil || len(attempts) != 2 || attempts[0].StorageID == "" || !attempts[0].OutputRemoved || attempts[1].OutputRemoved {
+		t.Fatalf("expected a verified receipt only for the first storage: %+v, %v", attempts, err)
+	}
 	if _, err := os.Stat(paths[0]); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("first output was not removed", err)
 	}
@@ -156,6 +160,9 @@ func TestPurgeRestartWithPartialWorkerAcknowledgements(t *testing.T) {
 		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("retained %s: %v", path, err)
 		}
+	}
+	if _, err := os.Stat(filepath.Join(data, "artifacts", "b")); !os.IsNotExist(err) {
+		t.Fatal("retained empty controller batch directory", err)
 	}
 	if _, err := os.Stat(other); err != nil {
 		t.Fatal(err)
@@ -252,4 +259,77 @@ func TestAutoPurgeUsesCurrentArchiveAge(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+}
+
+func TestPurgeRejectsReusedNode(t *testing.T) {
+	ctx := t.Context()
+	base := t.TempDir()
+	db, err := store.Open(filepath.Join(base, "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	c := New(Config{DataDir: base}, db, nil, nil, nil)
+	defer c.notify.Close()
+	defer c.transport.DetachAll()
+	mount := func(dir string) string {
+		t.Helper()
+		c.transport.StopNode("N", true)
+		w, err := worker.NewServer(worker.Config{DataDir: dir, Token: "temporary"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv := httptest.NewServer(w.Handler())
+		t.Cleanup(srv.Close)
+		n := &model.Node{ID: "N", Kind: model.NodeKindDirect, WorkerURL: srv.URL, DataDir: "data", Token: "temporary", Enabled: true}
+		if _, err := c.transport.StartNode(ctx, n); err != nil {
+			t.Fatal(err)
+		}
+		client, _ := c.transport.Client(n.ID)
+		status, err := client.Status(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return status.StorageID
+	}
+	original := t.TempDir()
+	id := mount(original)
+	dir := "data/jobs/b/b-0"
+	seedArchiveBatch(t, db, "b", model.Job{Status: model.JobStatusSucceeded, ExecutionID: "first", AssignedNode: "N", OutputDir: dir, StorageID: id, Attempt: 1})
+	purgeFile(t, filepath.Join(original, dir, "exit.json"), `{"execution_id":"first"}`)
+	file := filepath.Join(original, dir, "result")
+	purgeFile(t, file, "weight")
+	if _, err := db.ArchiveCompletedBatches(ctx, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	preview := c.purgeBatch(ctx, "b", "", true, false)
+	if preview.Status != "preview" || preview.Error != "" || preview.Bytes == 0 {
+		t.Fatal(preview)
+	}
+	replacement := t.TempDir()
+	mount(replacement)
+	if out := c.purgeBatch(ctx, "b", preview.Token, false, false); out.Status != "pending" || !strings.Contains(out.Error, "storage changed") {
+		t.Fatal(out)
+	}
+	if _, err := db.GetBatch(ctx, "b"); err != nil {
+		t.Fatal("lost database record", err)
+	}
+	if _, err := os.Stat(file); err != nil {
+		t.Fatal("lost original output", err)
+	}
+	if err := os.MkdirAll(filepath.Join(replacement, dir), 0755); err != nil {
+		t.Fatal(err)
+	}
+	c.resumePurges(ctx)
+	if _, err := os.Stat(filepath.Join(replacement, dir)); err != nil {
+		t.Fatal("touched replacement directory", err)
+	}
+	mount(original)
+	c.resumePurges(ctx)
+	if _, err := db.GetBatch(ctx, "b"); !errors.Is(err, model.ErrNotFound) {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Dir(filepath.Join(original, dir))); !os.IsNotExist(err) {
+		t.Fatal("original batch directory survived purge", err)
+	}
 }

@@ -81,6 +81,7 @@ type execution struct {
 
 // Server implements the Tarmac Worker HTTP API and subprocess lifecycle.
 type Server struct {
+	storageKey string
 	cfg        Config
 	detector   *gpu.Detector
 	gpuCache   gpuCache
@@ -108,6 +109,22 @@ func NewServer(cfg Config) (*Server, error) {
 	if cfg.DataDir == "" {
 		cfg.DataDir = os.TempDir()
 	}
+	if cfg.DataDir == "~" || strings.HasPrefix(cfg.DataDir, "~/") {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil, err
+		}
+		cfg.DataDir = filepath.Join(home, strings.TrimPrefix(cfg.DataDir, "~"))
+	}
+	dir, err := filepath.Abs(cfg.DataDir)
+	if err != nil {
+		return nil, err
+	}
+	cfg.DataDir = dir
+	key, err := openStorage(dir)
+	if err != nil {
+		return nil, fmt.Errorf("open worker storage: %w", err)
+	}
 	if cfg.DiskPath == "" {
 		cfg.DiskPath = cfg.DataDir
 	}
@@ -126,13 +143,14 @@ func NewServer(cfg Config) (*Server, error) {
 	}
 
 	s := &Server{
-		cfg:       cfg,
-		detector:  det,
-		cpu:       &cpuSampler{},
-		clients:   newClientStore(cfg.DataDir),
-		execs:     make(map[string]*execution),
-		ackedDirs: make(map[string]ackedRecord),
-		syncDirs:  make(map[string]bool),
+		storageKey: key,
+		cfg:        cfg,
+		detector:   det,
+		cpu:        &cpuSampler{},
+		clients:    newClientStore(cfg.DataDir),
+		execs:      make(map[string]*execution),
+		ackedDirs:  make(map[string]ackedRecord),
+		syncDirs:   make(map[string]bool),
 	}
 	s.mux = s.routes()
 	s.httpServer = &http.Server{
@@ -312,6 +330,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	diskFree, diskTotal := readDiskGB(s.cfg.DiskPath)
 	hostname, _ := os.Hostname()
 	writeJSON(w, http.StatusOK, model.WorkerStatusResponse{
+		StorageID:     s.storageID(caller),
 		WorkerTime:    model.NowUnix(),
 		GPUs:          gpus,
 		GPUProbeError: probeErr, GPUSampledAt: sampledAt,
@@ -339,6 +358,10 @@ func (s *Server) handleExec(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	caller := callerOwner(r.Context())
+	if err := s.checkStorage(caller, req.StorageID); err != nil {
+		writeJSONError(w, http.StatusConflict, err.Error())
+		return
+	}
 	outDir, err := s.resolveWorkerPath(caller, req.OutputDir)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid output_dir: %v", err))
@@ -472,6 +495,11 @@ func (s *Server) canStartLocked(req model.WorkerExecRequest) bool {
 // Caller must hold s.mu.
 func (s *Server) startExecutionLocked(ex *execution) (*os.File, error) {
 	req := ex.req
+	if ex.queued {
+		if err := s.checkStorage(ex.owner, req.StorageID); err != nil {
+			return nil, err
+		}
+	}
 	if err := os.MkdirAll(req.OutputDir, 0o755); err != nil {
 		return nil, fmt.Errorf("mkdir output_dir: %w", err)
 	}

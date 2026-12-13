@@ -25,6 +25,7 @@ type PurgeResponse struct {
 
 // One output directory may be shared by successive attempts of the same job.
 type WorkerPurgeRequest struct {
+	StorageID    string   `json:"storage_id"`
 	BatchID      string   `json:"batch_id"`
 	JobName      string   `json:"job_name"`
 	OutputDir    string   `json:"output_dir"`
@@ -33,8 +34,9 @@ type WorkerPurgeRequest struct {
 }
 
 type WorkerPurgeResponse struct {
-	Bytes   int64 `json:"bytes"`
-	Removed bool  `json:"removed"`
+	StorageID string `json:"storage_id"`
+	Bytes     int64  `json:"bytes"`
+	Removed   bool   `json:"removed"`
 }
 
 // Batch IDs and job names are single components on both controller and worker.

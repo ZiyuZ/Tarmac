@@ -66,13 +66,13 @@ func Open(dbPath string) (*Store, error) {
 	return &Store{db: db}, nil
 }
 
-const currentSchemaVersion = 8
+const currentSchemaVersion = 9
 
 var requiredSchemaColumns = map[string][]string{
 	"nodes":             {"id", "kind", "worker_url", "cpu_percent", "mem_used_mb", "disk_free_gb", "os_info", "hostname"},
 	"batches":           {"id", "on_failure", "notify_on", "summary_cursor_at", "archived_at", "archive_token", "purge_pending", "purge_error"},
-	"jobs":              {"id", "batch_id", "name", "sync_summary_json", "status", "clean_workspace", "inject_python", "attempt", "execution_id", "silent_cancel"},
-	"job_attempts":      {"job_id", "output_dir", "output_removed", "attempt", "execution_id", "status", "assigned_node", "exit_code", "failure_reason", "started_at", "finished_at"},
+	"jobs":              {"storage_id", "id", "batch_id", "name", "sync_summary_json", "status", "clean_workspace", "inject_python", "attempt", "execution_id", "silent_cancel"},
+	"job_attempts":      {"storage_id", "job_id", "output_dir", "output_removed", "attempt", "execution_id", "status", "assigned_node", "exit_code", "failure_reason", "started_at", "finished_at"},
 	"job_deps":          {"job_id", "depends_on_job_id"},
 	"job_metrics":       {"id", "job_id", "execution_id", "report_index", "phase", "message", "metrics_json", "config_json", "conclusion"},
 	"notifiers":         {"name", "kind", "config_json"},
@@ -102,7 +102,7 @@ func initOrValidateSchema(db *sql.DB, dsn string) error {
 		if tables != 0 {
 			return fmt.Errorf("incompatible database schema at %s (unversioned): please remove or rename this file and restart tarmac server", dbLoc)
 		}
-		if _, err := tx.Exec(schemaSQL + purgeSchema); err != nil {
+		if _, err := tx.Exec(schemaSQL + purgeSchema + storageSchema); err != nil {
 			return fmt.Errorf("init schema: %w", err)
 		}
 	case 1:
@@ -155,6 +155,11 @@ func initOrValidateSchema(db *sql.DB, dsn string) error {
 	case 7:
 		if _, err := tx.Exec("ALTER TABLE jobs ADD COLUMN inject_python INTEGER NOT NULL DEFAULT 0"); err != nil {
 			return fmt.Errorf("upgrade job SDK setting in %s: %w", dbLoc, err)
+		}
+		fallthrough
+	case 8:
+		if _, err := tx.Exec(storageSchema); err != nil {
+			return fmt.Errorf("upgrade output storage in %s: %w", dbLoc, err)
 		}
 	case currentSchemaVersion:
 	default:
@@ -785,14 +790,14 @@ func insertJob(ctx context.Context, db executor, j *model.Job) error {
 			gpus, min_vram_mb, min_disk_gb, collect_glob, env_json, priority, status,
 			assigned_node, assigned_gpus_json, execution_id, attempt, max_retries,
 			exit_code, failure_reason, git_commit, git_dirty, git_diff, sync_summary_json,
-			output_dir, artifacts_json, progress_json,
+			storage_id, output_dir, artifacts_json, progress_json,
 			started_at, finished_at, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		j.ID, j.BatchID, j.Name, cmdJSON, j.WorkDir, boolToInt(j.CleanWorkspace), j.InjectPython, j.NodeReq, reqTagsJSON,
 		j.GPUs, j.MinVRAMMB, j.MinDiskGB, j.CollectGlob, envJSON, j.Priority, string(j.Status),
 		j.AssignedNode, assignedGPUsJSON, j.ExecutionID, j.Attempt, j.MaxRetries,
 		exitCode, j.FailureReason, j.GitCommit, boolToInt(j.GitDirty), j.GitDiff, syncSummaryJSON,
-		j.OutputDir, artifactsJSON, progressJSON,
+		j.StorageID, j.OutputDir, artifactsJSON, progressJSON,
 		j.StartedAt, j.FinishedAt, j.CreatedAt, j.UpdatedAt,
 	)
 	if err != nil {
@@ -809,7 +814,7 @@ const jobSelectCols = `
 	gpus, min_vram_mb, min_disk_gb, collect_glob, env_json, priority, status,
 	assigned_node, assigned_gpus_json, execution_id, attempt, max_retries,
 	exit_code, failure_reason, git_commit, git_dirty, git_diff, sync_summary_json,
-	output_dir, artifacts_json, progress_json,
+	storage_id, output_dir, artifacts_json, progress_json,
 	started_at, finished_at, created_at, updated_at, silent_cancel`
 
 // GetJob fetches a job by ID (including its DependsOn list).
@@ -948,7 +953,7 @@ func updateJob(ctx context.Context, db executor, j *model.Job) error {
 			gpus = ?, min_vram_mb = ?, min_disk_gb = ?, collect_glob = ?, env_json = ?,
 			priority = ?, status = ?, assigned_node = ?, assigned_gpus_json = ?,
 			execution_id = ?, attempt = ?, max_retries = ?, exit_code = ?, failure_reason = ?,
-			git_commit = ?, git_dirty = ?, git_diff = ?, sync_summary_json = ?, output_dir = ?, artifacts_json = ?,
+			git_commit = ?, git_dirty = ?, git_diff = ?, sync_summary_json = ?, storage_id = ?, output_dir = ?, artifacts_json = ?,
 			progress_json = ?, started_at = ?, finished_at = ?, updated_at = ?,
 			silent_cancel = CASE WHEN ? THEN 0 WHEN ? THEN 1 ELSE silent_cancel END
 		WHERE id = ?`,
@@ -956,7 +961,7 @@ func updateJob(ctx context.Context, db executor, j *model.Job) error {
 		j.GPUs, j.MinVRAMMB, j.MinDiskGB, j.CollectGlob, envJSON,
 		j.Priority, string(j.Status), j.AssignedNode, assignedGPUsJSON,
 		j.ExecutionID, j.Attempt, j.MaxRetries, exitCode, j.FailureReason,
-		j.GitCommit, boolToInt(j.GitDirty), j.GitDiff, syncSummaryJSON, j.OutputDir, artifactsJSON,
+		j.GitCommit, boolToInt(j.GitDirty), j.GitDiff, syncSummaryJSON, j.StorageID, j.OutputDir, artifactsJSON,
 		progressJSON, j.StartedAt, j.FinishedAt, j.UpdatedAt,
 		j.Status == model.JobStatusQueued && j.ExecutionID == "", j.CancelAcknowledged(), j.ID,
 	)
@@ -985,7 +990,7 @@ func scanJob(row scanner) (*model.Job, error) {
 		&j.GPUs, &j.MinVRAMMB, &j.MinDiskGB, &j.CollectGlob, &envJSON, &j.Priority, &status,
 		&j.AssignedNode, &assignedGPUsJSON, &j.ExecutionID, &j.Attempt, &j.MaxRetries,
 		&exitCode, &j.FailureReason, &j.GitCommit, &gitDirty, &j.GitDiff, &syncSummaryJSON,
-		&j.OutputDir, &artifactsJSON, &progressJSON,
+		&j.StorageID, &j.OutputDir, &artifactsJSON, &progressJSON,
 		&j.StartedAt, &j.FinishedAt, &j.CreatedAt, &j.UpdatedAt, &j.SilentCancel,
 	)
 	if err != nil {

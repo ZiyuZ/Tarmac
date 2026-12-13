@@ -243,6 +243,7 @@ type QueueReason struct {
 // JobAttempt is an immutable outcome of one dispatch, including failures
 // before the worker started the command. A missing exit code is not success.
 type JobAttempt struct {
+	StorageID     string    `json:"-"`
 	OutputRemoved bool      `json:"-"`
 	OutputDir     string    `json:"-"`
 	Attempt       int       `json:"attempt"`
@@ -257,6 +258,7 @@ type JobAttempt struct {
 
 // Job represents a single execution task within a batch.
 type Job struct {
+	StorageID      string            `json:"-"`
 	ID             string            `json:"id"`
 	BatchID        string            `json:"batch_id"`
 	Name           string            `json:"name"`
@@ -455,6 +457,7 @@ type WorkerExecSummary struct {
 
 // WorkerStatusResponse is returned by GET /status.
 type WorkerStatusResponse struct {
+	StorageID     string `json:"storage_id"`
 	WorkerTime    int64  `json:"worker_time"`
 	GPUProbeError string `json:"gpu_probe_error,omitempty"`
 	GPUSampledAt  int64  `json:"gpu_sampled_at,omitempty"`
@@ -474,7 +477,8 @@ type WorkerStatusResponse struct {
 
 // WorkerExecRequest is the payload for POST /exec.
 type WorkerExecRequest struct {
-	InjectPython bool `json:"inject_python,omitempty"`
+	StorageID    string `json:"storage_id"`
+	InjectPython bool   `json:"inject_python,omitempty"`
 
 	ExecutionID  string            `json:"execution_id"`
 	JobID        string            `json:"job_id"`

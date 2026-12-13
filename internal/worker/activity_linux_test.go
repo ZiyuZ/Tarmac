@@ -47,6 +47,7 @@ func TestActivityGroup(t *testing.T) {
 func TestActivityStatusStopResume(t *testing.T) {
 	srv, base := startTestServer(t, "activity", 0)
 	resp := doAuthReq(t, "POST", base+"/exec", "activity", model.WorkerExecRequest{
+		StorageID:   srv.storageID(""),
 		ExecutionID: "live", JobID: "job", OutputDir: filepath.Join(t.TempDir(), "output"),
 		Command: []string{"echo ready; exec sleep 30"},
 	})

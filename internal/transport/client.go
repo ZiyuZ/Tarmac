@@ -84,6 +84,9 @@ func (c *HTTPWorkerClient) Status(ctx context.Context) (*model.WorkerStatusRespo
 	if err := c.doJSON(ctx, http.MethodGet, "/status", nil, &out); err != nil {
 		return nil, err
 	}
+	if out.StorageID == "" {
+		return nil, fmt.Errorf("invalid /status: missing storage_id, update and restart the worker")
+	}
 	if out.WorkerTime <= 0 {
 		return nil, fmt.Errorf("invalid /status: missing worker_time")
 	}

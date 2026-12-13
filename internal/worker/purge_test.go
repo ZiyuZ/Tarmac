@@ -32,7 +32,7 @@ func TestPurgeChecksScopeAndOwnership(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(dir, "link")); err != nil {
 		t.Fatal(err)
 	}
-	req := model.WorkerPurgeRequest{BatchID: "b", JobName: "task", ExecutionIDs: []string{"x1"}, OutputDir: dir}
+	req := model.WorkerPurgeRequest{StorageID: s.storageID(""), BatchID: "b", JobName: "task", ExecutionIDs: []string{"x1"}, OutputDir: dir}
 	send := func(token string, want int) model.WorkerPurgeResponse {
 		t.Helper()
 		res := doAuthReq(t, "POST", server.URL+"/purge", token, req)
@@ -100,4 +100,66 @@ func TestPurgeChecksScopeAndOwnership(t *testing.T) {
 	if data, err := os.ReadFile(outside); err != nil || string(data) != "shared" {
 		t.Fatal("followed symlink", err)
 	}
+}
+
+func TestPurgeEmptyOutputOnOriginalStorage(t *testing.T) {
+	base := t.TempDir()
+	open := func() *Server {
+		t.Helper()
+		s, err := NewServer(Config{DataDir: base, Token: "secret"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	id := open().storageID("")
+	s := open()
+	if id != s.storageID("") || id == s.storageID("another-owner") {
+		t.Fatal("storage must be stable across restarts and scoped to the owner")
+	}
+	server := httptest.NewServer(s.Handler())
+	defer server.Close()
+	dir := filepath.Join(base, "jobs", "b", "task")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	sibling := filepath.Join(filepath.Dir(dir), "sibling")
+	if err := os.Mkdir(sibling, 0755); err != nil {
+		t.Fatal(err)
+	}
+	req := model.WorkerPurgeRequest{BatchID: "b", JobName: "task", OutputDir: dir, ExecutionIDs: []string{"attempt"}}
+	check := func(want int) {
+		t.Helper()
+		resp := doAuthReq(t, "POST", server.URL+"/purge", "secret", req)
+		defer resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Fatalf("got %d, want %d", resp.StatusCode, want)
+		}
+	}
+	req.DryRun = true
+	check(409)
+	req.StorageID = id
+	check(200)
+	if _, err := os.Stat(dir); err != nil {
+		t.Fatal("preview removed empty output", err)
+	}
+	req.DryRun = false
+	check(200)
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatal("retained empty output", err)
+	}
+	if err := os.Remove(sibling); err != nil {
+		t.Fatal("sibling was removed", err)
+	}
+	check(200)
+	if _, err := os.Stat(filepath.Dir(dir)); !os.IsNotExist(err) {
+		t.Fatal("retained empty batch", err)
+	}
+	if err := os.Remove(filepath.Join(base, storageMarker)); err != nil {
+		t.Fatal(err)
+	}
+	if id == open().storageID("") {
+		t.Fatal("replacement storage reused identity")
+	}
+	check(409)
 }

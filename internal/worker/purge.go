@@ -25,18 +25,6 @@ func (s *Server) handlePurgeOutput(w http.ResponseWriter, r *http.Request) {
 	base := s.cfg.DataDir
 	if owner != "" {
 		base = filepath.Join(base, "owners", owner)
-	} else if base == "~" || strings.HasPrefix(base, "~/") {
-		var err error
-		base, err = s.resolveWorkerPath("", base)
-		if err != nil {
-			writeJSONError(w, 400, err.Error())
-			return
-		}
-	}
-	base, err := filepath.Abs(base)
-	if err != nil {
-		writeJSONError(w, 400, err.Error())
-		return
 	}
 	dir, err := s.resolveWorkerPath(owner, req.OutputDir)
 	if err != nil || dir == "" {
@@ -53,6 +41,16 @@ func (s *Server) handlePurgeOutput(w http.ResponseWriter, r *http.Request) {
 	if err != nil || !filepath.IsLocal(rel) || (rel != suffix && !strings.HasSuffix(rel, string(filepath.Separator)+suffix)) ||
 		(owner == "" && strings.HasPrefix(rel, "owners"+string(filepath.Separator))) {
 		writeJSONError(w, http.StatusForbidden, "output is outside this worker's job storage")
+		return
+	}
+	// An existing execution marker can establish the location during a read-only
+	// inspection. Empty or absent paths require a previously recorded identity.
+	expected := req.StorageID
+	if req.DryRun && expected == "" {
+		expected = s.storageID(owner)
+	}
+	if err := s.checkStorage(owner, expected); err != nil {
+		writeJSONError(w, http.StatusConflict, err.Error())
 		return
 	}
 	if !s.reserveSync(dir) {
@@ -72,7 +70,10 @@ func (s *Server) handlePurgeOutput(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !req.DryRun {
-		purgefs.RemoveEmptyParent(root, rel)
+		if err := purgefs.RemoveEmptyParent(root, rel); err != nil {
+			writeJSONError(w, http.StatusConflict, err.Error())
+			return
+		}
 		s.mu.Lock()
 		for _, id := range req.ExecutionIDs {
 			if rec, ok := s.ackedDirs[id]; ok && rec.owner == owner {
@@ -88,11 +89,14 @@ func (s *Server) handlePurgeOutput(w http.ResponseWriter, r *http.Request) {
 		}
 		s.mu.Unlock()
 	}
-	writeJSON(w, http.StatusOK, model.WorkerPurgeResponse{Bytes: size, Removed: !req.DryRun})
+	writeJSON(w, http.StatusOK, model.WorkerPurgeResponse{StorageID: expected, Bytes: size, Removed: !req.DryRun})
 }
 
 func purgeOutput(ctx context.Context, root *os.Root, rel string, req model.WorkerPurgeRequest) (int64, error) {
 	info, err := purgefs.Inspect(root, rel)
+	if err == nil && info == nil && req.StorageID == "" {
+		return 0, errors.New("missing output without verified storage")
+	}
 	if err != nil || info == nil {
 		return 0, err
 	}
@@ -123,7 +127,7 @@ func purgeOutput(ctx context.Context, root *os.Root, rel string, req model.Worke
 	}
 	// Keep evidence of ownership until every other file has gone. Empty
 	// directories can remain after an interruption between the last two unlinks.
-	if len(entries) > 0 && !(len(entries) == 1 && entries[0].Name() == ".tarmac.lock") {
+	if req.StorageID == "" || (len(entries) > 0 && !(len(entries) == 1 && entries[0].Name() == ".tarmac.lock")) {
 		if err := verifyOutputOwner(dir, req.ExecutionIDs); err != nil {
 			return 0, err
 		}

@@ -18,6 +18,7 @@ import (
 // Different source directories may resolve to the same remote project.
 type workspace struct{ nodeID, dir string }
 type placement struct {
+	storageID string
 	node      *model.Node
 	gpus      []string
 	targetDir string
@@ -212,7 +213,11 @@ func (c *Controller) matchNode(job *model.Job, nodes []*model.Node, activeProjec
 			} else {
 				ids, why := selectGPUs(job, node.GPUSnapshot, reservedGPUs[node.ID], settings)
 				if why.Code == "" {
-					return &placement{node: node, gpus: ids, targetDir: targetDir}, nil
+					p := &placement{node: node, gpus: ids, targetDir: targetDir}
+					if st != nil {
+						p.storageID = st.StorageID
+					}
+					return p, nil
 				}
 				reason = why
 				reason.Node = node.ID

@@ -89,9 +89,24 @@ func ConfirmAbsent(root *os.Root, name string) error {
 
 // RemoveEmptyParent prunes an empty per-batch container only. A sibling job
 // (or unrecognized user file) must never be recursively removed here.
-func RemoveEmptyParent(root *os.Root, child string) {
+func RemoveEmptyParent(root *os.Root, child string) error {
 	parent := filepath.Dir(child)
-	if info, err := Inspect(root, parent); err == nil && info != nil && info.IsDir() {
-		_ = root.Remove(parent)
+	info, err := Inspect(root, parent)
+	if err != nil || info == nil {
+		return err
 	}
+	if !info.IsDir() {
+		return fmt.Errorf("expected batch directory: %s", parent)
+	}
+	// A nonrecursive removal checks emptiness atomically. Only a missing or
+	// nonempty batch directory is an expected reason for removal to fail.
+	err = root.Remove(parent)
+	if err == nil || errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	entries, readErr := fs.ReadDir(root.FS(), filepath.ToSlash(parent))
+	if readErr == nil && len(entries) > 0 {
+		return nil
+	}
+	return err
 }

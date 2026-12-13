@@ -155,7 +155,7 @@ func (c *Controller) purgePlan(ctx context.Context, id string) (purgePlan, error
 		if (j.ExecutionID != "" || j.Attempt > 0) && len(attempts) == 0 {
 			return plan, fmt.Errorf("job %s has incomplete execution history", j.ID)
 		}
-		type key struct{ node, dir string }
+		type key struct{ node, dir, storageID string }
 		targets := map[key]int{}
 		for _, a := range attempts {
 			if a.OutputRemoved {
@@ -167,18 +167,62 @@ func (c *Controller) purgePlan(ctx context.Context, id string) (purgePlan, error
 			if a.OutputDir == "" {
 				return plan, fmt.Errorf("job %s has an unknown output location on %s", j.ID, a.AssignedNode)
 			}
-			k := key{a.AssignedNode, a.OutputDir}
+			k := key{a.AssignedNode, a.OutputDir, a.StorageID}
 			index, ok := targets[k]
 			if !ok {
 				index = len(plan.outputs)
 				targets[k] = index
-				plan.outputs = append(plan.outputs, outputTarget{j.ID, a.AssignedNode, model.WorkerPurgeRequest{BatchID: id, JobName: j.Name, OutputDir: a.OutputDir}})
+				plan.outputs = append(plan.outputs, outputTarget{
+					jobID: j.ID, node: a.AssignedNode,
+					req: model.WorkerPurgeRequest{
+						StorageID: a.StorageID, BatchID: id, JobName: j.Name, OutputDir: a.OutputDir,
+					},
+				})
 			}
 			req := &plan.outputs[index].req
+			if req.StorageID == "" && len(req.ExecutionIDs) > 0 {
+				return plan, fmt.Errorf("job %s has multiple attempts with unverified storage", j.ID)
+			}
 			req.ExecutionIDs = append(req.ExecutionIDs, a.ExecutionID)
 		}
 	}
 	return plan, nil
+}
+
+func (c *Controller) cleanOutput(ctx context.Context, target outputTarget, dry bool) (int64, error) {
+	client, ok := c.transport.Client(target.node)
+	if !ok {
+		return 0, errors.New("worker offline")
+	}
+	req := target.req
+	// Without a recorded storage ID, first prove ownership using the execution
+	// marker. Persist the identity before deleting that evidence.
+	if dry || req.StorageID == "" {
+		req.DryRun = true
+		out, err := client.PurgeOutput(ctx, req)
+		if err != nil {
+			return 0, err
+		}
+		if out.StorageID == "" || (req.StorageID != "" && req.StorageID != out.StorageID) {
+			return 0, errors.New("worker did not verify storage")
+		}
+		if dry {
+			return out.Bytes, nil
+		}
+		req.StorageID = out.StorageID
+		if err := c.store.BindOutputStorage(ctx, target.jobID, req.ExecutionIDs[0], req.StorageID); err != nil {
+			return 0, err
+		}
+	}
+	req.DryRun = false
+	out, err := client.PurgeOutput(ctx, req)
+	if err != nil {
+		return 0, err
+	}
+	if !out.Removed || out.StorageID != req.StorageID {
+		return 0, errors.New("worker did not confirm removal on the expected storage")
+	}
+	return out.Bytes, c.store.ConfirmOutputRemoval(ctx, target.jobID, target.node, req.OutputDir, req.StorageID)
 }
 
 func (c *Controller) cleanStorage(ctx context.Context, plan purgePlan, dry bool) (int64, error) {
@@ -192,22 +236,8 @@ func (c *Controller) cleanStorage(ctx context.Context, plan purgePlan, dry bool)
 		if unavailable[target.node] {
 			continue
 		}
-		client, ok := c.transport.Client(target.node)
-		var err error
-		if !ok {
-			err = errors.New("worker offline")
-		} else {
-			target.req.DryRun = dry
-			var out model.WorkerPurgeResponse
-			out, err = client.PurgeOutput(ctx, target.req)
-			if err == nil && !dry && !out.Removed {
-				err = errors.New("worker did not confirm removal")
-			}
-			if err == nil && !dry {
-				err = c.store.ConfirmOutputRemoval(ctx, target.jobID, target.node, target.req.OutputDir)
-			}
-			size += out.Bytes
-		}
+		n, err := c.cleanOutput(ctx, target, dry)
+		size += n
 		if err != nil {
 			failures = append(failures, fmt.Errorf("%s: %w", target.node, err))
 			unavailable[target.node] = true
@@ -261,7 +291,7 @@ func (c *Controller) cleanControllerFiles(ctx context.Context, jobs []*model.Job
 		}
 	}
 	if !dry && len(jobs) > 0 {
-		purgefs.RemoveEmptyParent(root, filepath.Join("artifacts", jobs[0].BatchID, jobs[0].ID))
+		return size, purgefs.RemoveEmptyParent(root, filepath.Join("artifacts", jobs[0].BatchID, jobs[0].ID))
 	}
 	return size, nil
 }

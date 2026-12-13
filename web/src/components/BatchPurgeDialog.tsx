@@ -24,7 +24,9 @@ export function BatchPurgeDialog({ batches, jobs, onClose, onRefresh }: Props) {
   const [selection, setSelection] = useState(new Set<string>());
   const [ids, setIds] = useState<string[] | null>(() => batches.length === 1 ? [batches[0].id] : null);
   const [rows, setRows] = useState<PurgeResult[]>([]);
-  const [error, setError] = useState('');
+  const [failure, setError] = useState('');
+  const [mismatch, setMismatch] = useState(false);
+  const error = mismatch ? p.mismatch : failure;
   const [sending, setSending] = useState(false);
   const [finished, setFinished] = useState(false);
   const summaries = useMemo(() => {
@@ -60,7 +62,7 @@ export function BatchPurgeDialog({ batches, jobs, onClose, onRefresh }: Props) {
         if (controller.signal.aborted) return;
         const returned = new Set(batches.map((row) => row.id));
         if (ids.length !== batches.length || ids.some((id) => !returned.has(id))) {
-          setError(p.mismatch);
+          setMismatch(true);
           return;
         }
         setRows(batches);
@@ -69,7 +71,7 @@ export function BatchPurgeDialog({ batches, jobs, onClose, onRefresh }: Props) {
         if (!controller.signal.aborted) setError(errMessage(err));
       });
     return () => controller.abort();
-  }, [ids, finished, p.mismatch]);
+  }, [ids, finished]);
 
   const ready = rows.filter((row): row is PurgeResult & { token: string } =>
     row.status === 'preview' && !!row.token);

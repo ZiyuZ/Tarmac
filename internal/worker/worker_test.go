@@ -136,7 +136,7 @@ func TestAuthAndHealth(t *testing.T) {
 }
 
 func TestExecReportLogsFilesAndAck(t *testing.T) {
-	_, baseURL := startTestServer(t, "tok-abc", 0)
+	srv, baseURL := startTestServer(t, "tok-abc", 0)
 	outDir := filepath.Join(t.TempDir(), "job-out")
 
 	// Exercise the raw reporting endpoint from the job when either client is available.
@@ -154,6 +154,7 @@ echo "artifact-data" > "$TARMAC_ARTIFACTS_DIR/result.txt"
 	}
 
 	execReq := model.WorkerExecRequest{
+		StorageID:   srv.storageID(""),
 		ExecutionID: "exec-1",
 		JobID:       "job-1",
 		BatchID:     "batch-1",
@@ -280,10 +281,11 @@ echo "artifact-data" > "$TARMAC_ARTIFACTS_DIR/result.txt"
 }
 
 func TestFlockPreventsConcurrentExecInSameOutputDir(t *testing.T) {
-	_, baseURL := startTestServer(t, "tok-flock", 0)
+	srv, baseURL := startTestServer(t, "tok-flock", 0)
 	outDir := filepath.Join(t.TempDir(), "shared-out")
 
 	resp := doAuthReq(t, "POST", baseURL+"/exec", "tok-flock", model.WorkerExecRequest{
+		StorageID:   srv.storageID(""),
 		ExecutionID: "exec-lock-1",
 		JobID:       "job-lock-1",
 		Command:     []string{"sleep 2"},
@@ -296,6 +298,7 @@ func TestFlockPreventsConcurrentExecInSameOutputDir(t *testing.T) {
 
 	// Second execution targeting the same OutputDir must fail with 409 Conflict due to flock.
 	resp2 := doAuthReq(t, "POST", baseURL+"/exec", "tok-flock", model.WorkerExecRequest{
+		StorageID:   srv.storageID(""),
 		ExecutionID: "exec-lock-2",
 		JobID:       "job-lock-2",
 		Command:     []string{"echo hi"},
@@ -331,7 +334,7 @@ func waitExecCompleted(t *testing.T, baseURL, token, execID string) {
 }
 
 func TestCancelKillsProcessGroup(t *testing.T) {
-	_, baseURL := startTestServer(t, "tok-cancel", 250*time.Millisecond)
+	srv, baseURL := startTestServer(t, "tok-cancel", 250*time.Millisecond)
 	outDir := filepath.Join(t.TempDir(), "cancel-out")
 
 	// Spawn a child process that traps SIGTERM (to also exercise SIGKILL escalation) and writes its PID.
@@ -342,6 +345,7 @@ echo $CHILD > "$TARMAC_OUTPUT_DIR/child.pid"
 wait $CHILD
 `
 	resp := doAuthReq(t, "POST", baseURL+"/exec", "tok-cancel", model.WorkerExecRequest{
+		StorageID:   srv.storageID(""),
 		ExecutionID: "exec-cancel-1",
 		JobID:       "job-cancel-1",
 		Command:     []string{script},
@@ -415,10 +419,11 @@ wait $CHILD
 }
 
 func TestOOMSuspectedOnUncancelledSIGKILL(t *testing.T) {
-	_, baseURL := startTestServer(t, "tok-oom", 0)
+	srv, baseURL := startTestServer(t, "tok-oom", 0)
 	outDir := filepath.Join(t.TempDir(), "oom-out")
 
 	resp := doAuthReq(t, "POST", baseURL+"/exec", "tok-oom", model.WorkerExecRequest{
+		StorageID:   srv.storageID(""),
 		ExecutionID: "exec-oom-1",
 		JobID:       "job-oom-1",
 		Command:     []string{"kill -9 $$"},
@@ -548,6 +553,7 @@ func TestPasswordEnrollRotateAndOwnerIsolation(t *testing.T) {
 
 	// Alice submits an exec
 	r := doAuthReq(t, "POST", baseURL+"/exec", aliceRotated.Token, model.WorkerExecRequest{
+		StorageID:   srv.storageID("alice"),
 		ExecutionID: "alice-exec-1",
 		JobID:       "j-alice-1",
 		Command:     []string{"sleep 2"},
@@ -580,12 +586,13 @@ func TestPasswordEnrollRotateAndOwnerIsolation(t *testing.T) {
 }
 
 func TestWorkerQueueReorderAndCancelQueued(t *testing.T) {
-	_, baseURL := startTestServer(t, "tok-q", 150*time.Millisecond)
+	srv, baseURL := startTestServer(t, "tok-q", 150*time.Millisecond)
 	tmp := t.TempDir()
 
 	// Submit 3 CPU jobs (MaxCPUJobs defaults to 1):
 	// q1 runs immediately, q2 and q3 queue at positions 0 and 1.
 	r1 := doAuthReq(t, "POST", baseURL+"/exec", "tok-q", model.WorkerExecRequest{
+		StorageID:   srv.storageID(""),
 		ExecutionID: "q1",
 		JobID:       "j1",
 		Command:     []string{"sleep 3"},
@@ -620,6 +627,7 @@ func TestWorkerQueueReorderAndCancelQueued(t *testing.T) {
 		}
 	}
 	r2 := doAuthReq(t, "POST", baseURL+"/exec", "tok-q", model.WorkerExecRequest{
+		StorageID:   srv.storageID(""),
 		ExecutionID: "q2",
 		JobID:       "j2",
 		Command:     []string{"echo q2-ran"},
@@ -633,6 +641,7 @@ func TestWorkerQueueReorderAndCancelQueued(t *testing.T) {
 	}
 
 	r3 := doAuthReq(t, "POST", baseURL+"/exec", "tok-q", model.WorkerExecRequest{
+		StorageID:   srv.storageID(""),
 		ExecutionID: "q3",
 		JobID:       "j3",
 		Command:     []string{"echo q3-ran"},
@@ -884,12 +893,12 @@ func TestLocalReportAddress(t *testing.T) {
 }
 
 func TestPythonPathIsPerExecution(t *testing.T) {
-	_, url := startTestServer(t, "python-path", time.Second)
+	srv, url := startTestServer(t, "python-path", time.Second)
 	existing := t.TempDir()
 	for i, inject := range []bool{false, true, false} {
 		id := fmt.Sprintf("py-%d", i)
 		dir := t.TempDir()
-		req := model.WorkerExecRequest{JobID: id, ExecutionID: id, OutputDir: dir, InjectPython: inject,
+		req := model.WorkerExecRequest{StorageID: srv.storageID(""), JobID: id, ExecutionID: id, OutputDir: dir, InjectPython: inject,
 			Env:     map[string]string{"PYTHONPATH": existing},
 			Command: []string{`printf '%s' "$PYTHONPATH" > "$TARMAC_OUTPUT_DIR/path"`}}
 		resp := doAuthReq(t, "POST", url+"/exec", "python-path", req)

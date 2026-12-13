@@ -73,7 +73,7 @@ func TestDispatchRechecksReservedGPUBeforeExecution(t *testing.T) {
 	}
 	c := New(Config{DataDir: root}, db, nil, nil, nil)
 	node := &model.Node{ID: "test", DataDir: root, Kind: model.NodeKindLocal}
-	plan := &placement{node: node, gpus: []string{"selected"}}
+	plan := &placement{node: node, storageID: "original", gpus: []string{"selected"}}
 	gpu := model.GPUInfo{UUID: "selected", MemoryTotalMB: 24000, MemoryFreeMB: 24000}
 	other := gpu
 	other.UUID = "other"
@@ -103,7 +103,7 @@ func TestDispatchRechecksReservedGPUBeforeExecution(t *testing.T) {
 	if err := c.dispatchJob(ctx, job, plan); err != nil {
 		t.Fatal(err)
 	}
-	if len(client.started) != 1 || client.started[0].GPUs[0] != gpu.UUID {
+	if len(client.started) != 1 || client.started[0].StorageID != plan.storageID || client.started[0].GPUs[0] != gpu.UUID {
 		t.Fatalf("unexpected dispatch: %+v", client.started)
 	}
 }

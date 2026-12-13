@@ -729,6 +729,7 @@ func (c *Controller) claimJob(ctx context.Context, candidate *model.Job, plan *p
 	job.SyncSummary = &model.SyncSummary{TargetDir: plan.targetDir}
 	job.Attempt++
 	job.ExecutionID = fmt.Sprintf("%s-%d-%d", job.ID, job.Attempt, time.Now().UnixNano())
+	job.StorageID = plan.storageID
 	job.OutputDir = filepath.Join(node.DataDir, "jobs", job.BatchID, job.Name)
 	job.StartedAt = model.NowUnix()
 	if job.CleanWorkspace && node.Kind == model.NodeKindLocal && job.WorkDir != "" {
@@ -752,6 +753,9 @@ func (c *Controller) dispatchJob(ctx context.Context, candidate *model.Job, plan
 	client, ok := c.transport.Client(node.ID)
 	if !ok {
 		return fmt.Errorf("no worker client for node %s", node.ID)
+	}
+	if plan.storageID == "" {
+		return errors.New("worker storage identity is unavailable")
 	}
 	job, err := c.claimJob(ctx, candidate, plan)
 	if err != nil {
@@ -824,6 +828,7 @@ func (c *Controller) dispatchJob(ctx context.Context, candidate *model.Job, plan
 	}
 
 	execResp, err := client.Exec(ctx, model.WorkerExecRequest{
+		StorageID:    job.StorageID,
 		ExecutionID:  execID,
 		JobID:        job.ID,
 		BatchID:      job.BatchID,

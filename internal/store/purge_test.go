@@ -132,20 +132,9 @@ func TestPurgeNeedsAllPossibleOutputLocations(t *testing.T) {
 	if _, err := st.ArchiveCompletedBatches(ctx, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.PurgeCandidate(ctx, "auto"); !errors.Is(err, model.ErrConflict) {
-		t.Fatal("accepted missing worker history", err)
-	}
-	pinned, err := st.PurgeCandidate(ctx, "pinned")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := st.ClaimPurge(ctx, pinned.ID, pinned.ArchiveToken); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.ConfirmOutputRemoval(ctx, "pinned", "pinned", "jobs/pinned/work"); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.FinishPurge(ctx, pinned.ID, pinned.ArchiveToken); err != nil {
-		t.Fatal(err)
+	for _, placement := range []string{"auto", "pinned"} {
+		if _, err := st.PurgeCandidate(ctx, placement); !errors.Is(err, model.ErrConflict) {
+			t.Fatalf("%s accepted missing worker history: %v", placement, err)
+		}
 	}
 }

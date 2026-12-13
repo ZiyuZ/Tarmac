@@ -9,7 +9,11 @@ import (
 	"github.com/ZiyuZ/Tarmac/internal/model"
 )
 
-const dropPurge = `ALTER TABLE jobs DROP COLUMN inject_python;
+const dropStorage = `ALTER TABLE jobs DROP COLUMN storage_id;
+ALTER TABLE job_attempts DROP COLUMN storage_id;
+`
+
+const dropPurge = dropStorage + `ALTER TABLE jobs DROP COLUMN inject_python;
 ALTER TABLE batches DROP COLUMN archived_at;
 ALTER TABLE batches DROP COLUMN archive_token;
 ALTER TABLE batches DROP COLUMN purge_pending;

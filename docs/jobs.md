@@ -51,4 +51,6 @@ For permanent deletion, preview the known file sizes with `tarmac purge --dry-ru
 
 Tarmac removes logs, artifacts and job output directories while keeping project files and shared workspaces. If a worker is offline, the batch stays pending until cleanup succeeds. Some files may already be gone. The controller deletes the database records last.
 
+Permanent deletion removes empty job directories and prunes the batch directory when it becomes empty. If a node moved to another machine or data directory, reconnect the original storage. Tarmac keeps records when the execution history is incomplete or the output location cannot be verified.
+
 Automatic deletion is off by default. For batches archived before this feature, retention starts at upgrade. In Settings, choose 7, 30 or 90 days after archival. Turning it off stops new automatic deletions. Pending cleanup still runs.

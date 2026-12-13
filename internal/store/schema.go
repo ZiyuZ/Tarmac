@@ -32,7 +32,12 @@ UPDATE batches SET archived_at=unixepoch(), archive_token=hex(randomblob(16)) WH
 ALTER TABLE job_attempts ADD COLUMN output_removed INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE job_attempts ADD COLUMN output_dir TEXT NOT NULL DEFAULT '';
 UPDATE job_attempts AS a SET output_dir=j.output_dir FROM jobs AS j
- WHERE j.id=a.job_id AND j.assigned_node=a.assigned_node;
+ WHERE j.id=a.job_id AND j.assigned_node=a.assigned_node AND j.execution_id=a.execution_id;
+`
+
+const storageSchema = `
+ALTER TABLE jobs ADD COLUMN storage_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE job_attempts ADD COLUMN storage_id TEXT NOT NULL DEFAULT '';
 `
 
 const schemaSQL = `

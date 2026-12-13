@@ -24,19 +24,13 @@ func checkNotPurging(ctx context.Context, tx *sql.Tx, batchID string) error {
 	return nil
 }
 
-// The same predicate drives preview and the atomic claim. Fixed placement
-// reuses a single output location across retries. With automatic placement
-// every attempt must be accounted for, since each can select a different node.
+// Even a pinned node can move between storage roots across retries.
 const purgeEligible = `
     archived = 1 AND EXISTS (SELECT 1 FROM jobs WHERE batch_id = batches.id)
     AND NOT EXISTS (
         SELECT 1 FROM jobs j WHERE j.batch_id = batches.id AND (
             j.status NOT IN ('succeeded','failed','cancelled','blocked')
-            OR (j.attempt <> (SELECT count(*) FROM job_attempts a WHERE a.job_id = j.id)
-                AND NOT (j.node_req NOT IN ('','auto') AND j.node_req = j.assigned_node
-                    AND EXISTS (SELECT 1 FROM job_attempts a WHERE a.job_id = j.id
-                        AND a.attempt = j.attempt AND a.execution_id = j.execution_id
-                        AND a.assigned_node = j.node_req AND a.output_dir = j.output_dir)))
+            OR j.attempt <> (SELECT count(*) FROM job_attempts a WHERE a.job_id = j.id)
         )
     )
     AND NOT EXISTS (
@@ -78,14 +72,33 @@ func (s *Store) RecordPurgeError(ctx context.Context, id, token, reason string) 
 	return err
 }
 
-// ConfirmOutputRemoval persists one worker acknowledgement. Later retries
-// need not reconnect to a worker that already completed its part.
-func (s *Store) ConfirmOutputRemoval(ctx context.Context, jobID, node, dir string) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE job_attempts SET output_removed = 1
-        WHERE job_id = ? AND assigned_node = ? AND output_dir = ? AND EXISTS (
+// BindOutputStorage records a verified execution marker before unlinking it.
+// A replay after a lost reply must check the same storage even if the path is gone.
+func (s *Store) BindOutputStorage(ctx context.Context, jobID, executionID, storageID string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE job_attempts SET storage_id = ?
+        WHERE job_id = ? AND execution_id = ? AND storage_id = '' AND output_removed = 0 AND EXISTS (
             SELECT 1 FROM jobs j JOIN batches b ON b.id = j.batch_id
             WHERE j.id = job_attempts.job_id AND b.purge_pending = 1
-        )`, jobID, node, dir)
+        )`, storageID, jobID, executionID)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n != 1 {
+		return fmt.Errorf("%w: output changed", model.ErrConflict)
+	}
+	return nil
+}
+
+// ConfirmOutputRemoval persists one worker acknowledgement. Later retries
+// need not reconnect to a worker that already completed its part.
+func (s *Store) ConfirmOutputRemoval(ctx context.Context, jobID, node, dir, storageID string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE job_attempts SET output_removed = 1
+        WHERE job_id = ? AND assigned_node = ? AND output_dir = ? AND storage_id = ? AND EXISTS (
+            SELECT 1 FROM jobs j JOIN batches b ON b.id = j.batch_id
+            WHERE j.id = job_attempts.job_id AND b.purge_pending = 1
+        )`, jobID, node, dir, storageID)
 	if err != nil {
 		return err
 	}

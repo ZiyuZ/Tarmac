@@ -170,6 +170,7 @@ func resetForRetry(job *model.Job) {
 	job.AssignedNode = ""
 	job.AssignedGPUs = nil
 	job.ExecutionID = ""
+	job.StorageID = ""
 	job.Artifacts = nil
 	job.ExitCode = nil
 	job.FailureReason = ""

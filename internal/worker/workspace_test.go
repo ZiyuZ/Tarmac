@@ -107,6 +107,7 @@ func TestWorkspaceUploadExcludesExecWithoutBlockingStatus(t *testing.T) {
 		t.Skipf("no symlinks: %v", err)
 	}
 	payload, _ := json.Marshal(model.WorkerExecRequest{
+		StorageID:   s.storageID(""),
 		ExecutionID: "train", JobID: "job", WorkDir: workAlias, OutputDir: filepath.Join(root, "out"), Command: []string{"true"},
 	})
 	if code := workspaceRequest(s, http.MethodPost, "/exec", bytes.NewReader(payload)); code != http.StatusConflict {
