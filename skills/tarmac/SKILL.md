@@ -214,25 +214,15 @@ The worker sets these variables for each job.
 
 Check that the worker user can run `uv` from its login shell. An interactive PATH on the submitting machine does not establish worker availability.
 
-**1. Instrument the entry point.** For Python 3.9+, add `import tarmac_job as job` to the script the project already runs. Workers append the bundled module to `PYTHONPATH`. The SDK reads the environment above automatically. Keep the existing training loop, adapting this runnable example to its real steps and measurements.
+**1. Instrument the entry point.** For Python 3.9+, add `import tarmac_job as job` to the script the project already runs. Workers append the bundled module to `PYTHONPATH`. The SDK reads the environment above automatically. This example requires tarmac-job 0.3. With an older worker, consult the skill bundled with that version (`tarmac skill`). Keep the existing training loop, adapting this runnable example to its real steps and measurements.
 
 ```python
 import tarmac_job as job
 
-job.config({"epochs": 10, "optimizer": {"name": "AdamW", "lr": 1e-4}})
-job.message("training")
 for epoch in job.track(range(1, 11)):
-    # Replace these example values with measurements from the training loop.
-    job.metrics(epoch=epoch, loss=1 / epoch)
-    job.metrics(epoch=epoch, phase="val", loss=1.2 / epoch, AP=epoch / 12)
-    job.log("epoch finished", epoch=epoch)
-job.message("evaluating")
-job.metrics(phase="test", accuracy=0.93)
-job.summary(best_epoch=10)
-job.conclusion("The lowest validation loss was 0.12 at epoch 10.")
-job.save_json("results/score.json", {"accuracy": 0.93})
-if job.enabled and not job.flush(timeout=5):
-    job.log("Could not confirm delivery of all reports", level="WARNING")
+    job.metrics({"epoch": epoch, "loss": 1 / epoch})
+    job.metrics({"epoch": epoch, "loss": 1.2 / epoch}, phase="val")
+job.result({"best_epoch": 10}, conclusion="Validation loss reached 0.12.")
 ```
 
 **2. Test locally if needed.** From the training project, point uv at the checkout's `python/` directory. The example assumes a sibling Tarmac checkout. This supplies `tarmac-job` for one invocation without adding a dependency. Outside a worker, expect `job.enabled == False`. Logs and local artifacts still work.
@@ -249,7 +239,7 @@ tarmac run -n train -- uv run python train.py
 
 For a single GPU add `-g 1` before `--`. The equivalent batch job uses `command: ["uv", "run", "python", "train.py"]` and `gpus: 1`. Configure the batch callback in section 3 before submitting if the agent should be notified.
 
-**4. Verify delivery.** Use the returned job ID with `tarmac show <job_id>`. Check `job.progress`, `metrics_count` and, after completion, `job.artifacts`. Use `tarmac logs -f <job_id>` to follow stdout and structured logs. For the example above, `tarmac pull -o ./out <job_id>` should create `./out/results/score.json`.
+**4. Verify delivery.** Use the returned job ID with `tarmac show <job_id>`. Check `job.progress`, `metrics_count` and, after completion, `job.artifacts`. Use `tarmac logs -f <job_id>` to follow stdout and structured logs. Use `tarmac result <job_id>` to read the final numbers and conclusion.
 
 #### Choosing a module source
 
@@ -260,8 +250,10 @@ For a single GPU add `-g 1` before `--`. The equivalent batch job uses `command:
 
 ### Record configuration, progress and results
 
+Use only the calls needed by the job. For one measurement, `job.metrics({"loss": loss})` is sufficient. Pass application data as dictionaries. Use keyword arguments for controls such as `step` and `phase`. When updating an existing script to tarmac-job 0.3, migrate the script together with its worker.
+
 - Call `job.config(mapping)` with a JSON object. The project chooses all fields and nesting. Include settings that help reproduce this run. Exclude secrets, tokens, private URLs and environment dumps. Each new object replaces the entire current configuration, including `{}` to clear it. Earlier objects remain in history.
-- Use `job.message(text)` for stage transitions. Send final numeric results via `job.summary(...)`. Use `job.conclusion(text)` for a concise interpretation grounded in the measurements. The latest conclusion for this execution wins. Reporting a conclusion leaves the process running.
+- Use `job.progress(50, message="Validating")` for progress or `job.progress(message="Validating")` for a stage change alone. Send final values and a written finding together with `job.result({"score": score}, conclusion=text)`. Either part can be omitted. The latest conclusion for this execution wins. The process exit code determines success.
 - `job.track(items)` yields the original items and updates percent after each completed loop body. For an iterable without a length, pass `total=n` or select `unit="epoch"` or `unit="step"`. An explicit unit sends a count starting at one, independent of item values. Percent requires a known total. Only normal exhaustion can produce 100%. The first and last updates bypass the default one-second interval. Use `min_interval=0` to report every iteration.
 - When the loop already supplies an epoch or step to `job.metrics`, keep `track` in percent-only mode. If resuming from a checkpoint, preserve the training script's own counter. For nested loops use the outer loop for overall percent.
 
@@ -273,48 +265,41 @@ Use the smallest coordinate set that describes the measurement. Send numeric val
 
 | Training loop | Python call | What the user sees |
 | --- | --- | --- |
-| Once per pass over the dataset | `job.metrics(epoch=epoch, loss=loss)` | Epoch |
-| Per optimizer update | `job.metrics(step=global_step, loss=loss)` | Step |
-| Updates numbered within each epoch | `job.metrics(epoch=epoch, step=batch, loss=loss)` | Observation order if steps reset, with both original counters |
-| No explicit counter | `job.metrics(loss=loss)` | Observation order |
+| Once per pass over the dataset | `job.metrics({"epoch": epoch, "loss": loss})` | Epoch |
+| Per optimizer update | `job.metrics({"loss": loss}, step=global_step)` | Step |
+| Updates numbered within each epoch | `job.metrics({"epoch": epoch, "loss": loss}, step=batch)` | Observation order if steps reset, with both original counters |
+| No explicit counter | `job.metrics({"loss": loss})` | Observation order |
 | Progress only | `job.progress(epoch=3, total=10)` or `job.progress(step=3, total=10)` | Epoch 3 or Step 3 with 30% |
 | Percentage only | `job.progress(45)` | 45%, preserving the last position if any |
-| Several fields in one POST | `job.report(percent=45, metrics={"epoch": 9, "loss": 0.62})` | Progress and a curve point |
 
-Choose one count for `progress()`. When measuring multiple steps within a training pass, `metrics(epoch=epoch, step=step, loss=loss)` can supply both. The progress label shows the epoch. Charts use the first coordinate that increases within each phase (epoch, then step), otherwise observation order. With HTTP use `{"metrics":{"epoch":3},"percent":30}` or `{"step":3,"percent":30}`.
+Choose one count for `progress()`. When measuring multiple steps within a training pass, `metrics({"epoch": epoch, "loss": loss}, step=step)` can supply both. The progress label shows the epoch. Charts use the first coordinate that increases within each phase (epoch, then step), otherwise observation order. With HTTP use `{"metrics":{"epoch":3},"percent":30}` or `{"step":3,"percent":30}`.
 
 ### Interpret metrics and outputs
 
-- Use the same metric key for comparable measurements, e.g. `loss` with `phase="train"` and `phase="val"`. The phase identifies the series. Use `phase="test"` for held-out evaluation and `job.summary(...)` for final run-level values. The two appear separately. Use validation results to select a checkpoint. Report its actual path only when the script saved one.
+- Use the same metric key for comparable measurements, e.g. `loss` with `phase="train"` and `phase="val"`. The phase identifies the series. Use `phase="test"` for held-out evaluation and `job.result({"best_epoch": 10})` for final run-level values. The two appear separately. Use validation results to select a checkpoint. Report its actual path only when the script saved one.
 - A numbered observation is identified by execution, phase, epoch and step. Split payloads at the same coordinate merge for display, with the last value winning for each key. Never send the same measurement both as `loss` and `train/loss`. Use a group prefix for related measurements or a family such as `AP@1s`, `AP@2s`.
 - In combined charts, hover a legend label to preview one line, tap to lock it and tap again to reset. Use the picker to choose which jobs or metrics to compare.
 - Users can star metrics, select a primary metric and its direction per project, pin a point, compare linked panels, or switch to the table. In table view, **Transpose table** beside the primary metric puts metrics down the left. Sorting and pinning still apply to observations. The highlighted observation shows values measured together. Individual metric extrema can come from different observations. Display precision is configurable from 1–6 places, default 4. Ranking and CSV use raw values.
 - Query `GET /api/jobs/{id}/metrics?attempt=current` for the dashboard's execution. Add `&include_messages=1` or `&after_id=N` as needed. The default is the current attempt. Use `attempt=all` for all recorded attempts. Retried jobs also have a history download in the Results tab. Keep records with unknown execution IDs out of current-run analysis. In batch comparison, the test, latest and run details tables can be transposed. CSV follows the displayed order and orientation with full precision. Curves export data points for the selected series. Batch comparison reads `GET /api/batches/{id}/metrics-summary` and returns `rows[].phase_metrics[phase][key]` with `value` and the reported coordinates.
 - Include `&include_messages=1` to get standalone configuration snapshots, messages and conclusions. Reports are in ascending ID order. Read the last occurrence of each field in the selected execution.
-- Read `job.job_id`, `job.job_name`, `job.batch_id`, `job.output_dir` and `job.artifacts_dir`. Both directories are pathlib paths. Save lightweight deliverables with `job.save_json("results/score.json", scores)`, `job.save_text("notes.txt", text)` or `job.save_artifact(source, name="plots/loss.png")`. Omit `name` to keep the source filename. These helpers return a path inside the artifacts directory. For custom writers, `job.artifact("plots/loss.png")` creates parent folders and returns the destination. Keep large checkpoints in durable storage.
+- Read `job.job_id`, `job.job_name`, `job.batch_id`, `job.output_dir` and `job.artifacts_dir`. Both directories are pathlib paths. Use `job.artifact("results/score.json")` to obtain a path inside the artifacts directory with parents created. Write to it directly, e.g. `job.artifact("notes.txt").write_text(text, encoding="utf-8")`, or copy an existing file with `shutil.copyfile(source, job.artifact("plots/loss.png"))`. Keep large checkpoints in durable storage.
 
 ### Confirm Python delivery
 
-- Module-level reporting uses one background thread and a queue of 64 reports per process. `True` means accepted into the queue. Adjacent progress-only updates with matching fields and phase can coalesce. Metrics, messages, configuration, conclusions and 100% updates remain separate. A full queue waits up to two seconds for space and then returns `False`.
+- Module-level reporting uses one background thread and a queue of 64 reports per process. `True` means accepted into the queue. Adjacent progress-only updates with matching fields can coalesce. Metrics, messages, configuration, conclusions and 100% updates remain separate. A full queue waits up to two seconds for space and then returns `False`.
 - Check `job.flush(timeout=5)` before an important handoff. It returns `False` on timeout or any enqueue or transport failure since the previous completed flush. Timing out leaves pending reports queued. Normal exit attempts to flush for up to five seconds. A forced exit can lose pending reports. Forked children start with an empty queue. In distributed jobs, report only from rank zero.
-- For synchronous delivery use `reporter = job.Reporter.from_env()`. Then `reporter.metrics(epoch=1, loss=0.2)` returns `True` on worker acceptance. `job.Reporter.from_env(strict=True)` raises on missing URL or failed delivery. Invalid input such as non-finite numbers raises before dispatch.
 - Without `TARMAC_REPORT_URL`, module reports and `flush` return `False` and start no thread. Iteration, logging and local artifacts work offline.
 
 ### Structured logs
 
 Keep plain stdout/stderr for existing text logs. Write structured records to stdout, one JSON object per line. Logs work without `TARMAC_REPORT_URL`.
 
-In the same uv entry point, use `job.log` for individual events or reuse a named logger.
-
 ```python
 import tarmac_job as job
 
-job.log("epoch finished", epoch=7, loss=0.62)
-logger = job.get_logger("train")
-logger.warning("retry", extra={"fields": {"attempt": 2}})
+job.log("epoch finished", {"epoch": 7, "loss": 0.62}, logger="train")
+job.log("retry", {"attempt": 2}, level="WARNING", logger="train")
 ```
-
-If a Python `logging.Handler` already writes to the console, call `handler.setFormatter(job.LogFormatter())` on it. Pass fields via `extra` on the existing logger as above. Adding another handler can duplicate output.
 
 Any language can emit the same record directly to stdout.
 

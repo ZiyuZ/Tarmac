@@ -23,14 +23,13 @@ func TestBundledPythonReports(t *testing.T) {
 	registerAndStartLocalNode(t, env)
 	script := `import tarmac_job as job
 assert job.enabled and job.batch_id == "sdk" and job.job_id and job.job_name == "example"
-assert job.message("started" + "x" * 70000)
+assert job.progress(message="started" + "x" * 70000)
 assert job.progress(step=1, total=2)
-assert job.metrics(step=1, loss=0.25)
-assert job.message("evaluating")
-assert job.summary({"test/acc": 0.9})
+assert job.metrics({"loss": 0.25}, step=1)
+assert job.progress(message="evaluating")
+assert job.result({"test/acc": 0.9}, conclusion="Ready")
 assert job.config({"build": ["test", 42]})
-assert job.conclusion("Ready")
-job.save_text("results/score.txt", "0.9")
+job.artifact("results/score.txt").write_text("0.9", encoding="utf-8")
 `
 	code, data := doJSONReq(t, "POST", env.baseURL+"/api/jobs", map[string]any{
 		"batch_id": "sdk", "name": "example", "command": []string{py, "-c", script}, "max_retries": 0,
@@ -68,14 +67,14 @@ job.save_text("results/score.txt", "0.9")
 		for _, tc := range []struct {
 			query               string
 			count, summaryIndex int
-		}{{"", 2, 1}, {"?include_messages=1", 6, 3}} {
+		}{{"", 2, 1}, {"?include_messages=1", 5, 3}} {
 			query, n := tc.query, tc.count
 			code, data = doJSONReq(t, "GET", url+"/metrics"+query, nil)
 			var rows []model.JobMetric
 			if code != 200 || json.Unmarshal(data, &rows) != nil || len(rows) != n || rows[tc.summaryIndex].Phase != "summary" || rows[tc.summaryIndex].Metrics["test/acc"] != 0.9 {
 				t.Fatalf("metrics %s: %s", query, data)
 			}
-			if n == 6 && (len(rows[0].Message) != 70007 || rows[2].Message != "evaluating") {
+			if n == 5 && (len(rows[0].Message) != 70007 || rows[2].Message != "evaluating") {
 				t.Fatalf("message history: %s", data)
 			}
 		}

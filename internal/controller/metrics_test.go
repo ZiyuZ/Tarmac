@@ -26,12 +26,12 @@ func TestRetryMetricsEndToEnd(t *testing.T) {
 marker = job.output_dir / "retried"
 if not marker.exists():
     marker.touch()
-    assert job.message("first")
-    assert job.metrics(step=1, loss=0.8)
-    assert job.summary(old_score=0.1)
+    assert job.progress(message="first")
+    assert job.metrics({"loss": 0.8}, step=1)
+    assert job.result({"old_score": 0.1})
     raise SystemExit(1)
-assert job.message("second")
-assert job.metrics(step=1, loss=0.2)
+assert job.progress(message="second")
+assert job.metrics({"loss": 0.2}, step=1)
 `
 	code, data := doJSONReq(t, "POST", env.baseURL+"/api/jobs", map[string]any{
 		"batch_id": "retry", "name": "train", "command": []string{py, "-c", script}, "max_retries": 1, "gpus": 0,
