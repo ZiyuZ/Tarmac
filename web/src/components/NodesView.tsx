@@ -24,6 +24,7 @@ import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { LoadingState } from './ui/loading-state';
 import { ConfirmPopover } from './ui/ConfirmPopover';
+import { ConfirmQuestion } from './ui/ConfirmQuestion';
 import { Card } from './ui/card';
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip';
 import { useFeedback } from './ui/feedback';
@@ -203,8 +204,8 @@ export function NodesView({ nodes, onRefresh }: NodesViewProps) {
                         )}
                         {(isOnline || node.auto_connect) && (
                           <ConfirmPopover
-                            title={t.nodes.stopQuestion}
-                            target={node.id}
+                            question={t.nodes.stopQuestion}
+                            name={node.id}
                             dismissLabel={t.common.cancel}
                             confirmLabel={t.common.confirmStop}
                             onConfirm={() => runAction(node.id, () => api.stopNode(node.id))}
@@ -282,7 +283,7 @@ export function NodesView({ nodes, onRefresh }: NodesViewProps) {
                               aria-label={t.common.delete}
                               onClick={async () => {
                                 const ok = await feedback.confirm({
-                                  title: interpolate(t.nodes.confirmDelete, { id: node.id }),
+                                  title: <ConfirmQuestion template={t.nodes.confirmDelete} name={node.id} />,
                                   confirmLabel: t.common.delete,
                                   destructive: true,
                                 });

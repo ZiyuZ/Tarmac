@@ -30,7 +30,7 @@ interface ToastItem {
 }
 
 export interface ConfirmOptions {
-  title: string;
+  title: ReactNode;
   description?: string;
   confirmLabel?: string;
   destructive?: boolean;
@@ -135,7 +135,7 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
               <DialogHeader>
                 <DialogTitle className="flex items-center gap-2">
                   {confirmState.destructive && (
-                    <AlertTriangle className="h-4 w-4 text-[var(--danger-text)]" />
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-[var(--danger-text)]" />
                   )}
                   {confirmState.title}
                 </DialogTitle>

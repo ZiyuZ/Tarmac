@@ -1,11 +1,12 @@
 import { useState, type FormEvent } from 'react';
 import { Bell, Plus, Send, Terminal, Trash2, Webhook } from 'lucide-react';
 import { api } from '../api';
-import { interpolate, useI18n } from '../i18n';
+import { useI18n } from '../i18n';
 import type { Notifier, NotifierKind } from '../types';
 import { NotificationHistory } from './NotificationHistory';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
+import { ConfirmQuestion } from './ui/ConfirmQuestion';
 import { Card } from './ui/card';
 import {
   Dialog,
@@ -127,7 +128,7 @@ export function NotifiersView({ notifiers, onRefresh }: NotifiersViewProps) {
 
   const handleDelete = async (notifierName: string) => {
     const ok = await feedback.confirm({
-      title: interpolate(t.notifiers.confirmDelete, { name: notifierName }),
+      title: <ConfirmQuestion template={t.notifiers.confirmDelete} name={notifierName} />,
       confirmLabel: t.common.delete,
       destructive: true,
     });

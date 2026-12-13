@@ -1,5 +1,6 @@
 import { useId, useState, type ReactElement } from 'react';
-import { AlertTriangle } from 'lucide-react';
+import { cn } from '../../lib/utils';
+import { ConfirmQuestion } from './ConfirmQuestion';
 import { Button } from './button';
 import { Popover, PopoverContent, PopoverTrigger } from './popover';
 import { Hint } from './tooltip';
@@ -7,15 +8,17 @@ import { Hint } from './tooltip';
 interface ConfirmPopoverProps {
   children: ReactElement;
   hint?: string;
-  title: string;
-  target: string;
+  question: string;
+  name: string;
   dismissLabel: string;
   confirmLabel: string;
   onConfirm: () => void;
 }
 
+const actionStyle = 'h-9 rounded-none border-0 px-1 text-[13px] focus-visible:ring-inset pointer-coarse:h-11';
+
 export function ConfirmPopover({
-  children, hint, title, target, dismissLabel, confirmLabel, onConfirm,
+  children, hint, question, name, dismissLabel, confirmLabel, onConfirm,
 }: ConfirmPopoverProps) {
   const [open, setOpen] = useState(false);
   const id = useId();
@@ -25,29 +28,23 @@ export function ConfirmPopover({
       <Hint text={hint}>
         <PopoverTrigger asChild>{children}</PopoverTrigger>
       </Hint>
-      <PopoverContent
-        aria-labelledby={id}
-        aria-describedby={id + '-target'}
-        className="w-64 space-y-2.5"
-      >
-        <div className="space-y-1">
-          <h3 id={id} className="flex items-center gap-1.5 text-sm font-semibold">
-            <AlertTriangle aria-hidden className="size-4 text-[var(--danger-text)]" />
-            {title}
-          </h3>
-          <p id={id + '-target'} className="max-h-24 overflow-y-auto text-xs text-[var(--text-secondary)] [overflow-wrap:anywhere]">
-            {target}
-          </p>
-        </div>
+      <PopoverContent aria-labelledby={id} className="w-60 p-0">
+        <p
+          id={id}
+          className="px-4 py-3.5 text-center text-[13px] leading-6 font-medium text-balance pointer-coarse:text-sm"
+        >
+          <ConfirmQuestion template={question} name={name} />
+        </p>
         {/* Radix focuses the first button on open. Keep dismissal first. */}
-        <div className="flex justify-end gap-2">
-          <Button type="button" variant="outline" className="pointer-coarse:h-11" onClick={() => setOpen(false)}>
+        <div className="grid grid-cols-[1fr_auto_1fr] items-center border-t border-[var(--border-hairline)]">
+          <Button type="button" variant="ghost" className={actionStyle} onClick={() => setOpen(false)}>
             {dismissLabel}
           </Button>
+          <span aria-hidden className="h-5 w-px bg-[var(--border-hairline)]" />
           <Button
             type="button"
-            variant="destructive"
-            className="pointer-coarse:h-11"
+            variant="ghost"
+            className={cn(actionStyle, 'text-[var(--danger-text)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger-text)]')}
             onClick={() => {
               setOpen(false);
               onConfirm();

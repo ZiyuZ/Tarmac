@@ -38,9 +38,9 @@ export function CancelJobButton({ job, compact, disabled, onRefresh }: CancelJob
     <ConfirmPopover
       key={`${job.status}:${job.execution_id}:${job.attempt}`}
       hint={label}
-      title={queued ? t.batches.cancelQuestion : t.batches.stopQuestion}
-      target={job.name || job.id}
-      dismissLabel={t.batches.keepJob}
+      question={queued ? t.batches.cancelQuestion : t.batches.stopQuestion}
+      name={job.name || job.id}
+      dismissLabel={queued ? t.batches.keepQueued : t.common.cancel}
       confirmLabel={queued ? t.batches.cancelTooltip : t.common.confirmStop}
       onConfirm={cancelJob}
     >
