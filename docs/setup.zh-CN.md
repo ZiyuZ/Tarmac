@@ -54,6 +54,8 @@ just build
 2. 运行 `tarmac update`。若控制器以后台服务运行，执行 `tarmac service restart server` 重启。
 3. 用 `tarmac node ls -t` 检查重连状态。若使用 Agent，再执行 `tarmac skill install` 刷新指南。
 
+升级 CLI 不会修改项目文件。使用[Python 上报](reporting.zh-CN.md)时，先确认目标 Worker 支持所需字段，再用 `tarmac python vendor --update <dir>` 更新项目中生成的 SDK。将 `<dir>` 换成 `tarmac.py` 所在目录。对照 `tarmac python --help` 检查调用方式，提交前先在本地运行脚本。
+
 Worker 协议号独立于程序版本。协议号相同的控制器和 Worker 可以跨版本连接。
 
 - **托管节点（本机和 SSH）**。Worker 需要升级且协议号相同时，控制器暂停向该节点派发新任务，等节点上运行中和已排队的任务完成并收齐结果后再重启 Worker。协议号不同或未声明时，控制器立即重启 Worker，中断的任务按原有重试策略处理。

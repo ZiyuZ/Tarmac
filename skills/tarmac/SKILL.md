@@ -27,9 +27,14 @@ Start with `tarmac result <batch_id>` on callback or `tarmac result <job_id>` fo
 - Compare successful runs with `tarmac compare <batch_id>`. For measurements from the same observation, specify an objective such as `--objective val/loss --goal min`. Individual extrema can come from different steps.
 - Fetch files with `tarmac pull -o ./out <job_id> [subpath]`. Outputs persist across retries. See [results and diagnostics](references/results.md) for attempt logs, ranking and progress signals.
 
-## Other tasks
+## Report from a job
 
-- [Reporting](references/reporting.md) covers Python SDK setup, structured logs, artifacts and HTTP. The worker supplies `TARMAC_REPORT_URL` for one execution. Keep it out of logs.
-- [Operations](references/operations.md) covers GPU capacity, upgrades, queue control, shared settings and retention. Starting or stopping nodes, cancelling running jobs and permanent deletion require explicit authorization. Preview purges with `--dry-run` and verify the selected IDs.
+Use `job.progress(60, label="Validating")` for live updates and `job.message("Saved checkpoint")` for milestones worth keeping. For loops, `job.track(items, unit="File")` generates the label and percentage. Send chart measurements separately with `job.metrics({"loss": loss})`.
+
+Run `tarmac python --help` for the installed SDK. See [reporting](references/reporting.md) for uv setup, HTTP, structured logs and artifacts. Keep the execution's `TARMAC_REPORT_URL` out of logs.
+
+## Manage a cluster
+
+[Operations](references/operations.md) covers GPU capacity, upgrades, queue control, shared settings and retention. Starting or stopping nodes, cancelling running jobs and permanent deletion require explicit authorization. Preview purges with `--dry-run` and verify the selected IDs.
 
 When reading via the CLI, use `tarmac skill <topic>` with the linked filename stem, e.g. `tarmac skill callbacks`.

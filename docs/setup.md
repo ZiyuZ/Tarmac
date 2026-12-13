@@ -54,6 +54,8 @@ The default database is `~/.local/share/tarmac/tarmac.db`. Check the running ser
 2. Run `tarmac update`. Restart the controller with `tarmac service restart server` if it runs as a service.
 3. Check reconnections with `tarmac node ls -t`. If you use an agent, refresh its guide with `tarmac skill install`.
 
+Updating the CLI leaves project files untouched. For [Python reporting](reporting.md), check that the target worker supports the new fields, then run `tarmac python vendor --update <dir>` in each project that uses a generated SDK. Replace `<dir>` with the directory containing `tarmac.py`. Check the calls against `tarmac python --help` and run the script locally before submitting.
+
 The worker protocol has its own version number. Different Tarmac releases can connect when their protocol numbers match.
 
 - **Managed workers (local and SSH)**. When an update is needed and the protocol matches, the controller stops dispatching new jobs to that worker. It waits for the worker's running and queued jobs to finish and collects their results before restarting the worker. A different or missing protocol number triggers an immediate restart. Interrupted jobs follow their retry policy.

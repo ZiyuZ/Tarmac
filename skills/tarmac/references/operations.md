@@ -13,6 +13,8 @@ Check that the node is enabled, online, unpaused and has enough free disk. For a
 - Before upgrading, back up the database and check retry budgets. Worker compatibility depends on the protocol number, which is independent of the Tarmac release. Direct workers can connect across releases with a matching protocol. If the protocol differs or is missing, upgrade and restart the direct worker on its host.
 - When a managed local or SSH worker needs an update and its protocol matches, the controller stops sending new jobs, waits for the worker's running and queued jobs to finish, and collects their results before restarting it. A different or missing protocol number triggers an immediate restart. Interrupted jobs follow their retry policy. Check `tarmac diagnose <job_id>` before requeuing to avoid duplicate runs.
 
+After a CLI upgrade, refresh the agent guide with `tarmac skill install`. Projects with a vendored SDK keep their own copy. Check the target worker supports the reporting fields before refreshing that copy with `tarmac python vendor --update <dir>`. See [reporting](reporting.md) for examples.
+
 ## Queue, Node & Service Control
 
 Check the local CLI with `tarmac version` and the connected controller with `GET /api/version`. For an explicit request to archive all finished batches, use `tarmac archive --completed`. This immediately archives every nonempty batch with only terminal jobs (including failures, cancellations and blocked jobs). Use `tarmac archive <batch_id>` for a specific batch.

@@ -32,7 +32,7 @@ uv run python train.py
 tarmac run -n train -- uv run python train.py
 ```
 
-Add `-g 1` before `--` for one GPU. For completion notifications, see [callbacks](callbacks.md). Use `tarmac show <job_id>` to check progress and `metrics_count`, then `tarmac result <job_id>` for final values and conclusions.
+Add `-g 1` before `--` for one GPU. For completion notifications, see [callbacks](callbacks.md). Use `tarmac show <job_id>` to check `job.progress.label`, `job.progress.percent` and `metrics_count`. A progress update alone adds no metric or message. Read final values and conclusions with `tarmac result <job_id>`.
 
 **One-off command.** To use the worker's SDK without adding a file to the project, opt in for this job. For a batch, set `inject_python: true` on the individual job.
 

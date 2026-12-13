@@ -44,6 +44,8 @@ CLI / 浏览器 ── HTTP ──▶ 控制器 ── SQLite
 
 任务进程通过标准输出和标准错误写日志，通过 Worker 提供的 `TARMAC_REPORT_URL` 上报进度、配置、指标与结论。[Python SDK](../python/) 和 HTTP 使用同一套[上报协议](../skills/tarmac/references/reporting.md)。控制器按执行区分数据，重试后可查以前的日志。
 
+控制器把 `label` 和 `percent` 合并到任务的最新进度快照。列表和详情共用这份快照。只有显式上报的 `message` 进入状态消息历史。曲线使用指标的数值坐标，更新进度标签不会生成新的观测点。
+
 [结果查询](../internal/controller/results.go) 区分每个指标的最新值、独立最优值和指定目标下的整组观测。网页和 CLI 可以展示同一批次的多次实验。前端由 [web](../web/) 构建到 `web/dist`，随 Go 二进制分发。
 
 文件与指标的生命周期不同。任务重试可能复用旧输出目录，`TARMAC_OUTPUT_DIR` 中的文件可能来自上一次执行。轻量交付文件放在 `TARMAC_ARTIFACTS_DIR`。进入 `collecting` 表示进程已经退出，控制器仍需收齐结果。
