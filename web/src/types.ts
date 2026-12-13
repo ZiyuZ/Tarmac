@@ -139,10 +139,8 @@ export interface Batch {
 }
 
 export interface JobProgress {
-  epoch?: number;
-  step?: number;
+  label?: string;
   percent?: number;
-  message?: string;
   metrics?: Record<string, number>;
   updated_at?: number;
   advanced_at?: number;

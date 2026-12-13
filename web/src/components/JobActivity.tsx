@@ -113,7 +113,7 @@ function ActivityPopover({
             className={`size-3 shrink-0 ${active ? 'text-[var(--success-text)]' : warning ? 'text-[var(--warning-text)]' : ''}`}
           />
           {showLoad ? (
-            <span className="min-w-15 whitespace-nowrap" aria-label={t.gpu}>
+            <span className="min-w-13 whitespace-nowrap" aria-label={t.gpu}>
               GPU {a.gpu}%
             </span>
           ) : (

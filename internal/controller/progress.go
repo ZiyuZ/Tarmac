@@ -25,16 +25,11 @@ func metricEpoch(metrics map[string]float64) *float64 {
 
 func (c *metricCursor) mergeProgress(p *model.JobProgress, e model.WorkerMetricEntry) {
 	epoch, step := metricEpoch(e.Metrics), e.Step
-	// Keep the coordinates from one report together. A previous epoch must
-	// not mask a later step-only report. Messages and percentages keep the label.
-	if epoch != nil || step != nil {
-		p.Epoch, p.Step = epoch, step
+	if e.Label != "" {
+		p.Label = e.Label
 	}
 	if e.Percent != nil {
 		p.Percent = e.Percent
-	}
-	if e.Message != "" {
-		p.Message = e.Message
 	}
 	if len(e.Metrics) > 1 || (len(e.Metrics) == 1 && epoch == nil) {
 		p.Metrics = e.Metrics

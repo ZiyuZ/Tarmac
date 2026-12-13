@@ -23,17 +23,20 @@ project sync. Your editor, local Python and remote workers use the same file.
 
   import tarmac as job
 
-  job.progress(step=3, total=10, message="Processing")
+  job.progress(30, label="File 3/10")
+  job.message("Input validated")
   job.metrics({"loss": 0.24}, step=3)
   job.result({"score": 0.92}, conclusion="Evaluation finished")
 
 Progress and measurements
-  job.progress(percent=None, *, step=None, epoch=None, total=None, message=None)
+  job.progress(percent=None, *, label=None)
+  job.message(text)
   job.track(iterable, *, total=None, unit=None, min_interval=1.0)
   job.metrics(values, *, step=None, phase="train")
 
-Wrap a loop in job.track(items) for automatic progress. For manual updates,
-pass a percentage or pair step or epoch with total. Pass metrics as a dictionary.
+Use job.track(items, unit="File") for automatic labels and percentages.
+For manual updates, pass a percentage (0–100), a label, or both. Only
+job.message(text) adds a status message. Pass metrics as a dictionary.
 
 Configuration and final results
   job.config(values)

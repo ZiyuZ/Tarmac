@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { formatAge, formatDuration, isOOMOrSigkill, progressPosition } from '../src/utils.ts';
+import { formatAge, formatDuration, isOOMOrSigkill } from '../src/utils.ts';
 import { jobActivity } from '../src/components/analytics/activity.ts';
 
 const job = { id: 'j1', execution_id: 'e1', started_at: 100 };
@@ -63,7 +63,7 @@ test('silence and whole-device utilization are not evidence of a stopped or comp
 test('fresh reports, logs and CPU cannot hide a lack of forward movement', () => {
   const running = {
     ...job,
-    progress: { updated_at: 501, advanced_at: 202, epoch: 4, percent: 30 },
+    progress: { updated_at: 501, advanced_at: 202, label: 'Epoch 4', percent: 30 },
   };
   const node = {
     ...online,
@@ -87,8 +87,8 @@ test('progress warnings adapt to reporting cadence without guessing progress for
   const node = { ...online, last_seen_at: 5000 };
   const activity = progress =>
     jobActivity({ ...job, progress: { updated_at: 5000, ...progress } }, node, true, 5000);
-  assert.equal(activity({ message: 'log only' }).state, 'report');
-  assert.equal(activity({ message: 'log only' }).progress, undefined);
+  assert.equal(activity({ label: 'Loading data' }).state, 'report');
+  assert.equal(activity({ label: 'Loading data' }).progress, undefined);
   assert.equal(activity({ advanced_at: 4500, interval_sec: 180 }).state, 'report');
   assert.equal(activity({ advanced_at: 4460, interval_sec: 180 }).state, 'unchanged');
   assert.equal(activity({ advanced_at: 4900, interval_sec: 2 }).warnAfter, 300);
@@ -134,12 +134,4 @@ test('failure labels use the actual exit code and exclude manual cancellations',
   assert.equal(isOOMOrSigkill({ status: 'failed', exit_code: 137 }), true);
   assert.equal(isOOMOrSigkill({ status: 'cancelled', exit_code: 137 }), false);
   assert.equal(isOOMOrSigkill({ status: 'failed', exit_code: 1, failure_reason: 'room 137' }), false);
-});
-
-test('the reporting unit determines the single queue and job progress label', () => {
-  const labels = { epoch: 'Epoch', step: 'Step' };
-  assert.equal(progressPosition({ step: 0 }, labels), 'Step 0');
-  assert.equal(progressPosition({ epoch: 5 }, labels), 'Epoch 5');
-  assert.equal(progressPosition({ epoch: 5, step: 123 }, labels), 'Epoch 5');
-  assert.equal(progressPosition({ percent: 10 }, labels), undefined);
 });

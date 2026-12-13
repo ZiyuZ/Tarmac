@@ -18,7 +18,8 @@ Run `tarmac python --help` for SDK signatures and examples. Workers leave `PYTHO
 ```python
 import tarmac as job
 
-for epoch in job.track(range(1, 11)):
+job.message("Training started")
+for epoch in job.track(range(1, 11), unit="Epoch"):
     job.metrics({"epoch": epoch, "loss": 1 / epoch})
     job.metrics({"epoch": epoch, "loss": 1.2 / epoch}, phase="val")
 job.result({"best_epoch": 10}, conclusion="Validation loss reached 0.12.")
@@ -44,26 +45,24 @@ tarmac run --inject-python -- uv run python -c 'import tarmac as job; job.metric
 Use only the calls needed by the job. For one measurement, `job.metrics({"loss": loss})` is sufficient. Pass application data as dictionaries. Use keyword arguments for controls such as `step` and `phase`.
 
 - Call `job.config(mapping)` with a JSON object. The project chooses all fields and nesting. Include settings that help reproduce this run. Exclude secrets, tokens, private URLs and environment dumps. Each new object replaces the entire current configuration, including `{}` to clear it. Earlier objects remain in history.
-- Use `job.progress(50, message="Validating")` for progress or `job.progress(message="Validating")` for a stage change alone. Send final values and a written finding together with `job.result({"score": score}, conclusion=text)`. Either part can be omitted. The latest conclusion for this execution wins. The process exit code determines success.
-- `job.track(items)` yields the original items and updates percent after each completed loop body. For an iterable without a length, pass `total=n` or select `unit="epoch"` or `unit="step"`. An explicit unit sends a count starting at one, independent of item values. Percent requires a known total. Only normal exhaustion can produce 100%. The first and last updates bypass the default one-second interval. Use `min_interval=0` to report every iteration.
-- When the loop already supplies an epoch or step to `job.metrics`, keep `track` in percent-only mode. If resuming from a checkpoint, preserve the training script's own counter. For nested loops use the outer loop for overall percent.
+- The queue and job details show one progress label and a percentage. Use `job.progress(50, label="Validating")`, `job.progress(label="Saving")` or `job.progress(75)`. Supply at least one field. A new label replaces the previous one. Percent ranges from 0 to 100. Omitted fields stay unchanged.
+- Only explicit messages such as `job.message("Saved checkpoint")` appear in Messages. Reserve these for milestones worth keeping. Use the progress label for frequent updates.
+- `job.track(items)` reports the percentage of completed iterations. Supply any nonempty `unit` to generate a label too. With `unit="Epoch"`, completing 3 of 10 iterations gives `Epoch 3/10` and 30%. For an iterable without a length, supply `total=n` or use a unit alone for a label such as `Epoch 3`. Each loop starts counting at one. On resume, use manual progress if the label should reflect an existing counter.
+- For nested loops, track overall progress in the outer loop. The first and last updates bypass the default one-second interval. Use `min_interval=0` to report every iteration. Only normal exhaustion can produce 100%.
+- `job.result({"score": score}, conclusion=text)` records final numbers, a conclusion or both. The latest conclusion for this execution wins. The process exit code determines success.
 
-## Choose the reporting frequency
+## Choose metric coordinates
 
-Choose the progress unit in the reporting script. The queue and job header have one position label. Use Epoch when counting training passes, Step when counting optimizer updates or general work units, or percent alone when no count is useful. Keep that choice consistent across phases. For per-epoch training, do not send the epoch number as `step`. Tarmac does not infer a unit from logs or the task name.
+Report numeric measurements at full precision from rank zero. Chart coordinates are independent of the progress label. Use the smallest set that describes the measurement.
 
-Use the smallest coordinate set that describes the measurement. Send numeric values at full precision, once from rank zero. Throttle frequent updates.
+| Measurement | Python call |
+| --- | --- |
+| Once per training pass | `job.metrics({"epoch": epoch, "loss": loss})` |
+| Per optimizer update | `job.metrics({"loss": loss}, step=global_step)` |
+| Updates within each epoch | `job.metrics({"epoch": epoch, "loss": loss}, step=batch)` |
+| No explicit counter | `job.metrics({"loss": loss})` |
 
-| Training loop | Python call | What the user sees |
-| --- | --- | --- |
-| Once per pass over the dataset | `job.metrics({"epoch": epoch, "loss": loss})` | Epoch |
-| Per optimizer update | `job.metrics({"loss": loss}, step=global_step)` | Step |
-| Updates numbered within each epoch | `job.metrics({"epoch": epoch, "loss": loss}, step=batch)` | Observation order if steps reset, with both original counters |
-| No explicit counter | `job.metrics({"loss": loss})` | Observation order |
-| Progress only | `job.progress(epoch=3, total=10)` or `job.progress(step=3, total=10)` | Epoch 3 or Step 3 with 30% |
-| Percentage only | `job.progress(45)` | 45%, preserving the last position if any |
-
-Choose one count for `progress()`. When measuring multiple steps within a training pass, `metrics({"epoch": epoch, "loss": loss}, step=step)` can supply both. The progress label shows the epoch. Charts use the first coordinate that increases within each phase (epoch, then step), otherwise observation order. With HTTP use `{"metrics":{"epoch":3},"percent":30}` or `{"step":3,"percent":30}`.
+Charts use the first coordinate that increases within each phase (epoch, then step), otherwise observation order. For [progress diagnostics](results.md), only increasing epoch, step or percent counts as forward movement. Changing the label or posting messages alone leaves the last advance time unchanged.
 
 ## Interpret metrics and outputs
 
@@ -106,13 +105,13 @@ The Logs tab wraps long records, including plain stdout and stderr. Hover or tap
 
 For non-Python jobs, POST one JSON object per request to `$TARMAC_REPORT_URL` using `Content-Type: application/json`. Bypass proxies for this local endpoint. Set a timeout, check for a 2xx response and keep optional telemetry failures visible in logs.
 
-The accepted top-level fields are `config` (arbitrary JSON object without secrets), `message` and `conclusion` (text), `step` and `percent` (numbers, percent from 0 to 100), `phase` (defaults to `train`) and `metrics` (finite numeric values). Put `epoch` inside `metrics`. Omit unused fields. Send at least one value besides `phase`. Each configuration is a full replacement. Use the worker's artifacts directory for files.
+The accepted top-level fields are `config` (arbitrary JSON object without secrets), `label`, `message` and `conclusion` (text), `step` and `percent` (numbers, percent from 0 to 100), `phase` (defaults to `train`) and `metrics` (finite numeric values). Use `label` for the progress bar and `message` for a history entry. Put `epoch` inside `metrics`. Omit unused fields. Send at least one value besides `phase`. Each configuration is a full replacement. Use the worker's artifacts directory for files.
 
 ```bash
 curl -fsS --max-time 3 --noproxy '*' "$TARMAC_REPORT_URL" -H 'Content-Type: application/json' \
-  -d '{"config":{"epochs":10,"lr":0.0001},"message":"training"}'
+  -d '{"config":{"epochs":10,"lr":0.0001},"message":"Training started"}'
 curl -fsS --max-time 3 --noproxy '*' "$TARMAC_REPORT_URL" -H 'Content-Type: application/json' \
-  -d '{"phase":"val","percent":70,"metrics":{"epoch":7,"loss":0.62,"AP":0.83}}'
+  -d '{"phase":"val","label":"Validating","percent":70,"metrics":{"epoch":7,"loss":0.62,"AP":0.83}}'
 curl -fsS --max-time 3 --noproxy '*' "$TARMAC_REPORT_URL" -H 'Content-Type: application/json' \
   -d '{"phase":"test","metrics":{"AP":0.87},"conclusion":"Held-out AP reached 0.87."}'
 ```

@@ -75,7 +75,8 @@ class TarmacTest(unittest.TestCase):
             assert job.output_dir == Path("out") and job.artifacts_dir == Path("custom")
             from decimal import Decimal
             assert job.config({})
-            assert job.progress(epoch=1, total=4, message="进度")
+            assert job.progress(25, label="Epoch 1/4")
+            assert job.message("已完成检查")
             assert job.metrics(MappingProxyType({"epoch": 1, "count": 2**53 + 1, "lr": Decimal("1e-7")}))
             assert job.metrics({"loss": 0.2, "AP@1s": 0.1}, phase="val", step=2)
             assert job.result({"score": 1}, conclusion="完成")
@@ -91,7 +92,8 @@ class TarmacTest(unittest.TestCase):
             self.server.received,
             [
                 {"config": {}},
-                {"metrics": {"epoch": 1}, "percent": 25, "message": "进度"},
+                {"percent": 25, "label": "Epoch 1/4"},
+                {"message": "已完成检查"},
                 {
                     "phase": "train",
                     "metrics": {"epoch": 1, "count": 2**53 + 1, "lr": 1e-7},
@@ -100,14 +102,15 @@ class TarmacTest(unittest.TestCase):
                 {"phase": "summary", "metrics": {"score": 1}, "conclusion": "完成"},
             ],
         )
-        self.assertIs(type(self.server.received[2]["metrics"]["count"]), int)
+        self.assertIs(type(self.server.received[3]["metrics"]["count"]), int)
 
     def test_offline_and_artifact_paths(self):
         with TemporaryDirectory() as tmp:
             self.run_job(
                 """
                 import threading
-                assert not job.enabled and not job.progress(step=1) and not job.flush()
+                assert not job.enabled and not job.progress(1) and not job.flush()
+                assert not job.message("offline")
                 assert all(t.name != "tarmac-reports" for t in threading.enumerate())
                 assert job.artifacts_dir == job.output_dir / "artifacts"
                 path = job.artifact("nested/run.txt")
@@ -127,7 +130,7 @@ class TarmacTest(unittest.TestCase):
     def test_transport_failure_is_observed_once(self):
         self.run_job(
             """
-            assert job.progress(message="queued")
+            assert job.message("queued")
             assert not job.flush(timeout=3)
             assert job.flush(timeout=0)
             """,
@@ -144,17 +147,22 @@ class TarmacTest(unittest.TestCase):
                 assert release.wait(4)
                 return send(body)
             job._post = delayed
-            assert job.progress(message="start") and entered.wait(2)
+            assert job.message("start") and entered.wait(2)
             config = {"layers": [3, None, True]}
             assert job.config(config)
             config["layers"].append(5)
             for i in range(1000):
-                assert job.progress(step=i)
+                assert job.progress(label=f"Chunk {i}")
+            for i in range(3):
+                assert job.progress(i, label=f"Frame {i}")
+            assert job.message("checkpoint")
+            assert job.message("checkpoint")
+            assert job.progress(3, label="Frame 3")
             for i in range(2):
                 assert job.metrics({"loss": i})
             for percent in (100, 1):
                 assert job.progress(percent)
-            assert job.progress(2,message="eval")
+            assert job.progress(2, label="eval")
             assert not job.flush(timeout=0)
             release.set()
             assert job.flush(timeout=4)
@@ -165,12 +173,16 @@ class TarmacTest(unittest.TestCase):
             [
                 {"message": "start"},
                 {"config": {"layers": [3, None, True]}},
-                {"step": 999},
+                {"label": "Chunk 999"},
+                {"percent": 2, "label": "Frame 2"},
+                {"message": "checkpoint"},
+                {"message": "checkpoint"},
+                {"percent": 3, "label": "Frame 3"},
                 {"phase": "train", "metrics": {"loss": 0}},
                 {"phase": "train", "metrics": {"loss": 1}},
                 {"percent": 100},
                 {"percent": 1},
-                {"message": "eval", "percent": 2},
+                {"label": "eval", "percent": 2},
                 {"conclusion": "atexit"},
             ],
         )
@@ -188,11 +200,11 @@ class TarmacTest(unittest.TestCase):
                     assert release.wait(5)
                 return send(body)
             job._post = delayed
-            assert job.progress(message="parent") and entered.wait(2)
-            assert job.progress(step=5)
+            assert job.message("parent") and entered.wait(2)
+            assert job.progress(5)
             child = os.fork()
             if not child:
-                ok = job.progress(message="child") and job.flush(timeout=3)
+                ok = job.message("child") and job.flush(timeout=3)
                 os._exit(0 if ok else 1)
             _, status = os.waitpid(child, 0)
             release.set()
@@ -203,7 +215,7 @@ class TarmacTest(unittest.TestCase):
             [
                 {"message": "child"},
                 {"message": "parent"},
-                {"step": 5},
+                {"percent": 5},
             ],
         )
 
@@ -216,7 +228,7 @@ class TarmacTest(unittest.TestCase):
                 return release.wait(3)
             job._post = delayed
             job._TIMEOUT = 0.05
-            assert job.progress(message="sending") and entered.wait(1)
+            assert job.message("sending") and entered.wait(1)
             for i in range(job._outbox.capacity):
                 assert job.metrics({"index": i})
             assert not job.result(conclusion="overflow")
@@ -245,25 +257,20 @@ class InputTests(unittest.TestCase):
     def test_progress_validation(self):
         for kwargs in (
             {},
-            {"step": float("nan")},
+            {"percent": float("nan")},
             {"percent": -1},
             {"percent": 101},
-            {"message": " "},
-            {"total": 10},
-            {"percent": 5, "step": 1, "total": 10},
-            {"step": 1, "total": 0},
-            {"step": 0, "epoch": 0},
-            {"step": 1, "epoch": 1, "total": 10},
-            {"percent": 5, "epoch": 1, "total": 10},
-            {"epoch": 1, "total": 0},
-            {"epoch": 3, "total": 2},
-            {"epoch": float("nan")},
+            {"label": " "},
+            {"percent": 50, "label": ""},
         ):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 tarmac.progress(**kwargs)
-        for coordinate in ("epoch", "step"):
-            with self.subTest(coordinate=coordinate), self.assertRaises(TypeError):
-                tarmac.progress(**{coordinate: True})
+        for bad in (True, "12"):
+            with self.subTest(percent=bad), self.assertRaises(TypeError):
+                tarmac.progress(bad)
+        for bad in ("", "  ", None, 1):
+            with self.subTest(message=bad), self.assertRaises(ValueError):
+                tarmac.message(bad)
 
     def test_metric_validation(self):
         for values in ({}, {" ": 1}, {"loss": False}, {"loss": float("inf")}, [1]):
@@ -303,34 +310,35 @@ class TrackingTests(unittest.TestCase):
         sending.start()
         self.addCleanup(sending.stop)
 
-    def test_track_coordinates_and_throttling(self):
+    def test_track_labels_and_throttling(self):
         items = ["a", "b"]
         self.assertEqual(list(tarmac.track(items)), items)
-        self.assertEqual(list(tarmac.track(iter(items), unit="epoch", total=2)), items)
+        self.assertEqual(list(tarmac.track(iter(items), unit="Epoch", total=2)), items)
         self.assertEqual(
-            list(tarmac.track(iter(range(10)), unit="step", min_interval=3600)),
+            list(tarmac.track(iter(range(10)), unit="文件", min_interval=3600)),
             list(range(10)),
         )
         self.assertEqual(list(tarmac.track([])), [])
         # An underestimated total cannot produce 100% before normal exhaustion.
-        self.assertEqual(list(tarmac.track(items, unit="epoch", total=1)), items)
+        self.assertEqual(list(tarmac.track(items, unit="Epoch", total=1)), items)
         self.assertEqual(
             self.sent,
             [
                 {"percent": 50},
                 {"percent": 100},
-                {"percent": 50, "metrics": {"epoch": 1}},
-                {"percent": 100, "metrics": {"epoch": 2}},
-                {"step": 1},
-                {"step": 10},
-                {"percent": 100, "metrics": {"epoch": 2}},
+                {"percent": 50, "label": "Epoch 1/2"},
+                {"percent": 100, "label": "Epoch 2/2"},
+                {"label": "文件 1"},
+                {"label": "文件 10"},
+                {"percent": 100, "label": "Epoch 2/2"},
             ],
         )
         for options in (
             {"total": True},
             {"total": 0},
             {"total": -1},
-            {"unit": "guess"},
+            {"unit": "  "},
+            {"unit": 5},
             {"min_interval": -1},
         ):
             with self.subTest(options=options), self.assertRaises(ValueError):

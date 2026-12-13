@@ -32,7 +32,7 @@ tarmac logs --list-attempts <job_id>
 tarmac logs --attempt 1 --tail 40 <job_id>
 ```
 
-- **运行中**。对照 `diagnose` 的心跳、进程活动和日志。重复上报同一步或只更新 loss 时，进度时间可能保持不变。
+- **运行中**。对照 `diagnose` 的心跳、进程活动和日志。同一阶段内，轮次、步数或百分比增加时才会更新最近推进时间。只更换标签、发送消息或更新 loss 时，这个时间保持不变。
 - **收集中**。进入 `collecting` 时进程已经退出。控制器还在收取结果，先查连接状态和退出码。
 - **失败**。检查 `failure_reason` 和 `sync_summary`。退出码 137 可能与强制终止有关，判断内存耗尽还需要系统日志等证据。
 

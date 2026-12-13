@@ -806,7 +806,7 @@ func TestReconcileRunningExecSeparatesProgressAndMetrics(t *testing.T) {
 	pct45 := 45.0
 	entries := []model.WorkerMetricEntry{
 		{Timestamp: 100, Phase: "train", Message: "evaluating"},
-		{Timestamp: 101, Phase: "train", Step: &step7, Percent: &pct45},
+		{Timestamp: 101, Phase: "train", Label: "Pass 7", Percent: &pct45},
 		{Timestamp: 102, Phase: "train", Step: &step7, Metrics: map[string]float64{"loss": 0.62}},
 	}
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -824,7 +824,7 @@ func TestReconcileRunningExecSeparatesProgressAndMetrics(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(storedMetrics) != 1 || storedMetrics[0].Metrics["loss"] != 0.62 {
+	if len(storedMetrics) != 1 || storedMetrics[0].Metrics["loss"] != 0.62 || storedMetrics[0].Step == nil || *storedMetrics[0].Step != step7 {
 		t.Fatalf("expected only 1 metric row (ignoring progress/message-only entries), got %+v", storedMetrics)
 	}
 
@@ -832,10 +832,9 @@ func TestReconcileRunningExecSeparatesProgressAndMetrics(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if gotJob.Progress == nil || gotJob.Progress.Message != "evaluating" ||
-		gotJob.Progress.Percent == nil || *gotJob.Progress.Percent != 45.0 ||
-		gotJob.Progress.Step == nil || *gotJob.Progress.Step != 7.0 {
-		t.Fatalf("expected merged progress preserving message/percent/step, got %+v", gotJob.Progress)
+	if gotJob.Progress == nil || gotJob.Progress.Label != "Pass 7" ||
+		gotJob.Progress.Percent == nil || *gotJob.Progress.Percent != 45.0 {
+		t.Fatalf("expected label and percentage independent of messages and metrics, got %+v", gotJob.Progress)
 	}
 }
 

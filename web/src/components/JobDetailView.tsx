@@ -8,7 +8,7 @@ import { useChartPrefs } from '../hooks/useChartPrefs';
 import { CancelJobButton } from './CancelJobButton';
 import { JobActivity } from './JobActivity';
 import type { Job, JobAttempt, Node } from '../types';
-import { canCancelJob, isOOMOrSigkill, isTerminalStatus, progressPosition } from '../utils';
+import { canCancelJob, isOOMOrSigkill, isTerminalStatus } from '../utils';
 import { useJobLogs, useJobMetrics } from '../hooks/useJobData';
 import { FilesPanel } from './job-detail/FilesPanel';
 import { allLogs } from '../logViewer';
@@ -148,10 +148,9 @@ export function JobDetailView({ job, node, purgePending, connected, onClose, onR
         )}
         {job.progress && job.status !== 'queued' && job.status !== 'collecting' && (
           <ProgressBar
-            label={job.name}
+            jobName={job.name}
+            label={job.progress.label}
             percent={job.progress.percent}
-            position={progressPosition(job.progress, t.batches)}
-            message={job.progress.message}
           />
         )}
       </div>

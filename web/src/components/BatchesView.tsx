@@ -26,7 +26,6 @@ import type { Batch, Job, Node } from '../types';
 import {
   canCancelJob,
   formatRelativeTime,
-  progressPosition,
   isOOMOrSigkill,
   isTerminalStatus,
 } from '../utils';
@@ -488,9 +487,8 @@ export function BatchesView({
                           const isSelected = selectedJobId === job.id;
                           const oom = isOOMOrSigkill(job);
                           const node = job.assigned_node ? nodesById.get(job.assigned_node) : undefined;
-                          const position = progressPosition(job.progress, t.batches);
                           const running = job.status === 'running';
-                          const showProgress = running && (position !== undefined || job.progress?.percent !== undefined);
+                          const { label, percent } = job.progress ?? {};
                           const [queueWarning] = queueWarnings(job, t.waiting);
                           return (
                             <div
@@ -547,15 +545,17 @@ export function BatchesView({
                                       <span className="truncate text-[var(--danger-text)]/90">
                                         {oom ? `${t.jobDetail.exitCode} ${job.exit_code}` : job.failure_reason}
                                       </span>
-                                    ) : running && !showProgress && job.progress?.message && (
-                                      <span className="min-w-0 truncate @max-[440px]/runtime:hidden">{job.progress.message}</span>
-                                    )}
-                                    {showProgress && (
-                                      <div className="ml-auto flex shrink-0 items-center gap-2 whitespace-nowrap tabular-nums text-[var(--text-secondary)]">
-                                        {position !== undefined && <span>{position}</span>}
-                                        {job.progress?.percent !== undefined && (
-                                          <span className="min-w-[4ch] text-right text-xs font-semibold text-[var(--text-primary)]">
-                                            {Number(job.progress.percent.toFixed(1))}%
+                                    ) : null}
+                                    {running && (label || percent !== undefined) && (
+                                      <div className="ml-auto flex min-w-0 items-center gap-1.5 whitespace-nowrap tabular-nums text-[var(--text-secondary)]">
+                                        {label && (
+                                          <Hint text={label}>
+                                            <span className="truncate">{label}</span>
+                                          </Hint>
+                                        )}
+                                        {percent !== undefined && (
+                                          <span className="min-w-[4ch] shrink-0 text-right text-xs font-semibold text-[var(--text-primary)]">
+                                            {Number(percent.toFixed(1))}%
                                           </span>
                                         )}
                                       </div>

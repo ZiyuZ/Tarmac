@@ -1,26 +1,25 @@
+import { cn } from '../../lib/utils';
 import { Hint } from './tooltip';
 
 interface ProgressBarProps {
-  label: string;
+  jobName: string;
+  label?: string;
   percent?: number;
-  position?: string;
-  message?: string;
 }
 
-export function ProgressBar({ label, percent, position, message }: ProgressBarProps) {
+export function ProgressBar({ jobName, label, percent }: ProgressBarProps) {
   const value =
     typeof percent === 'number' && Number.isFinite(percent)
       ? Math.min(100, Math.max(0, percent))
       : undefined;
-  if (value === undefined && !position && !message) return null;
+  if (value === undefined && !label) return null;
 
   return (
     <div className="flex min-w-0 items-center gap-2 text-[11px] tabular-nums text-[var(--text-secondary)]">
-      {position && <span className="shrink-0 font-medium">{position}</span>}
-      {message && message !== position && (
-        <Hint text={message}>
-          <span className={value === undefined ? 'truncate' : 'max-w-[38%] truncate'}>
-            {message}
+      {label && (
+        <Hint text={label}>
+          <span className={cn('truncate font-medium', value !== undefined && 'max-w-[38%]')}>
+            {label}
           </span>
         </Hint>
       )}
@@ -28,7 +27,7 @@ export function ProgressBar({ label, percent, position, message }: ProgressBarPr
         <>
           <div
             role="progressbar"
-            aria-label={label}
+            aria-label={jobName}
             aria-valuenow={value}
             className="h-1.5 flex-1 overflow-hidden rounded-full bg-[var(--bg-subtle)] ring-1 ring-inset ring-[var(--border-hairline)]"
           >

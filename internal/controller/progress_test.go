@@ -43,8 +43,8 @@ func TestProgressIgnoresActivityAndRepeatedPositions(t *testing.T) {
 			t.Fatalf("sample %d: got %+v, want last progress %d", i, p, tc.want)
 		}
 	}
-	if p.Epoch == nil || *p.Epoch != 2 {
-		t.Fatalf("epoch lost on message: %+v", p)
+	if p.Label != "" {
+		t.Fatalf("metrics or messages set a label: %+v", p)
 	}
 }
 
@@ -109,18 +109,19 @@ func TestProgressPersistsPerExecutionAndReplays(t *testing.T) {
 	merge(restarted, 600, 0)
 }
 
-func TestProgressPositionUsesLatestExplicitCoordinates(t *testing.T) {
+func TestProgressLabelIsIndependentOfMetricsAndMessages(t *testing.T) {
 	var cursor metricCursor
 	var p model.JobProgress
 	step, percent := 12., 60.
-	cursor.mergeProgress(&p, model.WorkerMetricEntry{Metrics: map[string]float64{"epoch": 1}})
-	cursor.mergeProgress(&p, model.WorkerMetricEntry{Step: &step})
-	cursor.mergeProgress(&p, model.WorkerMetricEntry{Percent: &percent})
-	if p.Epoch != nil || p.Step == nil || *p.Step != step {
-		t.Fatalf("stale epoch overshadowed step: %+v", p)
+	cursor.mergeProgress(&p, model.WorkerMetricEntry{Timestamp: 1, Label: "Training"})
+	cursor.mergeProgress(&p, model.WorkerMetricEntry{Timestamp: 2, Step: &step, Metrics: map[string]float64{"epoch": 1}})
+	cursor.mergeProgress(&p, model.WorkerMetricEntry{Timestamp: 3, Percent: &percent})
+	cursor.mergeProgress(&p, model.WorkerMetricEntry{Timestamp: 4, Message: "Saved checkpoint"})
+	if p.Label != "Training" || p.AdvancedAt != 3 {
+		t.Fatalf("unexpected label or advancement: %+v", p)
 	}
-	cursor.mergeProgress(&p, model.WorkerMetricEntry{Metrics: map[string]float64{"epoch": 2}})
-	if p.Step != nil || p.Epoch == nil || *p.Epoch != 2 {
-		t.Fatalf("stale step: %+v", p)
+	cursor.mergeProgress(&p, model.WorkerMetricEntry{Timestamp: 5, Label: "Validating"})
+	if p.Label != "Validating" || p.Percent == nil || *p.Percent != percent || p.AdvancedAt != 3 || p.UpdatedAt != 5 {
+		t.Fatalf("label change affected numeric progress: %+v", p)
 	}
 }

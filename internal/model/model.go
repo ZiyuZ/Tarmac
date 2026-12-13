@@ -206,12 +206,10 @@ type Batch struct {
 	UpdatedAt         int64              `json:"updated_at"`
 }
 
-// JobProgress captures the latest coordinates, percentage and message reported by a running job.
+// JobProgress is a live snapshot. Messages and metric coordinates belong to report history.
 type JobProgress struct {
-	Epoch     *float64           `json:"epoch,omitempty"`
-	Step      *float64           `json:"step,omitempty"`
+	Label     string             `json:"label,omitempty"`
 	Percent   *float64           `json:"percent,omitempty"`
-	Message   string             `json:"message,omitempty"`
 	Metrics   map[string]float64 `json:"metrics,omitempty"`
 	UpdatedAt int64              `json:"updated_at,omitempty"`
 	// Worker time of the first progress sample or the latest forward movement.
@@ -320,6 +318,7 @@ type WorkerMetricEntry struct {
 	Timestamp  int64              `json:"timestamp"`
 	Phase      string             `json:"phase"`
 	Step       *float64           `json:"step,omitempty"`
+	Label      string             `json:"label,omitempty"`
 	Percent    *float64           `json:"percent,omitempty"`
 	Message    string             `json:"message,omitempty"`
 	Metrics    map[string]float64 `json:"metrics,omitempty"`
@@ -536,6 +535,7 @@ type WorkerReportRequest struct {
 	Conclusion string             `json:"conclusion,omitempty"`
 	Phase      string             `json:"phase,omitempty"`
 	Step       *float64           `json:"step,omitempty"`
+	Label      string             `json:"label,omitempty"`
 	Percent    *float64           `json:"percent,omitempty"`
 	Message    string             `json:"message,omitempty"`
 	Metrics    map[string]float64 `json:"metrics,omitempty"`

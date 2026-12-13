@@ -32,7 +32,7 @@ tarmac logs --list-attempts <job_id>
 tarmac logs --attempt 1 --tail 40 <job_id>
 ```
 
-- **Running**. Compare heartbeats, process activity and logs in `diagnose`. Repeating a step or updating loss alone can leave the progress timestamp unchanged.
+- **Running**. Compare heartbeats, process activity and logs in `diagnose`. The last progress time advances when the epoch, step or percentage increases within a phase. Label changes, messages and loss updates alone leave it unchanged.
 - **Collecting**. The process has exited and the controller is gathering results. Check connectivity and the exit code.
 - **Failed**. Read `failure_reason` and `sync_summary`. Exit 137 can indicate a forced termination. Check system logs before concluding that memory ran out.
 

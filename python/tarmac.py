@@ -29,6 +29,7 @@ __all__ = [
     "job_id",
     "job_name",
     "log",
+    "message",
     "metrics",
     "output_dir",
     "progress",
@@ -82,45 +83,23 @@ def config(values: Mapping[str, object]) -> bool:
     return _send({"config": dict(values)})
 
 
-def progress(
-    percent: float | None = None,
-    *,
-    step: float | None = None,
-    epoch: float | None = None,
-    total: float | None = None,
-    message: str | None = None,
-) -> bool:
-    """Update the stage, percentage (0–100), step or epoch.
-
-    Pair either coordinate with percent, or supply total to compute it.
-    An epoch uses the same field as metrics({"epoch": n, ...}).
-    """
-    if step is not None and epoch is not None:
-        raise ValueError("supply either step or epoch")
-    if total is not None:
-        total = _number(total)
-        count = step if step is not None else epoch
-        if total <= 0 or count is None or percent is not None:
-            raise ValueError(
-                "total must be positive and requires step or epoch without percent"
-            )
-        percent = _number(count) / total * 100
+def progress(percent: float | None = None, *, label: str | None = None) -> bool:
+    """Update the progress bar's percentage (0–100), label, or both."""
     payload = {}
     if percent is not None:
         payload["percent"] = _number(percent)
         if not 0 <= payload["percent"] <= 100:
             raise ValueError("percent must be between 0 and 100")
-    if message is not None:
-        payload["message"] = _text(message, "message")
-    if step is not None:
-        payload["step"] = _number(step)
-    if epoch is not None:
-        payload["metrics"] = {"epoch": _number(epoch)}
-    # Only adjacent counters of the same kind may replace one another.
-    key = None
-    if message is None and epoch is None and payload.get("percent") != 100:
-        key = (percent is not None, step is not None)
+    if label is not None:
+        payload["label"] = _text(label, "label").strip()
+    # Only adjacent updates to the same fields can replace one another.
+    key = None if payload.get("percent") == 100 else tuple(payload)
     return _send(payload, key)
+
+
+def message(text: str) -> bool:
+    """Append a status message to the job's history."""
+    return _send({"message": _text(text, "message")})
 
 
 def track(
@@ -130,13 +109,14 @@ def track(
     unit: str | None = None,
     min_interval: float = 1.0,
 ) -> Iterator[_T]:
-    """Report completed iterations, optionally as one-based epoch or step.
+    """Report progress after completed iterations.
 
-    With no unit, supply total or a sized iterable for percent only.
-    The first and last completed items bypass the interval in seconds.
+    Use unit="File" for a label like "File 3/10" or "File 3" without a total.
+    Omit unit to send only a percentage. The first and last updates bypass
+    the interval in seconds.
     """
-    if unit not in (None, "epoch", "step"):
-        raise ValueError("unit must be 'epoch', 'step' or None")
+    if unit is not None:
+        unit = _text(unit, "unit").strip()
     min_interval = _number(min_interval)
     if min_interval < 0:
         raise ValueError("min_interval cannot be negative")
@@ -148,11 +128,11 @@ def track(
         raise ValueError("supply total or unit for unsized iterables")
 
     def update(count: int) -> None:
-        progress(
-            percent=min(count / total * 100, 100) if total else None,
-            step=count if unit == "step" else None,
-            epoch=count if unit == "epoch" else None,
-        )
+        size = max(count, total) if total else None
+        label = None
+        if unit:
+            label = f"{unit} {count}/{size}" if size else f"{unit} {count}"
+        progress(count / size * 100 if size else None, label=label)
 
     completed = last_reported = 0
     last_time = 0.0

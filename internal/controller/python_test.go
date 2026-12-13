@@ -23,10 +23,12 @@ func TestBundledPythonReports(t *testing.T) {
 	registerAndStartLocalNode(t, env)
 	script := `import tarmac as job
 assert job.enabled and job.batch_id == "sdk" and job.job_id and job.job_name == "example"
-assert job.progress(message="started" + "x" * 70000)
-assert job.progress(step=1, total=2)
+assert job.message("started" + "x" * 70000)
+assert job.progress(25, label="Epoch 1/4")
+assert job.progress(50, label="Epoch 2/4")
+assert job.progress(label="Validating")
 assert job.metrics({"loss": 0.25}, step=1)
-assert job.progress(message="evaluating")
+assert job.message("evaluating")
 assert job.result({"test/acc": 0.9}, conclusion="Ready")
 assert job.config({"build": ["test", 42]})
 job.artifact("results/score.txt").write_text("0.9", encoding="utf-8")
@@ -48,7 +50,7 @@ job.artifact("results/score.txt").write_text("0.9", encoding="utf-8")
 		if !j.Status.IsTerminal() {
 			continue
 		}
-		if j.Status != model.JobStatusSucceeded || j.Progress == nil || j.Progress.Message != "evaluating" || j.Progress.Percent == nil || *j.Progress.Percent != 50 {
+		if j.Status != model.JobStatusSucceeded || j.Progress == nil || j.Progress.Label != "Validating" || j.Progress.Percent == nil || *j.Progress.Percent != 50 {
 			_, logs := doJSONReq(t, "GET", url+"/logs", nil)
 			t.Fatalf("job: %+v logs: %s", j, logs)
 		}

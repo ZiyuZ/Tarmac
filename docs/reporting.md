@@ -11,8 +11,8 @@ Run `tarmac python vendor <dir>` to generate `tarmac.py` in the source directory
 ```python
 import tarmac as job
 
-job.progress(message="Training")
-for epoch in job.track(range(1, 11)):
+job.message("Training started")
+for epoch in job.track(range(1, 11), unit="Epoch"):
     job.metrics({"epoch": epoch, "loss": 1 / epoch})
     job.metrics({"epoch": epoch, "loss": 1.2 / epoch}, phase="val")
 
@@ -20,7 +20,9 @@ job.artifact("score.txt").write_text("0.12", encoding="utf-8")
 job.result({"best_epoch": 10}, conclusion="Validation loss reached 0.12.")
 ```
 
-`track` reports the percentage as the loop runs. To report manually, `job.progress(step=3, total=10, message="Processing")` sends 30% and the current stage. `result` accepts final numbers, a written conclusion or both.
+The queue and job details share one progress label and percentage. For example, `track` can report `Epoch 3/10` and 30%. For manual updates, use `job.progress(30, label="Processing")`. You can also update either field alone and keep the other unchanged.
+
+Only explicit messages such as `job.message("Training started")` appear in Messages. The epoch in `metrics` is a chart coordinate. `result` accepts final numbers, a written conclusion or both.
 
 This example uses Python 3.9+ and uv. Run the script directly, then submit the same command to the local worker. Outside a job, reporting is disabled and local logs and artifacts still work. For a remote worker, check Python and uv there and include both `tarmac.py` and `train.py` in the sync.
 
@@ -52,12 +54,12 @@ tarmac run --inject-python -- uv run python -c 'import tarmac as job; job.metric
 
 ## Other languages
 
-POST a JSON object to the worker-provided URL from inside the job.
+POST a JSON object to the worker-provided URL from inside the job. Use `label` for the current progress label and `message` for an entry in Messages.
 
 ```sh
 curl -fsS --noproxy '*' --max-time 3 "$TARMAC_REPORT_URL" \
   -H 'Content-Type: application/json' \
-  -d '{"phase":"val","percent":50,"metrics":{"epoch":5,"loss":0.24}}'
+  -d '{"phase":"val","label":"Validating","percent":50,"metrics":{"epoch":5,"loss":0.24}}'
 ```
 
 See the [reporting contract](../skills/tarmac/references/reporting.md) for environment variables, structured logs and delivery guarantees.

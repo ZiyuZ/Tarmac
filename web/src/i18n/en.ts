@@ -179,7 +179,6 @@ export const en = {
     keepQueued: 'Keep queued',
     retry: 'Retry',
     retryTooltip: 'Retry job',
-    epoch: 'Epoch',
     step: 'Step',
     retryCount: 'Attempt {n}',
   },

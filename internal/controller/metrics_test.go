@@ -26,11 +26,11 @@ func TestRetryMetricsEndToEnd(t *testing.T) {
 marker = job.output_dir / "retried"
 if not marker.exists():
     marker.touch()
-    assert job.progress(message="first")
+    assert job.message("first")
     assert job.metrics({"loss": 0.8}, step=1)
     assert job.result({"old_score": 0.1})
     raise SystemExit(1)
-assert job.progress(message="second")
+assert job.message("second")
 assert job.metrics({"loss": 0.2}, step=1)
 `
 	code, data := doJSONReq(t, "POST", env.baseURL+"/api/jobs", map[string]any{
@@ -112,10 +112,10 @@ func TestCompletedReportsReplayAfterWriteFailure(t *testing.T) {
 		switch r.URL.Path {
 		case "/metrics/run":
 			if !completed.Load() {
-				fmt.Fprint(w, `[{"message":"start"},{"percent":50}]`)
+				fmt.Fprint(w, `[{"message":"start"},{"label":"Training","percent":50}]`)
 				return
 			}
-			fmt.Fprint(w, `[{"message":"start"},{"percent":50},{"step":1,"metrics":{"loss":0.2}}]`)
+			fmt.Fprint(w, `[{"message":"start"},{"label":"Training","percent":50},{"step":1,"metrics":{"loss":0.2}}]`)
 		case "/ack/run":
 			acked.Store(true)
 		default:
@@ -151,7 +151,7 @@ func TestCompletedReportsReplayAfterWriteFailure(t *testing.T) {
 	}
 	got, err := env.store.GetJob(ctx, "j")
 	if err != nil || got.Status != model.JobStatusSucceeded || got.Progress == nil || got.Progress.Percent == nil ||
-		*got.Progress.Percent != 50 || got.Progress.Message != "start" || got.Progress.Metrics["loss"] != 0.2 {
+		*got.Progress.Percent != 50 || got.Progress.Label != "Training" || got.Progress.Metrics["loss"] != 0.2 {
 		t.Fatalf("merged progress: %+v, %v", got, err)
 	}
 }

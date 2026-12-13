@@ -181,7 +181,6 @@ export const zh: TranslationKeys = {
     keepQueued: '继续排队',
     retry: '重试',
     retryTooltip: '重试任务',
-    epoch: 'Epoch',
     step: 'Step',
     retryCount: '第 {n} 次执行',
   },

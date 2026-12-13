@@ -1104,7 +1104,9 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	report.Conclusion = strings.TrimSpace(report.Conclusion)
-	if report.Config == nil && report.Conclusion == "" && strings.TrimSpace(report.Message) == "" && report.Step == nil && report.Percent == nil && len(report.Metrics) == 0 {
+	report.Label = strings.TrimSpace(report.Label)
+	if report.Config == nil && report.Conclusion == "" && strings.TrimSpace(report.Message) == "" &&
+		report.Label == "" && report.Percent == nil && report.Step == nil && len(report.Metrics) == 0 {
 		writeJSONError(w, http.StatusBadRequest, "empty report")
 		return
 	}
@@ -1114,6 +1116,7 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 		Timestamp:  model.NowUnix(),
 		Phase:      model.MetricPhase(report.Phase),
 		Step:       report.Step,
+		Label:      report.Label,
 		Percent:    report.Percent,
 		Message:    report.Message,
 		Metrics:    report.Metrics,

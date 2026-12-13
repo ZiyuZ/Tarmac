@@ -184,7 +184,7 @@ func TestBatchAndJobCRUD(t *testing.T) {
 	}
 
 	exitZero := 0
-	step := 10.0
+	percent := 10.0
 	j1 := &model.Job{
 		ID:          "job-1",
 		BatchID:     "batch-1",
@@ -212,7 +212,7 @@ func TestBatchAndJobCRUD(t *testing.T) {
 
 	j1.Status = model.JobStatusSucceeded
 	j1.ExitCode = &exitZero
-	j1.Progress = &model.JobProgress{Step: &step, Message: "done"}
+	j1.Progress = &model.JobProgress{Percent: &percent, Label: "Processing"}
 	j1.Artifacts = []model.ArtifactInfo{{Path: "metrics.json", SizeBytes: 128}}
 	j1.SyncSummary = &model.SyncSummary{Uploaded: []string{"train.py"}, Deleted: []string{"old.py"}}
 	if err := s.UpdateJob(ctx, j1); err != nil {
@@ -223,7 +223,7 @@ func TestBatchAndJobCRUD(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetJobByBatchAndName: %v", err)
 	}
-	if got.Status != model.JobStatusSucceeded || got.ExitCode == nil || *got.ExitCode != 0 || got.Progress == nil || *got.Progress.Step != 10.0 {
+	if got.Status != model.JobStatusSucceeded || got.ExitCode == nil || *got.ExitCode != 0 || got.Progress == nil || got.Progress.Label != "Processing" || got.Progress.Percent == nil || *got.Progress.Percent != 10.0 {
 		t.Fatalf("unexpected job: %+v", got)
 	}
 	if got.SyncSummary == nil || len(got.SyncSummary.Uploaded) != 1 || got.SyncSummary.Uploaded[0] != "train.py" || len(got.SyncSummary.Deleted) != 1 {
