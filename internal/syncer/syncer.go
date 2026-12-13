@@ -122,7 +122,7 @@ func sanitizeProjectName(raw string) string {
 		}
 	}
 	out := strings.Trim(b.String(), "-")
-	if out == "" || out == "." || out == ".." {
+	if !model.ValidProjectName(out) {
 		return ""
 	}
 	return out
@@ -221,11 +221,16 @@ func (s *Syncer) SyncWithReset(ctx context.Context, client transport.WorkerClien
 		return nil, fmt.Errorf("scan source dir: %w", err)
 	}
 
+	var resourceRoot string
+	if node != nil {
+		resourceRoot = node.ResourceRoot
+	}
 	plan, err := client.SyncPlan(ctx, model.SyncPlanRequest{
-		DestDir:     targetDir,
-		Files:       files,
-		DeleteExtra: true,
-		Reset:       reset,
+		ResourceRoot: resourceRoot,
+		DestDir:      targetDir,
+		Files:        files,
+		DeleteExtra:  true,
+		Reset:        reset,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("sync plan: %w", err)
@@ -247,7 +252,7 @@ func (s *Syncer) SyncWithReset(ctx context.Context, client transport.WorkerClien
 		writeErrCh <- writeTarGzStream(pw, srcAbs, plan.NeedUpload, plan.ToDelete)
 	}()
 
-	applyErr := client.SyncApply(ctx, targetDir, pr)
+	applyErr := client.SyncApply(ctx, targetDir, resourceRoot, pr)
 	_ = pr.Close()
 	writeErr := <-writeErrCh
 

@@ -72,9 +72,11 @@ parsedGlobal:
 	sub := args[0]
 	rest := args[1:]
 	if globalAddr != "" && sub != "server" && sub != "worker" && sub != "service" && sub != "__askpass" && sub != "update" && sub != "skill" && sub != "python" && sub != "-h" && sub != "--help" && sub != "help" && sub != "version" && sub != "--version" && sub != "-v" {
-		if sub == "node" && len(rest) >= 1 && rest[0] != "-h" && rest[0] != "--help" && rest[0] != "help" {
-			rest = append([]string{rest[0], "--address", globalAddr}, rest[1:]...)
-		} else if sub != "node" {
+		if sub == "node" || sub == "resource" {
+			if len(rest) >= 1 && rest[0] != "-h" && rest[0] != "--help" && rest[0] != "help" {
+				rest = append([]string{rest[0], "--address", globalAddr}, rest[1:]...)
+			}
+		} else {
 			rest = append([]string{"--address", globalAddr}, rest...)
 		}
 	}
@@ -115,6 +117,8 @@ parsedGlobal:
 		err = cmdPurge(rest, stdout, stderr)
 	case "node":
 		err = cmdNode(rest, stdout, stderr)
+	case "resource":
+		err = cmdResource(rest, stdout, stderr)
 	case "service":
 		err = cmdService(rest, stdout, stderr)
 	case "python":
@@ -184,6 +188,7 @@ Commands:
   unarchive  Restore an archived batch
   purge      Permanently delete archived batches and their files (--dry-run to preview)
   node       Manage nodes or pause and resume dispatch on a node
+  resource   Manage project and shared files on a node
   service    Install, uninstall, restart, or inspect server/worker daemon
   python     Show the Python SDK source or vendor it into a project (see --help)
   skill      Print or install the bundled Agent Skill
@@ -1119,6 +1124,7 @@ Subcommands:
 		port := fs.Int("port", 22, "SSH port")
 		fs.IntVar(port, "p", 22, "Shorthand for --port")
 		workRoot := fs.String("work-root", "", "Work root directory")
+		resourceRoot := fs.String("resource-root", "", "Node resource directory (relative path required for direct nodes)")
 		dataDir := fs.String("data-dir", "", "Worker data directory")
 		fs.StringVar(dataDir, "d", "", "Shorthand for --data-dir")
 		nvidiaSMI := fs.String("nvidia-smi", "nvidia-smi", "Path to nvidia-smi")
@@ -1142,21 +1148,22 @@ Subcommands:
 			}
 		}
 		payload := map[string]any{
-			"id":           *id,
-			"kind":         *kind,
-			"worker_url":   *workerURL,
-			"token":        *token,
-			"password":     *password,
-			"rotate_token": *rotateToken,
-			"ssh_host":     *host,
-			"ssh_user":     *user,
-			"ssh_port":     *port,
-			"work_root":    wr,
-			"data_dir":     dd,
-			"nvidia_smi":   *nvidiaSMI,
-			"priority":     *priority,
-			"is_default":   *isDefault,
-			"tags":         []string(tags),
+			"id":            *id,
+			"kind":          *kind,
+			"worker_url":    *workerURL,
+			"token":         *token,
+			"password":      *password,
+			"rotate_token":  *rotateToken,
+			"ssh_host":      *host,
+			"ssh_user":      *user,
+			"ssh_port":      *port,
+			"work_root":     wr,
+			"resource_root": *resourceRoot,
+			"data_dir":      dd,
+			"nvidia_smi":    *nvidiaSMI,
+			"priority":      *priority,
+			"is_default":    *isDefault,
+			"tags":          []string(tags),
 		}
 		client := newAPIClient(*address)
 		_, raw, err := client.doJSON(context.Background(), http.MethodPost, "/api/nodes", payload, nil)

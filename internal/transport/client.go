@@ -19,6 +19,7 @@ import (
 // WorkerClient defines the HTTP RPC interface to a Tarmac Worker.
 type WorkerClient interface {
 	BaseURL() string
+	Resources(ctx context.Context, method string, query url.Values, body io.Reader, length int64) (*http.Response, error)
 	Health(ctx context.Context) (*model.WorkerHealthResponse, error)
 	Status(ctx context.Context) (*model.WorkerStatusResponse, error)
 	Exec(ctx context.Context, req model.WorkerExecRequest) (*model.WorkerExecResponse, error)
@@ -31,7 +32,7 @@ type WorkerClient interface {
 	Ack(ctx context.Context, execID string) error
 	PurgeOutput(ctx context.Context, req model.WorkerPurgeRequest) (model.WorkerPurgeResponse, error)
 	SyncPlan(ctx context.Context, req model.SyncPlanRequest) (*model.SyncPlanResponse, error)
-	SyncApply(ctx context.Context, destDir string, tarGz io.Reader) error
+	SyncApply(ctx context.Context, destDir, resourceRoot string, tarGz io.Reader) error
 }
 
 // HTTPStatusError represents a non-2xx HTTP response from a Worker.
@@ -235,9 +236,10 @@ func (c *HTTPWorkerClient) SyncPlan(ctx context.Context, req model.SyncPlanReque
 	return &out, nil
 }
 
-func (c *HTTPWorkerClient) SyncApply(ctx context.Context, destDir string, tarGz io.Reader) error {
+func (c *HTTPWorkerClient) SyncApply(ctx context.Context, destDir, resourceRoot string, tarGz io.Reader) error {
 	q := url.Values{}
 	q.Set("dest_dir", destDir)
+	q.Set("resource_root", resourceRoot)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/sync/apply?"+q.Encode(), tarGz)
 	if err != nil {
 		return err
@@ -311,4 +313,18 @@ func (c *HTTPWorkerClient) PurgeOutput(ctx context.Context, req model.WorkerPurg
 		err = fmt.Errorf("worker did not confirm requested purge operation")
 	}
 	return out, err
+}
+
+// Resources streams uploads and downloads without buffering a dataset in the controller.
+// The caller owns the response body. Only the worker credential is forwarded.
+func (c *HTTPWorkerClient) Resources(ctx context.Context, method string, query url.Values, body io.Reader, length int64) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+"/resources?"+query.Encode(), body)
+	if err != nil {
+		return nil, err
+	}
+	req.ContentLength = length
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	client := *c.streamClient
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return client.Do(req)
 }

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { validResourceName } from '../resources';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import { canKeepCredentials, connectionTestPayload, type NodeConnection } from './nodeConnection';
@@ -38,6 +39,7 @@ export function useNodeForm({ open, editingNode, onClose, onSaved }: UseNodeForm
   const [authMode, setAuthMode] = useState<AuthMode>('key');
   const [sshPassword, setSshPassword] = useState('');
   const [workRoot, setWorkRoot] = useState('~/tarmac-work');
+  const [resourceRoot, setResourceRoot] = useState('');
   const [dataDir, setDataDir] = useState('~/.local/share/tarmac/data');
   const [nvidiaSmi, setNvidiaSmi] = useState('nvidia-smi');
   const [priority, setPriority] = useState(0);
@@ -86,12 +88,13 @@ export function useNodeForm({ open, editingNode, onClose, onSaved }: UseNodeForm
     setError('');
   }, [
     open, kind, workerUrl, directAuthMode, workerPassword, workerToken,
-    sshMode, authMode, sshHost, sshUser, sshPort, sshPassword, workRoot, nvidiaSmi,
+    sshMode, authMode, sshHost, sshUser, sshPort, sshPassword, workRoot, resourceRoot, nvidiaSmi,
   ]);
 
   useEffect(() => {
     if (!open) return;
     setShowAdvanced(false);
+    setResourceRoot(editingNode?.resource_root ?? '');
 
     let cancelled = false;
     api
@@ -176,6 +179,7 @@ export function useNodeForm({ open, editingNode, onClose, onSaved }: UseNodeForm
       rotate_token: usesWorkerPassword && canKeepAuth && rotateToken ? true : undefined,
       password: usesWorkerPassword ? workerPassword : usesSshPassword ? sshPassword || undefined : undefined,
       work_root: workRoot.trim() || (isDirect ? 'workspaces' : '~/tarmac-work'),
+      resource_root: resourceRoot.trim(),
       data_dir: dataDir.trim() || (isDirect ? 'data' : '~/.local/share/tarmac/data'),
       nvidia_smi: nvidiaSmi.trim() || 'nvidia-smi',
       priority,
@@ -193,6 +197,10 @@ export function useNodeForm({ open, editingNode, onClose, onSaved }: UseNodeForm
     }
     if (kind === 'direct') {
       if (!workerUrl.trim()) return t.nodes.workerUrlRequired;
+      const root = resourceRoot.trim();
+      if (root && (root.startsWith('~') || !root.split('/').every(part => validResourceName(part, false)))) {
+        return t.nodes.resourceRelative;
+      }
       if (directAuthMode === 'password' && !workerPassword) return t.nodes.workerPasswordRequired;
       if (directAuthMode === 'token' && !workerToken.trim()) return t.nodes.workerTokenRequired;
     }
@@ -260,7 +268,7 @@ export function useNodeForm({ open, editingNode, onClose, onSaved }: UseNodeForm
     workerPassword, setWorkerPassword, sshPassword, setSshPassword,
     workerToken, setWorkerToken, rotateToken, setRotateToken, sshMode, setSshMode,
     sshHost, setSshHost, sshUser, setSshUser, sshPort, setSshPort, authMode, setAuthMode,
-    workRoot, setWorkRoot, dataDir, setDataDir, nvidiaSmi, setNvidiaSmi,
+    resourceRoot, setResourceRoot, workRoot, setWorkRoot, dataDir, setDataDir, nvidiaSmi, setNvidiaSmi,
     priority, setPriority, isDefault, setIsDefault, tagsText, setTagsText, envPairs, setEnvPairs,
     showAdvanced, setShowAdvanced, submitting, testing, testResult, error,
     selectableHosts, handleTestConnection, handleSubmit, handleSelectConfigHost,

@@ -11,6 +11,7 @@ Replace angle brackets with actual IDs or paths. Put flags before IDs and the jo
 | 查看帮助 · Help | `tarmac --help`, `tarmac run --help` |
 | 控制器与节点 · Controller and nodes | `tarmac status -t`, `tarmac node ls -t` |
 | 本机运行 · Local run | `tarmac run --node local -- "echo hello"` |
+| 数据集和缓存 · Datasets and caches | `tarmac resource ls --node <node_id>`, `tarmac skill resources` |
 | 申请一张 GPU · Request one GPU | `tarmac run -g 1 -- uv run python train.py` |
 | 提交或导出批次 · Submit or export | `tarmac submit batch.yaml`, `tarmac export -f yaml <batch_id>` |
 | 上报指南与 SDK · Reporting and SDK | `tarmac skill reporting`, `tarmac python --help` |

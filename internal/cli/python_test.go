@@ -83,6 +83,8 @@ from pathlib import Path
 import tarmac as job
 assert Path(job.__file__).resolve() == Path("tarmac.py").resolve()
 help_text = sys.stdin.read().replace('"', "'")
+for name in ("project_resources_dir", "resources_dir"):
+    assert name in job.__all__ and f"job.{name}" in help_text
 for name in job.__all__:
     fn = getattr(job, name)
     if not callable(fn):

@@ -30,6 +30,8 @@ sync_exclude = [".venv/", "checkpoints/", ".env"]
 
 The syncer reads the root `.gitignore` and applies `sync_exclude`. Sync transfers regular files only. It skips symlinks and directories named `.git`, `.tarmac`, `.cache` or `.local`. Check that required inputs are included and secrets excluded. Use `--clean` carefully because it resets the remote workspace before syncing.
 
+For inputs used across runs, [upload a dataset or prepare a cache](resources.md) on the target node once.
+
 ## Submit dependent jobs
 
 Save this as `batch.yaml`. The second job runs only after the first succeeds. Change `batch_id` for a fresh trial to avoid name collisions.

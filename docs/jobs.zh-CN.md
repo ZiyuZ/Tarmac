@@ -30,6 +30,8 @@ sync_exclude = [".venv/", "checkpoints/", ".env"]
 
 同步器读取根目录的 `.gitignore`，再应用 `sync_exclude`。同步只传输普通文件，跳过符号链接以及 `.git`、`.tarmac`、`.cache` 和 `.local` 目录。提交前检查依赖文件是否齐全、密钥文件是否已排除。谨慎使用 `--clean`，它会在同步前重置远端工作区。
 
+多次运行共用的输入文件可以提前在目标节点[上传数据集或准备缓存](resources.zh-CN.md)。
+
 ## 提交有依赖关系的任务
 
 将以下内容保存为 `batch.yaml`。第一个任务成功后，第二个任务才会运行。重复试验时请更换 `batch_id`，避免任务名冲突。

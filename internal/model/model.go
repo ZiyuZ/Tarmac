@@ -130,6 +130,7 @@ type Node struct {
 	AuthMode      AuthMode          `json:"auth_mode"`
 	PasswordEnc   string            `json:"-"`
 	WorkRoot      string            `json:"work_root"`
+	ResourceRoot  string            `json:"resource_root"`
 	DataDir       string            `json:"data_dir"`
 	NvidiaSMI     string            `json:"nvidia_smi"`
 	Priority      int               `json:"priority"`
@@ -503,6 +504,8 @@ type WorkerStatusResponse struct {
 
 // WorkerExecRequest is the payload for POST /exec.
 type WorkerExecRequest struct {
+	ResourceRoot string `json:"resource_root,omitempty"`
+	Project      string `json:"project,omitempty"`
 	StorageID    string `json:"storage_id"`
 	InjectPython bool   `json:"inject_python,omitempty"`
 
@@ -582,10 +585,11 @@ type SyncFileMeta struct {
 
 // SyncPlanRequest is sent to POST /sync/plan.
 type SyncPlanRequest struct {
-	DestDir     string         `json:"dest_dir"`
-	Files       []SyncFileMeta `json:"files"`
-	DeleteExtra bool           `json:"delete_extra"`
-	Reset       bool           `json:"reset,omitempty"`
+	ResourceRoot string         `json:"resource_root,omitempty"`
+	DestDir      string         `json:"dest_dir"`
+	Files        []SyncFileMeta `json:"files"`
+	DeleteExtra  bool           `json:"delete_extra"`
+	Reset        bool           `json:"reset,omitempty"`
 }
 
 // SyncPlanResponse is returned by POST /sync/plan.

@@ -1,3 +1,4 @@
+import { resourceURL, type ResourceEntry, type ResourceLocation } from './resources';
 import { controllerClock } from './clock';
 import type {
   Batch,
@@ -92,6 +93,20 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   listSSHHosts: () => request<{ hosts: string[] }>('/api/ssh/hosts'),
+
+  // Resources
+  listResources: (location: ResourceLocation, signal: AbortSignal, sizes = false) =>
+    request<{ entries: ResourceEntry[] }>(resourceURL(location, sizes ? { sizes: '1' } : undefined), { signal }),
+  uploadResource: (location: ResourceLocation, file: File) =>
+    request<{ ok: boolean }>(resourceURL(location), {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: file,
+    }),
+  createResourceFolder: (location: ResourceLocation) =>
+    request<{ ok: boolean }>(resourceURL(location, { mkdir: '1' }), { method: 'PUT' }),
+  deleteResource: (location: ResourceLocation, token: string) =>
+    request<{ ok: boolean }>(resourceURL(location, { token }), { method: 'DELETE' }),
 
   // Batches
   listBatches: (archived?: boolean) => {

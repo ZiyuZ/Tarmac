@@ -33,15 +33,26 @@ __all__ = [
     "metrics",
     "output_dir",
     "progress",
+    "project_resources_dir",
+    "resources_dir",
     "result",
     "track",
 ]
+
+
+def _resource_dir(name: str) -> Path | None:
+    # A missing resource root must never turn into the current directory.
+    value = os.getenv(name)
+    return Path(value) if value and value.strip() else None
+
 
 job_id = os.getenv("TARMAC_JOB_ID", "")
 job_name = os.getenv("TARMAC_JOB_NAME", "")
 batch_id = os.getenv("TARMAC_BATCH_ID", "")
 output_dir = Path(os.getenv("TARMAC_OUTPUT_DIR") or ".")
 artifacts_dir = Path(os.getenv("TARMAC_ARTIFACTS_DIR") or output_dir / "artifacts")
+project_resources_dir = _resource_dir("TARMAC_PROJECT_RESOURCES_DIR")
+resources_dir = _resource_dir("TARMAC_RESOURCES_DIR")
 _url = os.getenv("TARMAC_REPORT_URL", "").strip()
 enabled = bool(_url)
 

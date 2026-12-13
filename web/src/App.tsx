@@ -18,6 +18,7 @@ import {
 import {
   Bell,
   Cpu,
+  FolderOpen,
   Globe,
   Layers,
   LoaderCircle,
@@ -53,7 +54,11 @@ const NodesView = lazy(() =>
   import('./components/NodesView').then((m) => ({ default: m.NodesView })),
 );
 
-type NavTab = 'batches' | 'nodes' | 'notifiers' | 'settings';
+const ResourcesView = lazy(() =>
+  import('./components/ResourcesView').then((m) => ({ default: m.ResourcesView })),
+);
+
+type NavTab = 'batches' | 'nodes' | 'resources' | 'notifiers' | 'settings';
 const SIDEBAR_KEY = 'tarmac-sidebar-collapsed';
 
 class ViewBoundary extends Component<{ route: NavTab; children: ReactNode; fallback: ReactNode }> {
@@ -109,7 +114,8 @@ export function App() {
   });
   const refreshId = useRef(0);
   const [failures, setFailures] = useState<Partial<Record<NavTab, string>>>({});
-  const error = failures[nav];
+  const section = nav === 'resources' ? 'nodes' : nav;
+  const error = failures[section];
 
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
   const [source, setSource] = useState<Job>();
@@ -133,7 +139,7 @@ export function App() {
     const id = ++refreshId.current;
     setFailures({});
     // A slow optional endpoint must not block the queue or clear a working view.
-    async function load<T>(section: NavTab, request: Promise<T>, apply: (value: T) => void) {
+    async function load<T>(section: keyof typeof ready, request: Promise<T>, apply: (value: T) => void) {
       try {
         const data = await request;
         if (id !== refreshId.current) return;
@@ -274,6 +280,11 @@ export function App() {
       icon: Cpu,
     },
     {
+      id: 'resources',
+      label: t.nav.resources,
+      icon: FolderOpen,
+    },
+    {
       id: 'notifiers',
       label: t.nav.notifiers,
       icon: Bell,
@@ -351,7 +362,12 @@ export function App() {
                     <span className="flex min-w-0 flex-col items-center gap-1 sm:flex-row sm:gap-2.5">
                       <Icon className="h-4 w-4 shrink-0" />
                       <span className="max-w-full truncate text-[11px] max-[360px]:text-[10px] sm:text-xs sm:@max-[9.5rem]/rail:hidden">
-                        {item.label}
+                        {item.id === 'notifiers' ? (
+                          <>
+                            <span className="max-[400px]:hidden">{item.label}</span>
+                            <span className="min-[400px]:hidden">{t.nav.shortNotifiers}</span>
+                          </>
+                        ) : item.label}
                       </span>
                     </span>
                     {!sidebarCollapsed && item.badge !== undefined && (
@@ -488,7 +504,7 @@ export function App() {
         </header>
 
         <main
-          aria-busy={pending || (!ready[nav] && !error)}
+          aria-busy={pending || (!ready[section] && !error)}
           className="relative flex min-h-0 flex-1 flex-col overflow-hidden p-2.5 sm:p-5"
         >
           {pending && (
@@ -507,7 +523,7 @@ export function App() {
             </Alert>
           )}
 
-          {!ready[nav] ? (
+          {!ready[section] ? (
             !error && <LoadingState />
           ) : (
             <ViewBoundary
@@ -565,6 +581,10 @@ export function App() {
 
                   {nav === 'nodes' && (
                     <NodesView nodes={nodes} onRefresh={refreshAll} />
+                  )}
+
+                  {nav === 'resources' && (
+                    <ResourcesView nodes={nodes} />
                   )}
 
                   {nav === 'notifiers' && (

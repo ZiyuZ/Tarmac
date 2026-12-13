@@ -326,7 +326,7 @@ func TestCLISkillAndHelpFlags(t *testing.T) {
 		t.Fatalf("installed skill content mismatch")
 	}
 
-	for _, topic := range []string{"submit", "callbacks", "results", "operations", "reporting"} {
+	for _, topic := range []string{"submit", "resources", "callbacks", "results", "operations", "reporting"} {
 		link := "references/" + topic + ".md"
 		if !strings.Contains(skillOut, "]("+link+")") {
 			t.Fatalf("missing skill link to %s", link)

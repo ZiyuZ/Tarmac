@@ -43,6 +43,9 @@ func (c *Controller) routes() http.Handler {
 	mux.HandleFunc("POST /api/nodes/{id}/resume", c.handlePauseNode(false))
 	mux.HandleFunc("POST /api/nodes/{id}/default", c.handleSetDefaultNode)
 	mux.HandleFunc("GET /api/nodes/{id}/usage", c.handleNodeUsage)
+	for _, method := range []string{"GET", "PUT", "DELETE"} {
+		mux.HandleFunc(method+" /api/nodes/{id}/resources", c.handleResources)
+	}
 
 	// Batches
 	mux.HandleFunc("GET /api/batches", c.handleListBatches)
@@ -124,31 +127,37 @@ func (c *Controller) handleListNodes(w http.ResponseWriter, r *http.Request) {
 }
 
 type nodePayload struct {
-	ID          string            `json:"id"`
-	Kind        model.NodeKind    `json:"kind"`
-	WorkerURL   string            `json:"worker_url"`
-	Token       string            `json:"token"`
-	RotateToken bool              `json:"rotate_token"`
-	SSHHost     string            `json:"ssh_host"`
-	SSHUser     *string           `json:"ssh_user"`
-	SSHPort     *int              `json:"ssh_port"`
-	AuthMode    model.AuthMode    `json:"auth_mode"`
-	Password    string            `json:"password"`
-	WorkRoot    string            `json:"work_root"`
-	DataDir     string            `json:"data_dir"`
-	NvidiaSMI   string            `json:"nvidia_smi"`
-	Priority    int               `json:"priority"`
-	IsDefault   bool              `json:"is_default"`
-	Enabled     *bool             `json:"enabled"`
-	Tags        []string          `json:"tags"`
-	Env         map[string]string `json:"env"`
-	WorkerPort  int               `json:"worker_port"`
+	ID           string            `json:"id"`
+	Kind         model.NodeKind    `json:"kind"`
+	WorkerURL    string            `json:"worker_url"`
+	Token        string            `json:"token"`
+	RotateToken  bool              `json:"rotate_token"`
+	SSHHost      string            `json:"ssh_host"`
+	SSHUser      *string           `json:"ssh_user"`
+	SSHPort      *int              `json:"ssh_port"`
+	AuthMode     model.AuthMode    `json:"auth_mode"`
+	Password     string            `json:"password"`
+	WorkRoot     string            `json:"work_root"`
+	ResourceRoot *string           `json:"resource_root"`
+	DataDir      string            `json:"data_dir"`
+	NvidiaSMI    string            `json:"nvidia_smi"`
+	Priority     int               `json:"priority"`
+	IsDefault    bool              `json:"is_default"`
+	Enabled      *bool             `json:"enabled"`
+	Tags         []string          `json:"tags"`
+	Env          map[string]string `json:"env"`
+	WorkerPort   int               `json:"worker_port"`
 }
 
 func (c *Controller) handleCreateNode(w http.ResponseWriter, r *http.Request) {
 	var req nodePayload
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	root, err := resourceRoot(req.Kind, "", req.ResourceRoot)
+	if err != nil {
+		writeErr(w, err)
 		return
 	}
 	enabled := true
@@ -195,25 +204,26 @@ func (c *Controller) handleCreateNode(w http.ResponseWriter, r *http.Request) {
 	}
 
 	n := &model.Node{
-		ID:          req.ID,
-		Kind:        req.Kind,
-		WorkerURL:   workerURL,
-		SSHHost:     req.SSHHost,
-		SSHUser:     sshUser,
-		SSHPort:     sshPort,
-		AuthMode:    req.AuthMode,
-		PasswordEnc: req.Password,
-		WorkRoot:    workRoot,
-		DataDir:     dataDir,
-		NvidiaSMI:   req.NvidiaSMI,
-		Priority:    req.Priority,
-		IsDefault:   req.IsDefault,
-		Enabled:     enabled,
-		Tags:        req.Tags,
-		Env:         req.Env,
-		Token:       token,
-		WorkerPort:  req.WorkerPort,
-		Status:      model.NodeStatusOffline,
+		ID:           req.ID,
+		Kind:         req.Kind,
+		WorkerURL:    workerURL,
+		SSHHost:      req.SSHHost,
+		SSHUser:      sshUser,
+		SSHPort:      sshPort,
+		AuthMode:     req.AuthMode,
+		PasswordEnc:  req.Password,
+		WorkRoot:     workRoot,
+		ResourceRoot: root,
+		DataDir:      dataDir,
+		NvidiaSMI:    req.NvidiaSMI,
+		Priority:     req.Priority,
+		IsDefault:    req.IsDefault,
+		Enabled:      enabled,
+		Tags:         req.Tags,
+		Env:          req.Env,
+		Token:        token,
+		WorkerPort:   req.WorkerPort,
+		Status:       model.NodeStatusOffline,
 	}
 	if err := c.store.CreateNode(r.Context(), n); err != nil {
 		writeErr(w, err)
@@ -243,6 +253,11 @@ func (c *Controller) handleUpdateNode(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Kind != "" {
 		existing.Kind = req.Kind
+	}
+	existing.ResourceRoot, err = resourceRoot(existing.Kind, existing.ResourceRoot, req.ResourceRoot)
+	if err != nil {
+		writeErr(w, err)
+		return
 	}
 	if req.WorkerURL != "" {
 		existing.WorkerURL = transport.NormalizeWorkerURL(req.WorkerURL)

@@ -890,6 +890,8 @@ func (c *Controller) dispatchJob(ctx context.Context, candidate *model.Job, plan
 	}
 
 	execResp, err := client.Exec(ctx, model.WorkerExecRequest{
+		ResourceRoot: node.ResourceRoot,
+		Project:      plan.project,
 		StorageID:    job.StorageID,
 		ExecutionID:  execID,
 		JobID:        job.ID,

@@ -61,6 +61,16 @@ export function AdvancedSettings({ form }: { form: NodeForm }) {
             </div>
           </div>
 
+          <div>
+            <FieldLabel htmlFor="node-resource-root">{t.nodes.resourceRoot}</FieldLabel>
+            <Input id="node-resource-root" value={form.resourceRoot} className="font-mono"
+              aria-describedby="node-resource-root-hint" placeholder={t.nodes.resourceDefault}
+              onChange={(e) => form.setResourceRoot(e.target.value)} />
+            <p id="node-resource-root-hint" className="mt-1 text-[11px] text-[var(--text-muted)]">
+              {form.kind === 'direct' && <>{t.nodes.resourceRelative} </>}{t.nodes.resourceHint}
+            </p>
+          </div>
+
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <FieldLabel htmlFor="node-nvidia-smi">{t.nodes.nvidiaSmi}</FieldLabel>

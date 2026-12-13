@@ -49,6 +49,7 @@ export interface Node {
   ssh_port: number;
   auth_mode: AuthMode;
   work_root: string;
+  resource_root?: string;
   data_dir: string;
   nvidia_smi: string;
   priority: number;
@@ -100,6 +101,7 @@ export interface NodePayload {
   auth_mode?: AuthMode;
   password?: string;
   work_root?: string;
+  resource_root?: string;
   data_dir?: string;
   nvidia_smi?: string;
   priority?: number;

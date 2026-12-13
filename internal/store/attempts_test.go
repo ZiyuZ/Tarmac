@@ -9,7 +9,8 @@ import (
 	"github.com/ZiyuZ/Tarmac/internal/model"
 )
 
-const dropBatchPause = `ALTER TABLE batches DROP COLUMN paused;`
+const dropResources = `ALTER TABLE nodes DROP COLUMN resource_root;`
+const dropBatchPause = dropResources + `ALTER TABLE batches DROP COLUMN paused;`
 const dropNodeConnection = dropBatchPause + `ALTER TABLE nodes DROP COLUMN auto_connect;`
 const dropStorage = dropNodeConnection + `
 ALTER TABLE jobs DROP COLUMN storage_id;

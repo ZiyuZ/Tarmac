@@ -40,7 +40,7 @@ func cmdSkill(args []string, stdout, stderr io.Writer) error {
 func printSkillUsage(w io.Writer) {
 	fmt.Fprintln(w, `Usage:
   tarmac skill                    Print the bundled Agent Skill (SKILL.md)
-  tarmac skill <topic>            Print submit, callbacks, results, reporting or operations
+  tarmac skill <topic>            Print submit, resources, callbacks, results, reporting or operations
   tarmac skill install [flags]    Install SKILL.md and its references
 
 Flags for install:

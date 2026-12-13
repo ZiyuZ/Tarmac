@@ -50,6 +50,8 @@ CLI / 浏览器 ── HTTP ──▶ 控制器 ── SQLite
 
 文件与指标的生命周期不同。任务重试可能复用旧输出目录，`TARMAC_OUTPUT_DIR` 中的文件可能来自上一次执行。轻量交付文件放在 `TARMAC_ARTIFACTS_DIR`。进入 `collecting` 表示进程已经退出，控制器仍需收齐结果。
 
+[资源](resources.zh-CN.md)由节点独立保存。控制器在派发时传入项目名和节点配置的资源目录，Worker 将项目与节点共享目录分别提供给任务。清理任务输出和重置工作区都不清理资源。
+
 ## 5. 通知与保留
 
 [通知引擎](../internal/notify/) 根据批次的触发策略，通过控制器上的命令或 Webhook 向指定目标投递。渠道可以复用，目标跟随批次。投递记录只说明发送结果。详见[会话回调](../skills/tarmac/references/callbacks.md)。

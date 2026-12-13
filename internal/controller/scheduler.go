@@ -20,20 +20,21 @@ import (
 type workspace struct{ nodeID, dir string }
 type placement struct {
 	queueRevision uint64
+	project       string
 	storageID     string
 	node          *model.Node
 	gpus          []string
 	targetDir     string
 }
 
-func workspaceDir(node *model.Node, source string) string {
+func workspaceDir(node *model.Node, source, project string) string {
 	if source == "" {
 		return ""
 	}
 	if node.Kind == model.NodeKindLocal {
 		return filepath.Clean(source)
 	}
-	return filepath.Join(node.WorkRoot, syncer.ResolveProjectName(source))
+	return filepath.Join(node.WorkRoot, project)
 }
 
 var errQueueChanged = errors.New("queue changed during scheduling")
@@ -199,13 +200,14 @@ func pendingDependency(job *model.Job, jobByID map[string]*model.Job) (waiting s
 // one specific constraint per candidate, using the same checks as dispatch.
 func (c *Controller) matchNode(job *model.Job, nodes []*model.Node, activeProjects map[workspace]bool, reservedGPUs map[string]map[string]bool) (*placement, []model.QueueReason) {
 	var reasons []model.QueueReason
+	project := syncer.ResolveProjectName(job.WorkDir)
 	for _, node := range nodes {
 		if job.NodeReq != "" && job.NodeReq != "auto" && node.ID != job.NodeReq {
 			continue
 		}
 		reason := model.QueueReason{Node: node.ID}
 		free := node.DiskFreeGB
-		targetDir := workspaceDir(node, job.WorkDir)
+		targetDir := workspaceDir(node, job.WorkDir, project)
 		c.mu.RLock()
 		st := c.nodeStatuses[node.ID]
 		settings := c.settings
@@ -237,7 +239,7 @@ func (c *Controller) matchNode(job *model.Job, nodes []*model.Node, activeProjec
 			} else {
 				ids, why := selectGPUs(job, node.GPUSnapshot, reservedGPUs[node.ID], settings)
 				if why.Code == "" {
-					p := &placement{node: node, gpus: ids, targetDir: targetDir}
+					p := &placement{node: node, gpus: ids, targetDir: targetDir, project: project}
 					if st != nil {
 						p.storageID = st.StorageID
 					}

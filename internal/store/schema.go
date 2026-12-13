@@ -50,6 +50,8 @@ CREATE INDEX IF NOT EXISTS idx_node_usage_time ON node_usage(created_at);
 
 const batchPauseSchema = `ALTER TABLE batches ADD COLUMN paused INTEGER NOT NULL DEFAULT 0;`
 
+const resourceSchema = `ALTER TABLE nodes ADD COLUMN resource_root TEXT NOT NULL DEFAULT '';`
+
 const schemaSQL = `
 CREATE TABLE IF NOT EXISTS nodes (
 	id TEXT PRIMARY KEY,

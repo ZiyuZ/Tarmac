@@ -40,6 +40,8 @@ tarmac pull -o ./out <job_id>
 
 Look for validation loss `0.12`, the conclusion and the file `out/score.txt`. Use `job.artifact()` for small files under `TARMAC_ARTIFACTS_DIR`. Write large files to `TARMAC_OUTPUT_DIR` and fetch them by path, for example `tarmac pull -o ./out <job_id> checkpoint.pt`.
 
+To reuse datasets or caches across jobs, see [resource paths](resources.md).
+
 Python reports use a background queue. Check the return value of `job.flush(timeout=5)` when delivery matters before exit. In distributed jobs, report from rank zero only.
 
 For a package, place the file inside it with `tarmac python vendor src/myapp` and use `from myapp import tarmac as job`. To refresh the SDK, `tarmac python vendor --update <dir>` only updates an unmodified generated file.

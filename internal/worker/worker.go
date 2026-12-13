@@ -90,6 +90,8 @@ type Server struct {
 	httpServer *http.Server
 	mux        *http.ServeMux
 
+	resourceMu sync.RWMutex // exclude deletion during upload and execution admission
+	publishMu  sync.Mutex
 	mu         sync.RWMutex
 	listenAddr string
 	execs      map[string]*execution
@@ -221,6 +223,9 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("GET /status", s.withAuth(s.handleStatus))
 	mux.HandleFunc("POST /purge", s.withAuth(s.handlePurgeOutput))
 	mux.HandleFunc("POST /exec", s.withAuth(s.handleExec))
+	for _, method := range []string{"GET", "PUT", "DELETE"} {
+		mux.HandleFunc(method+" /resources", s.withAuth(s.handleResources))
+	}
 	mux.HandleFunc("POST /cancel/{exec_id}", s.withAuth(s.handleCancel))
 	mux.HandleFunc("POST /queue/{exec_id}/reorder", s.withAuth(s.handleQueueReorder))
 	mux.HandleFunc("GET /logs/{exec_id}", s.withAuth(s.handleLogs))
@@ -391,6 +396,15 @@ func (s *Server) handleExec(w http.ResponseWriter, r *http.Request) {
 		req.WorkDir = workDir
 	}
 
+	s.resourceMu.RLock()
+	defer s.resourceMu.RUnlock()
+	if err := s.prepareResources(caller, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("prepare resources: %v", err))
+		return
+	}
+	if r.Context().Err() != nil {
+		return
+	}
 	s.mu.Lock()
 	if _, exists := s.execs[req.ExecutionID]; exists {
 		s.mu.Unlock()

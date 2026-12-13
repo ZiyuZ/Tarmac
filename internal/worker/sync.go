@@ -93,10 +93,25 @@ func (s *Server) reserveSync(dir string) bool {
 	return true
 }
 
-func (s *Server) beginSync(w http.ResponseWriter, r *http.Request, raw string) (string, func()) {
+func (s *Server) beginSync(w http.ResponseWriter, r *http.Request, raw, resourceRoot string) (string, func()) {
 	dir, err := s.workspacePath(callerOwner(r.Context()), raw)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid dest_dir: %v", err))
+		return "", nil
+	}
+	owner := callerOwner(r.Context())
+	resourceDir, err := s.resourcePath(owner, resourceRoot)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return "", nil
+	}
+	resourceDir, err = s.workspacePath("", resourceDir)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return "", nil
+	}
+	if workspacesOverlap(dir, resourceDir) {
+		writeJSONError(w, http.StatusConflict, "workspace overlaps resource storage")
 		return "", nil
 	}
 	if !s.reserveSync(dir) {
@@ -161,7 +176,7 @@ func (s *Server) handleSyncPlan(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid json: %v", err))
 		return
 	}
-	destDir, release := s.beginSync(w, r, req.DestDir)
+	destDir, release := s.beginSync(w, r, req.DestDir, req.ResourceRoot)
 	if release == nil {
 		return
 	}
@@ -258,7 +273,7 @@ func (s *Server) handleSyncPlan(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSyncApply(w http.ResponseWriter, r *http.Request) {
-	destDir, release := s.beginSync(w, r, r.URL.Query().Get("dest_dir"))
+	destDir, release := s.beginSync(w, r, r.URL.Query().Get("dest_dir"), r.URL.Query().Get("resource_root"))
 	if release == nil {
 		return
 	}

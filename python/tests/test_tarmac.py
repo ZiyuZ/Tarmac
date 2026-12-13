@@ -104,6 +104,26 @@ class TarmacTest(unittest.TestCase):
         )
         self.assertIs(type(self.server.received[3]["metrics"]["count"]), int)
 
+    def test_resource_paths(self):
+        self.run_job(
+            """
+            from pathlib import Path
+            assert job.project_resources_dir == Path("/data/project files")
+            assert job.resources_dir == Path("/data/shared")
+            assert not job.enabled
+            """,
+            TARMAC_PROJECT_RESOURCES_DIR="/data/project files",
+            TARMAC_RESOURCES_DIR="/data/shared",
+            TARMAC_REPORT_URL="",
+        )
+        self.run_job(
+            """
+            assert job.project_resources_dir is None
+            assert job.resources_dir is None
+            """,
+            TARMAC_RESOURCES_DIR="",
+        )
+
     def test_offline_and_artifact_paths(self):
         with TemporaryDirectory() as tmp:
             self.run_job(

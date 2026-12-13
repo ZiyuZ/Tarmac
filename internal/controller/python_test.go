@@ -22,6 +22,8 @@ func TestBundledPythonReports(t *testing.T) {
 	env := setupTestController(t)
 	registerAndStartLocalNode(t, env)
 	script := `import tarmac as job
+assert job.project_resources_dir.is_dir() and job.resources_dir.is_dir()
+assert job.project_resources_dir != job.resources_dir
 assert job.enabled and job.batch_id == "sdk" and job.job_id and job.job_name == "example"
 assert job.message("started" + "x" * 70000)
 assert job.progress(25, label="Epoch 1/4")
