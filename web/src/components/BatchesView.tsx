@@ -15,12 +15,12 @@ import {
   Search,
   Trash2,
   X,
-  Square,
 } from 'lucide-react';
 import { statuses, useBatchFilter } from '../hooks/useBatchFilter';
 import { queueWarnings } from './analytics/queue';
 import { api } from '../api';
 import { interpolate, useI18n } from '../i18n';
+import { CancelJobButton } from './CancelJobButton';
 import { JobActivity } from './JobActivity';
 import type { Batch, Job, Node } from '../types';
 import {
@@ -140,24 +140,6 @@ export function BatchesView({
       setBusyId(null);
     }
   };
-  const handleCancelJob = async (id: string, name?: string) => {
-    const ok = await feedback.confirm({
-      title: interpolate(t.common.cancelJobConfirm, { name: name ?? id }),
-      confirmLabel: t.common.cancelJobAction,
-      destructive: true,
-    });
-    if (!ok) return;
-    setBusyId(id);
-    try {
-      await api.cancelJob(id);
-      onRefresh();
-    } catch (err) {
-      feedback.error(`${t.common.actionFailed}: ${errMessage(err)}`);
-    } finally {
-      setBusyId(null);
-    }
-  };
-
   const handleRetryJob = async (id: string) => {
     setBusyId(id);
     try {
@@ -607,21 +589,7 @@ export function BatchesView({
                                     </Tooltip>
                                   )}
                                   {canCancelJob(job.status) && (
-                                    <Tooltip>
-                                      <TooltipTrigger asChild>
-                                        <Button
-                                          size="icon-sm"
-                                          aria-label={t.batches.cancelTooltip}
-                                          variant="ghost"
-                                          disabled={busyId === job.id}
-                                          onClick={() => handleCancelJob(job.id, job.name)}
-                                          className="hover:text-[var(--danger-text)]"
-                                        >
-                                          <Square className="h-3.5 w-3.5" />
-                                        </Button>
-                                      </TooltipTrigger>
-                                      <TooltipContent>{t.batches.cancelTooltip}</TooltipContent>
-                                    </Tooltip>
+                                    <CancelJobButton compact job={job} disabled={busyId === job.id} onRefresh={onRefresh} />
                                   )}
                                   {!batch.purge_pending && isTerminalStatus(job.status) && (
                                     <Tooltip>

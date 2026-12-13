@@ -150,7 +150,7 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
                 <Button
                   size="sm"
                   variant={confirmState.destructive ? 'destructive' : 'default'}
-                  autoFocus
+                  autoFocus={!confirmState.destructive}
                   onClick={() => settle(true)}
                 >
                   {confirmState.confirmLabel ?? t.common.confirm}

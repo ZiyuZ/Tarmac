@@ -23,6 +23,7 @@ import { NodeStatusBadge } from './StatusBadge';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { LoadingState } from './ui/loading-state';
+import { ConfirmPopover } from './ui/ConfirmPopover';
 import { Card } from './ui/card';
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip';
 import { useFeedback } from './ui/feedback';
@@ -201,15 +202,18 @@ export function NodesView({ nodes, onRefresh }: NodesViewProps) {
                           </Button>
                         )}
                         {(isOnline || node.auto_connect) && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            disabled={busy}
-                            onClick={() => runAction(node.id, () => api.stopNode(node.id))}
+                          <ConfirmPopover
+                            title={t.nodes.stopQuestion}
+                            target={node.id}
+                            dismissLabel={t.common.cancel}
+                            confirmLabel={t.common.confirmStop}
+                            onConfirm={() => runAction(node.id, () => api.stopNode(node.id))}
                           >
-                            <PowerOff className="h-3 w-3" />
-                            {t.nodes.stop}
-                          </Button>
+                            <Button size="sm" variant="outline" disabled={busy}>
+                              <PowerOff className="h-3 w-3" />
+                              {t.nodes.stop}
+                            </Button>
+                          </ConfirmPopover>
                         )}
 
                         {node.paused ? (

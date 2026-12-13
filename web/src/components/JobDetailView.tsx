@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { AlertTriangle, LineChart, RotateCcw, Square, Table2, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, LineChart, RotateCcw, Table2 } from 'lucide-react';
 import { QueueReasons } from './QueueReasons';
 import { RunDetails } from './job-detail/RunDetails';
 import { api } from '../api';
 import { interpolate, useI18n } from '../i18n';
 import { useChartPrefs } from '../hooks/useChartPrefs';
+import { CancelJobButton } from './CancelJobButton';
 import { JobActivity } from './JobActivity';
 import type { Job, JobAttempt, Node } from '../types';
 import { canCancelJob, isOOMOrSigkill, isTerminalStatus, progressPosition } from '../utils';
@@ -20,7 +21,7 @@ import { Button } from './ui/button';
 import { Card } from './ui/card';
 import { ProgressBar } from './ui/progress';
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
-import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip';
+import { Hint, Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip';
 import { errMessage, useFeedback } from './ui/feedback';
 
 interface JobDetailViewProps {
@@ -86,9 +87,21 @@ export function JobDetailView({ job, node, purgePending, connected, onClose, onR
   return (
     <Card className="@container flex h-full min-h-0 flex-col overflow-y-auto">
       <div className="flex shrink-0 flex-col gap-1.5 border-b border-[var(--border-hairline)] px-3 py-2.5 @min-[520px]:px-4">
-        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 gap-y-1.5">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1.5">
           <div className="contents @min-[540px]:flex @min-[540px]:flex-wrap @min-[540px]:items-center @min-[540px]:gap-x-4 @min-[540px]:gap-y-1.5">
             <div className="flex min-h-7 min-w-0 items-center gap-2">
+              <Hint text={t.jobDetail.backToList}>
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="ghost"
+                  onClick={onClose}
+                  aria-label={t.jobDetail.backToList}
+                  className="-ml-1 shrink-0 pointer-coarse:-ml-2 pointer-coarse:size-11"
+                >
+                  <ArrowLeft className="size-4 pointer-coarse:size-5" />
+                </Button>
+              </Hint>
               <JobStatusBadge status={job.status} />
               <h2 className="line-clamp-2 min-w-0 text-sm font-semibold [overflow-wrap:anywhere]">
                 {job.name}
@@ -104,28 +117,7 @@ export function JobDetailView({ job, node, purgePending, connected, onClose, onR
           <div className="col-start-2 row-start-1 flex items-center gap-1.5">
             <RunDetails job={job} />
             {canCancelJob(job.status) && (
-              <Button
-                size="sm"
-                className="@max-[390px]:w-7 @max-[390px]:px-0"
-                variant="destructive"
-                onClick={async () => {
-                  const ok = await feedback.confirm({
-                    title: interpolate(t.common.cancelJobConfirm, { name: job.name || job.id }),
-                    confirmLabel: t.common.cancelJobAction,
-                    destructive: true,
-                  });
-                  if (!ok) return;
-                  try {
-                    await api.cancelJob(job.id);
-                    onRefresh();
-                  } catch (err) {
-                    feedback.error(`${t.common.actionFailed}: ${errMessage(err)}`);
-                  }
-                }}
-              >
-                <Square className="h-3 w-3" />
-                <span className="@max-[390px]:sr-only">{t.batches.cancel}</span>
-              </Button>
+              <CancelJobButton job={job} onRefresh={onRefresh} />
             )}
             {!purgePending && isTerminalStatus(job.status) && (
               <Button
@@ -145,19 +137,6 @@ export function JobDetailView({ job, node, purgePending, connected, onClose, onR
                 <span className="@max-[390px]:sr-only">{t.batches.retry}</span>
               </Button>
             )}
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  onClick={onClose}
-                  aria-label={t.jobDetail.close}
-                >
-                  <X className="h-4 w-4" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>{t.jobDetail.close}</TooltipContent>
-            </Tooltip>
           </div>
         </div>
         <QueueReasons job={job} />
