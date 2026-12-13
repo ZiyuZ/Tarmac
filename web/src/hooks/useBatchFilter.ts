@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { isTerminalStatus } from '../utils';
+import { queueOrder } from '../components/analytics/queue';
 import type { Batch, Job, JobStatus } from '../types';
 
 export const statuses = [
@@ -37,15 +38,7 @@ export function useBatchFilter(batches: Batch[], jobs: Job[], labels: Record<Job
   const [status, setStatus] = useState<StatusFilter>('all');
   const query = search.trim().toLowerCase();
 
-  const jobsByBatch = useMemo(() => {
-    const map = new Map<string, Job[]>();
-    for (const j of jobs) {
-      const list = map.get(j.batch_id) ?? [];
-      list.push(j);
-      map.set(j.batch_id, list);
-    }
-    return map;
-  }, [jobs]);
+  const { positions, firstByBatch, jobsByBatch, batchRank } = useMemo(() => queueOrder(jobs), [jobs]);
 
   // The global archive action always considers all jobs, including hidden rows.
   const completedIds = useMemo(() => batches.filter((batch) => {
@@ -58,7 +51,7 @@ export function useBatchFilter(batches: Batch[], jobs: Job[], labels: Record<Job
     () =>
       batches
         .filter((b) => Boolean(b.archived) === (tab === 'archived'))
-        .sort((a, b) => b.created_at - a.created_at)
+        .sort((a, b) => batchRank(a.id) - batchRank(b.id) || b.created_at - a.created_at)
         .map((batch) => {
           const allJobs = jobsByBatch.get(batch.id) ?? [];
           const batchMatches =
@@ -78,7 +71,7 @@ export function useBatchFilter(batches: Batch[], jobs: Job[], labels: Record<Job
               );
           return { batch, matched, batchMatches, allJobs };
         }),
-    [batches, tab, jobsByBatch, labels, query],
+    [batches, tab, jobsByBatch, batchRank, labels, query],
   );
 
   const totals = useMemo(() => countJobs(matches.flatMap((m) => m.matched)), [matches]);
@@ -103,6 +96,8 @@ export function useBatchFilter(batches: Batch[], jobs: Job[], labels: Record<Job
     setStatus,
     totals,
     filteredBatches,
+    positions,
+    firstByBatch,
     completedIds,
     filtering: Boolean(query) || status !== 'all',
     reset: () => {

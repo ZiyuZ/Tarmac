@@ -56,6 +56,18 @@ The batch is complete when both jobs show `succeeded`. If submission times out, 
 
 For a project on a remote worker, set `project_dir` to the project’s absolute path on the controller and replace the example commands and nodes. To have an agent resume after completion, [configure the callback](../skills/tarmac/references/callbacks.md) and use `tarmac submit --notify-self batch.yaml` in place of the submit command above.
 
+## Change queue order
+
+In the dashboard, `#N` shows a job’s global queue position. Use the arrows beside a job or batch to move it. For a quick check, move a single job to the front, or put it first within its batch before moving the batch.
+
+```sh
+tarmac reorder --front <job_id>                 # first across all batches
+tarmac reorder --within-batch --front <job_id>  # first within this batch
+tarmac reorder --batch --front <batch_id>       # move the batch to the front
+```
+
+Use `--back` to move to the end. A batch move preserves internal order and affects only jobs currently awaiting dispatch. Running jobs continue. Dependencies and resource requirements still apply.
+
 ## Inspect results
 
 `tarmac result <job_id>` returns the current attempt’s measurements, conclusion and artifacts. For jobs that [report metrics](reporting.md), compare runs with `tarmac compare --objective val/loss --goal min <batch_id>`.

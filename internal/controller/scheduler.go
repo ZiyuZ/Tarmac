@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -18,10 +19,11 @@ import (
 // Different source directories may resolve to the same remote project.
 type workspace struct{ nodeID, dir string }
 type placement struct {
-	storageID string
-	node      *model.Node
-	gpus      []string
-	targetDir string
+	queueRevision uint64
+	storageID     string
+	node          *model.Node
+	gpus          []string
+	targetDir     string
 }
 
 func workspaceDir(node *model.Node, source string) string {
@@ -34,7 +36,12 @@ func workspaceDir(node *model.Node, source string) string {
 	return filepath.Join(node.WorkRoot, syncer.ResolveProjectName(source))
 }
 
+var errQueueChanged = errors.New("queue changed during scheduling")
+
 func (c *Controller) scheduleQueuedJobs(ctx context.Context) {
+	c.queueMu.Lock()
+	revision := c.queueRevision
+	c.queueMu.Unlock()
 	queued, err := c.store.ListJobs(ctx, store.JobFilter{Status: model.JobStatusQueued})
 	if err != nil {
 		return
@@ -114,7 +121,10 @@ func (c *Controller) scheduleQueuedJobs(ctx context.Context) {
 			continue
 		}
 
-		if err := c.dispatchJob(ctx, job, plan); err == nil {
+		plan.queueRevision = revision
+		if err := c.dispatchJob(ctx, job, plan); errors.Is(err, errQueueChanged) {
+			return
+		} else if err == nil {
 			node := plan.node
 			if plan.targetDir != "" {
 				activeProjects[workspace{node.ID, plan.targetDir}] = true

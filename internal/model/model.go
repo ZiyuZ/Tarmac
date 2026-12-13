@@ -423,6 +423,24 @@ type WorkerReorderRequest struct {
 	Position int    `json:"position,omitempty"`
 }
 
+// Target resolves a move in a nonempty queue, clamping at its ends.
+func (r WorkerReorderRequest) Target(current, size int) (int, error) {
+	switch strings.ToLower(strings.TrimSpace(r.Action)) {
+	case "front":
+		return 0, nil
+	case "back":
+		return size - 1, nil
+	case "up":
+		return max(current-1, 0), nil
+	case "down":
+		return min(current+1, size-1), nil
+	case "position":
+		return min(max(r.Position, 0), size-1), nil
+	default:
+		return 0, fmt.Errorf("%w: action must be front, back, up, down or position", ErrInvalidInput)
+	}
+}
+
 // WorkerReorderResponse returns the new 0-based queue position of a queued execution.
 type WorkerReorderResponse struct {
 	ExecutionID   string `json:"execution_id"`

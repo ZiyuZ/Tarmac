@@ -21,12 +21,16 @@ Check the local CLI with `tarmac version` and the connected controller with `GET
 
 For an authorized cancellation, read the result of `tarmac cancel <job_id>` directly. If it returns `cancelling`, check `tarmac show <job_id>` until terminal before retrying. When the CLI resolves your own `TARMAC_NOTIFY_REF` or `PASEO_AGENT_ID` to the batch's exact channel and target, the controller omits that cancellation and its blocked dependents in the same batch from callbacks. Other results still follow the batch policy. A different or unknown receiver keeps normal notifications. If you supplied a custom self-target when submitting, set the same `TARMAC_NOTIFY_REF=name:target` for the cancel command. Never set this to another agent's identity.
 
+For a queue change, verify the IDs with `tarmac status` and choose the requested scope. A batch move affects only jobs currently awaiting dispatch (`queued` with no `execution_id`). It preserves dependencies and running work. Use `--back` for the end of the queue. Single jobs also support `--up`, `--down` and `--pos N` (zero-based within the chosen scope). If a queued job already has an execution ID, an unscoped single-job move acts on that worker's local queue.
+
 Read `GET /api/settings` for the controller-wide archive policy. Change it only on request. Send `PUT /api/settings` with `{"auto_archive_hours":72}` for 3 days. Valid hours are 0 (off, the default), 24, 72 and 168. The controller checks on startup, on policy changes and every minute. Enabling it can archive existing batches immediately. The timer starts at the last job's completion or the last restore, whichever came later. A successful append or retry restores the batch automatically. Archiving preserves all logs and artifacts.
 
 ```bash
 tarmac cancel <job_id>
 tarmac retry <job_id>                    # terminal jobs only
-tarmac reorder --front <job_id>          # or --back, --up, --down, --pos <N>
+tarmac reorder --front <job_id>                 # one job across all batches
+tarmac reorder --within-batch --front <job_id>  # leave other batches in their slots
+tarmac reorder --batch --front <batch_id>       # keep the batch's current order
 tarmac archive <batch_id>
 tarmac unarchive <batch_id>
 tarmac node add --id <id> --kind direct --url http://host:7701 --password <pwd>

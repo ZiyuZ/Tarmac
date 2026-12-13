@@ -3,7 +3,6 @@ import {
   AlertTriangle,
   Archive,
   ArchiveRestore,
-  ArrowUp,
   BarChart3,
   ChevronDown,
   ChevronRight,
@@ -21,6 +20,7 @@ import { queueWarnings } from './analytics/queue';
 import { api } from '../api';
 import { interpolate, useI18n } from '../i18n';
 import { CancelJobButton } from './CancelJobButton';
+import { QueueMenu } from './QueueMenu';
 import { JobActivity } from './JobActivity';
 import type { Batch, Job, Node } from '../types';
 import {
@@ -68,8 +68,10 @@ export function BatchesView({
 }: BatchesViewProps) {
   const { t, lang } = useI18n();
   const feedback = useFeedback();
-  const { tab, setTab, search, setSearch, status, setStatus, totals, completedIds, filteredBatches, filtering, reset } =
-    useBatchFilter(batches, jobs, t.status);
+  const {
+    tab, setTab, search, setSearch, status, setStatus, totals, completedIds,
+    filteredBatches, positions, firstByBatch, filtering, reset,
+  } = useBatchFilter(batches, jobs, t.status);
   const [purgeTargets, setPurgeTargets] = useState<Batch[] | null>(null);
   const selectableJobs = useMemo(() => {
     const pending = new Set(batches.filter((b) => b.purge_pending).map((b) => b.id));
@@ -151,10 +153,10 @@ export function BatchesView({
     }
   };
 
-  const handleBumpPriority = async (job: Job) => {
-    setBusyId(job.id);
+  const reorder = async (id: string, request: Promise<void>) => {
+    setBusyId(id);
     try {
-      await api.setJobPriority(job.id, job.priority + 10);
+      await request;
       onRefresh();
     } catch (err) {
       feedback.error(`${t.common.actionFailed}: ${errMessage(err)}`);
@@ -269,6 +271,7 @@ export function BatchesView({
         ) : (
           <div className="space-y-3 pb-2">
             {filteredBatches.map(({ batch, visibleJobs, counts, busy }) => {
+              const first = firstByBatch.get(batch.id);
               const purgeLabel = batch.purge_pending ? t.purge.retry : t.purge.remove;
               const collapsed = !!(filtering ? filteredCollapsed : collapsedBatches)[batch.id];
               return (
@@ -371,6 +374,9 @@ export function BatchesView({
                             </Hint>
                           )}
                         </>
+                      ) : first && firstByBatch.size > 1 && !selection.ids ? (
+                        <QueueMenu target="batch" disabled={busyId !== null}
+                          onMove={(action) => reorder(batch.id, api.reorderBatch(batch.id, action))} />
                       ) : (
                         <Tooltip>
                           <TooltipTrigger asChild>
@@ -487,6 +493,7 @@ export function BatchesView({
                           const isSelected = selectedJobId === job.id;
                           const oom = isOOMOrSigkill(job);
                           const node = job.assigned_node ? nodesById.get(job.assigned_node) : undefined;
+                          const position = positions.get(job.id);
                           const running = job.status === 'running';
                           const { label, percent } = job.progress ?? {};
                           const [queueWarning] = queueWarnings(job, t.waiting);
@@ -507,7 +514,7 @@ export function BatchesView({
                                 {/* Keep whole groups together. In a narrow queue the live readings use the full row below the actions. */}
                                 <div className={`flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 ${running ? '@max-[400px]/runtime:contents' : ''}`}>
                                   <div className="flex min-w-0 max-w-full items-center gap-2">
-                                    <JobStatusBadge status={job.status} />
+                                    <JobStatusBadge status={job.status} position={position} />
                                     <button type="button" aria-current={isSelected || undefined}
                                       disabled={selection.working}
                                       aria-pressed={!batch.purge_pending ? selection.ids?.has(job.id) : undefined}
@@ -526,11 +533,6 @@ export function BatchesView({
                                         {interpolate(t.batches.retryCount, {
                                           n: job.attempt,
                                         })}
-                                      </Badge>
-                                    )}
-                                    {job.priority !== 0 && (
-                                      <Badge variant="default" className="shrink-0 rounded px-1.5 py-0 font-mono text-[10px] tabular-nums">
-                                        P{job.priority}
                                       </Badge>
                                     )}
                                   </div>
@@ -572,21 +574,10 @@ export function BatchesView({
                                     </TooltipTrigger>
                                     <TooltipContent>{t.jobActions.copy}</TooltipContent>
                                   </Tooltip>
-                                  {job.status === 'queued' && (
-                                    <Tooltip>
-                                      <TooltipTrigger asChild>
-                                        <Button
-                                          size="icon-sm"
-                                          aria-label={t.batches.priorityTooltip}
-                                          variant="ghost"
-                                          disabled={busyId === job.id}
-                                          onClick={() => handleBumpPriority(job)}
-                                        >
-                                          <ArrowUp className="h-3.5 w-3.5" />
-                                        </Button>
-                                      </TooltipTrigger>
-                                      <TooltipContent>{t.batches.priorityTooltip}</TooltipContent>
-                                    </Tooltip>
+                                  {position !== undefined && positions.size > 1 && (
+                                    <QueueMenu target="job" disabled={busyId !== null}
+                                      canMoveWithinBatch={firstByBatch.size > 1 && position !== first}
+                                      onMove={(action, scope) => reorder(job.id, api.reorderJob(job.id, action, scope))} />
                                   )}
                                   {canCancelJob(job.status) && (
                                     <CancelJobButton compact job={job} disabled={busyId === job.id} onRefresh={onRefresh} />

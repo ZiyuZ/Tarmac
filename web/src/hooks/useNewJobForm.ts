@@ -47,7 +47,8 @@ export function useNewJobForm({ source, open, onClose, defaultBatchId, onCreated
   const [gpus, setGpus] = useState(source?.gpus ?? 0);
   const [minVramMb, setMinVramMb] = useState(source?.min_vram_mb ?? 0);
   const [minDiskGb, setMinDiskGb] = useState(source?.min_disk_gb ?? 0);
-  const [priority, setPriority] = useState(source?.priority ?? 0);
+  // A copied job should not inherit a queue position assigned by reordering.
+  const [priority, setPriority] = useState(0);
   const [maxRetries, setMaxRetries] = useState(source?.max_retries);
   const [requireTagsText, setRequireTagsText] = useState(source?.require_tags?.join(', ') ?? '');
   const [collectGlob, setCollectGlob] = useState(source?.collect_glob ?? '');

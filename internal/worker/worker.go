@@ -863,30 +863,9 @@ func (s *Server) handleQueueReorder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	target := idx
-	switch strings.ToLower(strings.TrimSpace(req.Action)) {
-	case "front":
-		target = 0
-	case "back":
-		target = len(s.queue) - 1
-	case "up":
-		if target > 0 {
-			target--
-		}
-	case "down":
-		if target < len(s.queue)-1 {
-			target++
-		}
-	case "position":
-		target = req.Position
-		if target < 0 {
-			target = 0
-		}
-		if target >= len(s.queue) {
-			target = len(s.queue) - 1
-		}
-	default:
-		writeJSONError(w, http.StatusBadRequest, "action must be one of: front, back, up, down, position")
+	target, err := req.Target(idx, len(s.queue))
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 

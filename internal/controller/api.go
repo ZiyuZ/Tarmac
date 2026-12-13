@@ -50,6 +50,7 @@ func (c *Controller) routes() http.Handler {
 	mux.HandleFunc("GET /api/batches/{id}/metrics-summary", c.handleBatchMetricsSummary)
 	mux.HandleFunc("POST /api/batches/archive-completed", c.handleArchiveCompletedBatches)
 	mux.HandleFunc("POST /api/batches/purge", c.handlePurge)
+	mux.HandleFunc("POST /api/batches/{id}/reorder", c.handleReorderBatch)
 	mux.HandleFunc("POST /api/batches/{id}/archive", c.handleArchiveBatch)
 	mux.HandleFunc("POST /api/batches/{id}/unarchive", c.handleUnarchiveBatch)
 	mux.HandleFunc("POST /api/batches/submit", c.handleSubmitBatch)
@@ -1020,123 +1021,18 @@ func (c *Controller) handlePriorityJob(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	job, err := c.store.GetJob(r.Context(), id)
+	c.queueMu.Lock()
+	job, err := c.store.SetQueuedPriority(r.Context(), id, body.Priority)
+	if err == nil {
+		c.queueRevision++
+		c.events.Publish("queue_reordered", map[string]int{id: body.Priority})
+	}
+	c.queueMu.Unlock()
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	job.Priority = body.Priority
-	if err := c.store.UpdateJob(r.Context(), job); err != nil {
-		writeErr(w, err)
-		return
-	}
-	c.events.Publish("job_updated", job)
 	writeJSON(w, http.StatusOK, job)
-}
-
-func (c *Controller) handleReorderJob(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	var req model.WorkerReorderRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSONError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	job, err := c.store.GetJob(r.Context(), id)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	if job.Status != model.JobStatusQueued {
-		writeJSONError(w, http.StatusConflict, "only queued jobs can be reordered")
-		return
-	}
-
-	// If already dispatched to a Worker's internal queue, forward reorder directly.
-	if job.AssignedNode != "" && job.ExecutionID != "" {
-		client, ok := c.transport.Client(job.AssignedNode)
-		if !ok {
-			writeJSONError(w, http.StatusBadGateway, "worker client is not connected")
-			return
-		}
-		resp, err := client.ReorderQueue(r.Context(), job.ExecutionID, req)
-		if err != nil {
-			writeJSONError(w, http.StatusBadGateway, err.Error())
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{
-			"job_id":         job.ID,
-			"execution_id":   resp.ExecutionID,
-			"queue_position": resp.QueuePosition,
-		})
-		return
-	}
-
-	// Otherwise adjust priority within the Controller's queued jobs.
-	queued, err := c.store.ListJobs(r.Context(), store.JobFilter{Status: model.JobStatusQueued})
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	pending := make([]*model.Job, 0, len(queued))
-	curIdx := -1
-	for _, q := range queued {
-		if q.ExecutionID != "" {
-			continue
-		}
-		if q.ID == job.ID {
-			curIdx = len(pending)
-			continue
-		}
-		pending = append(pending, q)
-	}
-	if curIdx < 0 {
-		curIdx = len(pending)
-	}
-
-	var pos int
-	switch strings.ToLower(strings.TrimSpace(req.Action)) {
-	case "front":
-		pos = 0
-	case "back":
-		pos = len(pending)
-	case "up":
-		pos = curIdx - 1
-	case "down":
-		pos = curIdx + 1
-	case "position":
-		pos = req.Position
-	default:
-		writeJSONError(w, http.StatusBadRequest, "action must be one of: front, back, up, down, position")
-		return
-	}
-	if pos < 0 {
-		pos = 0
-	}
-	if pos > len(pending) {
-		pos = len(pending)
-	}
-
-	ordered := make([]*model.Job, 0, len(pending)+1)
-	ordered = append(ordered, pending[:pos]...)
-	ordered = append(ordered, job)
-	ordered = append(ordered, pending[pos:]...)
-
-	for idx, item := range ordered {
-		wantPriority := (len(ordered) - idx) * 10
-		if item.Priority != wantPriority {
-			item.Priority = wantPriority
-			if err := c.store.UpdateJob(r.Context(), item); err != nil {
-				writeErr(w, err)
-				return
-			}
-			c.events.Publish("job_updated", item)
-		}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"job_id":         job.ID,
-		"priority":       job.Priority,
-		"queue_position": pos,
-	})
 }
 
 func (c *Controller) handleJobLogs(w http.ResponseWriter, r *http.Request) {

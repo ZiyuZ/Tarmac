@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { queueWarnings } from '../src/components/analytics/queue.ts';
+import { queueOrder, queueWarnings } from '../src/components/analytics/queue.ts';
 import { en } from '../src/i18n/en.ts';
 import { zh } from '../src/i18n/zh.ts';
 
@@ -34,4 +34,36 @@ test('avoid duplicate node names and stale warnings while preserving capacity de
   assert.deepEqual(warnings(reasons, zh, { status: 'running' }), []);
   assert.deepEqual(warnings([{ code: 'no_node', detail: 'auto' }]), [zh.waiting.no_node]);
   assert.deepEqual(warnings([{ code: 'no_node', detail: 'gpu' }]), [zh.waiting.no_node + ' · gpu']);
+});
+
+test('queue positions follow controller order across batches after in-place priority updates', () => {
+  const jobs = ['A2', 'A1', 'B1', 'C1'].map((id) => ({
+    id, batch_id: id[0], status: 'queued', priority: 0, created_at: id === 'B1' ? 10 : 20,
+  }));
+  const before = queueOrder(jobs);
+  assert.deepEqual([...before.positions], [['B1', 1], ['A1', 2], ['A2', 3], ['C1', 4]]);
+  assert.equal(before.firstByBatch.get('A'), 2);
+  assert.ok(before.batchRank('B') < before.batchRank('A'));
+
+  jobs[0].priority = 10;
+  const after = queueOrder(jobs);
+  assert.deepEqual([...after.positions], [['A2', 1], ['B1', 2], ['A1', 3], ['C1', 4]]);
+  assert.deepEqual(after.jobsByBatch.get('A').map(j => j.id), ['A2', 'A1']);
+  assert.ok(after.batchRank('A') < after.batchRank('B'));
+  assert.deepEqual(jobs.map(j => j.id), ['A2', 'A1', 'B1', 'C1']);
+});
+
+test('dispatched and finished jobs stay outside the controller queue', () => {
+  const { positions, firstByBatch, jobsByBatch, batchRank } = queueOrder([
+    { id: 'done', batch_id: 'A', status: 'succeeded' },
+    { id: 'waiting', batch_id: 'A', status: 'queued', execution_id: '' },
+    { id: 'running', batch_id: 'A', status: 'running' },
+    { id: 'worker', batch_id: 'B', status: 'queued', execution_id: 'worker-q' },
+    { id: 'failed', batch_id: 'C', status: 'failed' },
+  ]);
+  assert.deepEqual([...positions], [['waiting', 1]]);
+  assert.deepEqual([...firstByBatch], [['A', 1]]);
+  assert.deepEqual(jobsByBatch.get('A').map(j => j.id), ['running', 'waiting', 'done']);
+  assert.ok(batchRank('A') < batchRank('C'));
+  assert.ok(batchRank('B') < batchRank('C'));
 });

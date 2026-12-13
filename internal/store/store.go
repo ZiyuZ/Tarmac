@@ -878,7 +878,7 @@ func (s *Store) ListJobs(ctx context.Context, filter JobFilter) ([]*model.Job, e
 	if len(conds) > 0 {
 		query += " WHERE " + strings.Join(conds, " AND ")
 	}
-	query += " ORDER BY priority DESC, created_at ASC, id ASC"
+	query += jobOrder
 
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {

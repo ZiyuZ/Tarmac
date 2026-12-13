@@ -336,7 +336,6 @@ func TestRetryFailureAndDownstreamBlock(t *testing.T) {
 
 func TestCycleRejectionCancelAndPriority(t *testing.T) {
 	env := setupTestController(t)
-	registerAndStartLocalNode(t, env)
 
 	// Cycle rejection -> 400.
 	code, _ := doJSONReq(t, "POST", env.baseURL+"/api/batches/submit", map[string]any{
@@ -367,6 +366,7 @@ func TestCycleRejectionCancelAndPriority(t *testing.T) {
 	if pCode != http.StatusOK {
 		t.Fatalf("priority update: %d", pCode)
 	}
+	registerAndStartLocalNode(t, env)
 
 	// Wait until running.
 	deadline := time.Now().Add(5 * time.Second)

@@ -56,6 +56,18 @@ tarmac result smoke-test
 
 要在远端运行项目，请将顶层的 `project_dir` 设为项目在控制器上的绝对路径，并替换示例中的命令和节点。如果需要在批次完成后唤醒 Agent，请先[配置回调](../skills/tarmac/references/callbacks.md)，再将上面的提交命令换成 `tarmac submit --notify-self batch.yaml`。
 
+## 调整排队顺序
+
+网页中，等待任务旁的 `#N` 是全局排队位置。点任务或批次右侧的上下箭头调整顺序。临时验证可以单独移到队首，也可以先调整批内顺序，再整批前移。
+
+```sh
+tarmac reorder --front <job_id>                 # 单个任务移至全局队首
+tarmac reorder --within-batch --front <job_id>  # 只在本批次内提前
+tarmac reorder --batch --front <batch_id>       # 整批移至队首
+```
+
+用 `--back` 可以移至队尾。整批移动保留批内顺序，只影响当前还在控制器等待派发的任务。运行中的任务继续执行。排在前面的任务仍需满足依赖和资源要求。
+
 ## 查看结果
 
 `tarmac result <job_id>` 返回本次执行的指标、结论和产物。对于[上报了指标](reporting.zh-CN.md)的任务，可以用 `tarmac compare --objective val/loss --goal min <batch_id>` 对比同批实验。

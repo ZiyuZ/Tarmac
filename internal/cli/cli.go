@@ -179,7 +179,7 @@ Commands:
   pull       Download job artifacts or output files
   cancel     Cancel a queued or running job
   retry      Retry a job
-  reorder    Move a queued job earlier or later in the queue
+  reorder    Move a queued job globally or within its batch, or move a whole batch
   archive    Archive one batch or all completed batches (--completed)
   unarchive  Restore an archived batch
   purge      Permanently delete archived batches and their files (--dry-run to preview)
@@ -907,51 +907,79 @@ func cmdSimpleJobAction(action string, args []string, stdout, stderr io.Writer) 
 }
 
 func cmdReorder(args []string, stdout, stderr io.Writer) error {
+	const usage = `tarmac reorder [--within-batch] (--front|--back|--up|--down|--pos N) <job_id>
+       tarmac reorder --batch (--front|--back) <batch_id>`
 	fs := flag.NewFlagSet("reorder", flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	fs.Usage = func() {
+		fmt.Fprintln(stderr, "Usage:", usage)
+		fs.PrintDefaults()
+	}
 	address := fs.String("address", "", "Controller URL")
 	fs.StringVar(address, "a", "", "Shorthand for --address")
-	front := fs.Bool("front", false, "Move job to the front of the queue")
-	back := fs.Bool("back", false, "Move job to the back of the queue")
-	up := fs.Bool("up", false, "Move job one position earlier")
-	down := fs.Bool("down", false, "Move job one position later")
-	pos := fs.Int("pos", -1, "Move job to 0-based queue position")
+	batch := fs.Bool("batch", false, "Move all pending jobs in a batch together, preserving their order")
+	within := fs.Bool("within-batch", false, "Move one job among its batch's pending jobs, keeping other batches in place")
+	var actions []string
+	move := func(name, help string) {
+		fs.BoolFunc(name, help, func(s string) error {
+			enabled, err := strconv.ParseBool(s)
+			if enabled {
+				actions = append(actions, name)
+			}
+			return err
+		})
+	}
+	move("front", "Move to the front of the queue")
+	move("back", "Move to the back of the queue")
+	move("up", "Move a job one position earlier")
+	move("down", "Move a job one position later")
+	var pos int
+	fs.Func("pos", "Move a job to a zero-based position `N`", func(s string) error {
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 0 {
+			return fmt.Errorf("expected a non-negative integer")
+		}
+		pos = n
+		actions = append(actions, "position")
+		return nil
+	})
 	textOut := fs.Bool("text", false, "Human-readable text output (default: JSON)")
 	fs.BoolVar(textOut, "t", false, "Shorthand for --text")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if fs.NArg() < 1 {
-		return fmt.Errorf("usage: tarmac reorder [--front|--back|--up|--down|--pos N] <job_id>")
+	if fs.NArg() != 1 || strings.TrimSpace(fs.Arg(0)) == "" {
+		return fmt.Errorf("usage: %s", usage)
 	}
-	action := ""
-	switch {
-	case *front:
-		action = "front"
-	case *back:
-		action = "back"
-	case *up:
-		action = "up"
-	case *down:
-		action = "down"
-	case *pos >= 0:
-		action = "position"
-	default:
-		return fmt.Errorf("specify one of --front, --back, --up, --down, or --pos <N>")
+	if len(actions) != 1 {
+		return fmt.Errorf("specify exactly one of --front, --back, --up, --down, or --pos N")
+	}
+	if *batch && *within {
+		return fmt.Errorf("--batch and --within-batch cannot be combined")
 	}
 
 	id := fs.Arg(0)
-	client := newAPIClient(*address)
+	action := actions[0]
+	kind, path := "job", "/api/jobs/"
 	payload := map[string]any{"action": action}
-	if action == "position" {
-		payload["position"] = *pos
+	if *batch {
+		if action != "front" && action != "back" {
+			return fmt.Errorf("--batch requires --front or --back")
+		}
+		kind, path = "batch", "/api/batches/"
+	} else if *within {
+		payload["scope"] = "batch"
 	}
-	_, raw, err := client.doJSON(context.Background(), http.MethodPost, fmt.Sprintf("/api/jobs/%s/reorder", url.PathEscape(id)), payload, nil)
+	if action == "position" {
+		payload["position"] = pos
+	}
+	client := newAPIClient(*address)
+	_, raw, err := client.doJSON(context.Background(), http.MethodPost, path+url.PathEscape(id)+"/reorder", payload, nil)
 	if err != nil {
 		return err
 	}
 	if *textOut {
-		fmt.Fprintf(stdout, "Reordered job %s (%s)\n", id, action)
+		fmt.Fprintf(stdout, "Reordered %s %s (%s)\n", kind, id, action)
 		return nil
 	}
 	fmt.Fprintln(stdout, string(raw))

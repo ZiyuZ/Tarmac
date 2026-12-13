@@ -25,7 +25,7 @@ export function StatusDot({ status }: { status: JobStatus }) {
   );
 }
 
-export function JobStatusBadge({ status }: { status: JobStatus }) {
+export function JobStatusBadge({ status, position }: { status: JobStatus; position?: number }) {
   const { t } = useI18n();
   const s = JOB_VARIANTS[status] ?? JOB_VARIANTS.queued;
   return (
@@ -34,6 +34,7 @@ export function JobStatusBadge({ status }: { status: JobStatus }) {
         className={`h-1.5 w-1.5 rounded-full ${s.dot} ${['syncing', 'running', 'collecting'].includes(status) ? 'animate-pulse' : ''}`}
       />
       {t.status[status] ?? status}
+      {position !== undefined && <span className="tabular-nums">#{position}</span>}
     </Badge>
   );
 }

@@ -55,6 +55,8 @@ type Controller struct {
 	settingsWriteMu sync.Mutex
 	purgeMu         sync.Mutex
 	dispatchLocks   [64]sync.Mutex
+	queueMu         sync.Mutex
+	queueRevision   uint64
 	connections     sync.Map // node ID -> *nodeConnection
 	connecting      sync.WaitGroup
 	mu              sync.RWMutex
@@ -752,6 +754,13 @@ func (c *Controller) claimJob(ctx context.Context, candidate *model.Job, plan *p
 	lock := c.dispatchLock(candidate.ID)
 	lock.Lock()
 	defer lock.Unlock()
+	// A move invalidates the entire scheduling pass, even if this particular
+	// job kept its old priority. Release before syncing or contacting the worker.
+	c.queueMu.Lock()
+	defer c.queueMu.Unlock()
+	if plan.queueRevision != c.queueRevision {
+		return nil, errQueueChanged
+	}
 	job, err := c.store.GetJob(ctx, candidate.ID)
 	if err != nil {
 		return nil, err

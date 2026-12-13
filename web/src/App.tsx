@@ -229,6 +229,13 @@ export function App() {
       const archived = new Set(ids);
       setBatches((prev) => prev.map((b) => (archived.has(b.id) ? { ...b, archived: true } : b)));
     },
+    onQueueReordered: (priorities) => {
+      setJobs((prev) => prev.map((job) =>
+        job.status === 'queued' && !job.execution_id && Object.hasOwn(priorities, job.id)
+          ? { ...job, priority: priorities[job.id] }
+          : job,
+      ));
+    },
     onJobUpdated: handleJobUpdated,
     onJobProgress: handleJobProgress,
     onReconnect: refreshAll,

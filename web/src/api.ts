@@ -118,6 +118,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ batch_ids: ids }),
     }),
+  reorderBatch: (id: string, action: 'front' | 'back') =>
+    request<void>(`/api/batches/${encodeURIComponent(id)}/reorder`, {
+      method: 'POST',
+      body: JSON.stringify({ action }),
+    }),
   archiveBatch: (id: string) =>
     request<Batch>(`/api/batches/${encodeURIComponent(id)}/archive`, { method: 'POST' }),
   unarchiveBatch: (id: string) =>
@@ -146,10 +151,10 @@ export const api = {
     ),
   retryJob: (id: string) =>
     request<Job>(`/api/jobs/${encodeURIComponent(id)}/retry`, { method: 'POST' }),
-  setJobPriority: (id: string, priority: number) =>
-    request<Job>(`/api/jobs/${encodeURIComponent(id)}/priority`, {
+  reorderJob: (id: string, action: 'front' | 'back', scope?: 'batch') =>
+    request<void>(`/api/jobs/${encodeURIComponent(id)}/reorder`, {
       method: 'POST',
-      body: JSON.stringify({ priority }),
+      body: JSON.stringify({ action, scope }),
     }),
   listJobAttempts: (id: string) => request<JobAttempt[]>(`/api/jobs/${encodeURIComponent(id)}/attempts`),
   getJobLogs: (id: string, offset = 0, attempt?: number) =>
