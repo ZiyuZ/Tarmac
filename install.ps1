@@ -12,8 +12,19 @@ Write-Host ""
 Write-Host "Tarmac Installer " -ForegroundColor White -NoNewline
 Write-Host "($Repo)" -ForegroundColor DarkGray
 
+$ReleaseTag = '\Av(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z'
+$InstalledVer = ""
+if (Test-Path $Dest) {
+    $VerOut = (& $Dest version 2>$null) -join "`n"
+    $InstalledVer = $VerOut -creplace '^tarmac ', ''
+    if ($LASTEXITCODE -ne 0 -or $InstalledVer -cnotmatch $ReleaseTag) {
+        throw "Refusing to replace a development or unknown build at $Dest."
+    }
+}
+
 # Resolve latest release tag via redirect first, with GitHub API fallback.
 $LatestTag = $env:TARMAC_VERSION
+if ($LatestTag -match '^[0-9]') { $LatestTag = "v$LatestTag" }
 if (-not $LatestTag) {
     Write-Step "Resolving latest release..."
     try {
@@ -37,18 +48,17 @@ if (-not $LatestTag) {
     }
 }
 
-$InstalledVer = ""
-if (Test-Path $Dest) {
-    try {
-        $VerOut = (& $Dest version 2>$null) -join ""
-        if ($VerOut -match "tarmac\s+(\S+)") {
-            $InstalledVer = $Matches[1]
-        }
-    } catch {}
+if ($LatestTag -cnotmatch $ReleaseTag) {
+    throw "Expected a release tag vX.Y.Z, got $LatestTag."
+}
+if ($InstalledVer) {
     if ($InstalledVer -eq $LatestTag) {
         Write-Ok "tarmac $LatestTag is already up to date ($Dest)."
         Write-Host ""
         exit 0
+    }
+    if ([version]$InstalledVer.Substring(1) -gt [version]$LatestTag.Substring(1)) {
+        throw "Refusing to downgrade tarmac from $InstalledVer to $LatestTag."
     }
 }
 

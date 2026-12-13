@@ -27,6 +27,18 @@ fail() { printf "  %s✗%s %s\n" "$C_RED" "$C_RESET" "$1" >&2; exit 1; }
 
 printf "\n%sTarmac Installer%s %s(%s)%s\n" "$C_BOLD" "$C_RESET" "$C_DIM" "$REPO" "$C_RESET"
 
+is_release() {
+  case "$1" in *[!v0-9.]*) return 1 ;; esac
+  printf '%s\n' "$1" | LC_ALL=C grep -Eq '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+}
+
+INSTALLED_VER=""
+if [ -f "$DEST" ]; then
+  INSTALLED_VER="$("$DEST" version 2>/dev/null)" || fail "Cannot identify the existing installation at $DEST."
+  INSTALLED_VER="${INSTALLED_VER#tarmac }"
+  is_release "$INSTALLED_VER" || fail "Refusing to replace a development or unknown build at $DEST."
+fi
+
 command -v curl >/dev/null 2>&1 || fail "curl is required to install tarmac."
 
 OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
@@ -45,6 +57,7 @@ esac
 
 # Resolve latest release tag: try redirect first (no API rate limit), then GitHub API fallback.
 LATEST_TAG="${TARMAC_VERSION:-}"
+case "$LATEST_TAG" in [0-9]*) LATEST_TAG="v$LATEST_TAG" ;; esac
 if [ -z "$LATEST_TAG" ]; then
   step "Resolving latest release..."
   EFFECTIVE_URL="$(curl -fsSL -o /dev/null -w '%{url_effective}' "https://github.com/${REPO}/releases/latest" 2>/dev/null || true)"
@@ -66,14 +79,15 @@ if [ -z "$LATEST_TAG" ]; then
   fi
 fi
 
-INSTALLED_VER=""
-if [ -x "$DEST" ]; then
-  INSTALLED_VER="$("$DEST" version 2>/dev/null | awk '{print $2}' || true)"
+is_release "$LATEST_TAG" || fail "Expected a release tag vX.Y.Z, got $LATEST_TAG."
+if [ -n "$INSTALLED_VER" ]; then
   if [ "$INSTALLED_VER" = "$LATEST_TAG" ]; then
     ok "tarmac ${C_BOLD}${LATEST_TAG}${C_RESET} is already up to date ${C_DIM}(${DEST})${C_RESET}"
     printf "\n"
     exit 0
   fi
+  OLDER="$(printf '%s\n' "$INSTALLED_VER" "$LATEST_TAG" | LC_ALL=C sort -V | head -n 1)"
+  [ "$OLDER" = "$INSTALLED_VER" ] || fail "Refusing to downgrade tarmac from $INSTALLED_VER to $LATEST_TAG."
 fi
 
 ASSET="tarmac-${OS}-${ARCH}"

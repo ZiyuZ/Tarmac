@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -13,12 +14,18 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/mattn/go-isatty"
 )
+
+// Only final release tags participate in updates. Git describe output such as
+// v0.6.1-4-gf73d880 would otherwise sort as a prerelease of v0.6.1.
+var releaseTag = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
 
 const (
 	defaultReleaseRepo   = "ZiyuZ/Tarmac"
@@ -62,16 +69,19 @@ func defaultUpdateConfig() updateConfig {
 		detectServices: detectInstalledServices,
 	}
 }
+
 type updateResult struct {
-	CurrentVersion  string `json:"current_version"`
-	TargetVersion   string `json:"target_version"`
-	UpdateAvailable bool   `json:"update_available"`
-	Updated         bool   `json:"updated"`
-	Asset           string `json:"asset,omitempty"`
+	CurrentVersion  string   `json:"current_version"`
+	TargetVersion   string   `json:"target_version"`
+	UpdateAvailable bool     `json:"update_available"`
+	Updated         bool     `json:"updated"`
+	Skipped         string   `json:"skipped,omitempty"`
+	Asset           string   `json:"asset,omitempty"`
 	SHA256          string   `json:"sha256,omitempty"`
 	BinaryPath      string   `json:"binary_path,omitempty"`
 	RestartHints    []string `json:"restart_hints,omitempty"`
 }
+
 func cleanupOldExecutable() {
 	p, err := os.Executable()
 	if err != nil || p == "" {
@@ -92,8 +102,8 @@ func runUpdate(args []string, stdout, stderr io.Writer, cfg updateConfig) error 
 	fs.SetOutput(stderr)
 	checkOnly := fs.Bool("check", false, "Check for updates without installing")
 	fs.BoolVar(checkOnly, "c", false, "Shorthand for --check")
-	targetVer := fs.String("version", "", "Install a specific release tag (e.g. v0.1.0)")
-	force := fs.Bool("force", false, "Reinstall even if already on the target version")
+	targetVer := fs.String("version", "", "Select a release tag (vX.Y.Z). Downgrades are blocked")
+	force := fs.Bool("force", false, "Allow reinstalling the same release")
 	fs.BoolVar(force, "f", false, "Shorthand for --force")
 	jsonOut := fs.Bool("json", false, "Output JSON")
 	fs.BoolVar(jsonOut, "j", false, "Shorthand for --json")
@@ -102,6 +112,17 @@ func runUpdate(args []string, stdout, stderr io.Writer, cfg updateConfig) error 
 	}
 
 	ui := newTermUI(stdout, !*jsonOut)
+	current := releaseTag.FindStringSubmatch(cfg.currentVersion)
+	if current == nil {
+		if !*checkOnly {
+			return fmt.Errorf("tarmac %s is a development build, rebuild it from source", cfg.currentVersion)
+		}
+		if *jsonOut {
+			return writeJSON(stdout, updateResult{CurrentVersion: cfg.currentVersion, Skipped: "development_build"})
+		}
+		ui.info("Skipping release check for development build %s", ui.dim(cfg.currentVersion))
+		return nil
+	}
 
 	asset, err := releaseAssetName(cfg.goos, cfg.goarch)
 	if err != nil {
@@ -119,8 +140,19 @@ func runUpdate(args []string, stdout, stderr io.Writer, cfg updateConfig) error 
 		if err != nil {
 			return err
 		}
-	} else if len(tag) > 0 && tag[0] >= '0' && tag[0] <= '9' {
+	} else if tag[0] >= '0' && tag[0] <= '9' {
 		tag = "v" + tag
+	}
+	target := releaseTag.FindStringSubmatch(tag)
+	if target == nil {
+		return fmt.Errorf("expected a release tag vX.Y.Z, got %q", tag)
+	}
+	// Canonical decimal components sort by width, then lexically.
+	order := slices.CompareFunc(target[1:], current[1:], func(a, b string) int {
+		return cmp.Or(cmp.Compare(len(a), len(b)), strings.Compare(a, b))
+	})
+	if order < 0 && !*checkOnly && (*force || *targetVer != "") {
+		return fmt.Errorf("refusing to downgrade tarmac from %s to %s", cfg.currentVersion, tag)
 	}
 
 	exePath, err := cfg.resolveExePath()
@@ -128,38 +160,31 @@ func runUpdate(args []string, stdout, stderr io.Writer, cfg updateConfig) error 
 		return fmt.Errorf("locate current executable: %w", err)
 	}
 
-	updateAvailable := cfg.currentVersion != tag
 	res := updateResult{
 		CurrentVersion:  cfg.currentVersion,
 		TargetVersion:   tag,
-		UpdateAvailable: updateAvailable,
+		UpdateAvailable: order > 0,
 		Asset:           asset,
 		BinaryPath:      exePath,
 	}
 
-	if *checkOnly {
+	if *checkOnly || order < 0 || (order == 0 && !*force) {
 		if *jsonOut {
 			return writeJSON(stdout, res)
 		}
-		if updateAvailable {
+		if res.UpdateAvailable {
 			ui.info("Update available: %s -> %s", ui.dim(cfg.currentVersion), ui.boldGreen(tag))
 			ui.muted("Run `tarmac update` to install.")
+		} else if order < 0 {
+			ui.info("Installed tarmac %s is newer than %s", ui.bold(cfg.currentVersion), ui.dim(tag))
 		} else {
 			ui.ok("tarmac %s is already up to date (%s)", ui.bold(tag), ui.dim(exePath))
 		}
 		return nil
 	}
 
-	if !updateAvailable && !*force {
-		if *jsonOut {
-			return writeJSON(stdout, res)
-		}
-		ui.ok("tarmac %s is already up to date (%s)", ui.bold(tag), ui.dim(exePath))
-		return nil
-	}
-
 	if !*jsonOut {
-		if updateAvailable {
+		if res.UpdateAvailable {
 			ui.info("Updating tarmac %s -> %s (%s)", ui.dim(cfg.currentVersion), ui.boldCyan(tag), ui.dim(asset))
 		} else {
 			ui.info("Reinstalling tarmac %s (%s)", ui.boldCyan(tag), ui.dim(asset))
