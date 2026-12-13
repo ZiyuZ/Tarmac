@@ -1,5 +1,5 @@
 import { useSystemSettings } from './hooks/useSystemSettings';
-import { usePreviewPopover } from './hooks/usePreviewPopover';
+import { ClusterStatus } from './components/ClusterStatus';
 import { useFeedback } from './components/ui/feedback';
 import { installState, installWebApp, subscribeInstall } from './pwa';
 import {
@@ -24,12 +24,11 @@ import {
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
-  Server,
   Settings,
   Sun,
 } from 'lucide-react';
 import { api } from './api';
-import { interpolate, useI18n } from './i18n';
+import { useI18n } from './i18n';
 import type { Batch, Job, JobProgressEvent, Node, Notifier } from './types';
 import { useTheme } from './hooks/useTheme';
 import { useGlobalSSE } from './hooks/useSSE';
@@ -37,9 +36,7 @@ import { CommandPalette } from './components/CommandPalette';
 import { JobDetailView } from './components/JobDetailView';
 import { BatchesView } from './components/BatchesView';
 import { NewJobModal } from './components/NewJobModal';
-import { Badge } from './components/ui/badge';
 import { Button } from './components/ui/button';
-import { Popover, PopoverContent, PopoverTrigger } from './components/ui/popover';
 import { Tooltip, TooltipContent, TooltipTrigger } from './components/ui/tooltip';
 import { Alert } from './components/ui/alert';
 import { LoadingState } from './components/ui/loading-state';
@@ -119,8 +116,6 @@ export function App() {
   const [searchRequest, setSearchRequest] = useState(0);
   const [newJobOpen, setNewJobOpen] = useState(false);
   const [newJobBatchId, setNewJobBatchId] = useState<string>('');
-  const servicePanel = usePreviewPopover();
-  const nodesPanel = usePreviewPopover();
   const { canEdit, receive, setConnected, error: saveError } = useSystemSettings();
   const feedback = useFeedback();
   const install = useSyncExternalStore(subscribeInstall, installState);
@@ -253,7 +248,6 @@ export function App() {
       ).length,
     [jobs],
   );
-  const onlineNodes = useMemo(() => nodes.filter((n) => n.status === 'online').length, [nodes]);
 
   const navItems: {
     id: NavTab;
@@ -366,89 +360,7 @@ export function App() {
           })}
         </nav>
 
-        {/* Sidebar Footer: Controller Status + Collapse Toggle */}
-        <div className="flex shrink-0 items-center sm:block sm:space-y-1 sm:border-t sm:border-[var(--border-hairline)] sm:p-2">
-          <Popover {...servicePanel.root}>
-            <PopoverTrigger asChild>
-              <button
-                type="button"
-                className="flex h-10 w-full min-w-0 cursor-pointer items-center justify-center gap-2 overflow-hidden rounded-lg px-3 text-[11px] font-medium whitespace-nowrap text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] sm:h-8 sm:justify-start sm:px-2.5"
-                {...servicePanel.trigger}
-                aria-label={t.settings.controllerTitle}
-              >
-                <span className="flex size-4 shrink-0 items-center justify-center">
-                  <span
-                    className={`size-2 rounded-full ${
-                      connected ? 'bg-emerald-500' : 'bg-amber-500 motion-safe:animate-pulse'
-                    }`}
-                  />
-                </span>
-                <span className="hidden shrink-0 sm:@min-[9.5rem]/rail:block">
-                  {connected ? t.settings.connected : t.settings.disconnected}
-                </span>
-                <span className="ml-auto hidden min-w-0 truncate font-mono text-[10px] text-[var(--text-muted)] sm:@min-[9.5rem]/rail:block">
-                  {version}
-                </span>
-              </button>
-            </PopoverTrigger>
-            <PopoverContent
-              {...servicePanel.panel}
-              side="right"
-              align="end"
-              className="w-72 max-w-[min(18rem,calc(100vw-3.5rem))] p-0"
-            >
-              <div className="border-b border-[var(--border-hairline)] px-3.5 py-2.5">
-                <div className="text-xs font-semibold text-[var(--text-primary)]">
-                  {t.settings.controllerTitle}
-                </div>
-              </div>
-              <div className="space-y-2.5 px-3.5 py-3 text-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="shrink-0 text-[11px] text-[var(--text-muted)]">
-                    {t.settings.controllerVersion}
-                  </span>
-                  <code className="min-w-0 text-right font-mono text-[11px] [overflow-wrap:anywhere]">
-                    {version || '—'}
-                  </code>
-                </div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] text-[var(--text-muted)]">
-                    {t.settings.endpoint}
-                  </span>
-                  <code className="text-right font-mono text-[11px] text-[var(--text-primary)] [overflow-wrap:anywhere]">
-                    {typeof window !== 'undefined'
-                      ? window.location.origin
-                      : 'http://127.0.0.1:7700'}
-                  </code>
-                </div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] text-[var(--text-muted)]">
-                    {t.settings.sseStatus}
-                  </span>
-                  <Badge variant={connected ? 'success' : 'warning'}>
-                    <span
-                      className={`h-1.5 w-1.5 rounded-full ${
-                        connected ? 'bg-emerald-500' : 'bg-amber-500 animate-pulse'
-                      }`}
-                    />
-                    {connected ? t.settings.connected : t.settings.disconnected}
-                  </Badge>
-                </div>
-                <div className="flex items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-2">
-                  <span className="text-[11px] text-[var(--text-muted)]">
-                    {t.settings.clusterSummary}
-                  </span>
-                  <span className="text-right text-[11px] tabular-nums text-[var(--text-secondary)]">
-                    {interpolate(t.settings.jobsCount, {
-                      running: runningCount,
-                      total: jobs.length,
-                    })}
-                  </span>
-                </div>
-              </div>
-            </PopoverContent>
-          </Popover>
-
+        <div className="hidden shrink-0 border-t border-[var(--border-hairline)] p-2 sm:block">
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
@@ -519,132 +431,15 @@ export function App() {
                   : []),
               ]}
             />
-            {/* Nodes Online Summary Popover */}
-            <Popover {...nodesPanel.root}>
-              <PopoverTrigger asChild>
-                <Button
-                  variant="ghost"
-                  {...nodesPanel.trigger}
-                  aria-label={t.app.clusterOverview}
-                  size="default"
-                  className="px-2"
-                >
-                  <span
-                    className={`h-2 w-2 rounded-full ${
-                      onlineNodes > 0 ? 'bg-emerald-500' : 'bg-zinc-400'
-                    }`}
-                  />
-                  <span className="text-xs tabular-nums sm:hidden">
-                    {onlineNodes}/{nodes.length}
-                  </span>
-                  <span className="hidden sm:inline tabular-nums text-[11px]">
-                    {interpolate(t.app.nodesOnline, {
-                      online: onlineNodes,
-                      total: nodes.length,
-                    })}
-                  </span>
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent {...nodesPanel.panel} className="w-80 p-0">
-                <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-3.5 py-2.5">
-                  <span className="text-xs font-semibold text-[var(--text-primary)]">
-                    {t.app.clusterOverview}
-                  </span>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="xs"
-                    onClick={() => {
-                      nodesPanel.close();
-                      setNav('nodes');
-                    }}
-                  >
-                    {t.app.viewAllNodes}
-                  </Button>
-                </div>
-                <div className="max-h-72 divide-y divide-[var(--border-hairline)] overflow-y-auto">
-                  {nodes.length === 0 ? (
-                    <div className="px-3.5 py-4 text-center text-xs text-[var(--text-muted)]">
-                      {t.app.noNodesConfigured}
-                    </div>
-                  ) : (
-                    nodes.map((node) => {
-                      const gpuCount = node.gpu_snapshot?.length ?? 0;
-                      const vramUsed = (node.gpu_snapshot ?? []).reduce(
-                        (s, g) => s + g.memory_used_mb,
-                        0,
-                      );
-                      const vramTotal = (node.gpu_snapshot ?? []).reduce(
-                        (s, g) => s + g.memory_total_mb,
-                        0,
-                      );
-                      const avgUtil =
-                        gpuCount > 0
-                          ? Math.round(
-                              (node.gpu_snapshot ?? []).reduce((s, g) => s + g.utilization, 0) /
-                                gpuCount,
-                            )
-                          : 0;
+            <ClusterStatus
+              connected={connected}
+              version={version}
+              nodes={ready.nodes && !failures.nodes ? nodes : undefined}
+              running={runningCount}
+              total={jobs.length}
+              onShowNodes={() => setNav('nodes')}
+            />
 
-                      return (
-                        <button
-                          key={node.id}
-                          type="button"
-                          onClick={() => {
-                            nodesPanel.close();
-                            setNav('nodes');
-                          }}
-                          className="w-full px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--bg-hover)]/60 cursor-pointer"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="flex min-w-0 items-center gap-1.5 font-mono text-xs font-medium text-[var(--text-primary)] [overflow-wrap:anywhere]">
-                              <span
-                                className={`h-1.5 w-1.5 rounded-full ${
-                                  node.status === 'online'
-                                    ? 'bg-emerald-500'
-                                    : node.status === 'error'
-                                      ? 'bg-rose-500'
-                                      : 'bg-zinc-400'
-                                }`}
-                              />
-                              <Server className="h-3 w-3 text-[var(--text-muted)]" />
-                              {node.id}
-                            </span>
-                            <span className="tabular-nums font-mono text-[10px] text-[var(--text-muted)]">
-                              {t.status[node.status] ?? node.status}
-                            </span>
-                          </div>
-                          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 tabular-nums font-mono text-[10px] text-[var(--text-secondary)]">
-                            {node.cpu_percent !== undefined && (
-                              <span>
-                                {t.nodes.cpu} {node.cpu_percent.toFixed(0)}%
-                              </span>
-                            )}
-                            {node.mem_total_mb ? (
-                              <span>
-                                {t.nodes.ram}{' '}
-                                {(node.mem_used_mb ?? 0) > 0
-                                  ? ((node.mem_used_mb ?? 0) / 1024).toFixed(1)
-                                  : '0.0'}
-                                /{(node.mem_total_mb / 1024).toFixed(1)}G
-                              </span>
-                            ) : null}
-                            {gpuCount > 0 && (
-                              <span>
-                                GPU {(vramUsed / 1024).toFixed(1)}/{(vramTotal / 1024).toFixed(1)}G
-                                · {avgUtil}%
-                              </span>
-                            )}
-                          </div>
-                        </button>
-                      );
-                    })
-                  )}
-                </div>
-              </PopoverContent>
-            </Popover>
-
-            <span aria-hidden="true" className="mx-1 h-4 w-px bg-[var(--border-hairline)]" />
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
