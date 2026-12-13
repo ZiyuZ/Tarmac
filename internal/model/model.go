@@ -390,7 +390,7 @@ type NotificationLog struct {
 
 // WorkerProtocolVersion changes only when the controller and worker can no
 // longer exchange requests safely. Zero denotes an undeclared protocol.
-const WorkerProtocolVersion = 1
+const WorkerProtocolVersion = 2
 
 // WorkerHealthResponse is returned by GET /health.
 type WorkerHealthResponse struct {
@@ -504,10 +504,11 @@ type WorkerStatusResponse struct {
 
 // WorkerExecRequest is the payload for POST /exec.
 type WorkerExecRequest struct {
-	ResourceRoot string `json:"resource_root,omitempty"`
-	Project      string `json:"project,omitempty"`
-	StorageID    string `json:"storage_id"`
-	InjectPython bool   `json:"inject_python,omitempty"`
+	References   []ExternalResource `json:"references,omitempty"`
+	ResourceRoot string             `json:"resource_root,omitempty"`
+	Project      string             `json:"project,omitempty"`
+	StorageID    string             `json:"storage_id"`
+	InjectPython bool               `json:"inject_python,omitempty"`
 
 	ExecutionID  string            `json:"execution_id"`
 	JobID        string            `json:"job_id"`

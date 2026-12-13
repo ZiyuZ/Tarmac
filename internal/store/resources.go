@@ -61,7 +61,15 @@ func (s *Store) SaveExternalResource(ctx context.Context, node string, ref model
 	}
 	// A Linux process has a per-environment-string limit. Bound each half
 	// before committing so an oversized registry cannot break future jobs.
-	data, err := resourceMapping(ctx, tx, node, ref.Project, false)
+	refs, err := visibleReferences(ctx, tx, node, ref.Project, false)
+	if err != nil {
+		return err
+	}
+	paths := make(map[string]string, len(refs))
+	for _, entry := range refs {
+		paths[entry.Name] = entry.Path
+	}
+	data, err := json.Marshal(paths)
 	if err != nil {
 		return err
 	}
@@ -87,35 +95,28 @@ func checkReferenceChange(result sql.Result, err error) error {
 	return err
 }
 
-// ExternalResourceEnv takes one snapshot of the two visible scopes. A slash
-// cannot occur in a name, so even identical names have distinct keys.
-func (s *Store) ExternalResourceEnv(ctx context.Context, node, project string) (string, error) {
-	data, err := resourceMapping(ctx, s.db, node, project, true)
-	return string(data), err
+// VisibleReferences snapshots the selected project and the shared scope in
+// one query. Registration tokens must never reach a job.
+func (s *Store) VisibleReferences(ctx context.Context, node, project string) ([]model.ExternalResource, error) {
+	return visibleReferences(ctx, s.db, node, project, true)
 }
 
-func resourceMapping(ctx context.Context, db interface {
+func visibleReferences(ctx context.Context, db interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-}, node, project string, includeShared bool) ([]byte, error) {
+}, node, project string, includeShared bool) ([]model.ExternalResource, error) {
 	rows, err := db.QueryContext(ctx, `SELECT project, name, path FROM external_resources
-		WHERE node_id = ? AND (project = ? OR (? AND project = ''))`, node, project, includeShared)
+		WHERE node_id = ? AND (project = ? OR (? AND project = '')) ORDER BY project, name`, node, project, includeShared)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	paths := map[string]string{}
+	var refs []model.ExternalResource
 	for rows.Next() {
-		var scope, name, path string
-		if err := rows.Scan(&scope, &name, &path); err != nil {
+		var ref model.ExternalResource
+		if err := rows.Scan(&ref.Project, &ref.Name, &ref.Path); err != nil {
 			return nil, err
 		}
-		if scope == "" {
-			name = "shared/" + name
-		}
-		paths[name] = path
+		refs = append(refs, ref)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return json.Marshal(paths)
+	return refs, rows.Err()
 }

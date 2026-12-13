@@ -22,27 +22,12 @@ func (s *Server) handlePurgeOutput(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	owner := callerOwner(r.Context())
-	base := s.cfg.DataDir
-	if owner != "" {
-		base = filepath.Join(base, "owners", owner)
-	}
-	dir, err := s.resolveWorkerPath(owner, req.OutputDir)
-	if err != nil || dir == "" {
-		writeJSONError(w, 400, "invalid output path")
-		return
-	}
-	dir, err = filepath.Abs(dir)
+	base, rel, err := s.outputLocation(owner, req.OutputDir, req.BatchID, req.JobName)
 	if err != nil {
-		writeJSONError(w, 400, err.Error())
+		writeJSONError(w, http.StatusForbidden, err.Error())
 		return
 	}
-	rel, err := filepath.Rel(base, dir)
-	suffix := filepath.Join("jobs", req.BatchID, req.JobName)
-	if err != nil || !filepath.IsLocal(rel) || (rel != suffix && !strings.HasSuffix(rel, string(filepath.Separator)+suffix)) ||
-		(owner == "" && strings.HasPrefix(rel, "owners"+string(filepath.Separator))) {
-		writeJSONError(w, http.StatusForbidden, "output is outside this worker's job storage")
-		return
-	}
+	dir := filepath.Join(base, rel)
 	// An existing execution marker can establish the location during a read-only
 	// inspection. Empty or absent paths require a previously recorded identity.
 	expected := req.StorageID
@@ -92,6 +77,26 @@ func (s *Server) handlePurgeOutput(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, model.WorkerPurgeResponse{StorageID: expected, Bytes: size, Removed: !req.DryRun})
 }
 
+// Both storage reporting and cleanup must prove an output belongs to the
+// requested job and worker. No path supplied by a job is used as a root.
+func (s *Server) outputLocation(owner, raw, batch, name string) (string, string, error) {
+	base := s.cfg.DataDir
+	if owner != "" {
+		base = filepath.Join(base, "owners", owner)
+	}
+	dir, err := s.resolveWorkerPath(owner, raw)
+	if err != nil || dir == "" || !model.ValidPathComponent(batch) || !model.ValidPathComponent(name) {
+		return "", "", errors.New("invalid output identity")
+	}
+	rel, err := filepath.Rel(base, dir)
+	suffix := filepath.Join("jobs", batch, name)
+	if err != nil || !filepath.IsLocal(rel) || (rel != suffix && !strings.HasSuffix(rel, string(filepath.Separator)+suffix)) ||
+		(owner == "" && strings.HasPrefix(rel, "owners"+string(filepath.Separator))) {
+		return "", "", errors.New("output is outside this worker's job storage")
+	}
+	return base, rel, nil
+}
+
 func purgeOutput(ctx context.Context, root *os.Root, rel string, req model.WorkerPurgeRequest) (int64, error) {
 	info, err := purgefs.Inspect(root, rel)
 	if err == nil && info == nil && req.StorageID == "" {
@@ -121,18 +126,7 @@ func purgeOutput(ctx context.Context, root *os.Root, rel string, req model.Worke
 		}
 		defer func() { releaseLockFile(lock) }()
 	}
-	entries, err := fs.ReadDir(dir.FS(), ".")
-	if err != nil {
-		return 0, err
-	}
-	// Keep evidence of ownership until every other file has gone. Empty
-	// directories can remain after an interruption between the last two unlinks.
-	if req.StorageID == "" || (len(entries) > 0 && !(len(entries) == 1 && entries[0].Name() == ".tarmac.lock")) {
-		if err := verifyOutputOwner(dir, req.ExecutionIDs); err != nil {
-			return 0, err
-		}
-	}
-	size, err := purgefs.Size(ctx, dir, ".")
+	size, entries, err := measureOutput(ctx, dir, req.ExecutionIDs, req.StorageID != "")
 	if err != nil || req.DryRun {
 		return size, err
 	}
@@ -194,4 +188,21 @@ func verifyOutputOwner(dir *os.Root, ids []string) error {
 		return errors.New("output belongs to a different execution")
 	}
 	return nil
+}
+
+// A job may be writing its output during a read-only scan. No process lock is
+// acquired by this function. Only cleanup takes the lock before calling it.
+func measureOutput(ctx context.Context, dir *os.Root, ids []string, verifiedStorage bool) (int64, []fs.DirEntry, error) {
+	entries, err := fs.ReadDir(dir.FS(), ".")
+	if err != nil {
+		return 0, nil, err
+	}
+	// Empty directories can remain after interrupted cleanup.
+	if !verifiedStorage || (len(entries) > 0 && !(len(entries) == 1 && entries[0].Name() == ".tarmac.lock")) {
+		if err := verifyOutputOwner(dir, ids); err != nil {
+			return 0, nil, err
+		}
+	}
+	size, err := purgefs.Size(ctx, dir, ".")
+	return size, entries, err
 }

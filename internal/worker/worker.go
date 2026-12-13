@@ -221,6 +221,9 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("POST /enroll", s.handleEnroll)
 	mux.HandleFunc("GET /health", s.withAuth(s.handleHealth))
 	mux.HandleFunc("GET /status", s.withAuth(s.handleStatus))
+	mux.HandleFunc("POST /resources/resolve", s.withAuth(s.handleResolveResources))
+	mux.HandleFunc("POST /resources/delete-source", s.withAuth(s.handleDeleteSource))
+	mux.HandleFunc("POST /storage", s.withAuth(s.handleStorage))
 	mux.HandleFunc("POST /purge", s.withAuth(s.handlePurgeOutput))
 	mux.HandleFunc("POST /exec", s.withAuth(s.handleExec))
 	for _, method := range []string{"GET", "PUT", "DELETE"} {
@@ -398,7 +401,7 @@ func (s *Server) handleExec(w http.ResponseWriter, r *http.Request) {
 
 	s.resourceMu.RLock()
 	defer s.resourceMu.RUnlock()
-	if err := s.prepareResources(caller, &req); err != nil {
+	if err := s.prepareResources(r.Context(), caller, &req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("prepare resources: %v", err))
 		return
 	}

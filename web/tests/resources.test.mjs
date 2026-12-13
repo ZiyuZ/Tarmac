@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  externalURL, filterExternal, resourceExpression, resourceURL, validExternalPath, validResourceName,
+  externalURL, resourceRows, resourceExpression, resourceURL, validExternalPath, validResourceName,
 } from '../src/resources.ts';
 
 const project = (...parts) => ({ node: 'gpu#1', scope: 'project', parts });
@@ -73,17 +73,40 @@ test('external references use a separate controller endpoint and absolute POSIX 
   }
 });
 
-test('external search intersects scope with names or paths even for projects named like filter options', () => {
-  const entries = [
-    { project: 'shared', name: 'Checkpoint', path: '/mnt/run' },
-    { project: '', name: 'Checkpoint', path: '/mnt/backup' },
-    { project: 'projects', name: 'Inputs', path: '/data/Training' },
-  ];
-  const search = (scope, query = '') => filterExternal(entries, scope, query);
-  assert.deepEqual(search('all', ' CHECK '), entries.slice(0, 2));
-  assert.deepEqual(search('shared'), [entries[1]]);
-  assert.deepEqual(search('projects'), [entries[0], entries[2]]);
-  assert.deepEqual(search('projects', '/backup'), []);
-  assert.deepEqual(search('project:shared'), [entries[0]]);
-  assert.deepEqual(search('project:projects', 'training'), [entries[2]]);
+const references = [
+  { project: 'shared', name: 'Checkpoint', path: '/mnt/run' },
+  { project: '', name: 'Checkpoint', path: '/mnt/backup' },
+  { project: 'vision', name: 'Inputs', path: '/data/Training' },
+  { project: 'shared', name: 'Labels', path: '/data/labels' },
+];
+
+test('projects with only references appear once, without fictitious file metadata', () => {
+  const vision = { name: 'vision', is_dir: true, mod_time: 1, size: 42 };
+  const rows = resourceRows(project(), [vision], references);
+  assert.deepEqual(rows, [{ name: 'shared' }, { name: 'vision', managed: vision }]);
+  assert.deepEqual(resourceRows(project(), [], references).map(row => row.name), ['shared', 'vision']);
+  assert.deepEqual(resourceRows(project(), [], references, ' /data/train '), [{ name: 'vision' }]);
+  assert.deepEqual(resourceRows(project(), [], references, 'backup'), []);
+});
+
+test('references belong only to their own root, including a project named shared', () => {
+  const refs = (loc, query) => resourceRows(loc, [], references, query).map(row => row.reference);
+  assert.deepEqual(refs(project('shared')), [references[0], references[3]]);
+  assert.deepEqual(refs(shared()), [references[1]]);
+  assert.deepEqual(refs(project('vision'), 'INP'), [references[2]]);
+  assert.deepEqual(refs(project('vision'), 'train'), [references[2]]);
+  assert.deepEqual(refs(project('vision', 'nested')), []);
+  assert.deepEqual(refs(shared('nested')), []);
+});
+
+test('folders sort first and references never inherit managed file actions or tokens', () => {
+  const file = { name: 'Checkpoint', token: 'file-token', is_dir: false };
+  const folder = { name: 'Models', is_dir: true };
+  const rows = resourceRows(shared(), [file, folder], references);
+  assert.deepEqual(rows, [
+    { name: 'Models', managed: folder },
+    { name: 'Checkpoint', managed: file },
+    { name: 'Checkpoint', reference: references[1] },
+  ]);
+  assert.deepEqual(resourceRows(shared(), [file, folder], references, 'models'), [rows[0]]);
 });

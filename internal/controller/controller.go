@@ -54,6 +54,8 @@ type Controller struct {
 
 	settingsWriteMu sync.Mutex
 	purgeMu         sync.Mutex
+	storage         storageCache
+	resourceLocks   [64]sync.RWMutex
 	dispatchLocks   [64]sync.Mutex
 	batchLocks      [64]sync.Mutex
 	queueMu         sync.Mutex
@@ -744,6 +746,12 @@ func applyGPUThreshold(node *model.Node, settings model.Settings) {
 	}
 }
 
+// Keep a reference snapshot valid through worker admission and serialize edits
+// with checks against the same node’s managed names.
+func (c *Controller) resourceLock(id string) *sync.RWMutex {
+	return &c.resourceLocks[crc32.ChecksumIEEE([]byte(id))%uint32(len(c.resourceLocks))]
+}
+
 // Bound lock storage while allowing cancellation of unrelated jobs during a
 // worker request. Never hold a dispatch lock during workspace synchronization.
 func (c *Controller) dispatchLock(id string) *sync.Mutex {
@@ -908,10 +916,13 @@ func (c *Controller) dispatchJob(ctx context.Context, candidate *model.Job, plan
 	// Snapshot the selected node's references after sync, without persisting
 	// machine-specific paths in the submitted job or carrying them into retries.
 	var execResp *model.WorkerExecResponse
-	request.Env["TARMAC_EXTERNAL_RESOURCES"], err = c.store.ExternalResourceEnv(ctx, node.ID, plan.project)
+	resources := c.resourceLock(node.ID)
+	resources.RLock()
+	request.References, err = c.store.VisibleReferences(ctx, node.ID, plan.project)
 	if err == nil {
 		execResp, err = client.Exec(ctx, request)
 	}
+	resources.RUnlock()
 	if err != nil {
 		job.Status = model.JobStatusFailed
 		job.FailureReason = fmt.Sprintf("worker exec failed: %v", err)

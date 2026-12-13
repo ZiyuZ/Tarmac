@@ -1,13 +1,13 @@
 import { useState } from 'react';
 import { interpolate, useI18n } from '../../i18n';
-import { validResourceName, type ResourceEntry } from '../../resources';
+import { validResourceName } from '../../resources';
 import { Button } from '../ui/button';
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../ui/dialog';
 import { FieldLabel, Input } from '../ui/input';
 
 interface Props {
   projects: boolean;
-  entries: ResourceEntry[];
+  entries: { name: string }[];
   onClose: () => void;
   onSubmit: (name: string, exists: boolean) => void;
 }

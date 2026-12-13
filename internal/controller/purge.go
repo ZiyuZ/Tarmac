@@ -115,6 +115,7 @@ func (c *Controller) purgeBatch(ctx context.Context, id, token string, dry, auto
 		}
 		return result
 	}
+	c.storage.forgetBatch(id)
 	result.Status = "deleted"
 	c.events.Publish("batch_deleted", map[string]string{"id": id})
 	return result
@@ -257,30 +258,14 @@ func (c *Controller) cleanControllerFiles(ctx context.Context, jobs []*model.Job
 		return 0, err
 	}
 	defer root.Close()
-	paths := []string{}
-	ids := map[string]bool{}
-	for _, j := range jobs {
-		ids[j.ID] = true
-		paths = append(paths, filepath.Join("artifacts", j.BatchID, j.ID), filepath.Join("logs", j.ID+".log"))
-	}
-	if info, err := purgefs.Inspect(root, "logs"); err != nil {
+	attempts, err := attemptLogs(root)
+	if err != nil {
 		return 0, err
-	} else if info != nil {
-		entries, err := fs.ReadDir(root.FS(), "logs")
-		if err != nil {
-			return 0, err
-		}
-		for _, entry := range entries {
-			id, tail, ok := strings.Cut(entry.Name(), ".attempt-")
-			if !ok || !ids[id] {
-				continue
-			}
-			attempt, suffix, ok := strings.Cut(tail, "-")
-			if n, err := strconv.Atoi(attempt); err != nil || n < 1 || !ok || suffix == "" {
-				continue
-			}
-			paths = append(paths, filepath.Join("logs", entry.Name()))
-		}
+	}
+	var paths []string
+	for _, j := range jobs {
+		paths = append(paths, filepath.Join("artifacts", j.BatchID, j.ID), filepath.Join("logs", j.ID+".log"))
+		paths = append(paths, attempts[j.ID]...)
 	}
 	var size int64
 	for _, path := range paths {
@@ -336,4 +321,30 @@ func (c *Controller) startPurgeLoop(ctx context.Context) func() {
 		}
 	})
 	return func() { cancel(); wg.Wait() }
+}
+
+// Index prior attempts once per scan or cleanup. The same job can own a
+// current log and any number of archived attempt directories.
+func attemptLogs(root *os.Root) (map[string][]string, error) {
+	info, err := purgefs.Inspect(root, "logs")
+	if err != nil || info == nil {
+		return nil, err
+	}
+	entries, err := fs.ReadDir(root.FS(), "logs")
+	if err != nil {
+		return nil, err
+	}
+	paths := make(map[string][]string)
+	for _, entry := range entries {
+		id, tail, ok := strings.Cut(entry.Name(), ".attempt-")
+		if !ok {
+			continue
+		}
+		attempt, suffix, ok := strings.Cut(tail, "-")
+		if n, err := strconv.Atoi(attempt); err != nil || n < 1 || !ok || suffix == "" {
+			continue
+		}
+		paths[id] = append(paths[id], filepath.Join("logs", entry.Name()))
+	}
+	return paths, nil
 }

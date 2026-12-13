@@ -19,6 +19,9 @@ import (
 // WorkerClient defines the HTTP RPC interface to a Tarmac Worker.
 type WorkerClient interface {
 	BaseURL() string
+	ResolveResources(context.Context, model.ResolveResourcesRequest) (model.ResourceResolution, error)
+	DeleteSource(context.Context, model.DeleteSourceRequest) (model.DeleteSourceResponse, error)
+	ScanStorage(context.Context, model.WorkerStorageRequest) (model.WorkerStorageResponse, error)
 	Resources(ctx context.Context, method string, query url.Values, body io.Reader, length int64) (*http.Response, error)
 	Health(ctx context.Context) (*model.WorkerHealthResponse, error)
 	Status(ctx context.Context) (*model.WorkerStatusResponse, error)
@@ -327,4 +330,30 @@ func (c *HTTPWorkerClient) Resources(ctx context.Context, method string, query u
 	client := *c.streamClient
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return client.Do(req)
+}
+
+func (c *HTTPWorkerClient) ScanStorage(ctx context.Context, req model.WorkerStorageRequest) (model.WorkerStorageResponse, error) {
+	var result model.WorkerStorageResponse
+	scan := *c
+	scan.client = c.streamClient
+	err := scan.doJSON(ctx, http.MethodPost, "/storage", req, &result)
+	return result, err
+}
+
+func (c *HTTPWorkerClient) ResolveResources(ctx context.Context, req model.ResolveResourcesRequest) (model.ResourceResolution, error) {
+	var result model.ResourceResolution
+	client := *c
+	if req.Sizes {
+		client.client = c.streamClient
+	}
+	err := client.doJSON(ctx, http.MethodPost, "/resources/resolve", req, &result)
+	return result, err
+}
+
+func (c *HTTPWorkerClient) DeleteSource(ctx context.Context, req model.DeleteSourceRequest) (model.DeleteSourceResponse, error) {
+	var result model.DeleteSourceResponse
+	client := *c
+	client.client = c.streamClient
+	err := client.doJSON(ctx, http.MethodPost, "/resources/delete-source", req, &result)
+	return result, err
 }

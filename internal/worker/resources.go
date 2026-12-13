@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -19,19 +20,23 @@ import (
 
 func (s *Server) handleResources(w http.ResponseWriter, r *http.Request) {
 	if err := s.serveResources(w, r); err != nil {
-		code := http.StatusInternalServerError
-		switch {
-		case errors.Is(err, model.ErrInvalidInput):
-			code = http.StatusBadRequest
-		case errors.Is(err, fs.ErrNotExist):
-			code = http.StatusNotFound
-		case errors.Is(err, model.ErrConflict), errors.Is(err, fs.ErrExist):
-			code = http.StatusConflict
-		case errors.Is(err, fs.ErrPermission):
-			code = http.StatusForbidden
-		}
-		writeJSONError(w, code, err.Error())
+		writeResourceError(w, err)
 	}
+}
+
+func writeResourceError(w http.ResponseWriter, err error) {
+	code := http.StatusInternalServerError
+	switch {
+	case errors.Is(err, model.ErrInvalidInput):
+		code = http.StatusBadRequest
+	case errors.Is(err, fs.ErrNotExist):
+		code = http.StatusNotFound
+	case errors.Is(err, model.ErrConflict), errors.Is(err, fs.ErrExist):
+		code = http.StatusConflict
+	case errors.Is(err, fs.ErrPermission):
+		code = http.StatusForbidden
+	}
+	writeJSONError(w, code, err.Error())
 }
 
 func (s *Server) serveResources(w http.ResponseWriter, r *http.Request) error {
@@ -136,7 +141,12 @@ func (s *Server) serveResources(w http.ResponseWriter, r *http.Request) error {
 			}
 			defer root.Close()
 		}
-		return s.listResources(w, r, owner, root, scope == "projects")
+		entries, err := s.resourceEntries(r.Context(), owner, root, scope == "projects", q.Get("sizes") == "1")
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, model.ResourceList{Entries: entries})
+		return nil
 	case mkdir:
 		if name != "" {
 			s.publishMu.Lock()
@@ -158,14 +168,16 @@ func (s *Server) serveResources(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-func (s *Server) listResources(w http.ResponseWriter, r *http.Request, owner string, root *os.Root, projects bool) error {
-	sizes := r.URL.Query().Get("sizes") == "1"
+func (s *Server) resourceEntries(ctx context.Context, owner string, root *os.Root, projects, sizes bool) ([]model.ResourceEntry, error) {
 	items, err := fs.ReadDir(root.FS(), ".")
 	if err != nil {
-		return err
+		return nil, err
 	}
-	list := model.ResourceList{Entries: make([]model.ResourceEntry, 0, len(items))}
+	entries := make([]model.ResourceEntry, 0, len(items))
 	for _, item := range items {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		if !model.ValidResourcePath(item.Name()) || (projects && (!item.IsDir() || !model.ValidProjectName(item.Name()))) {
 			continue
 		}
@@ -174,7 +186,7 @@ func (s *Server) listResources(w http.ResponseWriter, r *http.Request, owner str
 			continue
 		}
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if !info.IsDir() && !info.Mode().IsRegular() {
 			continue
@@ -183,19 +195,18 @@ func (s *Server) listResources(w http.ResponseWriter, r *http.Request, owner str
 		if !info.IsDir() {
 			entry.Size = info.Size()
 		} else if sizes {
-			entry.Size, err = purgefs.Size(r.Context(), root, item.Name())
+			entry.Size, err = purgefs.Size(ctx, root, item.Name())
 			if err != nil {
-				return err
+				return nil, err
 			}
 		}
 		if !projects {
 			entry.Token = s.resourceToken(owner, entry.Path, info)
 		}
-		list.Entries = append(list.Entries, entry)
+		entries = append(entries, entry)
 	}
-	sort.SliceStable(list.Entries, func(i, j int) bool { return list.Entries[i].IsDir && !list.Entries[j].IsDir })
-	writeJSON(w, http.StatusOK, list)
-	return nil
+	sort.SliceStable(entries, func(i, j int) bool { return entries[i].IsDir && !entries[j].IsDir })
+	return entries, nil
 }
 
 // Bind a manual deletion to the worker, owner, configured root and listing

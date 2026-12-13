@@ -47,18 +47,14 @@ Logs, output paths and delivery
   job.artifact(name)
   job.flush(timeout=None)
 
-Persistent paths on the execution node
-  job.project_resources_dir   Current project's datasets and caches
-  job.resources_dir           Shared across projects on this node
+Resources on the execution node
+  job.resource(name)            Look up a file or directory by name
+  job.project_resources_dir     Create caches for this project
+  job.resources_dir             Create caches shared across this node
 
-Both are pathlib.Path values or None if unset.
-
-External paths registered on this node
-  job.external_resources["imagenet"]      Current project
-  job.external_resources["shared/bert"]   Shared across projects
-
-The worker supplies TARMAC_EXTERNAL_RESOURCES as JSON. The SDK returns a
-dictionary of paths, empty if unset. Verify the paths before use.
+job.resource("imagenet") returns a pathlib.Path or raises KeyError.
+Project names take priority over shared names in TARMAC_RESOURCES.
+The two cache directories are pathlib.Path values or None if unset.
 See "tarmac skill resources".
 
 Reports use the worker environment automatically. Outside Tarmac, job.enabled

@@ -32,6 +32,10 @@ func TestResourceScopeAndRemoval(t *testing.T) {
 	var deleted atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
+		if r.URL.Path == "/api/nodes/gpu/resources/external" {
+			fmt.Fprint(w, `{"entries":[{"project":"reference-only","name":"data","path":"/mnt/data"}]}`)
+			return
+		}
 		if r.URL.Path != "/api/nodes/gpu/resources" {
 			t.Errorf("bad path %s", r.URL)
 		}
@@ -67,7 +71,7 @@ func TestResourceScopeAndRemoval(t *testing.T) {
 	run := func(args ...string) string {
 		return runCLI(t, append([]string{"-a", server.URL, "resource"}, args...)...)
 	}
-	if got := run("projects", "--node", "gpu", "-t"); !strings.Contains(got, "my-model/") {
+	if got := run("projects", "--node", "gpu", "-t"); !strings.Contains(got, "my-model/") || !strings.Contains(got, "reference-only/") || strings.Contains(got, "1970") {
 		t.Fatal(got)
 	}
 	if got := run("ls", "--node", "gpu", "set/v1"); strings.TrimSpace(got) != listing {
@@ -212,6 +216,9 @@ func TestResourceValidation(t *testing.T) {
 		{"ls", "--node", "gpu", "--external", "--all", "--paths"},
 		{"ls", "--node", "gpu", "--external", "--sizes"},
 		{"ls", "--node", "gpu", "--external", "subdir"},
+		{"path", "--node", "gpu"}, {"path", "--node", "gpu", "a", "b"},
+		{"path", "--node", "gpu", "a/b"}, {"path", "--node", "gpu", "."},
+		{"path", "--node", "gpu", "--shared", "--project", "demo", "a"},
 	} {
 		resourceFailure(t, server.URL, args...)
 	}

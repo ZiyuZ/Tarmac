@@ -40,7 +40,7 @@ tarmac pull -o ./out <job_id>
 
 结果应包含验证损失 `0.12` 和文字结论，文件位于 `out/score.txt`。`job.artifact()` 在 `TARMAC_ARTIFACTS_DIR` 下生成路径，适合小文件。大文件可写入 `TARMAC_OUTPUT_DIR`，再用 `tarmac pull -o ./out <job_id> checkpoint.pt` 按路径下载。
 
-跨任务复用数据集和缓存时，请使用[资源目录](resources.zh-CN.md)。
+用 `job.resource("imagenet")` 按名称读取[数据集和缓存](resources.zh-CN.md)，返回执行节点上的 `pathlib.Path`。
 
 Python 上报使用后台队列。需要在退出前确认发送结果时，检查 `job.flush(timeout=5)` 的返回值。分布式任务只在主进程上报。
 

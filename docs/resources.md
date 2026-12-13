@@ -2,61 +2,67 @@
 
 [Documentation](README.md) · [Jobs and batches](jobs.md) · [简体中文](resources.zh-CN.md)
 
-Resources stay on the execution node across jobs and batches. Use **Projects** for one project's inputs and **Shared** for files used by several projects on the same node. Tarmac never cleans up resources automatically. Purging a batch leaves them in place.
+Give a file or directory a name on the execution node. Jobs can use that name whether you uploaded the data or registered a path already on the node. Resources survive batch cleanup. Tarmac does not copy them between nodes.
 
-## Upload once and reuse
+## Find and use a resource
 
-From your project directory, upload a local CSV and check it from a job on the same Linux node. Replace `worker-01` and the source path with your own. Keep large source files outside the synced project to avoid uploading them twice.
+From the project directory, check what a job on `worker-01` can use. Replace the node ID and resource name with your own.
 
 ```sh
-tarmac resource put --node worker-01 ../data/events.csv events-v1.csv
 tarmac resource ls --node worker-01
-tarmac run --node worker-01 -- 'wc -l "$TARMAC_PROJECT_RESOURCES_DIR/events-v1.csv"'
+tarmac resource path --node worker-01 -t imagenet
 ```
 
-The resource CLI uses the current directory's project. Jobs use their working directory. Both read `project` from `.tarmac.toml`, then use the directory name if unset. Give projects a distinct, stable name such as `project = "vision-train"` to keep the same resources after renaming a directory.
+The root listing combines project and shared resources. A project resource takes precedence over a shared resource with the same name. Two resources with the same name in one scope cause an error. Use `--shared` to inspect only shared resources. Add `--query TEXT` to filter a listing or `--paths` to get a JSON map of names to absolute node paths.
 
-| Scope | CLI selector | Environment variable | [Python SDK](reporting.md) |
-| --- | --- | --- | --- |
-| Project | Default or `--project NAME` | `TARMAC_PROJECT_RESOURCES_DIR` | `job.project_resources_dir` |
-| Shared on this node | `--shared` | `TARMAC_RESOURCES_DIR` | `job.resources_dir` |
+The [Python SDK](reporting.md) looks up an exact top-level name and returns a `pathlib.Path`. Append subpaths to the result. A missing name raises `KeyError`.
 
 ```python
 import tarmac as job
 
-if job.project_resources_dir is None:
-    raise RuntimeError("Set TARMAC_PROJECT_RESOURCES_DIR to run locally")
-data = job.project_resources_dir / "events-v1.csv"
+train = job.resource("imagenet") / "train"
 ```
 
-Both SDK paths are `pathlib.Path` objects when set and `None` otherwise. For a generated cache, write to a versioned directory and use [dependencies](jobs.md#submit-dependent-jobs) so consumers wait for preparation. Specify the same node for every job. Tarmac does not replicate files between nodes.
+Each execution receives a snapshot of visible names in `TARMAC_RESOURCES` as a JSON object. Changes apply to future executions. Check that the job can read the expected version at the resolved path.
 
-## Register files already on the node
+## Add data
 
-In **Resources → External** or with the CLI, give an existing file or directory a name. The controller saves its absolute path even when the node is offline. Tarmac does not check, copy, browse or download these files.
+In **Resources**, choose **Projects** or **Shared**. Upload a local file or register an absolute path on the node. The CLI also supports uploading a directory.
 
 ```sh
+tarmac resource put --node worker-01 ../data/events.csv events-v1.csv
 tarmac resource add --node worker-01 imagenet /datasets/imagenet
 tarmac resource add --node worker-01 --shared bert /models/bert
-tarmac resource ls --node worker-01 --external --all --query image
 ```
 
-Each job receives the current paths at dispatch as a JSON object in `TARMAC_EXTERNAL_RESOURCES`. In Python, `job.external_resources["imagenet"]` and `job.external_resources["shared/bert"]` return `pathlib.Path` values. The dictionary is empty when unset. Check access and the dataset version before use.
+Writes default to the current project. Use `--project NAME` or `--shared` to choose another scope. The CLI uses the current directory, and jobs use their working directory. Both read `project` from `.tarmac.toml`, otherwise the directory name. Choose a stable name such as `project = "vision-train"` to keep access after a directory rename.
 
-After moving files, run `tarmac resource add --node worker-01 --replace imagenet /new/path`. To remove just the registration, run `tarmac resource unlink --node worker-01 imagenet`. Jobs already dispatched keep their original paths.
+For a **new cache**, write to a versioned directory under one of the following roots. Both SDK values are `pathlib.Path` objects or `None` when unset. Pin the producer and consumers to the same node and set [dependencies](jobs.md#submit-dependent-jobs) so readers wait for the cache.
 
-Deleting the node removes its registrations and leaves the original files in place. Registration cannot protect files from cleanup at their original location. Avoid job output and resettable workspaces. Each project and the shared scope have separate 60 KiB limits on the JSON-encoded path map.
+| Scope | Environment variable | Python |
+| --- | --- | --- |
+| Project | `TARMAC_PROJECT_RESOURCES_DIR` | `job.project_resources_dir` |
+| Shared on this node | `TARMAC_RESOURCES_DIR` | `job.resources_dir` |
 
-## Manage uploaded files
+## Manage files and registrations
 
-In **Resources**, select a connected node to browse, create folders, upload or download a file, or confirm permanent deletion. To upload a directory, use `tarmac resource put`. Uploads do not overwrite existing entries.
+**Managed files** can be browsed, downloaded or deleted on a connected node. Uploads refuse to overwrite files. To relocate storage, pause dispatch, wait for jobs to finish, move the directory with its `projects/` and `shared/` layout intact, then update **Resource directory** in the node's advanced settings. Direct nodes require a relative path.
 
-Use `ls --query TEXT` to filter names and paths, or `ls --paths` to get a JSON map of names to absolute paths in one scope. Both work with `--external`. For managed files, add `--sizes` to `ls` or `projects` to calculate directory sizes on demand.
+**Registered paths** can be managed offline. Registration saves the path without checking or copying files. Avoid job outputs and resettable workspaces because registration does not protect files from cleanup at their original location.
 
 ```sh
-tarmac resource projects --node worker-01
-tarmac resource ls --node worker-01 --shared
-tarmac resource get --node worker-01 events-v1.csv ./copy.csv
+tarmac resource ls --node worker-01 --external --all
+tarmac resource add --node worker-01 --replace imagenet /new/path
 ```
 
-To move storage, pause dispatch on the node and wait for jobs to finish. Move the resource directory yourself, keeping its `projects/` and `shared/` layout. Then change **Resource directory** in the node's advanced settings. Leaving it blank uses the worker's default `resources` directory. Direct nodes require a relative path. Verify the listing before resuming.
+To remove just the reference, use **Unregister** or `tarmac resource unlink --node worker-01 imagenet`. **Deleting the original files is permanent.** This separate action requires confirmation on a connected local or SSH Linux worker. Deletion is blocked for overlapping references, managed storage and active jobs in the same scope.
+
+## Check storage usage
+
+In **Resources**, choose a node and select **Calculate** or **Recalculate** on the storage card. Open **Details** to switch to the controller. The card measures files managed by Tarmac. The Nodes page shows usage for the entire filesystem. You can cancel a scan at any time. Check the last successful scan time before using the results. Restarting the controller clears the cache. Sort by size and expand projects and batches to find large jobs.
+
+- **Controller** counts local job logs, including retries, and collected artifacts.
+- **Node** counts job outputs and managed project and shared resources. Retries that share an output directory count it once.
+- **Also scan referenced paths** is available only on local and SSH nodes. Scans skip overlapping registrations and show external sizes separately, outside the total.
+
+Scans never delete files. They sum the logical sizes of regular files, excluding the database and code workspaces. Hard links can make the sum differ from physical disk usage.

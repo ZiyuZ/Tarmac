@@ -15,7 +15,7 @@ tarmac run -n train -g 1 -- uv run python train.py
 
 GPU slots default to zero. For placement constraints, check `tarmac node ls`. The working directory defaults to the current project and remote sync respects `.gitignore`. See [submission](references/submit.md) for resource flags, retries, dependencies and the strict batch schema.
 
-For datasets and caches, run `tarmac resource ls --node <node_id>` from the project and repeat with `--external` for registered paths. See [resources](references/resources.md) for shared files, uploads and job paths. Use the same node for preparation and consumption.
+For [datasets and caches](references/resources.md), run `tarmac resource ls --node <node_id>` from the project. Pin preparation and consumers to the same node. In Python, use `job.resource("imagenet")` to look up a resource by name.
 
 For a callback, verify the channel and recipient using [callbacks](references/callbacks.md) before submitting. Add `--notify-self` to the original run or submit command. A batch shares one route. Keep session IDs out of shared configuration.
 

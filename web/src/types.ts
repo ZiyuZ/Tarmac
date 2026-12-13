@@ -394,3 +394,33 @@ export interface SystemSettings {
   default_notify_debounce_sec: number;
   artifact_max_mb: number;
 }
+
+export interface StorageJob {
+  job_id: string;
+  batch_id: string;
+  name: string;
+  project: string;
+  status: JobStatus;
+  archived: boolean;
+  bytes: number;
+  logs_bytes?: number;
+  artifacts_bytes?: number;
+  error?: string;
+}
+
+export interface StorageResource {
+  scope: 'project' | 'shared' | 'external';
+  project: string;
+  name: string;
+  bytes: number;
+  error?: string;
+}
+
+export interface StorageSnapshot {
+  node: string;
+  scanned_at: number;
+  jobs: StorageJob[];
+  resources: StorageResource[];
+  external_scanned: boolean;
+  errors?: Partial<Record<StorageResource['scope'], string>>;
+}

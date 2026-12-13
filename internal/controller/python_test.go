@@ -35,12 +35,14 @@ func TestBundledPythonReports(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	purgeFile(t, filepath.Join(env.workerDir, "resources/shared/corpus"), "shared data")
 	script := `import tarmac as job
+import json, os
 assert job.project_resources_dir.is_dir() and job.resources_dir.is_dir()
 assert job.project_resources_dir != job.resources_dir
-assert set(job.external_resources) == {"sample", "shared/sample"}
-assert job.external_resources["sample"].read_text() == "owner=vision"
-assert job.external_resources["shared/sample"].read_text() == "owner="
+assert set(json.loads(os.environ["TARMAC_RESOURCES"])) == {"sample", "corpus"}
+assert job.resource("sample").read_text() == "owner=vision"
+assert job.resource("corpus").read_text() == "shared data"
 assert job.enabled and job.batch_id == "sdk" and job.job_id and job.job_name == "example"
 assert job.message("started" + "x" * 70000)
 assert job.progress(25, label="Epoch 1/4")
@@ -54,7 +56,7 @@ job.artifact("results/score.txt").write_text("0.9", encoding="utf-8")
 `
 	code, data := doJSONReq(t, "POST", env.baseURL+"/api/jobs", map[string]any{
 		"batch_id": "sdk", "name": "example", "work_dir": projectDir, "inject_python": true, "command": []string{py, "-c", script}, "max_retries": 0,
-		"env": map[string]string{"TARMAC_EXTERNAL_RESOURCES": "override", "PYTHONPATH": t.TempDir(), "HTTP_PROXY": "http://127.0.0.1:1", "NO_PROXY": ""},
+		"env": map[string]string{"TARMAC_RESOURCES": "override", "PYTHONPATH": t.TempDir(), "HTTP_PROXY": "http://127.0.0.1:1", "NO_PROXY": ""},
 	})
 	var submitted model.Job
 	if code != http.StatusCreated || json.Unmarshal(data, &submitted) != nil {

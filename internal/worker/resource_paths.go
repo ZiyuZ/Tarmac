@@ -1,6 +1,8 @@
 package worker
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -85,7 +87,7 @@ func (s *Server) openResources(owner, configured string, create bool) (*os.Root,
 	return os.OpenRoot(resolved)
 }
 
-func (s *Server) prepareResources(owner string, req *model.WorkerExecRequest) error {
+func (s *Server) prepareResources(ctx context.Context, owner string, req *model.WorkerExecRequest) error {
 	if req.Project == "" {
 		req.Project = "default"
 	}
@@ -103,16 +105,22 @@ func (s *Server) prepareResources(owner string, req *model.WorkerExecRequest) er
 	if req.Env == nil {
 		req.Env = make(map[string]string)
 	}
-	for key, rel := range map[string]string{
-		"TARMAC_PROJECT_RESOURCES_DIR": filepath.Join("projects", req.Project),
-		"TARMAC_RESOURCES_DIR":         "shared",
-	} {
-		dir, err := resourceSubdir(root, rel, true)
-		if err != nil {
-			return err
-		}
-		req.Env[key] = dir.Name()
-		dir.Close()
+	entries, err := s.resolveResources(ctx, owner, root, req.Project, req.References, false, req.Env)
+	if err != nil {
+		return err
 	}
+	paths := make(map[string]string, len(entries))
+	for _, item := range entries {
+		paths[item.Name] = item.Path
+	}
+	data, err := json.Marshal(paths)
+	if err != nil {
+		return err
+	}
+	if len(data) > 127*1024 {
+		return errors.New("resource map exceeds 127 KiB; group files into resource directories")
+	}
+	req.Env["TARMAC_RESOURCES"] = string(data)
+	req.References = nil
 	return nil
 }

@@ -19,6 +19,7 @@ import type {
   Notifier,
   SubmitBatchRequest,
   SettingsPatch,
+  StorageSnapshot,
   SystemSettings,
   WorkerFilesListResponse,
   WorkerLogsResponse,
@@ -97,6 +98,13 @@ export const api = {
     }),
   listSSHHosts: () => request<{ hosts: string[] }>('/api/ssh/hosts'),
 
+  storageSnapshots: (signal: AbortSignal, filter?: { job: string } | { batch: string } | { node: string }) =>
+    request<{ snapshots: StorageSnapshot[] }>(filter ? '/api/storage?' + new URLSearchParams(filter) : '/api/storage', { signal }),
+  scanStorage: (node: string, external: boolean, signal: AbortSignal) =>
+    request<StorageSnapshot>('/api/storage', {
+      method: 'POST', body: JSON.stringify({ node, external }), signal,
+    }),
+
   // Resources
   listResources: (location: ResourceLocation, signal: AbortSignal, sizes = false) =>
     request<{ entries: ResourceEntry[] }>(resourceURL(location, sizes ? { sizes: '1' } : undefined), { signal }),
@@ -111,13 +119,22 @@ export const api = {
   deleteResource: (location: ResourceLocation, token: string) =>
     request<{ ok: boolean }>(resourceURL(location, { token }), { method: 'DELETE' }),
 
-  listExternal: (node: string) =>
-    request<{ entries: ExternalResource[] }>(externalURL(node)),
+  listExternal: (node: string, signal: AbortSignal) =>
+    request<{ entries: ExternalResource[] }>(externalURL(node), { signal }),
   saveExternal: (node: string, entry: ExternalRegistration) =>
     request<{ ok: boolean }>(externalURL(node), { method: 'PUT', body: JSON.stringify(entry) }),
   removeExternal: (node: string, { project, name, token }: ExternalResource) =>
     request<{ ok: boolean }>(externalURL(node), {
       method: 'DELETE', body: JSON.stringify({ project, name, token }),
+    }),
+
+  previewSourceDeletion: (node: string, entry: ExternalResource) =>
+    request<{ source_token: string; is_dir: boolean }>(externalURL(node) + '/delete-preview', {
+      method: 'POST', body: JSON.stringify(entry),
+    }),
+  deleteSource: (node: string, entry: ExternalResource, sourceToken: string) =>
+    request<{ removed: boolean; is_dir: boolean }>(externalURL(node) + '?delete_source=1', {
+      method: 'DELETE', body: JSON.stringify({ ...entry, source_token: sourceToken }),
     }),
 
   // Batches

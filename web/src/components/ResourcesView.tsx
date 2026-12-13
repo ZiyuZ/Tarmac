@@ -1,10 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ChevronRight, Copy, FolderPlus, LoaderCircle, RefreshCw, Server, Upload } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { ArrowLeft, ChevronRight, Copy, FolderPlus, Link2, LoaderCircle, RefreshCw, Search, Server, Upload, X } from 'lucide-react';
 import { api } from '../api';
 import { interpolate, useI18n } from '../i18n';
-import { resourceExpression, type ResourceEntry, type ResourceLocation } from '../resources';
+import { resourceExpression, resourceRows, type ExternalRegistration, type ExternalResource, type ResourceEntry, type ResourceLocation } from '../resources';
 import type { Node } from '../types';
-import { ExternalResources } from './resources/ExternalResources';
+import { ExternalDialog } from './resources/ExternalDialog';
+import { useDirectory } from './resources/useDirectory';
+import { useReferenceActions } from './resources/useReferenceActions';
+import { StorageOverview } from './resources/StorageOverview';
 import { FolderSizes } from './resources/FolderSizes';
 import { FolderDialog } from './resources/FolderDialog';
 import { ResourceList } from './resources/ResourceList';
@@ -14,31 +17,31 @@ import { Card } from './ui/card';
 import { ConfirmQuestion } from './ui/ConfirmQuestion';
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog';
 import { errMessage, useFeedback } from './ui/feedback';
+import { InfoTip } from './settings/shared';
+import { Input } from './ui/input';
 import { LoadingState } from './ui/loading-state';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
 import { Hint } from './ui/tooltip';
 
 export function ResourcesView({ nodes }: { nodes: Node[] }) {
-  const { t } = useI18n();
   const online = nodes.filter(node => node.status === 'online');
   const preferred = online.find(node => node.is_default) ?? online[0] ?? nodes[0];
-  const [external, setExternal] = useState(false);
   const [selected, select] = useState(preferred?.id);
   const node = nodes.find(node => node.id === selected) ?? preferred;
-  if (!node) {
-    return <Card className="p-8 text-center text-xs text-[var(--text-muted)]">{t.app.noNodesConfigured}</Card>;
-  }
-  return <ResourceBrowser key={JSON.stringify([node.id, node.resource_root])} node={node} nodes={nodes}
-    select={select} external={external} setExternal={setExternal} />;
+  return (
+    <div className="@container h-full space-y-3 overflow-y-auto">
+      {node ? (
+        <ResourceBrowser key={JSON.stringify([node.id, node.resource_root])} node={node} nodes={nodes} select={select} />
+      ) : <StorageOverview />}
+    </div>
+  );
 }
 
-function ResourceBrowser({ node, nodes, select, external, setExternal }: {
+function ResourceBrowser({ node, nodes, select }: {
   node: Node;
   nodes: Node[];
   select: (id: string) => void;
-  external: boolean;
-  setExternal: (external: boolean) => void;
 }) {
   const { t } = useI18n();
   const r = t.resources;
@@ -46,38 +49,32 @@ function ResourceBrowser({ node, nodes, select, external, setExternal }: {
   const [location, navigate] = useState<ResourceLocation>({ node: node.id, scope: 'project', parts: [] });
   const { scope, parts } = location;
   const projects = scope === 'project' && !parts.length;
-  const [revision, setRevision] = useState(0);
-  const refresh = () => setRevision(n => n + 1);
-  const [listing, setListing] = useState<{
-    location: ResourceLocation;
-    revision: number;
-    entries?: ResourceEntry[];
-    sizes?: boolean;
-    error?: string;
-  }>();
-  const current = listing?.location === location ? listing : undefined;
-  const online = !external && node.status === 'online';
-  const loading = online && current?.revision !== revision;
+  const online = node.status === 'online';
+  const { atRoot, current, references, loadingFiles, loadingRefs, refresh, showSizes } = useDirectory(location, online);
+  const [revision, invalidateStorage] = useState(0);
   const [busy, setBusy] = useState('');
   const [create, setCreate] = useState(false);
+  const [dialog, setDialog] = useState<{ entry?: ExternalResource }>();
+  const [search, setSearch] = useState('');
   const [manualCopy, setManualCopy] = useState('');
   const fileInput = useRef<HTMLInputElement>(null);
+  const referenceActions = useReferenceActions(node, mutate, setBusy);
+  const rows = resourceRows(location, current?.entries ?? [], references?.entries ?? []);
+  const visible = search ? resourceRows(location, current?.entries ?? [], references?.entries ?? [], search) : rows;
 
-  useEffect(() => {
-    if (!online) {
-      setListing(undefined);
-      setCreate(false);
-      return;
-    }
-    const controller = new AbortController();
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]);
-    api.listResources(location, signal).then(({ entries }) => {
-      if (!controller.signal.aborted) setListing({ location, revision, entries: entries ?? [] });
-    }).catch(error => {
-      if (!controller.signal.aborted) setListing({ location, revision, error: errMessage(error) });
+  function enter(target: ResourceLocation) {
+    setSearch('');
+    navigate(target);
+  }
+
+  function save(entry: ExternalRegistration) {
+    void mutate(async () => {
+      await api.saveExternal(node.id, entry);
+      setDialog(undefined);
+      setSearch('');
+      if (projects) enter({ ...location, parts: [entry.project] });
     });
-    return () => controller.abort();
-  }, [online, location, revision]);
+  }
 
   async function copy(expression: string) {
     try {
@@ -92,6 +89,7 @@ function ResourceBrowser({ node, nodes, select, external, setExternal }: {
     setBusy(message);
     try {
       await operation();
+      invalidateStorage(n => n + 1);
     } catch (error) {
       feedback.error(`${t.common.actionFailed}: ${errMessage(error)}`);
     } finally {
@@ -103,21 +101,23 @@ function ResourceBrowser({ node, nodes, select, external, setExternal }: {
   function makeFolder(name: string, exists: boolean) {
     setCreate(false);
     const target = { ...location, parts: [...parts, name] };
-    if (exists) return navigate(target);
+    if (exists) return enter(target);
     void mutate(async () => {
       await api.createResourceFolder(target);
-      if (projects) navigate(target);
+      setSearch('');
+      if (projects) enter(target);
     });
   }
 
   function upload(file: File) {
     const name = file.name;
-    if (current?.entries?.some(entry => entry.name === name)) {
+    if (rows.some(entry => entry.name === name)) {
       feedback.error(interpolate(r.exists, { name }));
       return;
     }
     void mutate(async () => {
       await api.uploadResource({ ...location, parts: [...parts, name] }, file);
+      setSearch('');
       feedback.success(interpolate(r.uploaded, { name }));
     }, interpolate(r.uploading, { name }));
   }
@@ -134,14 +134,17 @@ function ResourceBrowser({ node, nodes, select, external, setExternal }: {
     if (confirmed) void mutate(async () => { await api.deleteResource(target, token); });
   }
 
-  const locked = !!busy || loading || !current?.entries;
+  const loading = loadingFiles || loadingRefs;
+  const locked = !!busy || loadingFiles || !current?.entries;
+  const refsLocked = !!busy || loadingRefs || !references?.entries;
   const root = scope === 'project' ? r.projects : r.shared;
-  const goUp = (count: number) => navigate({ ...location, parts: parts.slice(0, count) });
+  const goUp = (count: number) => enter({ ...location, parts: parts.slice(0, count) });
   return (
-    <div className="@container h-full space-y-3 overflow-y-auto">
+    <>
       <div className="flex flex-wrap items-center gap-2">
-        <Select value={node.id} onValueChange={select} disabled={!!busy}>
-          <SelectTrigger aria-label={r.node} className="min-w-0 flex-1 bg-[var(--bg-surface)] @max-[420px]:basis-full @min-[500px]:max-w-52">
+        <Select value={node.id} disabled={!!busy} onValueChange={select}>
+          <SelectTrigger aria-label={r.node}
+            className="min-w-0 flex-1 bg-[var(--bg-surface)] max-w-52 @max-[360px]:basis-full @max-[360px]:max-w-none">
             <SelectValue />
           </SelectTrigger>
           <SelectContent className="max-w-[calc(100vw-2rem)]">
@@ -156,112 +159,130 @@ function ResourceBrowser({ node, nodes, select, external, setExternal }: {
             ))}
           </SelectContent>
         </Select>
-        <Tabs className="@max-[420px]:w-full" value={external ? 'external' : scope} onValueChange={value => {
-          setExternal(value === 'external');
-          if (value === 'project' || value === 'shared') navigate({ ...location, scope: value, parts: [] });
-        }}>
-          <TabsList className="@max-[420px]:w-full @max-[420px]:[&>button]:flex-1">
-            <TabsTrigger value="project" disabled={!!busy} className="px-2.5">{r.projects}</TabsTrigger>
-            <TabsTrigger value="shared" disabled={!!busy} className="px-2.5">{r.shared}</TabsTrigger>
-            <TabsTrigger value="external" disabled={!!busy} className="px-2.5">{r.external}</TabsTrigger>
+        <Tabs className="@max-[360px]:w-full" value={scope}
+          onValueChange={value => enter({ node: node.id, scope: value === 'shared' ? 'shared' : 'project', parts: [] })}>
+          <TabsList className="@max-[360px]:w-full @max-[360px]:[&>button]:flex-1">
+            <TabsTrigger value="project" disabled={!!busy}>{r.projects}</TabsTrigger>
+            <TabsTrigger value="shared" disabled={!!busy}>{r.shared}</TabsTrigger>
           </TabsList>
         </Tabs>
-        {online && (
-          <div className="ml-auto flex items-center justify-end gap-2 @max-[790px]:w-full">
-            <div className="flex @max-[790px]:mr-auto">
-              <Hint text={t.app.refresh}>
-                <Button variant="ghost" size="icon" aria-label={t.app.refresh} disabled={loading || !!busy} onClick={refresh}>
-                  <RefreshCw className={`size-3.5 ${loading ? 'motion-safe:animate-spin' : ''}`} />
+        <div className="ml-auto flex items-center justify-end gap-2 @max-[930px]:w-full @max-[430px]:gap-1">
+          <div className="flex @max-[930px]:mr-auto">
+            <Hint text={t.app.refresh}>
+              <Button variant="ghost" size="icon" aria-label={t.app.refresh} disabled={loading || !!busy} onClick={refresh}>
+                <RefreshCw className={`size-3.5 ${loading ? 'motion-safe:animate-spin' : ''}`} />
+              </Button>
+            </Hint>
+            {!locked && current?.entries?.some(entry => entry.is_dir) && (
+              <FolderSizes location={location} onLoad={showSizes} />
+            )}
+          </div>
+          {atRoot && (
+            <Button variant={online ? 'outline' : 'default'} disabled={refsLocked} className="@max-[430px]:px-2"
+              onClick={() => setDialog({})}>
+              <Link2 className="size-3.5" />{r.register}
+            </Button>
+          )}
+          {online && (
+            <Hint text={projects ? r.newProject : r.newFolder}>
+              <Button variant={projects ? 'default' : 'outline'} disabled={locked} className="@max-[430px]:px-2"
+                aria-label={projects ? r.newProject : r.newFolder} onClick={() => setCreate(true)}>
+                <FolderPlus className="size-3.5" />
+                <span className={projects ? '' : '@max-[430px]:hidden'}>{projects ? r.newProject : r.newFolder}</span>
+              </Button>
+            </Hint>
+          )}
+          {online && !projects && (
+            <>
+              <input type="file" hidden ref={fileInput} onChange={e => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (file) upload(file);
+              }} />
+              <Hint text={r.upload}>
+                <Button disabled={locked} aria-label={r.upload} className="@max-[430px]:px-2" onClick={() => fileInput.current?.click()}>
+                  <Upload className="size-3.5" /><span className="@max-[340px]:hidden">{r.upload}</span>
                 </Button>
               </Hint>
-              {!locked && current?.entries?.some(entry => entry.is_dir) && (
-                <FolderSizes location={location}
-                  onLoad={entries => setListing({ location, revision, entries, sizes: true })} />
-              )}
-            </div>
-            <Button variant={projects ? 'default' : 'outline'} disabled={locked} className="@max-[350px]:px-2"
-              onClick={() => setCreate(true)}>
-              <FolderPlus className="size-3.5" />
-              {projects ? r.newProject : r.newFolder}
-            </Button>
-            {!projects && (
-              <>
-                <input type="file" hidden ref={fileInput} onChange={e => {
-                  const file = e.target.files?.[0];
-                  e.target.value = '';
-                  if (file) upload(file);
-                }} />
-                <Button disabled={locked} className="@max-[350px]:px-2" onClick={() => fileInput.current?.click()}>
-                  <Upload className="size-3.5" />{r.upload}
+            </>
+          )}
+        </div>
+      </div>
+      <StorageOverview node={node} key={revision} />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {!projects && (
+          <nav aria-label={r.path} className="flex min-w-0 items-center gap-1 text-xs text-[var(--text-secondary)]">
+            {parts.length > 0 && (
+              <Hint text={t.jobDetail.upOneLevel}>
+                <Button variant="ghost" size="icon-sm" className="shrink-0" disabled={!!busy}
+                  aria-label={t.jobDetail.upOneLevel} onClick={() => goUp(parts.length - 1)}>
+                  <ArrowLeft className="size-3.5" />
                 </Button>
-              </>
+              </Hint>
+            )}
+            <div className="flex min-w-0 flex-wrap items-center">
+              {[root, ...parts].map((part, i) => (
+                <span key={i} className="inline-flex min-w-0 max-w-full items-center gap-1">
+                  {i > 0 && <ChevronRight className="size-3 shrink-0 text-[var(--text-muted)]" />}
+                  {i === parts.length ? (
+                    <span aria-current="location" className="px-1 font-semibold [overflow-wrap:anywhere]">
+                      {part}
+                    </span>
+                  ) : (
+                    <Button variant="ghost" size="xs" className="min-w-0 px-1" disabled={!!busy} onClick={() => goUp(i)}>
+                      <span className="max-w-36 truncate">{part}</span>
+                    </Button>
+                  )}
+                </span>
+              ))}
+            </div>
+            <Hint text={r.copy}>
+              <Button variant="ghost" size="icon-sm" className="shrink-0" aria-label={r.copy}
+                onClick={() => copy(resourceExpression(location))}>
+                <Copy className="size-3.5" />
+              </Button>
+            </Hint>
+            {atRoot && <InfoTip label="TARMAC_RESOURCES" text={r.usage} />}
+          </nav>
+        )}
+        {(!!rows.length || !!search) && (
+          <div className="relative w-full @min-[550px]:max-w-64">
+            <Search className="pointer-events-none absolute left-2.5 top-2 size-4 text-[var(--text-muted)]" />
+            <Input value={search} onChange={e => setSearch(e.target.value)} aria-label={r.search}
+              placeholder={r.search} className="bg-[var(--bg-surface)] px-8" />
+            {search && (
+              <Button size="icon-sm" variant="ghost" className="absolute right-0.5 top-0.5"
+                aria-label={t.batches.clearSearch} onClick={() => setSearch('')}>
+                <X className="size-3.5" />
+              </Button>
             )}
           </div>
         )}
       </div>
-      {external ? (
-        <ExternalResources node={node.id} onCopy={copy} />
-      ) : !online ? (
-        <Card className="p-8 text-center text-xs text-[var(--text-muted)]">{r.offline}</Card>
-      ) : (
-        <>
-          {!projects && (
-            <nav aria-label={r.path} className="flex items-center gap-1 text-xs text-[var(--text-secondary)]">
-              {parts.length > 0 && (
-                <Hint text={t.jobDetail.upOneLevel}>
-                  <Button variant="ghost" size="icon-sm" className="shrink-0" disabled={!!busy}
-                    aria-label={t.jobDetail.upOneLevel} onClick={() => goUp(parts.length - 1)}>
-                    <ArrowLeft className="size-3.5" />
-                  </Button>
-                </Hint>
-              )}
-              <div className="flex min-w-0 flex-wrap items-center">
-                {[root, ...parts].map((part, i) => (
-                  <span key={i} className="inline-flex min-w-0 max-w-full items-center gap-1">
-                    {i > 0 && <ChevronRight className="size-3 shrink-0 text-[var(--text-muted)]" />}
-                    {i === parts.length ? (
-                      <span aria-current="location" className="px-1 font-semibold [overflow-wrap:anywhere]">
-                        {!parts.length ? <code className="font-mono font-medium">$TARMAC_RESOURCES_DIR</code> : part}
-                      </span>
-                    ) : (
-                      <Button variant="ghost" size="xs" className="min-w-0 px-1" disabled={!!busy} onClick={() => goUp(i)}>
-                        <span className="max-w-36 truncate">{part}</span>
-                      </Button>
-                    )}
-                  </span>
-                ))}
-              </div>
-              <Hint text={r.copy}>
-                <Button variant="ghost" size="icon-sm" className="shrink-0" aria-label={r.copy}
-                  onClick={() => copy(resourceExpression(location))}>
-                  <Copy className="size-3.5" />
-                </Button>
-              </Hint>
-            </nav>
-          )}
-          {busy && (
-            <div role="status" className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
-              <LoaderCircle className="size-4 shrink-0 motion-safe:animate-spin" />
-              <span className="truncate">{busy}</span>
-            </div>
-          )}
-          {current?.error ? (
-            <Alert className="[overflow-wrap:anywhere]">{current.error}</Alert>
-          ) : current?.entries ? (
-            <Card className="overflow-hidden">
-              <ResourceList location={location} entries={current.entries} sizes={!!current.sizes} disabled={locked}
-                onEnter={navigate} onCopy={copy} onDelete={remove} />
-            </Card>
-          ) : <LoadingState />}
-          {scope === 'shared' && !parts.length && <p className="text-xs text-[var(--text-muted)]">{r.sharedHint}</p>}
-        </>
+      {!online && <p className="text-xs text-[var(--text-muted)]">{r.offline}</p>}
+      {busy && (
+        <div role="status" className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
+          <LoaderCircle className="size-4 shrink-0 motion-safe:animate-spin" />
+          <span className="truncate">{busy}</span>
+        </div>
       )}
-      {create && current?.entries && <FolderDialog projects={projects} entries={current.entries}
+      {current?.error && <Alert className="[overflow-wrap:anywhere]">{r.filesError} · {current.error}</Alert>}
+      {references?.error && <Alert className="[overflow-wrap:anywhere]">{r.referencesError} · {references.error}</Alert>}
+      {loading && !rows.length ? <LoadingState /> : (rows.length > 0 || (!current?.error && !references?.error && online)) && (
+        <Card className="overflow-hidden">
+          <ResourceList location={location} rows={visible} filtered={!!search} sizes={!!current?.sizes}
+            disabled={locked} refsDisabled={refsLocked} onEnter={enter} onCopy={copy} onDelete={remove}
+            onEdit={entry => setDialog({ entry })} {...referenceActions} />
+        </Card>
+      )}
+      {create && online && <FolderDialog projects={projects} entries={rows}
         onClose={() => setCreate(false)} onSubmit={makeFolder} />}
+      {dialog && <ExternalDialog entry={dialog.entry} entries={references?.entries ?? []} files={current?.entries ?? []}
+        project={scope === 'project' ? parts[0] : ''} saving={!!busy} onSave={save} onClose={() => setDialog(undefined)} />}
       <Dialog open={!!manualCopy} onOpenChange={open => { if (!open) setManualCopy(''); }}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>{external ? r.copyPath : r.copy}</DialogTitle>
+            <DialogTitle>{r.copyPath}</DialogTitle>
             <DialogDescription>{r.manualCopy}</DialogDescription>
           </DialogHeader>
           <DialogBody>
@@ -271,6 +292,6 @@ function ResourceBrowser({ node, nodes, select, external, setExternal }: {
           </DialogBody>
         </DialogContent>
       </Dialog>
-    </div>
+    </>
   );
 }

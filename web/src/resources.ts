@@ -61,12 +61,39 @@ export function validExternalPath(path: string) {
     !parts.includes('..') && parts.some(part => part && part !== '.');
 }
 
-export function matchesExternalScope(project: string, scope: string) {
-  return scope === 'all' || (project ? scope === 'projects' || scope === 'project:' + project : scope === 'shared');
+export interface ResourceRow {
+  name: string;
+  // A project with only references has no folder metadata on the worker.
+  managed?: ResourceEntry;
+  reference?: ExternalResource;
 }
 
-export function filterExternal(entries: ExternalResource[], scope: string, search: string) {
+export function resourceRows(location: ResourceLocation, files: ResourceEntry[], references: ExternalResource[], search = '') {
+  const { scope, parts } = location;
+  const project = scope === 'project' ? parts[0] : '';
+  const index = project === undefined;
+  const root = parts.length === (scope === 'project' ? 1 : 0);
   const query = search.trim().toLowerCase();
-  return entries.filter(({ name, project, path }) => matchesExternalScope(project, scope) &&
-    (!query || name.toLowerCase().includes(query) || path.toLowerCase().includes(query)));
+  const matches = (value: string) => value.toLowerCase().includes(query);
+  const rows: ResourceRow[] = files.map(managed => ({ name: managed.name, managed }));
+  const matchingProjects = new Set<string>();
+  if (index) {
+    const projects = new Set(files.map(file => file.name));
+    for (const ref of references) {
+      if (!ref.project) continue;
+      if (!projects.has(ref.project)) {
+        projects.add(ref.project);
+        rows.push({ name: ref.project });
+      }
+      if (query && (matches(ref.name) || matches(ref.path))) matchingProjects.add(ref.project);
+    }
+  } else if (root) {
+    for (const ref of references) {
+      if (ref.project === project) rows.push({ name: ref.name, reference: ref });
+    }
+  }
+  const folder = (row: ResourceRow) => index || row.managed?.is_dir;
+  return rows.filter(row => matches(row.name) || matchingProjects.has(row.name) ||
+    (row.reference && matches(row.reference.path)))
+    .sort((a, b) => Number(!!folder(b)) - Number(!!folder(a)) || a.name.localeCompare(b.name));
 }

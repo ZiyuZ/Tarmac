@@ -138,7 +138,7 @@ func TestResourceStorageSurvivesWorkspaceResetAndJobPurge(t *testing.T) {
 	}
 	output := filepath.Join(base, "jobs", "batch", "train")
 	req := model.WorkerExecRequest{Project: "vision", ResourceRoot: "datasets", OutputDir: output, Env: map[string]string{"TARMAC_PROJECT_RESOURCES_DIR": "wrong"}}
-	if err := s.prepareResources("", &req); err != nil {
+	if err := s.prepareResources(t.Context(), "", &req); err != nil {
 		t.Fatal(err)
 	}
 	dir := req.Env["TARMAC_PROJECT_RESOURCES_DIR"]
@@ -166,7 +166,7 @@ func TestResourceStorageSurvivesWorkspaceResetAndJobPurge(t *testing.T) {
 		t.Fatal("output survived purge")
 	}
 	req.ResourceRoot = t.TempDir()
-	if err := s.prepareResources("", &req); err != nil || req.Env["TARMAC_PROJECT_RESOURCES_DIR"] == dir {
+	if err := s.prepareResources(t.Context(), "", &req); err != nil || req.Env["TARMAC_PROJECT_RESOURCES_DIR"] == dir {
 		t.Fatal(req.Env, err)
 	}
 	if data, err := os.ReadFile(filepath.Join(dir, "keep")); err != nil || string(data) != "persist" {

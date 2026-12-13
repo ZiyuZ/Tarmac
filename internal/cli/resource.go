@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -21,23 +22,29 @@ import (
 )
 
 const resourceUsage = `Usage:
-  tarmac resource projects --node ID [--sizes]
   tarmac resource ls       --node ID [scope] [--sizes] [--query TEXT] [--paths] [path]
+  tarmac resource path     --node ID [scope] [-t] NAME
+  tarmac resource projects --node ID [--sizes]
+
+Managed files:
   tarmac resource put      --node ID [scope] <local_file_or_dir> [path]
   tarmac resource get      --node ID [scope] <path> [local_dest]
   tarmac resource mkdir    --node ID [scope] [path]
   tarmac resource rm       --node ID [scope] --yes <path>
 
-External registrations:
+Path references:
   tarmac resource add      --node ID [scope] [--replace] NAME /absolute/node/path
   tarmac resource unlink   --node ID [scope] NAME
   tarmac resource ls       --node ID --external [scope | --all] [--query TEXT] [--paths]
 
-Scope defaults to the current project. Use --project NAME or --shared to override.
-Managed paths are relative to the scope. Omit the path for mkdir to create a
-project. Transfers keep the source name by default and never overwrite a
-destination. Uploads reject symlinks. External registrations refer to existing
-node paths. Unlinking leaves files in place. Use -t for text output.`
+Root ls and path resolve managed files and references visible to the current
+project. Project names take precedence over shared names. Use --project NAME to select another project
+or --shared to see only shared names. Use path -t to print the node path alone.
+
+Directory browsing and file operations use a single scope. Omit the path for
+mkdir to create a project. Transfers keep the source name by default and reject
+overwrites and symlinks. Use ls --external --all to list registrations across
+all scopes, even offline. Unlinking leaves files in place.`
 
 func cmdResource(args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
@@ -48,7 +55,7 @@ func cmdResource(args []string, stdout, stderr io.Writer) error {
 	case "-h", "--help", "help":
 		fmt.Fprintln(stdout, resourceUsage)
 		return nil
-	case "ls", "projects", "put", "get", "mkdir", "rm", "add", "unlink":
+	case "ls", "path", "projects", "put", "get", "mkdir", "rm", "add", "unlink":
 	default:
 		return fmt.Errorf("unknown resource subcommand: %s", action)
 	}
@@ -81,10 +88,10 @@ func cmdResource(args []string, stdout, stderr io.Writer) error {
 	}
 	switch action {
 	case "ls":
-		fs.BoolVar(&external, "external", false, "List registered external paths instead of managed files")
+		fs.BoolVar(&external, "external", false, "List registrations only, even if the node is offline")
 		fs.BoolVar(&all, "all", false, "List external registrations across all projects and shared resources")
 		fs.StringVar(&out.query, "query", "", "Match part of a name or node path, ignoring case")
-		fs.BoolVar(&out.paths, "paths", false, "Return a JSON object mapping names to absolute node paths in one scope")
+		fs.BoolVar(&out.paths, "paths", false, "Return a JSON object mapping names to absolute node paths")
 	case "add":
 		fs.BoolVar(&replace, "replace", false, "Update an existing registration with the same name in this scope")
 	case "rm":
@@ -108,6 +115,9 @@ func cmdResource(args []string, stdout, stderr io.Writer) error {
 	if out.paths && out.text {
 		return errors.New("--paths outputs JSON and cannot be combined with --text")
 	}
+	if action == "path" && (fs.NArg() != 1 || !model.ValidExternalName(fs.Arg(0))) {
+		return errors.New("usage: tarmac resource path --node ID [--project NAME|--shared] [-t] NAME (one top-level name)")
+	}
 	if action != "projects" && !shared && !all && project == "" {
 		cwd, err := os.Getwd()
 		if err != nil {
@@ -120,6 +130,10 @@ func cmdResource(args []string, stdout, stderr io.Writer) error {
 	base := "/api/nodes/" + url.PathEscape(node) + "/resources"
 	if external || action == "add" || action == "unlink" {
 		return client.runExternalResource(action, base+"/external", project, fs.Args(), all, replace, out)
+	}
+
+	if action == "path" || action == "ls" && fs.NArg() == 0 {
+		return client.resolveResource(base+"/resolve", project, fs.Arg(0), sizes, out)
 	}
 
 	q := url.Values{}
@@ -183,6 +197,29 @@ func (client *apiClient) runResource(action, base string, q url.Values, local st
 	case "projects", "ls":
 		var listing model.ResourceList
 		_, raw, err = client.doJSON(ctx, http.MethodGet, base+q.Encode(), nil, &listing)
+		if err == nil && action == "projects" {
+			// A project can consist entirely of references with no directory
+			// on the node. Leave path, size and modification time unset for it.
+			var refs struct {
+				Entries []model.ExternalResource `json:"entries"`
+			}
+			_, _, err = client.doJSON(ctx, http.MethodGet, strings.TrimSuffix(base, "?")+"/external", nil, &refs)
+			if err != nil {
+				return err
+			}
+			known := map[string]bool{}
+			for _, entry := range listing.Entries {
+				known[entry.Name] = true
+			}
+			for _, ref := range refs.Entries {
+				if ref.Project != "" && !known[ref.Project] {
+					known[ref.Project] = true
+					listing.Entries = append(listing.Entries, model.ResourceEntry{Name: ref.Project, IsDir: true})
+				}
+			}
+			sort.Slice(listing.Entries, func(i, j int) bool { return listing.Entries[i].Name < listing.Entries[j].Name })
+			raw, err = json.Marshal(listing)
+		}
 		if err == nil {
 			return writeResourceList(out, listing.Entries, raw,
 				func(e model.ResourceEntry) (string, string) { return e.Name, e.Path },
@@ -239,18 +276,27 @@ func (client *apiClient) runResource(action, base string, q url.Values, local st
 	return out.writeResult(result, remote, raw)
 }
 
+func managedResourceLabel(entry model.ResourceEntry, sizes bool) (name, size string) {
+	name, size = entry.Name, formatBytes(entry.Size)
+	if entry.IsDir {
+		name += "/"
+		if !sizes {
+			size = "-"
+		}
+	}
+	return name, size
+}
+
 func printResources(w io.Writer, entries []model.ResourceEntry, sizes bool) error {
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "NAME\tSIZE\tMODIFIED")
 	for _, entry := range entries {
-		name, size := entry.Name, formatBytes(entry.Size)
-		if entry.IsDir {
-			name += "/"
-			if !sizes {
-				size = "-"
-			}
+		name, size := managedResourceLabel(entry, sizes)
+		modified := time.Unix(entry.ModTime, 0).Format(time.DateTime)
+		if entry.Path == "" && entry.ModTime == 0 && entry.IsDir {
+			size, modified = "-", "-"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\n", name, size, time.Unix(entry.ModTime, 0).Format(time.DateTime))
+		fmt.Fprintf(tw, "%s\t%s\t%s\n", name, size, modified)
 	}
 	return tw.Flush()
 }

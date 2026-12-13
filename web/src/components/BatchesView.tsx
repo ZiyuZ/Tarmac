@@ -20,6 +20,7 @@ import { batchQueueActions, queueWarnings } from './analytics/queue';
 import { api } from '../api';
 import { interpolate, useI18n } from '../i18n';
 import { CancelJobButton } from './CancelJobButton';
+import { StorageReadout } from './resources/StorageReadout';
 import { QueueMenu } from './QueueMenu';
 import { JobActivity } from './JobActivity';
 import type { Batch, Job, Node } from '../types';
@@ -402,6 +403,7 @@ export function BatchesView({
                   {/* Collapsible Batch Configuration Strip */}
                   {infoOpenBatches[batch.id] && (
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 py-2 text-[11px] text-[var(--text-muted)] [overflow-wrap:anywhere]">
+                      <StorageReadout scope="batch" id={batch.id} />
                       {batch.purge_error && (
                         <span className="text-[var(--warning-text)]">{batch.purge_error}</span>
                       )}

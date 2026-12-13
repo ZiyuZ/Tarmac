@@ -25,7 +25,6 @@ __all__ = [
     "batch_id",
     "config",
     "enabled",
-    "external_resources",
     "flush",
     "job_id",
     "job_name",
@@ -35,6 +34,7 @@ __all__ = [
     "output_dir",
     "progress",
     "project_resources_dir",
+    "resource",
     "resources_dir",
     "result",
     "track",
@@ -47,18 +47,18 @@ def _resource_dir(name: str) -> Path | None:
     return Path(value) if value and value.strip() else None
 
 
-def _external_resources(raw: str) -> dict[str, Path]:
+def _resource_paths(raw: str) -> dict[str, Path]:
     if not raw.strip():
         return {}
     try:
         paths = json.loads(raw)
     except json.JSONDecodeError as exc:
-        raise ValueError("TARMAC_EXTERNAL_RESOURCES must be a JSON object") from exc
+        raise ValueError("TARMAC_RESOURCES must be a JSON object") from exc
     if not isinstance(paths, dict) or any(
-        not name.strip() or not isinstance(path, str) or not path.startswith("/")
+        not name.strip() or not isinstance(path, str) or not Path(path).is_absolute()
         for name, path in paths.items()
     ):
-        raise ValueError("TARMAC_EXTERNAL_RESOURCES must map names to absolute paths")
+        raise ValueError("TARMAC_RESOURCES must map names to absolute paths")
     return {name: Path(path) for name, path in paths.items()}
 
 
@@ -69,7 +69,7 @@ output_dir = Path(os.getenv("TARMAC_OUTPUT_DIR") or ".")
 artifacts_dir = Path(os.getenv("TARMAC_ARTIFACTS_DIR") or output_dir / "artifacts")
 project_resources_dir = _resource_dir("TARMAC_PROJECT_RESOURCES_DIR")
 resources_dir = _resource_dir("TARMAC_RESOURCES_DIR")
-external_resources = _external_resources(os.getenv("TARMAC_EXTERNAL_RESOURCES", ""))
+_resources = _resource_paths(os.getenv("TARMAC_RESOURCES", ""))
 _url = os.getenv("TARMAC_REPORT_URL", "").strip()
 enabled = bool(_url)
 
@@ -200,6 +200,17 @@ def result(
     if conclusion is not None:
         payload["conclusion"] = _text(conclusion, "conclusion")
     return _send(payload)
+
+
+def resource(name: str) -> Path:
+    """Look up an exact top-level resource name. Missing names raise KeyError."""
+    _text(name, "resource name")
+    if name in (".", "..") or "/" in name or "\\" in name:
+        raise ValueError("expected a top-level resource name")
+    try:
+        return _resources[name]
+    except KeyError:
+        raise KeyError(f"resource {name!r} is missing from TARMAC_RESOURCES") from None
 
 
 def artifact(name: str) -> Path:

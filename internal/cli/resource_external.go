@@ -77,11 +77,7 @@ func printExternalResources(w io.Writer, entries []model.ExternalResource) error
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "SCOPE\tNAME\tNODE PATH")
 	for _, e := range entries {
-		scope := "shared"
-		if e.Project != "" {
-			scope = "project/" + e.Project
-		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\n", scope, e.Name, e.Path)
+		fmt.Fprintf(tw, "%s\t%s\t%s\n", resourceScope(e.Project), e.Name, e.Path)
 	}
 	return tw.Flush()
 }

@@ -30,6 +30,9 @@ func (c *Controller) routes() http.Handler {
 		writeJSON(w, http.StatusOK, map[string]string{"version": c.cfg.Version})
 	})
 
+	mux.HandleFunc("GET /api/storage", c.handleStorageSnapshots)
+	mux.HandleFunc("POST /api/storage", c.handleStorageScan)
+
 	// Nodes
 	mux.HandleFunc("GET /api/ssh/hosts", c.handleListSSHHosts)
 	mux.HandleFunc("GET /api/nodes", c.handleListNodes)
@@ -43,6 +46,8 @@ func (c *Controller) routes() http.Handler {
 	mux.HandleFunc("POST /api/nodes/{id}/resume", c.handlePauseNode(false))
 	mux.HandleFunc("POST /api/nodes/{id}/default", c.handleSetDefaultNode)
 	mux.HandleFunc("GET /api/nodes/{id}/usage", c.handleNodeUsage)
+	mux.HandleFunc("GET /api/nodes/{id}/resources/resolve", c.handleResolveResources)
+	mux.HandleFunc("POST /api/nodes/{id}/resources/external/delete-preview", c.handleExternalResources)
 	for _, method := range []string{"GET", "PUT", "DELETE"} {
 		mux.HandleFunc(method+" /api/nodes/{id}/resources", c.handleResources)
 		mux.HandleFunc(method+" /api/nodes/{id}/resources/external", c.handleExternalResources)
@@ -324,6 +329,7 @@ func (c *Controller) handleUpdateNode(w http.ResponseWriter, r *http.Request) {
 	if req.IsDefault {
 		_ = c.store.SetDefaultNode(r.Context(), existing.ID)
 	}
+	c.storage.invalidate(id)
 	c.publishNode(existing)
 	writeJSON(w, http.StatusOK, existing)
 }
@@ -341,6 +347,7 @@ func (c *Controller) handleDeleteNode(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	c.storage.invalidate(id)
 	writeJSON(w, http.StatusOK, map[string]string{"deleted": id})
 }
 

@@ -83,3 +83,37 @@ type ResourceEntry struct {
 type ResourceList struct {
 	Entries []ResourceEntry `json:"entries"`
 }
+
+// ResolvedResource describes one visible top-level name. References are
+// supplied as paths only. No stat or network access to the target is implied.
+type ResolvedResource struct {
+	ResourceEntry
+	Project string `json:"project"`
+	Kind    string `json:"kind"`
+}
+
+type ResourceResolution struct {
+	Entries []ResolvedResource `json:"entries"`
+}
+
+type ResolveResourcesRequest struct {
+	StorageID    string             `json:"storage_id"`
+	ResourceRoot string             `json:"resource_root"`
+	Project      string             `json:"project"`
+	References   []ExternalResource `json:"references,omitempty"`
+	Sizes        bool               `json:"sizes,omitempty"`
+}
+
+type DeleteSourceRequest struct {
+	StorageID    string           `json:"storage_id"`
+	ResourceRoot string           `json:"resource_root"`
+	Reference    ExternalResource `json:"reference"`
+	Protected    []string         `json:"protected"`
+	SourceToken  string           `json:"source_token,omitempty"`
+}
+
+type DeleteSourceResponse struct {
+	SourceToken string `json:"source_token,omitempty"`
+	IsDir       bool   `json:"is_dir"`
+	Removed     bool   `json:"removed,omitempty"`
+}

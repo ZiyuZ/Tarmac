@@ -6,31 +6,30 @@ import {
 import { Button } from '../ui/button';
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../ui/dialog';
 import { FieldLabel, Input } from '../ui/input';
-import { Tabs, TabsList, TabsTrigger } from '../ui/tabs';
 
 interface Props {
   entry?: ExternalResource;
   entries: ExternalResource[];
-  scope: string;
+  project?: string;
+  files: { name: string }[];
   saving: boolean;
   onClose: () => void;
   onSave: (entry: ExternalRegistration) => void;
 }
 
-export function ExternalDialog({ entry, entries, scope, saving, onClose, onSave }: Props) {
+export function ExternalDialog({ entry, entries, project: selected, files, saving, onClose, onSave }: Props) {
   const { t } = useI18n();
   const r = t.resources;
-  const [shared, setShared] = useState(entry ? !entry.project : scope === 'shared');
-  const [project, setProject] = useState(entry?.project ?? (scope.startsWith('project:') ? scope.slice(8) : ''));
+  const [project, setProject] = useState(selected ?? '');
   const [name, setName] = useState(entry?.name ?? '');
   const [path, setPath] = useState(entry?.path ?? '');
-  const owner = shared ? '' : project;
-  const duplicates = !entry && entries.some(e => e.name === name && e.project === owner);
-  const error = owner && !validResourceName(owner, true) ? r.invalidProject
+  const duplicates = !entry && (entries.some(e => e.name === name && e.project === project) ||
+    (selected !== undefined && files.some(file => file.name === name)));
+  const error = project && !validResourceName(project, true) ? r.invalidProject
     : name && (!validResourceName(name, false) || /\p{Cc}/u.test(name)) ? r.invalidResource
     : duplicates ? interpolate(r.exists, { name })
     : path && !validExternalPath(path) ? r.invalidPath : '';
-  const disabled = saving || !!error || (!shared && !project) || !name || !path || entry?.path === path;
+  const disabled = saving || !!error || (selected !== '' && !project) || !name || !path || entry?.path === path;
 
   return (
     <Dialog open onOpenChange={open => { if (!open && !saving) onClose(); }}>
@@ -42,29 +41,24 @@ export function ExternalDialog({ entry, entries, scope, saving, onClose, onSave 
         <DialogBody>
           <form className="space-y-3" onSubmit={e => {
             e.preventDefault();
-            if (!disabled) onSave({ project: owner, name, path, token: entry?.token });
+            if (!disabled) onSave({ project, name, path, token: entry?.token });
           }}>
-            {entry ? (
-              <p className="text-xs font-medium [overflow-wrap:anywhere]">{entry.project || r.shared} / {entry.name}</p>
+            {selected === undefined ? (
+              <div>
+                <FieldLabel htmlFor="external-project">{r.projectName}</FieldLabel>
+                <Input id="external-project" value={project} autoComplete="off" onChange={e => setProject(e.target.value)} />
+                <p className="mt-1 text-xs text-[var(--text-muted)]">{r.projectHint}</p>
+              </div>
             ) : (
-              <>
-                <Tabs value={shared ? 'shared' : 'project'} onValueChange={v => setShared(v === 'shared')}>
-                  <TabsList aria-label={r.scope}>
-                    <TabsTrigger value="project">{r.projects}</TabsTrigger>
-                    <TabsTrigger value="shared">{r.shared}</TabsTrigger>
-                  </TabsList>
-                </Tabs>
-                {!shared && (
-                  <div>
-                    <FieldLabel htmlFor="external-project">{r.projectName}</FieldLabel>
-                    <Input id="external-project" value={project} autoComplete="off" onChange={e => setProject(e.target.value)} />
-                  </div>
-                )}
-                <div>
-                  <FieldLabel htmlFor="external-name">{r.name}</FieldLabel>
-                  <Input id="external-name" value={name} autoComplete="off" onChange={e => setName(e.target.value)} />
-                </div>
-              </>
+              <p className="text-xs font-medium [overflow-wrap:anywhere]">
+                {selected || r.shared}{entry && ' / ' + entry.name}
+              </p>
+            )}
+            {!entry && (
+              <div>
+                <FieldLabel htmlFor="external-name">{r.name}</FieldLabel>
+                <Input id="external-name" value={name} autoComplete="off" onChange={e => setName(e.target.value)} />
+              </div>
             )}
             <div>
               <FieldLabel htmlFor="external-path">{r.absolutePath}</FieldLabel>

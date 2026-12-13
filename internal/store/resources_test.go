@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -46,16 +47,17 @@ func TestExternalResourcePersistence(t *testing.T) {
 	}
 	s.Close()
 	s = open()
-	assertEnv := func(node, project, want string) {
+	assertVisible := func(node, project string, want ...model.ExternalResource) {
 		t.Helper()
-		if env, err := s.ExternalResourceEnv(ctx, node, project); err != nil || env != want {
-			t.Fatalf("env %s/%s: %s, %v", node, project, env, err)
+		if refs, err := s.VisibleReferences(ctx, node, project); err != nil || !slices.Equal(refs, want) {
+			t.Fatalf("visible %s/%s: %v, %v", node, project, refs, err)
 		}
 	}
-	const expected = `{"images":"/mnt/vision","shared/images":"/mnt/shared"}`
-	assertEnv("gpu", "vision", expected)
-	assertEnv("gpu", "unknown", `{"shared/images":"/mnt/shared"}`)
-	assertEnv("other", "vision", "{}")
+	shared := model.ExternalResource{Name: "images", Path: "/mnt/shared"}
+	local := model.ExternalResource{Project: "vision", Name: "images", Path: "/mnt/vision"}
+	assertVisible("gpu", "vision", shared, local)
+	assertVisible("gpu", "unknown", shared)
+	assertVisible("other", "vision")
 	// A rejected update must not leave jobs unable to launch.
 	project := "vision"
 	refs, err := s.ListExternalResources(ctx, "gpu", &project)
@@ -67,12 +69,12 @@ func TestExternalResourcePersistence(t *testing.T) {
 	if err := s.SaveExternalResource(ctx, "gpu", ref); !errors.Is(err, model.ErrInvalidInput) {
 		t.Fatalf("oversized environment: %v", err)
 	}
-	assertEnv("gpu", "vision", expected)
+	assertVisible("gpu", "vision", shared, local)
 	if err := s.DeleteNode(ctx, "gpu"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.CreateNode(ctx, &model.Node{ID: "gpu", Kind: model.NodeKindLocal}); err != nil {
 		t.Fatal(err)
 	}
-	assertEnv("gpu", "vision", "{}")
+	assertVisible("gpu", "vision")
 }

@@ -13,6 +13,7 @@ import { interpolate, useI18n } from '../../i18n';
 import type { Job, WorkerFileEntry } from '../../types';
 import { formatBytes } from '../../utils';
 import { Button } from '../ui/button';
+import { StorageReadout } from '../resources/StorageReadout';
 import { LoadingState } from '../ui/loading-state';
 
 function triggerDownload(url: string) {
@@ -65,6 +66,7 @@ export function FilesPanel({
 
   return (
     <div className="min-h-0 flex-1 space-y-4 overflow-y-auto [overflow-wrap:anywhere]">
+      <StorageReadout scope="job" id={job.id} />
       {job.sync_summary && (
         <div className="overflow-hidden rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/30">
           {job.sync_summary.skipped_local ? (

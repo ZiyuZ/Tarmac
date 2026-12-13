@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -8,6 +9,7 @@ import (
 	"net/http"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/ZiyuZ/Tarmac/internal/model"
 )
@@ -41,30 +43,32 @@ func (c *Controller) handleResources(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	client, ok := c.transport.Client(id)
-	if !ok {
-		writeJSONError(w, http.StatusServiceUnavailable, "worker is not connected")
+	client, storageID, err := c.resourceWorker(r.Context(), id)
+	if err != nil {
+		writeResourceFailure(w, err)
 		return
-	}
-	// Do not start a file transfer on a worker waiting for replacement.
-	if c.transport.Draining(id) {
-		writeJSONError(w, http.StatusServiceUnavailable, "managed resources unavailable until the worker finishes its current jobs and updates")
-		return
-	}
-	c.mu.RLock()
-	status := c.nodeStatuses[id]
-	c.mu.RUnlock()
-	// A newly connected node can accept uploads before its first scheduler poll.
-	if status == nil {
-		status, err = client.Status(r.Context())
-		if err != nil {
-			writeJSONError(w, http.StatusBadGateway, err.Error())
-			return
-		}
 	}
 	q := r.URL.Query()
+	if r.Method == http.MethodPut && q.Get("path") != "" {
+		lock := c.resourceLock(id)
+		lock.RLock()
+		defer lock.RUnlock()
+		name, _, _ := strings.Cut(q.Get("path"), "/")
+		project := q.Get("project")
+		refs, err := c.store.ListExternalResources(r.Context(), id, &project)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		for _, ref := range refs {
+			if ref.Name == name {
+				writeJSONError(w, 409, "this name is already registered in the same scope")
+				return
+			}
+		}
+	}
 	q.Set("root", node.ResourceRoot)
-	q.Set("storage_id", status.StorageID)
+	q.Set("storage_id", storageID)
 	resp, err := client.Resources(r.Context(), r.Method, q, r.Body, r.ContentLength)
 	if err != nil {
 		writeJSONError(w, http.StatusBadGateway, err.Error())
@@ -74,6 +78,9 @@ func (c *Controller) handleResources(w http.ResponseWriter, r *http.Request) {
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		writeJSONError(w, http.StatusBadGateway, "unexpected worker redirect")
 		return
+	}
+	if resp.StatusCode == http.StatusOK && (r.Method == http.MethodPut || r.Method == http.MethodDelete) {
+		c.storage.invalidate(id)
 	}
 	if resp.StatusCode == http.StatusOK && q.Get("download") == "1" {
 		w.Header().Set("Content-Type", "application/octet-stream")
@@ -91,11 +98,11 @@ func (c *Controller) handleResources(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// External resources are node configuration. This handler never forwards an
-// arbitrary path to worker filesystem operations, even when a node is online.
+// Editing or unlinking a reference never touches its source.
 func (c *Controller) handleExternalResources(w http.ResponseWriter, r *http.Request) {
 	ctx, node := r.Context(), r.PathValue("id")
-	if _, err := c.store.GetNode(ctx, node); err != nil {
+	target, err := c.store.GetNode(ctx, node)
+	if err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -119,10 +126,11 @@ func (c *Controller) handleExternalResources(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	var body struct {
-		Project *string `json:"project"`
-		Name    string  `json:"name"`
-		Path    string  `json:"path"`
-		Token   string  `json:"token"`
+		Project     *string `json:"project"`
+		Name        string  `json:"name"`
+		Path        string  `json:"path"`
+		Token       string  `json:"token"`
+		SourceToken string  `json:"source_token"`
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10))
 	dec.DisallowUnknownFields()
@@ -132,10 +140,35 @@ func (c *Controller) handleExternalResources(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	ref := model.ExternalResource{Project: *body.Project, Name: body.Name, Path: body.Path, Token: body.Token}
-	var err error
+	lock := c.resourceLock(node)
+	if !lock.TryLock() {
+		writeJSONError(w, 409, "resource operation in progress, retry shortly")
+		return
+	}
+	defer lock.Unlock()
+	if r.Method == http.MethodPost || r.Method == http.MethodDelete && r.URL.Query().Has("delete_source") {
+		preview := r.Method == http.MethodPost
+		if ref.Token == "" || ref.Path == "" || preview != (body.SourceToken == "") || !preview && r.URL.Query().Get("delete_source") != "1" {
+			writeJSONError(w, 400, "expected current registration and confirmed source token")
+			return
+		}
+		ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
+		defer cancel()
+		result, err := c.deleteReferenceSource(ctx, target, ref, body.SourceToken)
+		if err != nil {
+			writeResourceFailure(w, err)
+			return
+		}
+		writeJSON(w, 200, result)
+		return
+	}
+	if body.SourceToken != "" {
+		writeJSONError(w, 400, "unexpected source token")
+		return
+	}
 	switch r.Method {
 	case http.MethodPut:
-		err = c.store.SaveExternalResource(ctx, node, ref)
+		err = c.registerReference(ctx, target, ref)
 	case http.MethodDelete:
 		if ref.Token == "" {
 			writeJSONError(w, http.StatusBadRequest, "missing registration token")
@@ -144,8 +177,9 @@ func (c *Controller) handleExternalResources(w http.ResponseWriter, r *http.Requ
 		err = c.store.UnlinkExternalResource(ctx, node, ref)
 	}
 	if err != nil {
-		writeErr(w, err)
+		writeResourceFailure(w, err)
 		return
 	}
+	c.storage.invalidate(node)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
