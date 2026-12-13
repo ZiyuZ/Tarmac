@@ -164,12 +164,7 @@ func TestAutoArchiveStartupAndMinuteChecks(t *testing.T) {
 
 		// Restart just before the restored batch reaches the cutoff. Only
 		// the job with a missing finish time should be eligible at startup.
-		batch, err := st.GetBatch(ctx, "all-terminal")
-		if err != nil {
-			t.Fatal(err)
-		}
-		batch.Archived = false
-		if err := st.UpdateBatch(ctx, batch); err != nil {
+		if _, err := st.RestoreBatch(ctx, "all-terminal"); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(24*time.Hour - time.Minute)

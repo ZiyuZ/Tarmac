@@ -42,3 +42,13 @@ For a project on a remote worker, set `project_dir` to the project’s absolute 
 `tarmac result <job_id>` returns the current attempt’s measurements, conclusion and artifacts. For jobs that [report metrics](reporting.md), compare runs with `tarmac compare --objective val/loss --goal min <batch_id>`.
 
 After a retry, use `tarmac logs --list-attempts <job_id>` and `tarmac logs --attempt 1 --tail 40 <job_id>` to inspect the first execution. Retrieve files with `tarmac pull -o ./out <job_id>`. Retries share the output directory, so check which attempt wrote the files.
+
+## Reclaim disk space
+
+Archive a completed batch with `tarmac archive <batch_id>`. Archiving keeps its data and can be undone with `tarmac unarchive <batch_id>`.
+
+For permanent deletion, preview the known file sizes with `tarmac purge --dry-run -t <batch_id>`. Run `tarmac purge <batch_id>` and type `yes` to confirm. You can specify multiple IDs or select all archived batches with `--archived`.
+
+Tarmac removes logs, artifacts and job output directories while keeping project files and shared workspaces. If a worker is offline, the batch stays pending until cleanup succeeds. Some files may already be gone. The controller deletes the database records last.
+
+Automatic deletion is off by default. For batches archived before this feature, retention starts at upgrade. In Settings, choose 7, 30 or 90 days after archival. Turning it off stops new automatic deletions. Pending cleanup still runs.

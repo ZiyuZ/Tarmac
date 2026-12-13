@@ -26,6 +26,7 @@ import { errMessage, useFeedback } from './ui/feedback';
 interface JobDetailViewProps {
   job: Job;
   node?: Node;
+  purgePending?: boolean;
   connected: boolean;
   onClose: () => void;
   onRefresh: () => void;
@@ -33,7 +34,7 @@ interface JobDetailViewProps {
 
 type DetailTab = 'logs' | 'messages' | 'metrics' | 'files';
 
-export function JobDetailView({ job, node, connected, onClose, onRefresh }: JobDetailViewProps) {
+export function JobDetailView({ job, node, purgePending, connected, onClose, onRefresh }: JobDetailViewProps) {
   const { t } = useI18n();
   const feedback = useFeedback();
   const [tab, setTab] = useState<DetailTab>('logs');
@@ -126,7 +127,7 @@ export function JobDetailView({ job, node, connected, onClose, onRefresh }: JobD
                 <span className="@max-[390px]:sr-only">{t.batches.cancel}</span>
               </Button>
             )}
-            {isTerminalStatus(job.status) && (
+            {!purgePending && isTerminalStatus(job.status) && (
               <Button
                 size="sm"
                 className="@max-[390px]:w-7 @max-[390px]:px-0"

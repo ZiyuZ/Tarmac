@@ -83,7 +83,7 @@ func (s *Server) reserveSync(dir string) bool {
 	}
 	for _, ex := range s.execs {
 		ex.mu.Lock()
-		busy := !ex.done && workspacesOverlap(dir, ex.req.WorkDir)
+		busy := !ex.done && (workspacesOverlap(dir, ex.req.WorkDir) || workspacesOverlap(dir, ex.req.OutputDir))
 		ex.mu.Unlock()
 		if busy {
 			return false

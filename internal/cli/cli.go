@@ -114,6 +114,8 @@ parsedGlobal:
 		err = cmdArchive(rest, true, stdout, stderr)
 	case "unarchive":
 		err = cmdArchive(rest, false, stdout, stderr)
+	case "purge":
+		err = cmdPurge(rest, stdout, stderr)
 	case "node":
 		err = cmdNode(rest, stdout, stderr)
 	case "service":
@@ -187,6 +189,7 @@ Commands:
   reorder    Move a queued job earlier or later in the queue
   archive    Archive one batch or all completed batches (--completed)
   unarchive  Restore an archived batch
+  purge      Permanently delete archived batches and their files (--dry-run to preview)
   service    Install, uninstall, restart, or inspect server/worker daemon
   python     Print the bundled tarmac_job.py reporting module
   skill      Print or install the bundled Agent Skill (SKILL.md)

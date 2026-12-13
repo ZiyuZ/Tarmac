@@ -10,7 +10,7 @@ import (
 const attemptColumns = `attempt, execution_id, status, assigned_node, exit_code, failure_reason, started_at, finished_at`
 
 func (s *Store) ListJobAttempts(ctx context.Context, jobID string) ([]model.JobAttempt, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+attemptColumns+` FROM job_attempts
+	rows, err := s.db.QueryContext(ctx, `SELECT `+attemptColumns+`, output_dir, output_removed FROM job_attempts
 		WHERE job_id = ? ORDER BY attempt`, jobID)
 	if err != nil {
 		return nil, err
@@ -20,7 +20,7 @@ func (s *Store) ListJobAttempts(ctx context.Context, jobID string) ([]model.JobA
 	for rows.Next() {
 		var a model.JobAttempt
 		if err := rows.Scan(&a.Attempt, &a.ExecutionID, &a.Status, &a.AssignedNode, &a.ExitCode,
-			&a.FailureReason, &a.StartedAt, &a.FinishedAt); err != nil {
+			&a.FailureReason, &a.StartedAt, &a.FinishedAt, &a.OutputDir, &a.OutputRemoved); err != nil {
 			return nil, err
 		}
 		out = append(out, a)
@@ -45,9 +45,9 @@ func (s *Store) persistJob(ctx context.Context, j *model.Job, write func(context
 	}
 	// A delayed acknowledgement or a later edit must never replace the
 	// original cause of a failure.
-	_, err = tx.ExecContext(ctx, `INSERT INTO job_attempts (job_id, `+attemptColumns+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(job_id, attempt) DO NOTHING`,
-		j.ID, j.Attempt, j.ExecutionID, j.Status, j.AssignedNode, j.ExitCode, j.FailureReason, j.StartedAt, j.FinishedAt)
+	_, err = tx.ExecContext(ctx, `INSERT INTO job_attempts (job_id, `+attemptColumns+`, output_dir)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(job_id, attempt) DO NOTHING`,
+		j.ID, j.Attempt, j.ExecutionID, j.Status, j.AssignedNode, j.ExitCode, j.FailureReason, j.StartedAt, j.FinishedAt, j.OutputDir)
 	if err != nil {
 		return err
 	}

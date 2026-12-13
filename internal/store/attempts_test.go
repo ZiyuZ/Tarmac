@@ -9,7 +9,15 @@ import (
 	"github.com/ZiyuZ/Tarmac/internal/model"
 )
 
-const dropJobAttempts = `DROP TABLE job_attempts;
+const dropPurge = `ALTER TABLE batches DROP COLUMN archived_at;
+ALTER TABLE batches DROP COLUMN archive_token;
+ALTER TABLE batches DROP COLUMN purge_pending;
+ALTER TABLE batches DROP COLUMN purge_error;
+ALTER TABLE job_attempts DROP COLUMN output_dir;
+ALTER TABLE job_attempts DROP COLUMN output_removed;
+`
+
+const dropJobAttempts = dropPurge + `DROP TABLE job_attempts;
 ALTER TABLE jobs DROP COLUMN silent_cancel;
 `
 
@@ -128,7 +136,7 @@ func TestJobAttemptAtomicity(t *testing.T) {
 		history[1].FailureReason != "sync failed" || history[1].ExitCode != nil || history[1].ExecutionID != "second" {
 		t.Fatalf("unexpected history: %+v, %v", history, err)
 	}
-	if err := s.DeleteJob(ctx, job.ID); err != nil {
+	if _, err := s.db.ExecContext(ctx, "DELETE FROM jobs WHERE id=?", job.ID); err != nil {
 		t.Fatal(err)
 	}
 	if history, err := s.ListJobAttempts(ctx, job.ID); err != nil || len(history) != 0 {

@@ -21,6 +21,20 @@ CREATE TABLE job_attempts (
 );
 `
 
+// Archive age starts at migration for old rows. updated_at may predate the
+// archive or reflect a notification, so it cannot authorize deletion.
+const purgeSchema = `
+ALTER TABLE batches ADD COLUMN archived_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE batches ADD COLUMN archive_token TEXT NOT NULL DEFAULT '';
+ALTER TABLE batches ADD COLUMN purge_pending INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE batches ADD COLUMN purge_error TEXT NOT NULL DEFAULT '';
+UPDATE batches SET archived_at=unixepoch(), archive_token=hex(randomblob(16)) WHERE archived=1;
+ALTER TABLE job_attempts ADD COLUMN output_removed INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE job_attempts ADD COLUMN output_dir TEXT NOT NULL DEFAULT '';
+UPDATE job_attempts AS a SET output_dir=j.output_dir FROM jobs AS j
+ WHERE j.id=a.job_id AND j.assigned_node=a.assigned_node;
+`
+
 const schemaSQL = `
 CREATE TABLE IF NOT EXISTS nodes (
 	id TEXT PRIMARY KEY,

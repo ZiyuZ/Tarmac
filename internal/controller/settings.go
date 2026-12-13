@@ -51,6 +51,9 @@ func loadSettings(st *store.Store) model.Settings {
 	if hours, err := strconv.Atoi(kv["auto_archive_hours"]); err == nil && validAutoArchiveHours(hours) {
 		cfg.AutoArchiveHours = hours
 	}
+	if days, err := strconv.Atoi(kv["auto_purge_days"]); err == nil && validAutoPurgeDays(days) {
+		cfg.AutoPurgeDays = days
+	}
 	if raw, ok := kv["default_max_retries"]; ok {
 		if v, err := strconv.Atoi(raw); err == nil && v >= 0 && v <= 10 {
 			cfg.DefaultMaxRetries = v
@@ -87,6 +90,10 @@ func validAutoArchiveHours(hours int) bool {
 	return hours == 0 || hours == 24 || hours == 72 || hours == 168
 }
 
+func validAutoPurgeDays(days int) bool {
+	return days == 0 || days == 7 || days == 30 || days == 90
+}
+
 func isValidOnFailure(v string) bool {
 	return v == string(model.OnFailureContinue) || v == string(model.OnFailureStopBatch)
 }
@@ -115,6 +122,7 @@ func (c *Controller) handleUpdateSettings(w http.ResponseWriter, r *http.Request
 		UsageSampleIntervalSec   *int    `json:"usage_sample_interval_sec"`
 		UsageRetentionHours      *int    `json:"usage_retention_hours"`
 		AutoArchiveHours         *int    `json:"auto_archive_hours"`
+		AutoPurgeDays            *int    `json:"auto_purge_days"`
 		DefaultMaxRetries        *int    `json:"default_max_retries"`
 		DefaultOnFailure         *string `json:"default_on_failure"`
 		DefaultNotifyOn          *string `json:"default_notify_on"`
@@ -159,6 +167,14 @@ func (c *Controller) handleUpdateSettings(w http.ResponseWriter, r *http.Request
 		}
 		cur.AutoArchiveHours = *req.AutoArchiveHours
 		changes["auto_archive_hours"] = strconv.Itoa(cur.AutoArchiveHours)
+	}
+	if req.AutoPurgeDays != nil {
+		if !validAutoPurgeDays(*req.AutoPurgeDays) {
+			writeJSONError(w, http.StatusBadRequest, "auto_purge_days must be 0, 7, 30 or 90")
+			return
+		}
+		cur.AutoPurgeDays = *req.AutoPurgeDays
+		changes["auto_purge_days"] = strconv.Itoa(cur.AutoPurgeDays)
 	}
 	if req.DefaultMaxRetries != nil {
 		if *req.DefaultMaxRetries < 0 || *req.DefaultMaxRetries > 10 {

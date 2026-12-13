@@ -49,6 +49,7 @@ func (c *Controller) routes() http.Handler {
 	mux.HandleFunc("GET /api/batches/{id}", c.handleGetBatch)
 	mux.HandleFunc("GET /api/batches/{id}/metrics-summary", c.handleBatchMetricsSummary)
 	mux.HandleFunc("POST /api/batches/archive-completed", c.handleArchiveCompletedBatches)
+	mux.HandleFunc("POST /api/batches/purge", c.handlePurge)
 	mux.HandleFunc("POST /api/batches/{id}/archive", c.handleArchiveBatch)
 	mux.HandleFunc("POST /api/batches/{id}/unarchive", c.handleUnarchiveBatch)
 	mux.HandleFunc("POST /api/batches/submit", c.handleSubmitBatch)
@@ -727,13 +728,8 @@ func (c *Controller) handleArchiveBatch(w http.ResponseWriter, r *http.Request) 
 
 func (c *Controller) handleUnarchiveBatch(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	batch, err := c.store.GetBatch(r.Context(), id)
+	batch, err := c.store.RestoreBatch(r.Context(), id)
 	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	batch.Archived = false
-	if err := c.store.UpdateBatch(r.Context(), batch); err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -810,6 +806,9 @@ func (c *Controller) submitJobs(ctx context.Context, opts batchOptions, requests
 	if opts.BatchID == "" {
 		opts.BatchID = "b-" + randomHex(4)
 	}
+	if !model.ValidPathComponent(opts.BatchID) {
+		return nil, fmt.Errorf("%w: batch ID must be a single directory name", model.ErrInvalidInput)
+	}
 	if opts.OnFailure == "" {
 		opts.OnFailure = model.BatchFailurePolicy(settings.DefaultOnFailure)
 	}
@@ -831,6 +830,9 @@ func (c *Controller) submitJobs(ctx context.Context, opts batchOptions, requests
 	for _, req := range requests {
 		if req.Name == "" {
 			req.Name = "job-" + randomHex(3)
+		}
+		if !model.ValidPathComponent(req.Name) {
+			return nil, fmt.Errorf("%w: job name must be a single directory name", model.ErrInvalidInput)
 		}
 		if len(req.Command) == 0 || strings.TrimSpace(req.Command[0]) == "" {
 			return nil, fmt.Errorf("%w: job %q command is required", model.ErrInvalidInput, req.Name)

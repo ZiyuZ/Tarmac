@@ -66,13 +66,13 @@ func Open(dbPath string) (*Store, error) {
 	return &Store{db: db}, nil
 }
 
-const currentSchemaVersion = 6
+const currentSchemaVersion = 7
 
 var requiredSchemaColumns = map[string][]string{
 	"nodes":             {"id", "kind", "worker_url", "cpu_percent", "mem_used_mb", "disk_free_gb", "os_info", "hostname"},
-	"batches":           {"id", "on_failure", "notify_on", "summary_cursor_at"},
+	"batches":           {"id", "on_failure", "notify_on", "summary_cursor_at", "archived_at", "archive_token", "purge_pending", "purge_error"},
 	"jobs":              {"id", "batch_id", "name", "sync_summary_json", "status", "clean_workspace", "attempt", "execution_id", "silent_cancel"},
-	"job_attempts":      {"job_id", "attempt", "execution_id", "status", "assigned_node", "exit_code", "failure_reason", "started_at", "finished_at"},
+	"job_attempts":      {"job_id", "output_dir", "output_removed", "attempt", "execution_id", "status", "assigned_node", "exit_code", "failure_reason", "started_at", "finished_at"},
 	"job_deps":          {"job_id", "depends_on_job_id"},
 	"job_metrics":       {"id", "job_id", "execution_id", "report_index", "phase", "message", "metrics_json", "config_json", "conclusion"},
 	"notifiers":         {"name", "kind", "config_json"},
@@ -102,7 +102,7 @@ func initOrValidateSchema(db *sql.DB, dsn string) error {
 		if tables != 0 {
 			return fmt.Errorf("incompatible database schema at %s (unversioned): please remove or rename this file and restart tarmac server", dbLoc)
 		}
-		if _, err := tx.Exec(schemaSQL); err != nil {
+		if _, err := tx.Exec(schemaSQL + purgeSchema); err != nil {
 			return fmt.Errorf("init schema: %w", err)
 		}
 	case 1:
@@ -145,6 +145,11 @@ func initOrValidateSchema(db *sql.DB, dsn string) error {
 			END)
 			WHERE key = 'ui' AND json_valid(value)`); err != nil {
 			return fmt.Errorf("upgrade UI palette in %s: %w", dbLoc, err)
+		}
+		fallthrough
+	case 6:
+		if _, err := tx.Exec(purgeSchema); err != nil {
+			return fmt.Errorf("upgrade archive metadata in %s: %w", dbLoc, err)
 		}
 	case currentSchemaVersion:
 	default:
@@ -575,14 +580,15 @@ func insertBatch(ctx context.Context, db executor, b *model.Batch, ifMissing boo
 	query := `
 		INSERT INTO batches (
 			id, project_dir, on_failure, notify_on, notifier_ref,
-			notify_debounce_sec, summary_cursor_at, archived, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+			notify_debounce_sec, summary_cursor_at, archived, created_at, updated_at, archived_at, archive_token
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? THEN ? ELSE 0 END,
+			CASE WHEN ? THEN hex(randomblob(16)) ELSE '' END)`
 	if ifMissing {
 		query += " ON CONFLICT(id) DO NOTHING"
 	}
 	_, err := db.ExecContext(ctx, query,
 		b.ID, b.ProjectDir, string(b.OnFailure), string(b.NotifyOn), b.NotifierRef,
-		b.NotifyDebounceSec, b.SummaryCursorAt, boolToInt(b.Archived), b.CreatedAt, b.UpdatedAt,
+		b.NotifyDebounceSec, b.SummaryCursorAt, boolToInt(b.Archived), b.CreatedAt, b.UpdatedAt, b.Archived, now, b.Archived,
 	)
 	if err != nil {
 		if isUniqueConstraintErr(err) {
@@ -594,7 +600,7 @@ func insertBatch(ctx context.Context, db executor, b *model.Batch, ifMissing boo
 }
 
 const batchSelectCols = `id, project_dir, on_failure, notify_on, notifier_ref,
-	notify_debounce_sec, summary_cursor_at, archived, created_at, updated_at`
+	notify_debounce_sec, summary_cursor_at, archived, created_at, updated_at, archived_at, archive_token, purge_pending, purge_error`
 
 // GetBatch fetches a batch by ID.
 func (s *Store) GetBatch(ctx context.Context, id string) (*model.Batch, error) {
@@ -642,8 +648,9 @@ func (s *Store) ArchiveCompletedBatches(ctx context.Context, ids []string, cutof
 	if err != nil {
 		return nil, err
 	}
+	now := model.NowUnix()
 	rows, err := s.db.QueryContext(ctx, `
-		UPDATE batches SET archived = 1, updated_at = ?
+		UPDATE batches SET archived = 1, archived_at = ?, archive_token = hex(randomblob(16)), updated_at = ?
 		WHERE archived = 0
 		  AND (? OR id IN (SELECT value FROM json_each(?)))
 		  AND (:cutoff IS NULL OR updated_at <= :cutoff)
@@ -653,7 +660,7 @@ func (s *Store) ArchiveCompletedBatches(ctx context.Context, ids []string, cutof
 			  AND (status NOT IN (?, ?, ?, ?)
 			    OR (:cutoff IS NOT NULL AND CASE WHEN finished_at > 0 THEN finished_at ELSE updated_at END > :cutoff))
 		  )
-		RETURNING id`, model.NowUnix(), ids == nil, string(filter), sql.Named("cutoff", cutoff),
+		RETURNING id`, now, now, ids == nil, string(filter), sql.Named("cutoff", cutoff),
 		model.JobStatusSucceeded, model.JobStatusFailed, model.JobStatusCancelled, model.JobStatusBlocked)
 	if err != nil {
 		return nil, err
@@ -670,47 +677,19 @@ func (s *Store) ArchiveCompletedBatches(ctx context.Context, ids []string, cutof
 	return archived, rows.Err()
 }
 
-// UpdateBatch updates mutable fields on a batch.
-func (s *Store) UpdateBatch(ctx context.Context, b *model.Batch) error {
-	if b == nil || b.ID == "" {
-		return fmt.Errorf("%w: batch id is required", model.ErrInvalidInput)
+// RestoreBatch invalidates outstanding purge previews. Once file cleanup
+// starts the batch can no longer safely be restored.
+func (s *Store) RestoreBatch(ctx context.Context, id string) (*model.Batch, error) {
+	b, err := scanBatch(s.db.QueryRowContext(ctx, `
+		UPDATE batches SET archived = 0, archived_at = 0, archive_token = '', updated_at = ?
+		WHERE id = ? AND purge_pending = 0 RETURNING `+batchSelectCols, model.NowUnix(), id))
+	if errors.Is(err, sql.ErrNoRows) {
+		if _, err := s.GetBatch(ctx, id); err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("%w: batch is pending deletion", model.ErrConflict)
 	}
-	b.UpdatedAt = model.NowUnix()
-	res, err := s.db.ExecContext(ctx, `
-		UPDATE batches SET
-			project_dir = ?, on_failure = ?, notify_on = ?, notifier_ref = ?,
-			notify_debounce_sec = ?, archived = ?, updated_at = ?
-		WHERE id = ?`,
-		b.ProjectDir, string(b.OnFailure), string(b.NotifyOn), b.NotifierRef,
-		b.NotifyDebounceSec, boolToInt(b.Archived), b.UpdatedAt, b.ID,
-	)
-	if err != nil {
-		return err
-	}
-	affected, err := res.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if affected == 0 {
-		return fmt.Errorf("%w: batch %s", model.ErrNotFound, b.ID)
-	}
-	return nil
-}
-
-// DeleteBatch deletes a batch (and cascades to its jobs).
-func (s *Store) DeleteBatch(ctx context.Context, id string) error {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM batches WHERE id = ?`, id)
-	if err != nil {
-		return err
-	}
-	affected, err := res.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if affected == 0 {
-		return fmt.Errorf("%w: batch %s", model.ErrNotFound, id)
-	}
-	return nil
+	return b, err
 }
 
 func scanBatch(row scanner) (*model.Batch, error) {
@@ -719,7 +698,7 @@ func scanBatch(row scanner) (*model.Batch, error) {
 	var archived int
 	err := row.Scan(
 		&b.ID, &b.ProjectDir, &onFailure, &notifyOn, &b.NotifierRef,
-		&b.NotifyDebounceSec, &b.SummaryCursorAt, &archived, &b.CreatedAt, &b.UpdatedAt,
+		&b.NotifyDebounceSec, &b.SummaryCursorAt, &archived, &b.CreatedAt, &b.UpdatedAt, &b.ArchivedAt, &b.ArchiveToken, &b.PurgePending, &b.PurgeError,
 	)
 	if err != nil {
 		return nil, err
@@ -985,22 +964,6 @@ func updateJob(ctx context.Context, db executor, j *model.Job) error {
 	}
 	if affected == 0 {
 		return fmt.Errorf("%w: job %s", model.ErrNotFound, j.ID)
-	}
-	return nil
-}
-
-// DeleteJob deletes a job by ID.
-func (s *Store) DeleteJob(ctx context.Context, id string) error {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM jobs WHERE id = ?`, id)
-	if err != nil {
-		return err
-	}
-	affected, err := res.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if affected == 0 {
-		return fmt.Errorf("%w: job %s", model.ErrNotFound, id)
 	}
 	return nil
 }
@@ -1404,6 +1367,14 @@ func (s *Store) InsertNotificationLog(ctx context.Context, l *model.Notification
 		return err
 	}
 	defer tx.Rollback()
+	// A notification can finish in flight after the archive was purged.
+	// Keep test notifications independent of the batch namespace.
+	if l.BatchID != "" && l.EventType != "test" {
+		var present bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM batches WHERE id = ?)`, l.BatchID).Scan(&present); err != nil || !present {
+			return err
+		}
+	}
 	res, err := tx.ExecContext(ctx, `
 		INSERT INTO notification_logs (batch_id, job_id, notifier_name, event_type, status, payload, error, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,

@@ -10,7 +10,7 @@ import {
 import { api } from '../api';
 import type { SettingsPatch, SystemSettings, UISettings } from '../types';
 
-export type SectionKey = 'appearance' | 'charts' | 'scheduling' | 'monitoring' | 'notifications';
+export type SectionKey = 'appearance' | 'charts' | 'scheduling' | 'monitoring' | 'notifications' | 'danger';
 type ServiceKey = Exclude<keyof SystemSettings, 'ui'>;
 export type UpdateSetting = <K extends ServiceKey>(
   section: SectionKey,

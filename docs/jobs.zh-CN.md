@@ -42,3 +42,13 @@ tarmac result smoke-test
 `tarmac result <job_id>` 返回本次执行的指标、结论和产物。对于[上报了指标](reporting.zh-CN.md)的任务，可以用 `tarmac compare --objective val/loss --goal min <batch_id>` 对比同批实验。
 
 重试后，先用 `tarmac logs --list-attempts <job_id>` 查看执行历史，再用 `tarmac logs --attempt 1 --tail 40 <job_id>` 查看第一次执行的最后 40 行日志。运行 `tarmac pull -o ./out <job_id>` 拉取文件。多次执行会共用输出目录，请确认文件来自哪次执行。
+
+## 释放磁盘空间
+
+用 `tarmac archive <batch_id>` 归档已结束的批次。归档保留数据，可用 `tarmac unarchive <batch_id>` 恢复。
+
+要永久删除，先用 `tarmac purge --dry-run -t <batch_id>` 查看已知文件大小，再运行 `tarmac purge <batch_id>` 并输入 `yes` 确认。可以一次指定多个批次 ID，或用 `--archived` 选择全部已归档批次。
+
+Tarmac 清理日志、产物和任务输出目录，保留项目文件和共享工作区。节点离线时，批次会保持待清理状态，部分文件可能已经删除。所有文件清理成功后，控制器才会删除数据库记录。
+
+自动删除默认关闭。升级前已归档的批次从升级当天开始计时。可在设置中选择归档后 7、30 或 90 天自动删除。关闭后，已进入待清理状态的批次仍会继续清理。

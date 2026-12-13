@@ -211,6 +211,7 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("POST /enroll", s.handleEnroll)
 	mux.HandleFunc("GET /health", s.withAuth(s.handleHealth))
 	mux.HandleFunc("GET /status", s.withAuth(s.handleStatus))
+	mux.HandleFunc("POST /purge", s.withAuth(s.handlePurgeOutput))
 	mux.HandleFunc("POST /exec", s.withAuth(s.handleExec))
 	mux.HandleFunc("POST /cancel/{exec_id}", s.withAuth(s.handleCancel))
 	mux.HandleFunc("POST /queue/{exec_id}/reorder", s.withAuth(s.handleQueueReorder))
@@ -379,7 +380,7 @@ func (s *Server) handleExec(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusConflict, "execution_id already exists")
 		return
 	}
-	if s.syncingLocked(req.WorkDir) {
+	if s.syncingLocked(req.WorkDir) || s.syncingLocked(req.OutputDir) {
 		s.mu.Unlock()
 		writeJSONError(w, http.StatusConflict, "work_dir is being synchronized")
 		return
@@ -494,6 +495,16 @@ func (s *Server) startExecutionLocked(ex *execution) (*os.File, error) {
 		return nil, err
 	}
 
+	// Persist ownership before launching, including for failed starts.
+	marker := filepath.Join(req.OutputDir, executionMarker)
+	if err := os.Remove(marker); err != nil && !errors.Is(err, os.ErrNotExist) {
+		releaseLockFile(lockFile)
+		return nil, err
+	}
+	if err := os.WriteFile(marker, []byte(req.ExecutionID), 0600); err != nil {
+		releaseLockFile(lockFile)
+		return nil, err
+	}
 	logFile, err := os.OpenFile(ex.logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 	if err != nil {
 		releaseLockFile(lockFile)
@@ -942,6 +953,9 @@ func (s *Server) handleFiles(w http.ResponseWriter, r *http.Request) {
 		}
 		out := make([]model.WorkerFileEntry, 0, len(entries))
 		for _, entry := range entries {
+			if (cleanRel == "" || cleanRel == ".") && (entry.Name() == executionMarker || entry.Name() == ".tarmac.lock") {
+				continue
+			}
 			fi, err := entry.Info()
 			if err != nil {
 				continue

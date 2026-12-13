@@ -54,7 +54,7 @@ func TestPaletteMigration(t *testing.T) {
 		if err := s.SetSettings(t.Context(), map[string]string{"ui": string(raw)}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.db.Exec("PRAGMA user_version = 5"); err != nil {
+		if _, err := s.db.Exec(dropPurge + "PRAGMA user_version = 5"); err != nil {
 			t.Fatal(err)
 		}
 		delete(ui, "lightPalette")
@@ -231,7 +231,7 @@ func TestBatchAndJobCRUD(t *testing.T) {
 	}
 
 	// Deleting batch-1 should cascade to job-1.
-	if err := s.DeleteBatch(ctx, "batch-1"); err != nil {
+	if _, err := s.db.ExecContext(ctx, "DELETE FROM batches WHERE id=?", "batch-1"); err != nil {
 		t.Fatalf("DeleteBatch: %v", err)
 	}
 	if _, err := s.GetJob(ctx, "job-1"); !errors.Is(err, model.ErrNotFound) {

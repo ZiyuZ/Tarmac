@@ -149,8 +149,11 @@ func (s *Store) RetryJob(ctx context.Context, id string) (*model.Job, *model.Bat
 }
 
 func commitQueuedJobs(ctx context.Context, tx *sql.Tx, batchID string) (*model.Batch, error) {
+	if err := checkNotPurging(ctx, tx, batchID); err != nil {
+		return nil, err
+	}
 	restored, err := scanBatch(tx.QueryRowContext(ctx, `
-		UPDATE batches SET archived = 0, updated_at = ?
+		UPDATE batches SET archived = 0, archived_at=0, archive_token='', updated_at = ?
 		WHERE id = ? AND archived = 1 RETURNING `+batchSelectCols, model.NowUnix(), batchID))
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err

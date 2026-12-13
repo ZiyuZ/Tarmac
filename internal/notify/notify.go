@@ -79,7 +79,7 @@ func (e *Engine) OnJobTerminal(ctx context.Context, job *model.Job) {
 	if err != nil {
 		return
 	}
-	if batch.NotifierRef == "" {
+	if batch.PurgePending || batch.NotifierRef == "" {
 		return
 	}
 	switch batch.NotifyOn {
@@ -148,7 +148,7 @@ func (e *Engine) flushSmartFailure(batchID string) {
 	defer cancel()
 
 	batch, err := e.store.GetBatch(ctx, batchID)
-	if err != nil {
+	if err != nil || batch.PurgePending {
 		return
 	}
 	failed := make([]*model.Job, 0, len(p.failedJobs))

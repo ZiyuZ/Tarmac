@@ -1,0 +1,255 @@
+package controller
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/ZiyuZ/Tarmac/internal/model"
+	"github.com/ZiyuZ/Tarmac/internal/store"
+	"github.com/ZiyuZ/Tarmac/internal/worker"
+)
+
+func purgeFile(t *testing.T, path, data string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPurgeRestartWithPartialWorkerAcknowledgements(t *testing.T) {
+	ctx := t.Context()
+	data := t.TempDir()
+	db := filepath.Join(data, "jobs.db")
+	open := func() *store.Store {
+		st, err := store.Open(db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { st.Close() })
+		return st
+	}
+	st := open()
+	newController := func() *Controller {
+		c := New(Config{DataDir: data}, st, nil, nil, nil)
+		t.Cleanup(c.notify.Close)
+		return c
+	}
+	connect := func(c *Controller, node, dir string) {
+		srv, err := worker.NewServer(worker.Config{DataDir: dir, Token: "tok"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		server := httptest.NewServer(srv.Handler())
+		t.Cleanup(server.Close)
+		_, err = c.transport.StartNode(ctx, &model.Node{ID: node, Kind: model.NodeKindDirect, Token: "tok", WorkerURL: server.URL, Enabled: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := newController()
+	first, second := t.TempDir(), t.TempDir()
+	connect(c, "first", first)
+	dir := "data/jobs/b/b-0"
+	seedArchiveBatch(t, st, "b", model.Job{Status: model.JobStatusFailed, ExecutionID: "a1", AssignedNode: "first", OutputDir: dir, Attempt: 1})
+	job, err := st.GetJob(ctx, "b-0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	job.Attempt = 2
+	job.AssignedNode = "second"
+	job.ExecutionID = "a2"
+	job.Status = model.JobStatusSucceeded
+	if err := st.UpdateJob(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.InsertJobMetric(ctx, &model.JobMetric{JobID: job.ID, Metrics: map[string]float64{"loss": 1}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.InsertNotificationLog(ctx, &model.NotificationLog{BatchID: "b", JobID: job.ID, EventType: "job_done", Status: "sent"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.ArchiveCompletedBatches(ctx, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	paths := []string{filepath.Join(first, dir, "exit.json"), filepath.Join(second, dir, "exit.json"), filepath.Join(data, "logs/b-0.log"), filepath.Join(data, "logs/b-0.attempt-1-123/b-0.log"), filepath.Join(data, "artifacts/b/b-0/result.txt")}
+	for i, path := range paths {
+		purgeFile(t, path, []string{`{"execution_id":"a1"}`, `{"execution_id":"a2"}`, "log", "old", "result"}[i])
+	}
+	other := filepath.Join(data, "logs/b-00.log")
+	purgeFile(t, other, "untouched")
+	preview := c.purgeBatch(ctx, "b", "", true, false)
+	if preview.Status != "preview" || preview.Bytes <= 12 || !strings.Contains(preview.Error, "second") || preview.Token == "" {
+		t.Fatalf("preview %+v", preview)
+	}
+	if _, err := os.Stat(paths[0]); err != nil {
+		t.Fatal(err)
+	}
+	pending := c.purgeBatch(ctx, "b", preview.Token, false, false)
+	if pending.Status != "pending" || !strings.Contains(pending.Error, "offline") {
+		t.Fatal(pending)
+	}
+	if _, err := os.Stat(paths[0]); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("first output was not removed", err)
+	}
+	for _, path := range paths[1:] {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.FinishPurge(ctx, "b", preview.Token); !errors.Is(err, model.ErrConflict) {
+		t.Fatalf("unconfirmed worker allowed commit: %v", err)
+	}
+	if _, err := st.RestoreBatch(ctx, "b"); !errors.Is(err, model.ErrConflict) {
+		t.Fatal("restored pending batch", err)
+	}
+	if _, _, err := st.RetryJob(ctx, job.ID); !errors.Is(err, model.ErrConflict) {
+		t.Fatal("retried pending job", err)
+	}
+	if _, err := st.SubmitJobs(ctx, &model.Batch{ID: "b"}, []*model.Job{{ID: "extra", BatchID: "b", Name: "new", Command: []string{"true"}}}); !errors.Is(err, model.ErrConflict) {
+		t.Fatal("appended pending batch", err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st = open()
+	b, err := st.GetBatch(ctx, "b")
+	if err != nil || !b.PurgePending || b.PurgeError == "" {
+		t.Fatalf("lost pending state %+v %v", b, err)
+	}
+	if logs, err := st.ListNotificationLogs(ctx, store.NotificationFilter{}); err != nil || len(logs) != 1 {
+		t.Fatalf("lost notification receipts: %v, %v", logs, err)
+	}
+	c = newController()
+	// The already confirmed worker is now offline. A failed local cleanup
+	// must still preserve the batch and allow retry without either worker.
+	connect(c, "second", second)
+	if err := os.Rename(filepath.Join(data, "logs"), filepath.Join(data, "saved")); err != nil {
+		t.Fatal(err)
+	}
+	purgeFile(t, filepath.Join(data, "logs"), "not a directory")
+	c.resumePurges(ctx)
+	if _, err := st.GetJob(ctx, job.ID); err != nil {
+		t.Fatal("forgot job during local failure", err)
+	}
+	if err := os.Remove(filepath.Join(data, "logs")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(data, "saved"), filepath.Join(data, "logs")); err != nil {
+		t.Fatal(err)
+	}
+	c = newController()
+	c.resumePurges(ctx)
+	if _, err := st.GetBatch(ctx, "b"); !errors.Is(err, model.ErrNotFound) {
+		t.Fatalf("pending purge not resumed: %v", err)
+	}
+	for _, path := range paths {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("retained %s: %v", path, err)
+		}
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Fatal(err)
+	}
+	if logs, err := st.ListNotificationLogs(ctx, store.NotificationFilter{}); err != nil || len(logs) != 0 {
+		t.Fatal(logs, err)
+	}
+	if metrics, err := st.ListJobMetrics(ctx, job.ID, 0); err != nil || len(metrics) != 0 {
+		t.Fatal(metrics, err)
+	}
+	if attempts, err := st.ListJobAttempts(ctx, job.ID); err != nil || len(attempts) != 0 {
+		t.Fatal(attempts, err)
+	}
+}
+
+func TestPurgeRequiresCurrentArchivePreview(t *testing.T) {
+	env := setupTestController(t)
+	ctx := t.Context()
+	seedArchiveBatch(t, env.store, "b", model.Job{Status: model.JobStatusSucceeded})
+	url := env.baseURL + "/api/batches/purge"
+	preview := func() model.PurgeResult {
+		code, data := doJSONReq(t, "POST", url, model.PurgeRequest{IDs: []string{"b"}, DryRun: true})
+		var out model.PurgeResponse
+		if code != 200 || json.Unmarshal(data, &out) != nil || len(out.Batches) != 1 {
+			t.Fatal(code, string(data))
+		}
+		return out.Batches[0]
+	}
+	if row := preview(); row.Status != "blocked" || row.Token != "" {
+		t.Fatal(row)
+	}
+	if _, err := env.store.ArchiveCompletedBatches(ctx, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	row := preview()
+	if row.Status != "preview" || row.Token == "" {
+		t.Fatal(row)
+	}
+	if _, err := env.store.RestoreBatch(ctx, "b"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.store.ArchiveCompletedBatches(ctx, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := doJSONReq(t, "POST", url, model.PurgeRequest{IDs: []string{"b"}}); code != 400 {
+		t.Fatal(code)
+	}
+	result := env.ctrl.purgeBatch(ctx, "b", row.Token, false, false)
+	if result.Status != "blocked" {
+		t.Fatal(result)
+	}
+	if b, err := env.store.GetBatch(ctx, "b"); err != nil || b.PurgePending || !b.Archived {
+		t.Fatal(b, err)
+	}
+}
+
+func TestAutoPurgeUsesCurrentArchiveAge(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		dir := t.TempDir()
+		st, err := store.Open(filepath.Join(dir, "test.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer st.Close()
+		seedArchiveBatch(t, st, "old", model.Job{Status: model.JobStatusSucceeded})
+		seedArchiveBatch(t, st, "restored", model.Job{Status: model.JobStatusFailed})
+		if _, err := st.ArchiveCompletedBatches(ctx, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		c := New(Config{DataDir: dir}, st, nil, nil, nil)
+		defer c.notify.Close()
+		time.Sleep(7*24*time.Hour - time.Second)
+		if _, err := st.RestoreBatch(ctx, "restored"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.ArchiveCompletedBatches(ctx, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		c.settings.AutoPurgeDays = 7
+		c.resumePurges(ctx)
+		time.Sleep(time.Second)
+		c.settings.AutoPurgeDays = 0
+		c.resumePurges(ctx)
+		if _, err := st.GetBatch(ctx, "old"); err != nil {
+			t.Fatal(err)
+		}
+		c.settings.AutoPurgeDays = 7
+		c.resumePurges(ctx)
+		if _, err := st.GetBatch(ctx, "old"); !errors.Is(err, model.ErrNotFound) {
+			t.Fatal(err)
+		}
+		if _, err := st.GetBatch(ctx, "restored"); err != nil {
+			t.Fatal(err)
+		}
+	})
+}

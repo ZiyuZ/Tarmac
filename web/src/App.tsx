@@ -225,6 +225,11 @@ export function App() {
     onSettingsUpdated: receive,
     onNodeUpdated: handleNodeUpdated,
     onBatchUpdated: handleBatchUpdated,
+    onBatchDeleted: (id) => {
+      setBatches((prev) => prev.filter((batch) => batch.id !== id));
+      setJobs((prev) => prev.filter((job) => job.batch_id !== id));
+      if (jobs.some((job) => job.id === selectedJobId && job.batch_id === id)) setSelectedJobId(null);
+    },
     onBatchesArchived: (ids) => {
       const archived = new Set(ids);
       setBatches((prev) => prev.map((b) => (archived.has(b.id) ? { ...b, archived: true } : b)));
@@ -745,6 +750,7 @@ export function App() {
                           <JobDetailView
                             key={selectedJob.id}
                             job={selectedJob}
+                            purgePending={batches.find((b) => b.id === selectedJob.batch_id)?.purge_pending}
                             node={nodes.find((n) => n.id === selectedJob.assigned_node)}
                             connected={connected}
                             onClose={() => setSelectedJobId(null)}

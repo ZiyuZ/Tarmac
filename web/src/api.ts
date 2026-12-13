@@ -11,6 +11,7 @@ import type {
   NodeTestResult,
   NodeUsagePoint,
   NotificationLog,
+  PurgeResponse,
   Notifier,
   SubmitBatchRequest,
   SettingsPatch,
@@ -101,6 +102,17 @@ export const api = {
     request<{ batch: Batch; jobs: Job[] }>(`/api/batches/${encodeURIComponent(id)}`),
   getBatchMetricsSummary: (id: string) =>
     request<BatchMetricsSummary>(`/api/batches/${encodeURIComponent(id)}/metrics-summary`),
+  previewPurge: (ids: string[], signal: AbortSignal) =>
+    request<PurgeResponse>('/api/batches/purge', {
+      method: 'POST',
+      body: JSON.stringify({ ids, dry_run: true }),
+      signal,
+    }),
+  purgeBatches: (tokens: Record<string, string>) =>
+    request<PurgeResponse>('/api/batches/purge', {
+      method: 'POST',
+      body: JSON.stringify({ ids: Object.keys(tokens), tokens, dry_run: false }),
+    }),
   archiveCompleted: (ids: string[]) =>
     request<{ archived: string[]; count: number }>('/api/batches/archive-completed', {
       method: 'POST',

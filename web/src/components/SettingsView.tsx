@@ -6,6 +6,7 @@ import { Button } from './ui/button';
 import { Alert } from './ui/alert';
 import { LoadingState } from './ui/loading-state';
 import { AppearanceSection, ChartSection } from './settings/AppearanceSection';
+import { DangerSection } from './settings/DangerSection';
 import { MonitoringSection } from './settings/MonitoringSection';
 import { NotificationsSection } from './settings/NotificationsSection';
 import { SchedulingSection } from './settings/SchedulingSection';
@@ -50,6 +51,7 @@ export function SettingsView({
               <SchedulingSection {...operations} />
               <NotificationsSection {...operations} />
             </div>
+            <DangerSection {...operations} />
           </div>
         )}
       </div>

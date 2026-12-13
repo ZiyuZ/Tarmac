@@ -53,6 +53,7 @@ type Controller struct {
 	mux        http.Handler
 
 	settingsWriteMu sync.Mutex
+	purgeMu         sync.Mutex
 	dispatchLocks   [64]sync.Mutex
 	mu              sync.RWMutex
 	listenAddr      string
@@ -139,6 +140,8 @@ func (c *Controller) Start(ctx context.Context) error {
 
 	stopArchive := c.startAutoArchive(ctx)
 	defer stopArchive()
+	stopPurge := c.startPurgeLoop(ctx)
+	defer stopPurge()
 
 	errCh := make(chan error, 1)
 	go func() {

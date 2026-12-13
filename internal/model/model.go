@@ -174,6 +174,7 @@ type NodeUsage struct {
 type Settings struct {
 	UsageSampleIntervalSec   int    `json:"usage_sample_interval_sec"`
 	UsageRetentionHours      int    `json:"usage_retention_hours"`
+	AutoPurgeDays            int    `json:"auto_purge_days"`
 	AutoArchiveHours         int    `json:"auto_archive_hours"`
 	DefaultMaxRetries        int    `json:"default_max_retries"`
 	DefaultOnFailure         string `json:"default_on_failure"`
@@ -195,6 +196,10 @@ type Batch struct {
 	NotifierRef       string             `json:"notifier_ref,omitempty"`
 	NotifyDebounceSec int                `json:"notify_debounce_sec"`
 	SummaryCursorAt   int64              `json:"summary_cursor_at"`
+	ArchivedAt        int64              `json:"archived_at,omitempty"`
+	ArchiveToken      string             `json:"-"`
+	PurgePending      bool               `json:"purge_pending,omitempty"`
+	PurgeError        string             `json:"purge_error,omitempty"`
 	Archived          bool               `json:"archived"`
 	CreatedAt         int64              `json:"created_at"`
 	UpdatedAt         int64              `json:"updated_at"`
@@ -238,6 +243,8 @@ type QueueReason struct {
 // JobAttempt is an immutable outcome of one dispatch, including failures
 // before the worker started the command. A missing exit code is not success.
 type JobAttempt struct {
+	OutputRemoved bool      `json:"-"`
+	OutputDir     string    `json:"-"`
 	Attempt       int       `json:"attempt"`
 	ExecutionID   string    `json:"execution_id,omitempty"`
 	Status        JobStatus `json:"status,omitempty"`

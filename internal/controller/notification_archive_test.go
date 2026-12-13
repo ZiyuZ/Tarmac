@@ -22,6 +22,11 @@ func TestNotificationArchiveAPI(t *testing.T) {
 	server := httptest.NewServer(New(Config{}, st, nil, nil, nil).Handler())
 	defer server.Close()
 	url := server.URL + "/api/notifications"
+	for _, id := range []string{"one", "two"} {
+		if err := st.CreateBatch(t.Context(), &model.Batch{ID: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	insert := func(batch string, status string) int64 {
 		t.Helper()
 		log := &model.NotificationLog{BatchID: batch, EventType: "job_done", Status: status, Payload: "test"}

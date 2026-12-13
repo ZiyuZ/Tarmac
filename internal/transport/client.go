@@ -29,6 +29,7 @@ type WorkerClient interface {
 	FilesList(ctx context.Context, execID, relPath string) (*model.WorkerFilesListResponse, error)
 	DownloadFile(ctx context.Context, execID, relPath string, dst io.Writer) (int64, error)
 	Ack(ctx context.Context, execID string) error
+	PurgeOutput(ctx context.Context, req model.WorkerPurgeRequest) (model.WorkerPurgeResponse, error)
 	SyncPlan(ctx context.Context, req model.SyncPlanRequest) (*model.SyncPlanResponse, error)
 	SyncApply(ctx context.Context, destDir string, tarGz io.Reader) error
 }
@@ -293,4 +294,18 @@ func (c *HTTPWorkerClient) doJSON(ctx context.Context, method, path string, reqB
 		}
 	}
 	return nil
+}
+
+func (c *HTTPWorkerClient) PurgeOutput(ctx context.Context, req model.WorkerPurgeRequest) (model.WorkerPurgeResponse, error) {
+	var out model.WorkerPurgeResponse
+	// Walking large output trees can outlast the short status RPC timeout.
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	cleanup := *c
+	cleanup.client = c.streamClient
+	err := cleanup.doJSON(ctx, http.MethodPost, "/purge", req, &out)
+	if err == nil && out.Removed == req.DryRun {
+		err = fmt.Errorf("worker did not confirm requested purge operation")
+	}
+	return out, err
 }

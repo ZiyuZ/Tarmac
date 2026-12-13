@@ -83,10 +83,10 @@ export function SchedulingSection({ settings, disabled, saved, update }: Props) 
           >
             {(
               [
-                [0, t.settings.autoArchiveOff],
+                [0, t.settings.off],
                 [24, t.settings.autoArchive24],
-                [72, t.settings.autoArchive72],
-                [168, t.settings.autoArchive168],
+                [72, interpolate(t.settings.days, { days: 3 })],
+                [168, interpolate(t.settings.days, { days: 7 })],
               ] as const
             ).map(([hours, label]) => (
               <TabsTrigger

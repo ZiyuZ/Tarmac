@@ -109,7 +109,22 @@ export interface NodePayload {
   worker_port?: number;
 }
 
+export interface PurgeResult {
+  id: string;
+  status: 'preview' | 'deleted' | 'pending' | 'blocked';
+  bytes: number;
+  token?: string;
+  error?: string;
+}
+
+export interface PurgeResponse {
+  batches: PurgeResult[];
+}
+
 export interface Batch {
+  archived_at?: number;
+  purge_pending?: boolean;
+  purge_error?: string;
   id: string;
   project_dir?: string;
   on_failure: BatchFailurePolicy;
@@ -365,6 +380,7 @@ export interface SystemSettings {
   ui: UISettings;
   usage_sample_interval_sec: number;
   usage_retention_hours: number;
+  auto_purge_days: 0 | 7 | 30 | 90;
   auto_archive_hours: 0 | 24 | 72 | 168;
   default_max_retries: number;
   default_on_failure: BatchFailurePolicy;

@@ -5,6 +5,7 @@ export interface SSEHandlers {
   onNodeUpdated?: (node: Node) => void;
   onBatchesArchived?: (ids: string[]) => void;
   onBatchUpdated?: (batch: Batch) => void;
+  onBatchDeleted?: (id: string) => void;
   onJobUpdated?: (job: Job) => void;
   onJobProgress?: (ev: JobProgressEvent) => void;
   onSettingsUpdated: (settings: SystemSettings) => void;
@@ -65,6 +66,15 @@ export function useGlobalSSE(handlers: SSEHandlers) {
           handlersRef.current.onBatchUpdated?.(data);
         } catch {
           // ignore
+        }
+      });
+
+      es.addEventListener('batch_deleted', (e) => {
+        try {
+          const { id } = JSON.parse((e as MessageEvent).data);
+          if (typeof id === 'string') handlersRef.current.onBatchDeleted?.(id);
+        } catch {
+          // Ignore malformed events.
         }
       });
 

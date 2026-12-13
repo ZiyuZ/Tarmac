@@ -256,13 +256,33 @@ jobs:
 			t.Fatalf("archive --completed expected %d, got %s", want, raw)
 		}
 	}
+
+	// A preview must leave outputs intact, then only the approved batch disappears.
+	var shown struct {
+		Job model.Job `json:"job"`
+	}
+	if err := json.Unmarshal([]byte(showOut), &shown); err != nil || shown.Job.OutputDir == "" {
+		t.Fatalf("missing output directory in show: %s", showOut)
+	}
+	preview := runCLI(t, "-a", serverURL, "purge", "cli-b1", "--dry-run", "-t")
+	if _, err := os.Stat(shown.Job.OutputDir); err != nil || !strings.Contains(preview, "preview") {
+		t.Fatalf("preview: %s, output: %v", preview, err)
+	}
+	purged := runCLI(t, "-a", serverURL, "purge", "--yes", "cli-b1")
+	if _, err := os.Stat(shown.Job.OutputDir); !os.IsNotExist(err) || !strings.Contains(purged, `"status":"deleted"`) {
+		t.Fatalf("purge: %s, output: %v", purged, err)
+	}
+	remaining := runCLI(t, "-a", serverURL, "purge", "--archived", "--dry-run")
+	if strings.Contains(remaining, "cli-b1") || !strings.Contains(remaining, "cli-b2") {
+		t.Fatalf("unexpected remaining archives: %s", remaining)
+	}
 }
 
 func TestCLISkillAndHelpFlags(t *testing.T) {
 	// Root help: -h, --help, help
 	for _, args := range [][]string{{"-h"}, {"--help"}, {"help"}} {
 		out := runCLI(t, args...)
-		for _, command := range []string{"tarmac skill", "result", "compare", "diagnose", "python"} {
+		for _, command := range []string{"tarmac skill", "result", "compare", "diagnose", "python", "purge"} {
 			if !strings.Contains(out, command) {
 				t.Errorf("%v help missing %q", args, command)
 			}
@@ -277,6 +297,7 @@ func TestCLISkillAndHelpFlags(t *testing.T) {
 		{"run", "-h"},
 		{"help", "run"},
 		{"help", "node"},
+		{"help", "purge"},
 	} {
 		runCLI(t, args...)
 	}
