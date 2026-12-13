@@ -243,25 +243,25 @@ func cmdServer(args []string, stdout, stderr io.Writer) error {
 
 	// Auto-register and start default local node if none exist.
 	nodes, err := st.ListNodes(ctx)
-	if err == nil && len(nodes) == 0 {
+	if err != nil {
+		return err
+	}
+	if len(nodes) == 0 {
 		tok := make([]byte, 16)
 		_, _ = rand.Read(tok)
 		localNode := &model.Node{
-			ID:        "local",
-			Kind:      model.NodeKindLocal,
-			WorkRoot:  filepath.Join(*dataDir, "workspaces"),
-			DataDir:   *dataDir,
-			IsDefault: true,
-			Enabled:   true,
-			Token:     hex.EncodeToString(tok),
-			Status:    model.NodeStatusOffline,
+			ID:          "local",
+			Kind:        model.NodeKindLocal,
+			WorkRoot:    filepath.Join(*dataDir, "workspaces"),
+			DataDir:     *dataDir,
+			IsDefault:   true,
+			AutoConnect: true,
+			Enabled:     true,
+			Token:       hex.EncodeToString(tok),
+			Status:      model.NodeStatusOffline,
 		}
-		if err := st.CreateNode(ctx, localNode); err == nil {
-			if _, sErr := tm.StartNode(ctx, localNode); sErr == nil {
-				localNode.Status = model.NodeStatusOnline
-				localNode.LastSeenAt = model.NowUnix()
-				_ = st.UpdateNode(ctx, localNode)
-			}
+		if err := st.CreateNode(ctx, localNode); err != nil {
+			return err
 		}
 	}
 

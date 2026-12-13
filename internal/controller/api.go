@@ -225,6 +225,9 @@ func (c *Controller) handleCreateNode(w http.ResponseWriter, r *http.Request) {
 
 func (c *Controller) handleUpdateNode(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	nc := c.connection(id)
+	nc.Lock()
+	defer nc.Unlock()
 	existing, err := c.store.GetNode(r.Context(), id)
 	if err != nil {
 		writeErr(w, err)
@@ -308,7 +311,13 @@ func (c *Controller) handleUpdateNode(w http.ResponseWriter, r *http.Request) {
 
 func (c *Controller) handleDeleteNode(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	nc := c.connection(id)
+	nc.interrupt()
+	nc.Lock()
+	defer nc.Unlock()
+	nc.reset()
 	c.transport.StopNode(id, true)
+	c.clearNodeStatus(id)
 	if err := c.store.DeleteNode(r.Context(), id); err != nil {
 		writeErr(w, err)
 		return
@@ -318,41 +327,42 @@ func (c *Controller) handleDeleteNode(w http.ResponseWriter, r *http.Request) {
 
 func (c *Controller) handleStartNode(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	nc := c.connection(id)
+	nc.Lock()
+	defer nc.Unlock()
 	node, err := c.store.GetNode(r.Context(), id)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	node.Status = model.NodeStatusStarting
-	_ = c.store.UpdateNode(r.Context(), node)
-	c.publishNode(node)
-
-	if _, err := c.transport.StartNode(r.Context(), node); err != nil {
-		node.Status = model.NodeStatusError
-		node.LastError = err.Error()
-		_ = c.store.UpdateNode(r.Context(), node)
-		c.publishNode(node)
+	if err := c.connectNode(r.Context(), node, nc); err != nil {
 		writeJSONError(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	node.Status = model.NodeStatusOnline
-	node.LastError = ""
-	node.LastSeenAt = model.NowUnix()
-	_ = c.store.UpdateNode(r.Context(), node)
-	c.publishNode(node)
 	writeJSON(w, http.StatusOK, node)
 }
 
 func (c *Controller) handleStopNode(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	nc := c.connection(id)
+	nc.interrupt()
+	nc.Lock()
+	defer nc.Unlock()
 	node, err := c.store.GetNode(r.Context(), id)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	c.transport.StopNode(id, true)
+	node.AutoConnect = false
 	node.Status = model.NodeStatusOffline
-	_ = c.store.UpdateNode(r.Context(), node)
+	node.LastError = ""
+	if err := c.store.UpdateNode(r.Context(), node); err != nil {
+		writeErr(w, err)
+		return
+	}
+	nc.reset()
+	c.transport.StopNode(id, true)
+	c.clearNodeStatus(id)
 	c.publishNode(node)
 	writeJSON(w, http.StatusOK, node)
 }
@@ -360,6 +370,9 @@ func (c *Controller) handleStopNode(w http.ResponseWriter, r *http.Request) {
 func (c *Controller) handlePauseNode(paused bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
+		nc := c.connection(id)
+		nc.Lock()
+		defer nc.Unlock()
 		node, err := c.store.GetNode(r.Context(), id)
 		if err != nil {
 			writeErr(w, err)

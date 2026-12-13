@@ -52,6 +52,7 @@ export const en = {
     noResults: 'No matching commands or jobs',
   },
   waiting: {
+    upgrading: 'Worker update pending',
     gpu_probe: 'No recent GPU sample',
     vram_capacity: 'Unknown VRAM capacity',
     no_node: 'No matching node',

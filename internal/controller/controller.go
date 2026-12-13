@@ -55,6 +55,8 @@ type Controller struct {
 	settingsWriteMu sync.Mutex
 	purgeMu         sync.Mutex
 	dispatchLocks   [64]sync.Mutex
+	connections     sync.Map // node ID -> *nodeConnection
+	connecting      sync.WaitGroup
 	mu              sync.RWMutex
 	listenAddr      string
 	queueReasons    map[string][]model.QueueReason
@@ -138,8 +140,14 @@ func (c *Controller) Start(ctx context.Context) error {
 	c.listenAddr = ln.Addr().String()
 	c.mu.Unlock()
 
-	stopArchive := c.startAutoArchive(ctx)
-	defer stopArchive()
+	ctx, cancelConnections := context.WithCancel(ctx)
+	defer func() {
+		cancelConnections()
+		c.connecting.Wait()
+		c.transport.DetachAll()
+	}()
+	stopRetention := c.startRetentionLoop(ctx)
+	defer stopRetention()
 	stopPurge := c.startPurgeLoop(ctx)
 	defer stopPurge()
 
@@ -164,11 +172,9 @@ func (c *Controller) Start(ctx context.Context) error {
 			defer cancel()
 			_ = c.httpServer.Shutdown(shutCtx)
 			c.notify.Close()
-			c.transport.DetachAll()
 			return ctx.Err()
 		case err := <-errCh:
 			c.notify.Close()
-			c.transport.DetachAll()
 			return err
 		case <-ticker.C:
 			c.Tick(ctx)
@@ -192,25 +198,58 @@ func (c *Controller) reconcileNodes(ctx context.Context) {
 		if !node.Enabled {
 			continue
 		}
-		client, ok := c.transport.Client(node.ID)
-		if !ok {
-			if node.Status == model.NodeStatusOnline {
-				node.Status = model.NodeStatusOffline
-				_ = c.store.UpdateNodeTelemetry(ctx, node)
-				c.publishNode(node)
-			}
+		nc := c.connection(node.ID)
+		if !nc.TryLock() {
 			continue
 		}
-
+		client, ok := c.transport.Client(node.ID)
+		if !ok && node.AutoConnect {
+			c.restoreNode(ctx, node.ID, nc)
+			continue
+		}
+		if !ok {
+			nc.Unlock()
+			continue
+		}
+		nc.Unlock()
 		status, err := client.Status(ctx)
+		// Stop or edit can race an in-flight poll. Ignore stale replies.
+		if !nc.TryLock() {
+			continue
+		}
+		if current, ok := c.transport.Client(node.ID); !ok || current != client {
+			nc.Unlock()
+			continue
+		}
 		if err != nil {
+			if ctx.Err() != nil {
+				nc.Unlock()
+				return
+			}
+			if node.AutoConnect {
+				// A surviving client does not imply its worker survived. Drop only
+				// the transport and reconnect through the normal health handshake.
+				c.transport.StopNode(node.ID, false)
+				nc.retryLater()
+				c.clearNodeStatus(node.ID)
+			}
 			node.Status = model.NodeStatusOffline
 			node.LastError = err.Error()
 			_ = c.store.UpdateNodeTelemetry(ctx, node)
 			c.publishNode(node)
+			nc.Unlock()
 			continue
 		}
 
+		// An empty poll after all acknowledgements is the safe point to
+		// reconnect and replace a compatible worker with the new build.
+		if c.transport.Draining(node.ID) && len(status.Running)+len(status.Queued)+len(status.Completed) == 0 {
+			c.transport.StopNode(node.ID, false)
+			c.clearNodeStatus(node.ID)
+			c.restoreNode(ctx, node.ID, nc)
+			continue
+		}
+		nc.reset()
 		now := model.NowUnix()
 		node.Status = model.NodeStatusOnline
 		node.LastError = ""
@@ -277,6 +316,7 @@ func (c *Controller) reconcileNodes(ctx context.Context) {
 		if shouldPublish {
 			c.publishNode(node)
 		}
+		nc.Unlock()
 
 		activeExecs := make(map[string]struct{}, len(status.Running)+len(status.Queued)+len(status.Completed))
 		for _, exec := range status.Running {
@@ -751,8 +791,8 @@ func (c *Controller) claimJob(ctx context.Context, candidate *model.Job, plan *p
 func (c *Controller) dispatchJob(ctx context.Context, candidate *model.Job, plan *placement) error {
 	node, gpus := plan.node, plan.gpus
 	client, ok := c.transport.Client(node.ID)
-	if !ok {
-		return fmt.Errorf("no worker client for node %s", node.ID)
+	if !ok || c.transport.Draining(node.ID) {
+		return fmt.Errorf("worker unavailable for dispatch on node %s", node.ID)
 	}
 	if plan.storageID == "" {
 		return errors.New("worker storage identity is unavailable")

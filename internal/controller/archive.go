@@ -15,15 +15,17 @@ func (c *Controller) archiveCompletedBatches(ctx context.Context, ids []string, 
 	return archived, err
 }
 
-// Apply the persisted policy before serving the first request. Later checks
+// Apply persisted policies before serving the first request. Later checks
 // run independently of the scheduler so slow workspace syncs cannot delay them.
-func (c *Controller) startAutoArchive(ctx context.Context) func() {
+func (c *Controller) startRetentionLoop(ctx context.Context) func() {
 	ctx, cancel := context.WithCancel(ctx)
 	check := func() {
 		// Serialize the check with settings changes, including disabling it.
 		c.settingsWriteMu.Lock()
 		defer c.settingsWriteMu.Unlock()
-		c.autoArchive(ctx, c.getSettings().AutoArchiveHours)
+		settings := c.getSettings()
+		c.autoArchive(ctx, settings.AutoArchiveHours)
+		c.pruneNodeUsage(ctx, settings.UsageRetentionHours)
 	}
 	check()
 	var wg sync.WaitGroup
@@ -42,6 +44,16 @@ func (c *Controller) startAutoArchive(ctx context.Context) func() {
 	return func() {
 		cancel()
 		wg.Wait()
+	}
+}
+
+func (c *Controller) pruneNodeUsage(ctx context.Context, hours int) {
+	if hours < 1 {
+		return
+	}
+	cutoff := time.Now().Add(-time.Duration(hours) * time.Hour).Unix()
+	if err := c.store.DeleteNodeUsageBefore(ctx, cutoff); err != nil && ctx.Err() == nil {
+		log.Printf("node usage cleanup failed, will retry on the next check: %v", err)
 	}
 }
 

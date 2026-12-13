@@ -260,6 +260,9 @@ func (c *Controller) handleUpdateSettings(w http.ResponseWriter, r *http.Request
 	if previous.AutoArchiveHours != cur.AutoArchiveHours {
 		c.autoArchive(r.Context(), cur.AutoArchiveHours)
 	}
+	if cur.UsageRetentionHours < previous.UsageRetentionHours {
+		c.pruneNodeUsage(r.Context(), cur.UsageRetentionHours)
+	}
 	if previous.ExternalGPUBusyPercent != cur.ExternalGPUBusyPercent {
 		// Refresh subscribers immediately, including paused and offline nodes.
 		if nodes, err := c.store.ListNodes(r.Context()); err == nil {

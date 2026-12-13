@@ -147,7 +147,7 @@ func TestAutoArchiveStartupAndMinuteChecks(t *testing.T) {
 				t.Fatalf("unexpected archived batches: %v, want %v", ids, want)
 			}
 		}
-		stop := c.startAutoArchive(ctx)
+		stop := c.startRetentionLoop(ctx)
 		check("all-terminal", "missing-old")
 		time.Sleep(59 * time.Second)
 		check()
@@ -168,7 +168,7 @@ func TestAutoArchiveStartupAndMinuteChecks(t *testing.T) {
 			t.Fatal(err)
 		}
 		time.Sleep(24*time.Hour - time.Minute)
-		stop = c.startAutoArchive(ctx)
+		stop = c.startRetentionLoop(ctx)
 		defer stop()
 		check("missing-recent")
 		time.Sleep(time.Minute)

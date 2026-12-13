@@ -13,6 +13,10 @@ Start `tarmac server` on the machine where you submit jobs. Open [the dashboard]
 
 Use `tarmac node ls -t` to check node IDs and availability. To keep the controller running in the background, stop the foreground server and run `tarmac service install server`.
 
+The controller reconnects started nodes after a restart. Pausing only suspends scheduling. Stopping a node turns off automatic reconnection.
+
+On Linux, the generated systemd controller unit leaves local workers running when the service stops. To refresh an existing unit, rerun `tarmac service install server` with your original options before restarting.
+
 ## Build from source
 
 Use the Go toolchain specified by [go.mod](../go.mod), Node.js, pnpm and [just](https://github.com/casey/just). The [CI workflow](../.github/workflows/check.yml) lists the tested versions.
@@ -28,8 +32,15 @@ Run `just check` from the checkout to build the dashboard and test the CLI, back
 
 ## Upgrade
 
-1. Run `tarmac update --check` and read the [release notes](releases/). Let active jobs finish and back up the controller database before upgrading.
-2. Run `tarmac update`. Keep the controller and workers on the same version. Restart the controller with `tarmac service restart server` if it runs as a service.
-3. Start managed SSH nodes with `tarmac node start <node_id>`. Update standalone workers on their hosts. Refresh the agent guide with `tarmac skill install`.
+The installers and `tarmac update` only upgrade from one `vX.Y.Z` release to a newer release. Rebuild development versions from source.
+
+1. Run `tarmac update --check` and read the [release notes](releases/). Check active jobs and their retry limits, then back up the controller database.
+2. Run `tarmac update`. Restart the controller with `tarmac service restart server` if it runs as a service.
+3. Check reconnections with `tarmac node ls -t`. Refresh the agent guide with `tarmac skill install`.
+
+The worker protocol has its own version number. Different Tarmac releases can connect when their protocol numbers match.
+
+- **Managed workers (local and SSH)**. When an update is needed and the protocol matches, the controller stops dispatching new jobs to that worker. It waits for the worker's running and queued jobs to finish and collects their results before restarting the worker. A different or missing protocol number triggers an immediate restart. Interrupted jobs follow their retry policy.
+- **Direct workers**. If the protocol differs or is missing, upgrade and restart the worker on its host.
 
 Check the local executable with `tarmac version` and the running controller with `GET /api/version`.

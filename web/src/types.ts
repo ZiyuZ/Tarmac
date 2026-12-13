@@ -55,6 +55,7 @@ export interface Node {
   is_default: boolean;
   enabled: boolean;
   paused: boolean;
+  auto_connect: boolean;
   tags: string[];
   env: Record<string, string>;
   worker_port: number;

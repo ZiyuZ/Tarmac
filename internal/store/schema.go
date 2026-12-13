@@ -40,6 +40,14 @@ ALTER TABLE jobs ADD COLUMN storage_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE job_attempts ADD COLUMN storage_id TEXT NOT NULL DEFAULT '';
 `
 
+// Only nodes known to be connected or starting opt into restoration.
+// Offline is ambiguous for older rows and can mean a deliberate stop.
+const nodeConnectionSchema = `
+ALTER TABLE nodes ADD COLUMN auto_connect INTEGER NOT NULL DEFAULT 0;
+UPDATE nodes SET auto_connect=1 WHERE enabled=1 AND status IN ('online','starting');
+CREATE INDEX IF NOT EXISTS idx_node_usage_time ON node_usage(created_at);
+`
+
 const schemaSQL = `
 CREATE TABLE IF NOT EXISTS nodes (
 	id TEXT PRIMARY KEY,

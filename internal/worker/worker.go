@@ -261,10 +261,12 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	hostname, _ := os.Hostname()
 	s.mu.RLock()
 	queuedCount := len(s.queue)
-	runningCount := 0
+	runningCount, completedCount := 0, 0
 	for _, ex := range s.execs {
 		ex.mu.Lock()
-		if !ex.done && !ex.queued {
+		if ex.done {
+			completedCount++
+		} else if !ex.queued {
 			runningCount++
 		}
 		ex.mu.Unlock()
@@ -272,15 +274,17 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	s.mu.RUnlock()
 
 	writeJSON(w, http.StatusOK, model.WorkerHealthResponse{
-		Version:      s.cfg.Version,
-		Hostname:     hostname,
-		Arch:         runtime.GOARCH,
-		PID:          os.Getpid(),
-		Owner:        callerOwner(r.Context()),
-		DataDir:      s.cfg.DataDir,
-		MaxCPUJobs:   s.cfg.MaxCPUJobs,
-		RunningCount: runningCount,
-		QueuedCount:  queuedCount,
+		ProtocolVersion: model.WorkerProtocolVersion,
+		CompletedCount:  completedCount,
+		Version:         s.cfg.Version,
+		Hostname:        hostname,
+		Arch:            runtime.GOARCH,
+		PID:             os.Getpid(),
+		Owner:           callerOwner(r.Context()),
+		DataDir:         s.cfg.DataDir,
+		MaxCPUJobs:      s.cfg.MaxCPUJobs,
+		RunningCount:    runningCount,
+		QueuedCount:     queuedCount,
 	})
 }
 

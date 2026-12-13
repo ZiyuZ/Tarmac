@@ -54,6 +54,7 @@ export const zh: TranslationKeys = {
     noResults: '没有匹配的命令或任务',
   },
   waiting: {
+    upgrading: '等待 Worker 更新',
     gpu_probe: '暂无有效的 GPU 采样',
     vram_capacity: '显存总量未知',
     no_node: '没有匹配的节点',

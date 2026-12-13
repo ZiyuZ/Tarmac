@@ -188,7 +188,7 @@ export function NodesView({ nodes, onRefresh }: NodesViewProps) {
                       </div>
 
                       <div className="flex flex-wrap items-center gap-1">
-                        {!isOnline ? (
+                        {!isOnline && node.status !== 'starting' && (
                           <Button
                             size="sm"
                             variant="outline"
@@ -199,7 +199,8 @@ export function NodesView({ nodes, onRefresh }: NodesViewProps) {
                             <Play className="h-3 w-3" />
                             {t.nodes.start}
                           </Button>
-                        ) : (
+                        )}
+                        {(isOnline || node.auto_connect) && (
                           <Button
                             size="sm"
                             variant="outline"

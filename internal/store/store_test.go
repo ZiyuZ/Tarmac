@@ -407,3 +407,29 @@ func TestOpenIncompatibleSchemaFails(t *testing.T) {
 		t.Fatalf("expected db path and actionable hint in error, got: %v", err)
 	}
 }
+
+func TestMigrateNodeConnectionIntent(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	for _, status := range []model.NodeStatus{model.NodeStatusOnline, model.NodeStatusStarting, model.NodeStatusOffline, model.NodeStatusError} {
+		if err := s.CreateNode(ctx, &model.Node{ID: string(status), Kind: model.NodeKindSSH, Enabled: true, Paused: true, Status: status}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.db.Exec("ALTER TABLE nodes DROP COLUMN auto_connect; PRAGMA user_version=9;"); err != nil {
+		t.Fatal(err)
+	}
+	if err := initOrValidateSchema(s.db, "test"); err != nil {
+		t.Fatal(err)
+	}
+	nodes, err := s.ListNodes(ctx)
+	if err != nil || len(nodes) != 4 {
+		t.Fatal(nodes, err)
+	}
+	for _, node := range nodes {
+		want := node.Status == model.NodeStatusOnline || node.Status == model.NodeStatusStarting
+		if node.AutoConnect != want || !node.Paused {
+			t.Fatalf("%s: auto_connect=%v, paused=%v", node.ID, node.AutoConnect, node.Paused)
+		}
+	}
+}

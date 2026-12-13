@@ -33,6 +33,7 @@ type ManagerConfig struct {
 }
 
 type managedNode struct {
+	draining  bool
 	node      *model.Node
 	client    WorkerClient
 	cancel    context.CancelFunc
@@ -74,6 +75,14 @@ func (m *Manager) Client(nodeID string) (WorkerClient, bool) {
 	return mn.client, true
 }
 
+// Draining workers remain reachable for results, but receive no new work.
+func (m *Manager) Draining(id string) bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	node := m.nodes[id]
+	return node != nil && node.draining
+}
+
 // RegisterDirect registers an already-running WorkerClient for a node (useful in tests or pre-started workers).
 func (m *Manager) RegisterDirect(node *model.Node, client WorkerClient) {
 	m.mu.Lock()
@@ -97,7 +106,7 @@ func (m *Manager) StartNode(ctx context.Context, node *model.Node) (WorkerClient
 		if _, err := m.CheckHealth(ctx, existing); err == nil {
 			return existing, nil
 		}
-		m.StopNode(node.ID, true)
+		m.StopNode(node.ID, false)
 	}
 
 	switch node.Kind {
@@ -186,6 +195,43 @@ func (m *Manager) startLocalNode(ctx context.Context, node *model.Node) (WorkerC
 			node.WorkerPort = port
 		}
 		addr := fmt.Sprintf("127.0.0.1:%d", port)
+		// Detaching the controller does not stop a local worker. Never launch
+		// over a listener or treat a failed authentication as permission to kill it.
+		if conn, err := (&net.Dialer{Timeout: time.Second}).DialContext(ctx, "tcp", addr); err == nil {
+			conn.Close()
+			client := NewHTTPWorkerClient("http://"+addr, node.Token, nil)
+			h, err := client.Health(ctx)
+			if err != nil {
+				return nil, fmt.Errorf("existing local worker: %w", err)
+			}
+			mn := &managedNode{node: node, client: client}
+			// Unversioned development builds may both identify as "dev".
+			// On Linux a rebuilt local executable has a different inode.
+			replaced := false
+			if runtime.GOOS == "linux" && h.Version == m.cfg.Version && h.PID > 1 {
+				current, currentErr := os.Stat(m.cfg.SelfBinary)
+				live, liveErr := os.Stat(fmt.Sprintf("/proc/%d/exe", h.PID))
+				replaced = currentErr == nil && liveErr == nil && !os.SameFile(current, live)
+			}
+			replace, err := m.inspectManagedWorker(mn, h, replaced)
+			if err != nil {
+				return nil, err
+			}
+			if !replace {
+				mn.stopLocal = func() error {
+					stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+					defer cancel()
+					return m.stopManagedWorker(stopCtx, node, h)
+				}
+				m.mu.Lock()
+				m.nodes[node.ID] = mn
+				m.mu.Unlock()
+				return client, nil
+			}
+			if err := m.stopManagedWorker(ctx, node, h); err != nil {
+				return nil, err
+			}
+		}
 		args := []string{
 			"worker",
 			"--listen", addr,
@@ -203,6 +249,7 @@ func (m *Manager) startLocalNode(ctx context.Context, node *model.Node) (WorkerC
 		if err := cmd.Start(); err != nil {
 			return nil, fmt.Errorf("start local worker: %w", err)
 		}
+		go func() { _ = cmd.Wait() }()
 		baseURL = "http://" + addr
 		stopFn = func() error {
 			stopProcessGroup(cmd)
@@ -254,24 +301,67 @@ func (m *Manager) startSSHNode(ctx context.Context, node *model.Node) (WorkerCli
 		return nil, fmt.Errorf("hash local binary: %w", err)
 	}
 
-	// 2. Check remote binary hash and deploy if missing/mismatched.
+	// Reconnect through a fresh tunnel before considering deployment. The
+	// worker and its running jobs survive controller restarts.
+	localPort, err := pickFreePort()
+	if err != nil {
+		return nil, err
+	}
+	tunnelCtx, cancel := context.WithCancel(context.Background())
+	attached := false
+	defer func() {
+		if !attached {
+			cancel()
+		}
+	}()
+	go m.maintainTunnel(tunnelCtx, node, localPort, remotePort)
+	client := NewHTTPWorkerClient(fmt.Sprintf("http://127.0.0.1:%d", localPort), node.Token, nil)
+	mn := &managedNode{node: node, client: client, cancel: cancel}
+	if err := m.ensureSSHWorker(ctx, mn, localBin, localHash); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	m.nodes[node.ID] = mn
+	m.mu.Unlock()
+	attached = true
+	return client, nil
+}
+
+func (m *Manager) ensureSSHWorker(ctx context.Context, mn *managedNode, localBin, localHash string) error {
+	node, client := mn.node, mn.client
+	remotePort := node.WorkerPort
 	remoteDir := "~/.local/share/tarmac"
 	remoteBin := remoteDir + "/tarmac"
-	hashCmd := fmt.Sprintf("mkdir -p %s && (sha256sum %s 2>/dev/null || shasum -a 256 %s 2>/dev/null || true)", remoteDir, remoteBin, remoteBin)
-	remoteHashOut, err := m.runSSHCommand(ctx, node, hashCmd)
+	// The managed SSH target is Linux. Detect a listener even when the
+	// original executable has already been replaced on disk.
+	probe := fmt.Sprintf(`mkdir -p %s && awk '$2 ~ /:%04X$/ && $4 == "0A" {found=1} END {print found ? "listening" : "free"}' /proc/net/tcp && (sha256sum %s 2>/dev/null || shasum -a 256 %s 2>/dev/null || true)`, remoteDir, remotePort, remoteBin, remoteBin)
+	output, err := m.runSSHCommand(ctx, node, probe)
 	if err != nil {
-		return nil, fmt.Errorf("check remote binary: %w", err)
+		return fmt.Errorf("check remote worker: %w", err)
 	}
-	if !strings.HasPrefix(strings.TrimSpace(remoteHashOut), localHash) {
-		if err := m.uploadBinarySSH(ctx, node, localBin, remoteBin); err != nil {
-			return nil, fmt.Errorf("upload remote binary: %w", err)
+	state, hash, _ := strings.Cut(strings.TrimSpace(output), "\n")
+	if state != "free" && state != "listening" {
+		return errors.New("could not determine remote worker state")
+	}
+	deploy := !strings.HasPrefix(hash, localHash+" ")
+	if state == "listening" {
+		h, err := m.awaitHealth(ctx, client, 10*time.Second)
+		if err != nil {
+			return fmt.Errorf("existing SSH worker: %w", err)
 		}
-		// Binary changed: stop any previous worker on remotePort so the new binary takes effect.
-		killCmd := fmt.Sprintf(`pkill -f "tarmac worker --listen 127.0.0.1:%d" 2>/dev/null || true; sleep 0.3`, remotePort)
-		_, _ = m.runSSHCommand(ctx, node, killCmd)
+		replace, err := m.inspectManagedWorker(mn, h, deploy)
+		if err != nil || !replace {
+			return err
+		}
+		if err := m.stopManagedWorker(ctx, node, h); err != nil {
+			return err
+		}
 	}
-
-	// 3. Launch detached remote worker if not already listening.
+	if deploy {
+		if err := m.uploadBinarySSH(ctx, node, localBin, remoteBin); err != nil {
+			return fmt.Errorf("upload remote binary: %w", err)
+		}
+	}
 	extraFlags := ""
 	if node.WorkRoot != "" {
 		extraFlags += fmt.Sprintf(" --disk-path %s", shellQuote(node.WorkRoot))
@@ -284,41 +374,10 @@ func (m *Manager) startSSHNode(ctx context.Context, node *model.Node) (WorkerCli
 		remoteBin, remotePort, shellQuote(node.Token), shellQuote(node.DataDir), extraFlags, remoteDir,
 	)
 	if _, err := m.runSSHCommand(ctx, node, launchCmd); err != nil {
-		return nil, fmt.Errorf("launch remote worker: %w", err)
+		return fmt.Errorf("launch remote worker: %w", err)
 	}
 
-	// 4. Start persistent SSH port-forwarding tunnel with exponential backoff.
-	localPort, err := pickFreePort()
-	if err != nil {
-		return nil, err
-	}
-	tunnelCtx, cancel := context.WithCancel(context.Background())
-	go m.maintainTunnel(tunnelCtx, node, localPort, remotePort)
-
-	client := NewHTTPWorkerClient(fmt.Sprintf("http://127.0.0.1:%d", localPort), node.Token, nil)
-	if err := m.waitHealth(ctx, client, 10*time.Second); err != nil {
-		// If a stale worker with an old token is holding remotePort, stop it and relaunch cleanly.
-		if strings.Contains(err.Error(), "401") {
-			killCmd := fmt.Sprintf(`pkill -f "tarmac worker --listen 127.0.0.1:%d" 2>/dev/null || true; sleep 0.3`, remotePort)
-			_, _ = m.runSSHCommand(ctx, node, killCmd)
-			if _, lerr := m.runSSHCommand(ctx, node, launchCmd); lerr == nil {
-				err = m.waitHealth(ctx, client, 10*time.Second)
-			}
-		}
-		if err != nil {
-			cancel()
-			return nil, fmt.Errorf("tunnel health check failed: %w", err)
-		}
-	}
-
-	m.mu.Lock()
-	m.nodes[node.ID] = &managedNode{
-		node:   node,
-		client: client,
-		cancel: cancel,
-	}
-	m.mu.Unlock()
-	return client, nil
+	return m.waitHealth(ctx, client, 10*time.Second)
 }
 
 func (m *Manager) maintainTunnel(ctx context.Context, node *model.Node, localPort, remotePort int) {
@@ -517,7 +576,7 @@ func pickFreePort() (int, error) {
 	return ln.Addr().(*net.TCPAddr).Port, nil
 }
 
-var errVersionMismatch = errors.New("controller and worker versions differ")
+var errProtocolMismatch = errors.New("controller and worker protocols differ")
 
 // CheckHealth is the handshake for every node type, including connection tests.
 func (m *Manager) CheckHealth(ctx context.Context, client WorkerClient) (*model.WorkerHealthResponse, error) {
@@ -525,33 +584,61 @@ func (m *Manager) CheckHealth(ctx context.Context, client WorkerClient) (*model.
 	if err != nil {
 		return nil, err
 	}
-	if health.Version != m.cfg.Version {
-		return nil, fmt.Errorf("%w (controller %q, worker %q): install %s on the worker and restart it", errVersionMismatch, m.cfg.Version, health.Version, m.cfg.Version)
+	return health, checkProtocol(health)
+}
+
+func checkProtocol(h *model.WorkerHealthResponse) error {
+	if h.ProtocolVersion != model.WorkerProtocolVersion {
+		return fmt.Errorf("%w (controller %d, worker %d): update and restart the worker", errProtocolMismatch, model.WorkerProtocolVersion, h.ProtocolVersion)
 	}
-	return health, nil
+	return nil
+}
+
+// Only the health handshake is shared across protocol versions. Never use
+// an incompatible status payload to decide whether to wait for a job.
+func (m *Manager) inspectManagedWorker(mn *managedNode, h *model.WorkerHealthResponse, binaryChanged bool) (bool, error) {
+	if h.Owner != "" || h.PID <= 1 {
+		return false, errors.New("cannot verify managed worker ownership")
+	}
+	if checkProtocol(h) != nil {
+		return true, nil
+	}
+	if !binaryChanged && h.Version == m.cfg.Version {
+		return false, nil
+	}
+	mn.draining = h.RunningCount > 0 || h.QueuedCount > 0 || h.CompletedCount > 0
+	return !mn.draining, nil
 }
 
 func (m *Manager) waitHealth(ctx context.Context, client WorkerClient, timeout time.Duration) error {
-	deadline := time.Now().Add(timeout)
-	var lastErr error
-	for time.Now().Before(deadline) {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		_, lastErr = m.CheckHealth(ctx, client)
-		if lastErr == nil || errors.Is(lastErr, errVersionMismatch) {
-			return lastErr
+	h, err := m.awaitHealth(ctx, client, timeout)
+	if err != nil {
+		return err
+	}
+	if err := checkProtocol(h); err != nil {
+		return err
+	}
+	if h.Version != m.cfg.Version {
+		return fmt.Errorf("started worker %q, expected build %q", h.Version, m.cfg.Version)
+	}
+	return nil
+}
+
+func (m *Manager) awaitHealth(ctx context.Context, client WorkerClient, timeout time.Duration) (*model.WorkerHealthResponse, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	for {
+		h, err := client.Health(ctx)
+		var httpErr *HTTPStatusError
+		if err == nil || errors.As(err, &httpErr) {
+			return h, err
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(50 * time.Millisecond):
+			return nil, fmt.Errorf("worker health check: %w", err)
+		case <-time.After(100 * time.Millisecond):
 		}
 	}
-	if lastErr == nil {
-		lastErr = errors.New("health check timeout")
-	}
-	return lastErr
 }
 
 func shellQuote(s string) string {

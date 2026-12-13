@@ -136,6 +136,7 @@ type Node struct {
 	IsDefault     bool              `json:"is_default"`
 	Enabled       bool              `json:"enabled"`
 	Paused        bool              `json:"paused"`
+	AutoConnect   bool              `json:"auto_connect"`
 	Tags          []string          `json:"tags"`
 	Env           map[string]string `json:"env"`
 	Token         string            `json:"-"`
@@ -385,17 +386,23 @@ type NotificationLog struct {
 
 // --- Worker HTTP Protocol DTOs ---
 
+// WorkerProtocolVersion changes only when the controller and worker can no
+// longer exchange requests safely. Zero denotes an undeclared protocol.
+const WorkerProtocolVersion = 1
+
 // WorkerHealthResponse is returned by GET /health.
 type WorkerHealthResponse struct {
-	Version      string `json:"version"`
-	Hostname     string `json:"hostname"`
-	Arch         string `json:"arch"`
-	PID          int    `json:"pid"`
-	Owner        string `json:"owner,omitempty"`
-	DataDir      string `json:"data_dir,omitempty"`
-	MaxCPUJobs   int    `json:"max_cpu_jobs,omitempty"`
-	RunningCount int    `json:"running_count,omitempty"`
-	QueuedCount  int    `json:"queued_count,omitempty"`
+	ProtocolVersion int    `json:"protocol_version"`
+	CompletedCount  int    `json:"completed_count"`
+	Version         string `json:"version"`
+	Hostname        string `json:"hostname"`
+	Arch            string `json:"arch"`
+	PID             int    `json:"pid"`
+	Owner           string `json:"owner,omitempty"`
+	DataDir         string `json:"data_dir,omitempty"`
+	MaxCPUJobs      int    `json:"max_cpu_jobs,omitempty"`
+	RunningCount    int    `json:"running_count,omitempty"`
+	QueuedCount     int    `json:"queued_count,omitempty"`
 }
 
 // WorkerEnrollRequest exchanges a worker password for a persistent per-client token.

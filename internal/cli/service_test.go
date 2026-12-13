@@ -58,6 +58,9 @@ func TestServiceInstallSpecAndTemplates(t *testing.T) {
 		t.Fatalf("buildServiceInstallSpec server: %v", err)
 	}
 	sUnit := renderSystemdUnit(sSpec, "")
+	if !strings.Contains(sUnit, "KillMode=process\n") || strings.Contains(unit, "KillMode=process") {
+		t.Fatal("only the controller should leave the local worker alive on restart")
+	}
 	if !strings.Contains(sUnit, "ExecStart=/usr/local/bin/tarmac server --listen 0.0.0.0:7700") {
 		t.Fatalf("unexpected server ExecStart:\n%s", sUnit)
 	}

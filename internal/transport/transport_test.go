@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
@@ -105,7 +106,7 @@ func TestManagerLocalNodeWithLauncher(t *testing.T) {
 	}
 }
 
-func TestDirectWorkerRequiresSameVersion(t *testing.T) {
+func TestDirectWorkerRequiresSameProtocol(t *testing.T) {
 	srv, err := worker.NewServer(worker.Config{Token: "token", DataDir: t.TempDir(), Version: "v1"})
 	if err != nil {
 		t.Fatal(err)
@@ -114,14 +115,45 @@ func TestDirectWorkerRequiresSameVersion(t *testing.T) {
 	defer server.Close()
 	node := &model.Node{ID: "direct", Kind: model.NodeKindDirect, Token: "token", WorkerURL: server.URL}
 	manager := NewManager(ManagerConfig{Version: "v2"})
-	if _, err := manager.StartNode(t.Context(), node); !errors.Is(err, errVersionMismatch) {
-		t.Fatalf("expected version mismatch, got %v", err)
+	if _, err := manager.StartNode(t.Context(), node); err != nil {
+		t.Fatal(err)
+	}
+	manager.DetachAll()
+	incompatible := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"version":"v2","protocol_version":-1}`))
+	}))
+	defer incompatible.Close()
+	node.WorkerURL = incompatible.URL
+	if _, err := manager.StartNode(t.Context(), node); !errors.Is(err, errProtocolMismatch) {
+		t.Fatalf("expected protocol mismatch, got %v", err)
 	}
 	if _, ok := manager.Client(node.ID); ok {
-		t.Fatal("registered mismatched worker")
+		t.Fatal("registered incompatible direct worker")
 	}
-	compatible := NewManager(ManagerConfig{Version: "v1"})
-	if _, err := compatible.StartNode(t.Context(), node); err != nil {
-		t.Fatal(err)
+}
+
+func TestManagedUpgradePolicy(t *testing.T) {
+	m := NewManager(ManagerConfig{Version: "v2"})
+	for _, tc := range []struct {
+		name           string
+		protocol       int
+		version        string
+		active         int
+		replace, drain bool
+	}{
+		{"current", model.WorkerProtocolVersion, "v2", 1, false, false},
+		{"matching protocol, busy", model.WorkerProtocolVersion, "v1", 1, false, true},
+		{"matching protocol, idle", model.WorkerProtocolVersion, "v1", 0, true, false},
+		{"missing protocol", 0, "v2", 1, true, false},
+		{"different protocol", model.WorkerProtocolVersion + 1, "v2", 1, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mn := &managedNode{}
+			h := &model.WorkerHealthResponse{PID: 999, ProtocolVersion: tc.protocol, Version: tc.version, RunningCount: tc.active}
+			replace, err := m.inspectManagedWorker(mn, h, false)
+			if err != nil || replace != tc.replace || mn.draining != tc.drain {
+				t.Fatal(replace, mn.draining, err)
+			}
+		})
 	}
 }

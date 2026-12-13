@@ -9,7 +9,8 @@ import (
 	"github.com/ZiyuZ/Tarmac/internal/model"
 )
 
-const dropStorage = `ALTER TABLE jobs DROP COLUMN storage_id;
+const dropStorage = `ALTER TABLE nodes DROP COLUMN auto_connect;
+ALTER TABLE jobs DROP COLUMN storage_id;
 ALTER TABLE job_attempts DROP COLUMN storage_id;
 `
 

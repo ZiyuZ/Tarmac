@@ -200,6 +200,8 @@ func (c *Controller) matchNode(job *model.Job, nodes []*model.Node, activeProjec
 			reason.Code = "paused"
 		case node.Status != model.NodeStatusOnline:
 			reason.Code = "offline"
+		case c.transport.Draining(node.ID):
+			reason.Code = "upgrading"
 		case targetDir != "" && activeProjects[workspace{node.ID, targetDir}]:
 			reason.Code = "workspace"
 		case job.GPUs > 0 && gpuProbeProblem(st) != "":

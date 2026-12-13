@@ -15,12 +15,12 @@ import (
 )
 
 type serviceSpec struct {
-	Role     string            // "server" | "worker"
-	ExePath  string            // resolved tarmac binary path
-	Args     []string          // subcommand + args
-	Env      map[string]string // sensitive or runtime env vars (e.g. TARMAC_WORKER_PASSWORD)
-	System   bool              // Linux systemd system-level unit (/etc/systemd/system)
-	WorkDir  string            // working directory (usually dataDir)
+	Role    string            // "server" | "worker"
+	ExePath string            // resolved tarmac binary path
+	Args    []string          // subcommand + args
+	Env     map[string]string // sensitive or runtime env vars (e.g. TARMAC_WORKER_PASSWORD)
+	System  bool              // Linux systemd system-level unit (/etc/systemd/system)
+	WorkDir string            // working directory (usually dataDir)
 }
 
 func cmdService(args []string, stdout, stderr io.Writer) error {
@@ -345,6 +345,11 @@ func renderSystemdUnit(spec *serviceSpec, envPath string) string {
 		execParts = append(execParts, quoteSystemdArg(a))
 	}
 	b.WriteString("ExecStart=" + strings.Join(execParts, " ") + "\n")
+	if spec.Role == "server" {
+		// The controller reconnects to the local worker on its recorded port.
+		// Killing the whole service cgroup would also interrupt running jobs.
+		b.WriteString("KillMode=process\n")
+	}
 	b.WriteString("Restart=on-failure\n")
 	b.WriteString("RestartSec=3\n\n")
 
