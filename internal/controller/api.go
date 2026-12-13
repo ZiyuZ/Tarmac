@@ -751,6 +751,7 @@ type createJobRequest struct {
 	Name           string            `json:"name"`
 	Command        []string          `json:"command"`
 	WorkDir        string            `json:"work_dir"`
+	InjectPython   bool              `json:"inject_python,omitempty"`
 	CleanWorkspace bool              `json:"clean_workspace"`
 	Node           string            `json:"node"`
 	RequireTags    []string          `json:"require_tags"`
@@ -861,6 +862,7 @@ func (c *Controller) submitJobs(ctx context.Context, opts batchOptions, requests
 			Command:        req.Command,
 			WorkDir:        req.WorkDir,
 			CleanWorkspace: req.CleanWorkspace,
+			InjectPython:   req.InjectPython,
 			NodeReq:        req.Node,
 			RequireTags:    req.RequireTags,
 			GPUs:           req.GPUs,

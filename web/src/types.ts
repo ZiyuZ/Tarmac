@@ -166,6 +166,7 @@ export interface Job {
   command: string[];
   work_dir?: string;
   clean_workspace?: boolean;
+  inject_python?: boolean;
   node_req: string;
   require_tags: string[];
   gpus: number;
@@ -217,6 +218,7 @@ export interface CreateJobRequest {
   command: string[];
   work_dir?: string;
   clean_workspace?: boolean;
+  inject_python?: boolean;
   node?: string;
   require_tags?: string[];
   gpus?: number;

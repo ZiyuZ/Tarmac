@@ -21,7 +21,7 @@ func TestBundledPythonReports(t *testing.T) {
 	}
 	env := setupTestController(t)
 	registerAndStartLocalNode(t, env)
-	script := `import tarmac_job as job
+	script := `import tarmac as job
 assert job.enabled and job.batch_id == "sdk" and job.job_id and job.job_name == "example"
 assert job.progress(message="started" + "x" * 70000)
 assert job.progress(step=1, total=2)
@@ -32,7 +32,7 @@ assert job.config({"build": ["test", 42]})
 job.artifact("results/score.txt").write_text("0.9", encoding="utf-8")
 `
 	code, data := doJSONReq(t, "POST", env.baseURL+"/api/jobs", map[string]any{
-		"batch_id": "sdk", "name": "example", "command": []string{py, "-c", script}, "max_retries": 0,
+		"batch_id": "sdk", "name": "example", "inject_python": true, "command": []string{py, "-c", script}, "max_retries": 0,
 		"env": map[string]string{"PYTHONPATH": t.TempDir(), "HTTP_PROXY": "http://127.0.0.1:1", "NO_PROXY": ""},
 	})
 	var submitted model.Job

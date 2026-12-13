@@ -29,7 +29,6 @@ import (
 	"github.com/ZiyuZ/Tarmac/internal/syncer"
 	"github.com/ZiyuZ/Tarmac/internal/transport"
 	"github.com/ZiyuZ/Tarmac/internal/worker"
-	"github.com/ZiyuZ/Tarmac/python"
 	"github.com/ZiyuZ/Tarmac/web"
 	"gopkg.in/yaml.v3"
 )
@@ -121,13 +120,7 @@ parsedGlobal:
 	case "service":
 		err = cmdService(rest, stdout, stderr)
 	case "python":
-		if len(rest) == 0 {
-			_, err = io.WriteString(stdout, python.Module)
-		} else if len(rest) == 1 && (rest[0] == "-h" || rest[0] == "--help") {
-			fmt.Fprintln(stdout, "Usage: tarmac python > tarmac_job.py  (export the bundled Python reporting module)")
-		} else {
-			err = fmt.Errorf("usage: tarmac python > tarmac_job.py")
-		}
+		err = cmdPython(rest, stdout)
 	case "skill":
 		err = cmdSkill(rest, stdout, stderr)
 	case "update":
@@ -191,7 +184,7 @@ Commands:
   unarchive  Restore an archived batch
   purge      Permanently delete archived batches and their files (--dry-run to preview)
   service    Install, uninstall, restart, or inspect server/worker daemon
-  python     Print the bundled tarmac_job.py reporting module
+  python     Show the Python SDK source or vendor it into a project (see --help)
   skill      Print or install the bundled Agent Skill (SKILL.md)
   update     Check for and install the latest tarmac release
   version    Print tarmac version
@@ -377,6 +370,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 	cwd, _ := os.Getwd()
 	workDir := fs.String("work-dir", cwd, "Working directory")
 	fs.StringVar(workDir, "w", cwd, "Shorthand for --work-dir")
+	injectPython := fs.Bool("inject-python", false, "Temporarily add the bundled tarmac module to PYTHONPATH for this job")
 	cleanWS := fs.Bool("clean", false, "Reset remote workspace before syncing (clean start)")
 	textOut := fs.Bool("text", false, "Human-readable text output (default: JSON)")
 	fs.BoolVar(textOut, "t", false, "Shorthand for --text")
@@ -422,6 +416,8 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 	// a valid override, including when given via the -r alias.
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
+		case "inject-python":
+			payload["inject_python"] = *injectPython
 		case "retries", "r":
 			payload["max_retries"] = *retries
 		case "on-failure":
@@ -449,6 +445,7 @@ type batchSubmitJobDoc struct {
 	Name           string            `json:"name" yaml:"name"`
 	Command        []string          `json:"command" yaml:"command"`
 	WorkDir        string            `json:"work_dir,omitempty" yaml:"work_dir,omitempty"`
+	InjectPython   bool              `json:"inject_python,omitempty" yaml:"inject_python,omitempty"`
 	CleanWorkspace bool              `json:"clean_workspace,omitempty" yaml:"clean_workspace,omitempty"`
 	Node           string            `json:"node,omitempty" yaml:"node,omitempty"`
 	RequireTags    []string          `json:"require_tags,omitempty" yaml:"require_tags,omitempty"`
@@ -594,19 +591,20 @@ func cmdExport(args []string, stdout, stderr io.Writer) error {
 			}
 		}
 		doc.Jobs = append(doc.Jobs, batchSubmitJobDoc{
-			Name:        j.Name,
-			Command:     j.Command,
-			WorkDir:     j.WorkDir,
-			Node:        j.NodeReq,
-			RequireTags: j.RequireTags,
-			GPUs:        &gpus,
-			MinVRAMMB:   j.MinVRAMMB,
-			MinDiskGB:   j.MinDiskGB,
-			CollectGlob: j.CollectGlob,
-			Env:         j.Env,
-			Priority:    j.Priority,
-			MaxRetries:  &retries,
-			DependsOn:   deps,
+			Name:         j.Name,
+			Command:      j.Command,
+			WorkDir:      j.WorkDir,
+			InjectPython: j.InjectPython,
+			Node:         j.NodeReq,
+			RequireTags:  j.RequireTags,
+			GPUs:         &gpus,
+			MinVRAMMB:    j.MinVRAMMB,
+			MinDiskGB:    j.MinDiskGB,
+			CollectGlob:  j.CollectGlob,
+			Env:          j.Env,
+			Priority:     j.Priority,
+			MaxRetries:   &retries,
+			DependsOn:    deps,
 		})
 	}
 

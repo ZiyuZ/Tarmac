@@ -200,6 +200,7 @@ export const zh: TranslationKeys = {
     maxRetries: '最大重试次数',
     requireTags: '节点标签要求（逗号分隔）',
     collectGlob: '产物回收 Glob',
+    injectPython: '仅为此任务注入 Python SDK',
     cleanWorkspace: '同步前重置远端工作区（从头开始）',
     onFailure: '失败策略',
     notifyPolicy: '通知策略',

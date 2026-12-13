@@ -2,22 +2,14 @@
 
 [任务与批次](jobs.zh-CN.md) · [English](reporting.md)
 
-Tarmac 自动收集标准输出和错误日志。要在图表中查看指标，向 Python SDK 传入一个数值字典即可。
+Tarmac 自动收集标准输出和错误日志。要用 Python 上报进度和指标，可运行 `tarmac python --help` 查看 SDK 的函数签名和示例。
+
+## 在项目中使用 SDK
+
+用 `tarmac python vendor <dir>` 在指定源码目录生成 `tarmac.py`。试用时，在空目录中运行 `tarmac python vendor .`，再将以下示例保存为同目录下的 `train.py`。
 
 ```python
-import tarmac_job as job
-
-job.metrics({"loss": 0.24})
-```
-
-Worker 通过 `PYTHONPATH` 提供内置模块。把代码保存为 `train.py`，在装有 uv 和 Python 3.9+ 的节点上用 `tarmac run -- uv run python train.py` 提交。
-
-## 进度和结果
-
-用 `track` 包裹循环即可自动上报百分比。训练和验证使用同名指标，便于对比。以下示例使用模拟数据。
-
-```python
-import tarmac_job as job
+import tarmac as job
 
 job.progress(message="Training")
 for epoch in job.track(range(1, 11)):
@@ -27,11 +19,24 @@ for epoch in job.track(range(1, 11)):
 job.result({"best_epoch": 10}, conclusion="Validation loss reached 0.12.")
 ```
 
-手动更新时，`job.progress(step=3, total=10, message="处理中")` 会上报 30% 和当前阶段。`result` 可以提交最终数值、文字结论或两者。进程退出码决定任务是否成功。
+`track` 自动上报循环进度。手动更新时，`job.progress(step=3, total=10, message="处理中")` 会上报 30% 和当前阶段。`result` 可以提交最终数值、文字结论或两者。
 
-## 本地开发
+本地和 Worker 使用同一条 uv 命令。请确保两端装有 Python 3.9+ 和 uv，项目同步时包含 `tarmac.py` 和 `train.py`。在任务之外运行时不会发送上报，日志和本地产物仍然可用。
 
-假设项目与 Tarmac 仓库在同一父目录，在项目中执行 `uv run --with ../Tarmac/python python train.py`。脱离 Worker 时不会发送上报，日志和本地产物仍然可用。如果把目录依赖写进项目配置，所有解析依赖的机器都需要能访问该路径。
+```sh
+uv run python train.py
+tarmac run -- uv run python train.py
+```
+
+也可以用 `tarmac python vendor src/myapp` 将 SDK 放进项目包内，通过 `from myapp import tarmac as job` 导入。升级时，`tarmac python vendor --update <dir>` 只更新未经修改的生成文件。
+
+## 临时命令
+
+Worker 默认不修改 `PYTHONPATH`。临时命令可以用 `--inject-python` 启用 Worker 内置的 SDK，批次中则在对应任务上设置 `inject_python: true`。
+
+```sh
+tarmac run --inject-python -- uv run python -c 'import tarmac as job; job.metrics({"loss": 0.24})'
+```
 
 ## 其他语言
 

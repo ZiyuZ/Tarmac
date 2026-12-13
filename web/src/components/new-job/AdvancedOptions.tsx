@@ -21,6 +21,8 @@ export function AdvancedOptions({ form, notifiers }: { form: NewJobForm; notifie
     setRequireTagsText,
     cleanWorkspace,
     setCleanWorkspace,
+    injectPython,
+    setInjectPython,
   } = form;
   return (
     <div className="mt-3 space-y-3">
@@ -112,15 +114,22 @@ export function AdvancedOptions({ form, notifiers }: { form: NewJobForm; notifie
       </div>
 
       <JobPolicies form={form} notifiers={notifiers} />
-      <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--text-secondary)]">
-        <input
-          type="checkbox"
-          checked={cleanWorkspace}
-          onChange={(e) => setCleanWorkspace(e.target.checked)}
-          className="h-3.5 w-3.5 rounded border-[var(--border-strong)] accent-[var(--accent)]"
-        />
-        <span>{t.newJob.cleanWorkspace}</span>
-      </label>
+      <div className="flex flex-wrap gap-x-5 gap-y-3">
+        {[
+          { label: t.newJob.cleanWorkspace, value: cleanWorkspace, set: setCleanWorkspace },
+          { label: t.newJob.injectPython, value: injectPython, set: setInjectPython },
+        ].map(({ label, value, set }) => (
+          <label key={label} className="flex cursor-pointer items-center gap-2 text-xs text-[var(--text-secondary)]">
+            <input
+              type="checkbox"
+              checked={value}
+              onChange={(e) => set(e.target.checked)}
+              className="h-3.5 w-3.5 shrink-0 rounded border-[var(--border-strong)] accent-[var(--accent)]"
+            />
+            <span>{label}</span>
+          </label>
+        ))}
+      </div>
     </div>
   );
 }

@@ -828,6 +828,7 @@ func (c *Controller) dispatchJob(ctx context.Context, candidate *model.Job, plan
 		JobID:        job.ID,
 		BatchID:      job.BatchID,
 		JobName:      job.Name,
+		InjectPython: job.InjectPython,
 		Command:      job.Command,
 		WorkDir:      syncRes.TargetDir,
 		Env:          mergedEnv,

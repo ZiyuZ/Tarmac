@@ -58,6 +58,7 @@ type execution struct {
 	owner         string
 	req           model.WorkerExecRequest
 	artifactsDir  string
+	pythonDir     string
 	logPath       string
 	metricsPath   string
 	metricsStart  int64
@@ -90,7 +91,6 @@ type Server struct {
 
 	mu         sync.RWMutex
 	listenAddr string
-	pythonDir  string
 	execs      map[string]*execution
 	queue      []*execution
 	ackedDirs  map[string]ackedRecord
@@ -160,17 +160,7 @@ func (s *Server) Start(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("listen %s: %w", s.cfg.ListenAddr, err)
 	}
-	// Expose the bundled module without installing into a user's Python environment.
-	// An unavailable temporary directory must not prevent non-Python jobs.
-	dir, err := os.MkdirTemp("", "tarmac-python-*")
-	if err == nil {
-		defer os.RemoveAll(dir)
-		if err := os.WriteFile(filepath.Join(dir, "tarmac_job.py"), []byte(python.Module), 0600); err != nil {
-			dir = ""
-		}
-	}
 	s.mu.Lock()
-	s.pythonDir = dir
 	s.listenAddr = ln.Addr().String()
 	s.mu.Unlock()
 
@@ -521,11 +511,21 @@ func (s *Server) startExecutionLocked(ex *execution) (*os.File, error) {
 		cmd.Dir = req.WorkDir
 	}
 	configureProcessGroup(cmd)
-	cmd.Env = s.buildEnv(req, s.listenAddr)
+	if req.InjectPython {
+		dir, err := preparePython()
+		if err != nil {
+			_ = logFile.Close()
+			releaseLockFile(lockFile)
+			return nil, fmt.Errorf("prepare Python SDK: %w", err)
+		}
+		ex.pythonDir = dir
+	}
+	cmd.Env = buildEnv(req, s.listenAddr, ex.pythonDir)
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 
 	if err := cmd.Start(); err != nil {
+		ex.cleanupPython()
 		_ = logFile.Close()
 		releaseLockFile(lockFile)
 		return nil, fmt.Errorf("start subprocess: %w", err)
@@ -595,7 +595,27 @@ func (s *Server) drainQueue() {
 	}
 }
 
-func (s *Server) buildEnv(req model.WorkerExecRequest, listenAddr string) []string {
+// Only an explicit per-job request materializes the SDK. Each attempt gets
+// its own import path so no other job sees a modified module or bytecode.
+func preparePython() (string, error) {
+	dir, err := os.MkdirTemp("", "tarmac-python-*")
+	if err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(filepath.Join(dir, python.Filename), []byte(python.Module), 0600); err != nil {
+		_ = os.RemoveAll(dir)
+		return "", err
+	}
+	return dir, nil
+}
+
+func (ex *execution) cleanupPython() {
+	if ex.pythonDir != "" {
+		_ = os.RemoveAll(ex.pythonDir)
+	}
+}
+
+func buildEnv(req model.WorkerExecRequest, listenAddr, pythonDir string) []string {
 	envMap := make(map[string]string)
 	for _, entry := range os.Environ() {
 		if k, v, ok := strings.Cut(entry, "="); ok {
@@ -609,12 +629,12 @@ func (s *Server) buildEnv(req model.WorkerExecRequest, listenAddr string) []stri
 		envMap[k] = v
 	}
 
-	if s.pythonDir != "" {
+	if pythonDir != "" {
 		path := envMap["PYTHONPATH"]
 		if path != "" {
 			path += string(os.PathListSeparator)
 		}
-		envMap["PYTHONPATH"] = path + s.pythonDir
+		envMap["PYTHONPATH"] = path + pythonDir
 	}
 
 	// Tarmac-managed GPU & protocol variables.
@@ -651,6 +671,7 @@ func (s *Server) buildEnv(req model.WorkerExecRequest, listenAddr string) []stri
 
 func (s *Server) waitExecution(ex *execution, logFile *os.File) {
 	err := ex.cmd.Wait()
+	ex.cleanupPython()
 	_ = logFile.Close()
 
 	finishedAt := model.NowUnix()

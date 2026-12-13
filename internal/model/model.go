@@ -262,6 +262,7 @@ type Job struct {
 	Name           string            `json:"name"`
 	Command        []string          `json:"command"`
 	WorkDir        string            `json:"work_dir,omitempty"`
+	InjectPython   bool              `json:"inject_python,omitempty"`
 	CleanWorkspace bool              `json:"clean_workspace,omitempty"`
 	NodeReq        string            `json:"node_req"`
 	RequireTags    []string          `json:"require_tags"`
@@ -473,6 +474,8 @@ type WorkerStatusResponse struct {
 
 // WorkerExecRequest is the payload for POST /exec.
 type WorkerExecRequest struct {
+	InjectPython bool `json:"inject_python,omitempty"`
+
 	ExecutionID  string            `json:"execution_id"`
 	JobID        string            `json:"job_id"`
 	BatchID      string            `json:"batch_id"`

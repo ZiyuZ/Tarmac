@@ -42,6 +42,7 @@ export function useNewJobForm({ source, open, onClose, defaultBatchId, onCreated
   const [commandText, setCommandText] = useState(() => source ? commandForEditing(source.command) : '');
   const [workDir, setWorkDir] = useState(source?.work_dir ?? '');
   const [cleanWorkspace, setCleanWorkspace] = useState(false);
+  const [injectPython, setInjectPython] = useState(source?.inject_python ?? false);
   const [nodeReq, setNodeReq] = useState(source?.node_req || 'auto');
   const [gpus, setGpus] = useState(source?.gpus ?? 0);
   const [minVramMb, setMinVramMb] = useState(source?.min_vram_mb ?? 0);
@@ -72,10 +73,11 @@ export function useNewJobForm({ source, open, onClose, defaultBatchId, onCreated
     setBatchId(defaultBatchId);
     setError('');
     setMaxRetries(source?.max_retries);
+    setInjectPython(source?.inject_python ?? false);
     setOnFailure(undefined);
     setNotifyOn(undefined);
     setNotifierRef('');
-  }, [open, defaultBatchId, source?.max_retries]);
+  }, [open, defaultBatchId, source?.max_retries, source?.inject_python]);
 
   const handleSingleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -108,6 +110,7 @@ export function useNewJobForm({ source, open, onClose, defaultBatchId, onCreated
         min_disk_gb: minDiskGb || undefined,
         work_dir: workDir.trim() || undefined,
         clean_workspace: cleanWorkspace || undefined,
+        inject_python: injectPython || undefined,
         project_dir: workDir.trim() || undefined,
         require_tags: require_tags.length > 0 ? require_tags : undefined,
         gpus,
@@ -205,6 +208,7 @@ export function useNewJobForm({ source, open, onClose, defaultBatchId, onCreated
     commandText, setCommandText,
     workDir, setWorkDir,
     cleanWorkspace, setCleanWorkspace,
+    injectPython, setInjectPython,
     nodeReq, setNodeReq,
     gpus, setGpus,
     minVramMb, setMinVramMb,

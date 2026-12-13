@@ -22,7 +22,7 @@ func TestRetryMetricsEndToEnd(t *testing.T) {
 	}
 	env := setupTestController(t)
 	registerAndStartLocalNode(t, env)
-	script := `import tarmac_job as job
+	script := `import tarmac as job
 marker = job.output_dir / "retried"
 if not marker.exists():
     marker.touch()
@@ -34,7 +34,7 @@ assert job.progress(message="second")
 assert job.metrics({"loss": 0.2}, step=1)
 `
 	code, data := doJSONReq(t, "POST", env.baseURL+"/api/jobs", map[string]any{
-		"batch_id": "retry", "name": "train", "command": []string{py, "-c", script}, "max_retries": 1, "gpus": 0,
+		"batch_id": "retry", "name": "train", "inject_python": true, "command": []string{py, "-c", script}, "max_retries": 1, "gpus": 0,
 	})
 	var job model.Job
 	if code != http.StatusCreated || json.Unmarshal(data, &job) != nil {

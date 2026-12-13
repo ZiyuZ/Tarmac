@@ -2,22 +2,14 @@
 
 [Jobs and batches](jobs.md) · [简体中文](reporting.zh-CN.md)
 
-Tarmac captures stdout and stderr automatically. To plot a measurement, pass a dictionary of numbers to the Python SDK.
+Tarmac captures stdout and stderr automatically. To report progress and measurements from Python, run `tarmac python --help` for SDK signatures and examples.
+
+## Add the SDK to a project
+
+Run `tarmac python vendor <dir>` to generate `tarmac.py` in the source directory you choose. In an empty directory, run `tarmac python vendor .` and save this example as `train.py` next to the generated module.
 
 ```python
-import tarmac_job as job
-
-job.metrics({"loss": 0.24})
-```
-
-Workers expose the bundled module on `PYTHONPATH`. Save the code as `train.py` and run `tarmac run -- uv run python train.py` on a worker with uv and Python 3.9+.
-
-## Progress and results
-
-For a loop, `track` updates the percentage. Use the same metric name across phases to compare training and validation. This example uses synthetic data.
-
-```python
-import tarmac_job as job
+import tarmac as job
 
 job.progress(message="Training")
 for epoch in job.track(range(1, 11)):
@@ -27,11 +19,24 @@ for epoch in job.track(range(1, 11)):
 job.result({"best_epoch": 10}, conclusion="Validation loss reached 0.12.")
 ```
 
-For manual updates, `job.progress(step=3, total=10, message="Processing")` reports 30% and the current stage. Use `result` for final numbers, a written finding or both. The process exit code determines success.
+`track` reports the percentage as the loop runs. To report manually, `job.progress(step=3, total=10, message="Processing")` sends 30% and the current stage. `result` accepts final numbers, a written conclusion or both.
 
-## Local development
+Run the same uv command locally and on a worker with Python 3.9+ and uv. Make sure the project sync includes `tarmac.py` and `train.py`. Outside a job, reporting is disabled and local logs and artifacts still work.
 
-From a project next to the Tarmac checkout, run `uv run --with ../Tarmac/python python train.py`. Without a worker, reports stay disabled and local logging and artifact writes still work. A saved path dependency must exist on every machine that resolves it.
+```sh
+uv run python train.py
+tarmac run -- uv run python train.py
+```
+
+For a package, place the file inside it with `tarmac python vendor src/myapp` and use `from myapp import tarmac as job`. To refresh the SDK, `tarmac python vendor --update <dir>` only updates an unmodified generated file.
+
+## One-off commands
+
+Workers leave `PYTHONPATH` unchanged by default. For a temporary command, explicitly enable the worker's SDK with `--inject-python`, or set `inject_python: true` on the job in a batch.
+
+```sh
+tarmac run --inject-python -- uv run python -c 'import tarmac as job; job.metrics({"loss": 0.24})'
+```
 
 ## Other languages
 

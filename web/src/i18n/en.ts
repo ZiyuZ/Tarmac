@@ -198,6 +198,7 @@ export const en = {
     maxRetries: 'Max Retries',
     requireTags: 'Require Tags (comma-separated)',
     collectGlob: 'Collect Glob',
+    injectPython: 'Inject the Python SDK for this job only',
     cleanWorkspace: 'Clean remote workspace before sync (fresh start)',
     onFailure: 'On Failure',
     notifyPolicy: 'Notify Policy',

@@ -3,5 +3,8 @@ package python
 
 import _ "embed"
 
-//go:embed tarmac_job.py
+// Filename is shared by project copies and one-off worker jobs.
+const Filename = "tarmac.py"
+
+//go:embed tarmac.py
 var Module string

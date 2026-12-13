@@ -112,7 +112,7 @@ Worker 启动任务子进程时自动注入：
 * `TARMAC_REPORT_URL`：本机 Worker 暴露的轻量进度/指标上报地址（`http://127.0.0.1:<port>/report/<execution_id>`）。
 
 ### 6.2 零侵入指标与日志
-* **Python 上报模块**。Worker 启动时将内嵌的 `tarmac_job.py` 写入临时目录，并将目录追加到任务的 `PYTHONPATH`。`uv run python train.py` 可直接导入模块，Worker 无需修改项目依赖或虚拟环境。本地运行可用 [uv 从源码目录临时加载或安装](reporting.zh-CN.md#本地开发)。
+* **Python 上报模块**。运行 `tarmac python vendor <dir>` 将单文件 SDK 写入项目源码目录，随项目同步到 Worker。本地与远端使用同一份 `tarmac.py`。Worker 默认保留原有 `PYTHONPATH`，仅在任务指定 `--inject-python` 或 `inject_python: true` 时提供内嵌模块。详见[任务上报](reporting.zh-CN.md)。
 * **日志**：`stdout` / `stderr` 持久化落盘（带单任务日志上限/分段防爆盘保护），支持按字节偏移增量拉取和 SSE 实时推送；前端默认加载尾部窗口按需向上翻页，并清洗 ANSI 控制符与 `\r`（兼容 `tqdm` / `rich` 不刷屏）。
 * **进度与指标曲线**：脚本向 `$TARMAC_REPORT_URL` POST JSON（如 `{"step": 10, "percent": 40, "metrics": {"train_loss": 0.12, "mAP": 0.78}}`），Worker 追加记录为时间序列并同步给 Controller，Web UI 自动渲染实时进度条、交互式训练曲线和批次指标对比表，无需业务写专用文件格式或接入 SDK。
 

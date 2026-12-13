@@ -91,6 +91,7 @@ CREATE TABLE IF NOT EXISTS jobs (
 	command_json TEXT NOT NULL,
 	work_dir TEXT DEFAULT '',
 	clean_workspace INTEGER DEFAULT 0,
+ inject_python INTEGER NOT NULL DEFAULT 0,
 	node_req TEXT DEFAULT 'auto',
 	require_tags_json TEXT DEFAULT '[]',
 	gpus INTEGER DEFAULT 1,

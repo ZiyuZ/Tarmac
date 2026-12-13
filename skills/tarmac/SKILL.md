@@ -1,6 +1,6 @@
 ---
 name: tarmac
-description: Use Tarmac to submit jobs and batches, route completion notifications to an agent, compare results, diagnose failures, and report progress, config, metrics, artifacts and conclusions via HTTP or the uv Python SDK.
+description: Use Tarmac to submit jobs and batches, route completion notifications to an agent, compare results, diagnose failures, and report progress, config, metrics, artifacts and conclusions via HTTP or the Python SDK.
 ---
 
 # Tarmac
@@ -26,7 +26,7 @@ Check that the node is enabled, online, unpaused and has enough free disk. For a
 
 ## 2. Submit Jobs
 
-For a Python project with `uv.lock`, see **Integrate an existing uv + Python project** in section 5 before adding dependencies.
+For Python reporting, see **Integrate an existing uv + Python project** in section 5. The SDK is a single source file.
 
 ### Single job (`tarmac run`)
 
@@ -41,6 +41,7 @@ Key flags:
 - `--node <id|auto>`: target node ID or `auto`.
 - `-g, --gpus <N>`: optional GPU slots to allocate (defaults to `0`).
 - `-w, --work-dir <dir>`: project directory (defaults to cwd; synced to remote nodes respecting `.gitignore`).
+- `--inject-python`: make the Python SDK available for a one-off command (off by default).
 - `--clean`: reset remote workspace before syncing (clean start, wipes stale `.venv`/caches).
 - `--require <tags>`, `--min-vram <MB>`, `--min-disk <GB>`, `-r, --retries <N>`, `--collect "<glob>"`.
 - `--on-failure <continue|stop_batch>`, `--notify-self` or `--notify <ref>`, `--notify-on <smart|batch_only|every_job|failure_only|none>`.
@@ -58,7 +59,7 @@ Batch submission is atomic. A validation or write failure leaves no new jobs. Fo
 
 `tarmac submit` rejects unknown fields.
 - Top-level fields: `batch_id`, `project_dir`, `on_failure`, `notify_on`, `notifier_ref`, `notify_debounce_sec`, `jobs`
-- Job fields: `name`, `command` (string array), `work_dir`, `clean_workspace` (bool), `node` (NOT `node_req`), `require_tags`, `gpus` (default `0`), `min_vram_mb`, `min_disk_gb`, `collect_glob`, `env`, `priority`, `max_retries`, `depends_on` (job name in batch or job ID)
+- Job fields: `name`, `command` (string array), `work_dir`, `clean_workspace` (bool), `inject_python` (bool), `node` (NOT `node_req`), `require_tags`, `gpus` (default `0`), `min_vram_mb`, `min_disk_gb`, `collect_glob`, `env`, `priority`, `max_retries`, `depends_on` (job name in batch or job ID)
 
 ```yaml
 batch_id: exp-v1
@@ -219,12 +220,14 @@ The worker sets these variables for each job.
 
 ### Integrate an existing uv + Python project
 
-Check that the worker user can run `uv` from its login shell. An interactive PATH on the submitting machine does not establish worker availability.
+Run `tarmac python --help` for SDK signatures and examples. Workers leave `PYTHONPATH` unchanged by default.
 
-**1. Instrument the entry point.** For Python 3.9+, add `import tarmac_job as job` to the script the project already runs. Workers append the bundled module to `PYTHONPATH`. The SDK reads the environment above automatically. Keep the existing training loop, adapting this runnable example to its real steps and measurements.
+**Choose the source directory.** Run `tarmac python vendor <dir>` to generate `<dir>/tarmac.py`. For an entry script such as `train.py`, run `tarmac python vendor .` beside it. For a package, use its source directory, e.g. `tarmac python vendor src/myapp`, and import with `from myapp import tarmac as job`. Check for a name collision first. `tarmac python vendor --update <dir>` updates only an unmodified generated file.
+
+**Instrument the existing script.** The SDK requires Python 3.9+ and reads the job environment automatically. Adapt these sample measurements to the project's own loop.
 
 ```python
-import tarmac_job as job
+import tarmac as job
 
 for epoch in job.track(range(1, 11)):
     job.metrics({"epoch": epoch, "loss": 1 / epoch})
@@ -232,28 +235,20 @@ for epoch in job.track(range(1, 11)):
 job.result({"best_epoch": 10}, conclusion="Validation loss reached 0.12.")
 ```
 
-**2. Test locally if needed.** From the training project, point uv at the checkout's `python/` directory. The example assumes a sibling Tarmac checkout. This supplies `tarmac-job` for one invocation without adding a dependency. Outside a worker, expect `job.enabled == False`. Logs and local artifacts still work.
+**Run the same command locally and on the worker.** Make sure the worker login shell can find uv. Submit from the project root and check that synchronization includes `tarmac.py`, the entry point, `pyproject.toml` and `uv.lock` when present. Exclude `.venv/`. Outside a job, reporting stays disabled while logging and local artifacts still work.
 
 ```bash
-uv run --with ../Tarmac/python python train.py
-```
-
-**3. Submit from the project root.** Use the project's usual uv command on a node with uv available. Sync `pyproject.toml` and the project's `uv.lock` when present. Exclude the local `.venv/` via `.gitignore` so uv can create the node's environment. Add `--locked` after `uv run` for an up-to-date lockfile that must stay unchanged.
-
-```bash
+uv run python train.py
 tarmac run -n train -- uv run python train.py
 ```
 
-For a single GPU add `-g 1` before `--`. The equivalent batch job uses `command: ["uv", "run", "python", "train.py"]` and `gpus: 1`. Configure the batch callback in section 3 before submitting if the agent should be notified.
+Add `-g 1` before `--` for one GPU. Configure the callback in section 3 if needed. Use `tarmac show <job_id>` to check progress and `metrics_count`, then `tarmac result <job_id>` for final values and conclusions.
 
-**4. Verify delivery.** Use the returned job ID with `tarmac show <job_id>`. Check `job.progress`, `metrics_count` and, after completion, `job.artifacts`. Use `tarmac logs -f <job_id>` to follow stdout and structured logs. Use `tarmac result <job_id>` to read the final numbers and conclusion.
+**One-off command.** To use the worker's SDK without adding a file to the project, opt in for this job. For a batch, set `inject_python: true` on the individual job.
 
-#### Choosing a module source
-
-- **Worker environment.** Prefer its bundled module. A dependency on a sibling checkout can cause uv to fail before Python starts because the remote sync normally includes only the job's working directory.
-- **Persistent local dependency.** Use `uv add ../Tarmac/python`, or `uv add --editable ../Tarmac/python` for SDK development. uv accepts a directory directly. No manual wheel build or PyPI release is needed. A saved path must resolve on each node running the project.
-- **Shared project dependency.** If all nodes can access the repository, `uv add "git+https://github.com/ZiyuZ/Tarmac.git#subdirectory=python"` records the package source without relying on a local checkout. Sync `uv.lock`. The worker's `PYTHONPATH` can take precedence over installed packages. Check `job.__file__` if the version matters.
-- **Standalone module.** To vendor a copy for offline development, run `test -e tarmac_job.py || tarmac python > tarmac_job.py` next to the entry script. For isolated Python (`python -I`), install the package in the target environment.
+```bash
+tarmac run --inject-python -- uv run python -c 'import tarmac as job; job.metrics({"loss": 0.24})'
+```
 
 ### Record configuration, progress and results
 
@@ -302,7 +297,7 @@ Choose one count for `progress()`. When measuring multiple steps within a traini
 Keep plain stdout/stderr for existing text logs. Write structured records to stdout, one JSON object per line. Logs work without `TARMAC_REPORT_URL`.
 
 ```python
-import tarmac_job as job
+import tarmac as job
 
 job.log("epoch finished", {"epoch": 7, "loss": 0.62}, logger="train")
 job.log("retry", {"attempt": 2}, level="WARNING", logger="train")

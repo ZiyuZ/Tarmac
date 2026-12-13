@@ -870,16 +870,50 @@ func TestSyncResetWipesWorkspaceExceptLock(t *testing.T) {
 }
 
 func TestLocalReportAddress(t *testing.T) {
-	s := &Server{}
 	for bind, dest := range map[string]string{
 		"0.0.0.0:7701":   "127.0.0.1:7701",
 		"[::]:7701":      "[::1]:7701",
 		"192.0.2.1:7701": "192.0.2.1:7701",
 	} {
-		env := s.buildEnv(model.WorkerExecRequest{ExecutionID: "sample"}, bind)
+		env := buildEnv(model.WorkerExecRequest{ExecutionID: "sample"}, bind, "")
 		want := "TARMAC_REPORT_URL=http://" + dest + "/report/sample"
 		if !slices.Contains(env, want) {
 			t.Errorf("bind %q missing %q", bind, want)
+		}
+	}
+}
+
+func TestPythonPathIsPerExecution(t *testing.T) {
+	_, url := startTestServer(t, "python-path", time.Second)
+	existing := t.TempDir()
+	for i, inject := range []bool{false, true, false} {
+		id := fmt.Sprintf("py-%d", i)
+		dir := t.TempDir()
+		req := model.WorkerExecRequest{JobID: id, ExecutionID: id, OutputDir: dir, InjectPython: inject,
+			Env:     map[string]string{"PYTHONPATH": existing},
+			Command: []string{`printf '%s' "$PYTHONPATH" > "$TARMAC_OUTPUT_DIR/path"`}}
+		resp := doAuthReq(t, "POST", url+"/exec", "python-path", req)
+		resp.Body.Close()
+		if resp.StatusCode >= 300 {
+			t.Fatal(resp.StatusCode)
+		}
+		waitExecCompleted(t, url, "python-path", id)
+		data, err := os.ReadFile(filepath.Join(dir, "path"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		paths := filepath.SplitList(string(data))
+		if !inject {
+			if string(data) != existing {
+				t.Fatalf("default job changed PYTHONPATH to %q", data)
+			}
+			continue
+		}
+		if len(paths) != 2 || paths[0] != existing {
+			t.Fatalf("lost project import path: %q", data)
+		}
+		if _, err := os.Stat(paths[1]); !os.IsNotExist(err) {
+			t.Fatalf("SDK directory left behind: %s (%v)", paths[1], err)
 		}
 	}
 }

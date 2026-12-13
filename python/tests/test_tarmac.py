@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 if not sys.flags.isolated:  # Keep -I tests on the installed package.
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import tarmac_job
+import tarmac
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -32,7 +32,7 @@ class _Handler(BaseHTTPRequestHandler):
         pass
 
 
-class TarmacJobTest(unittest.TestCase):
+class TarmacTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.server = HTTPServer(("127.0.0.1", 0), _Handler)
@@ -47,8 +47,10 @@ class TarmacJobTest(unittest.TestCase):
 
     def run_job(self, script, **env):
         # Import once per process to exercise environment parsing, fork and exit hooks.
-        module_dir = str(Path(tarmac_job.__file__).parent)
-        setup = f"import sys; sys.path.insert(0, {module_dir!r}); import tarmac_job as job\n"
+        module_dir = str(Path(tarmac.__file__).parent)
+        setup = (
+            f"import sys; sys.path.insert(0, {module_dir!r}); import tarmac as job\n"
+        )
         base = {k: v for k, v in os.environ.items() if not k.startswith("TARMAC_")}
         base["TARMAC_REPORT_URL"] = (
             f" http://127.0.0.1:{self.server.server_port}/report "
@@ -238,7 +240,7 @@ class InputTests(unittest.TestCase):
     def test_invalid_config(self):
         for bad in ({"x": float("nan")}, {1: "x"}, [], {"key": object()}):
             with self.subTest(config=bad), self.assertRaises((TypeError, ValueError)):
-                tarmac_job.config(bad)
+                tarmac.config(bad)
 
     def test_progress_validation(self):
         for kwargs in (
@@ -258,10 +260,10 @@ class InputTests(unittest.TestCase):
             {"epoch": float("nan")},
         ):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
-                tarmac_job.progress(**kwargs)
+                tarmac.progress(**kwargs)
         for coordinate in ("epoch", "step"):
             with self.subTest(coordinate=coordinate), self.assertRaises(TypeError):
-                tarmac_job.progress(**{coordinate: True})
+                tarmac.progress(**{coordinate: True})
 
     def test_metric_validation(self):
         for values in ({}, {" ": 1}, {"loss": False}, {"loss": float("inf")}, [1]):
@@ -269,16 +271,16 @@ class InputTests(unittest.TestCase):
                 self.subTest(values=values),
                 self.assertRaises((TypeError, ValueError)),
             ):
-                tarmac_job.metrics(values)
+                tarmac.metrics(values)
         with self.assertRaises(ValueError):
-            tarmac_job.metrics({"loss": 1}, phase=" ")
+            tarmac.metrics({"loss": 1}, phase=" ")
         with self.assertRaises(TypeError):
-            tarmac_job.metrics(None, step=1)
+            tarmac.metrics(None, step=1)
         with self.assertRaises(TypeError):
-            tarmac_job.metrics({"loss": 1}, extra=2)
+            tarmac.metrics({"loss": 1}, extra=2)
 
-    @patch.object(tarmac_job._outbox, "put")
-    @patch.object(tarmac_job, "enabled", True)
+    @patch.object(tarmac._outbox, "put")
+    @patch.object(tarmac, "enabled", True)
     def test_result_validation_precedes_delivery(self, put):
         for kwargs in (
             {},
@@ -288,7 +290,7 @@ class InputTests(unittest.TestCase):
             {"values": {"f1": float("nan")}, "conclusion": "invalid"},
         ):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
-                tarmac_job.result(**kwargs)
+                tarmac.result(**kwargs)
         put.assert_not_called()
 
 
@@ -296,24 +298,22 @@ class TrackingTests(unittest.TestCase):
     def setUp(self):
         self.sent = []
         sending = patch.object(
-            tarmac_job, "_send", lambda data, *args: self.sent.append(data)
+            tarmac, "_send", lambda data, *args: self.sent.append(data)
         )
         sending.start()
         self.addCleanup(sending.stop)
 
     def test_track_coordinates_and_throttling(self):
         items = ["a", "b"]
-        self.assertEqual(list(tarmac_job.track(items)), items)
+        self.assertEqual(list(tarmac.track(items)), items)
+        self.assertEqual(list(tarmac.track(iter(items), unit="epoch", total=2)), items)
         self.assertEqual(
-            list(tarmac_job.track(iter(items), unit="epoch", total=2)), items
-        )
-        self.assertEqual(
-            list(tarmac_job.track(iter(range(10)), unit="step", min_interval=3600)),
+            list(tarmac.track(iter(range(10)), unit="step", min_interval=3600)),
             list(range(10)),
         )
-        self.assertEqual(list(tarmac_job.track([])), [])
+        self.assertEqual(list(tarmac.track([])), [])
         # An underestimated total cannot produce 100% before normal exhaustion.
-        self.assertEqual(list(tarmac_job.track(items, unit="epoch", total=1)), items)
+        self.assertEqual(list(tarmac.track(items, unit="epoch", total=1)), items)
         self.assertEqual(
             self.sent,
             [
@@ -334,18 +334,18 @@ class TrackingTests(unittest.TestCase):
             {"min_interval": -1},
         ):
             with self.subTest(options=options), self.assertRaises(ValueError):
-                list(tarmac_job.track(items, **options))
+                list(tarmac.track(items, **options))
         with self.assertRaises(ValueError):
-            list(tarmac_job.track(iter(items)))
+            list(tarmac.track(iter(items)))
 
     def test_interrupted_track_does_not_finish(self):
-        for item in tarmac_job.track(range(2), min_interval=0):
+        for item in tarmac.track(range(2), min_interval=0):
             if item == 0:
                 self.assertEqual(self.sent, [])
             else:
                 break
         with self.assertRaises(RuntimeError):
-            for _ in tarmac_job.track(range(1)):
+            for _ in tarmac.track(range(1)):
                 raise RuntimeError("body failed")
 
         def truncated_source():
@@ -353,5 +353,5 @@ class TrackingTests(unittest.TestCase):
             raise RuntimeError("source failed before exhaustion")
 
         with self.assertRaises(RuntimeError):
-            list(tarmac_job.track(truncated_source(), total=1))
+            list(tarmac.track(truncated_source(), total=1))
         self.assertEqual(self.sent, [{"percent": 50}])

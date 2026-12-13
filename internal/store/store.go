@@ -66,12 +66,12 @@ func Open(dbPath string) (*Store, error) {
 	return &Store{db: db}, nil
 }
 
-const currentSchemaVersion = 7
+const currentSchemaVersion = 8
 
 var requiredSchemaColumns = map[string][]string{
 	"nodes":             {"id", "kind", "worker_url", "cpu_percent", "mem_used_mb", "disk_free_gb", "os_info", "hostname"},
 	"batches":           {"id", "on_failure", "notify_on", "summary_cursor_at", "archived_at", "archive_token", "purge_pending", "purge_error"},
-	"jobs":              {"id", "batch_id", "name", "sync_summary_json", "status", "clean_workspace", "attempt", "execution_id", "silent_cancel"},
+	"jobs":              {"id", "batch_id", "name", "sync_summary_json", "status", "clean_workspace", "inject_python", "attempt", "execution_id", "silent_cancel"},
 	"job_attempts":      {"job_id", "output_dir", "output_removed", "attempt", "execution_id", "status", "assigned_node", "exit_code", "failure_reason", "started_at", "finished_at"},
 	"job_deps":          {"job_id", "depends_on_job_id"},
 	"job_metrics":       {"id", "job_id", "execution_id", "report_index", "phase", "message", "metrics_json", "config_json", "conclusion"},
@@ -150,6 +150,11 @@ func initOrValidateSchema(db *sql.DB, dsn string) error {
 	case 6:
 		if _, err := tx.Exec(purgeSchema); err != nil {
 			return fmt.Errorf("upgrade archive metadata in %s: %w", dbLoc, err)
+		}
+		fallthrough
+	case 7:
+		if _, err := tx.Exec("ALTER TABLE jobs ADD COLUMN inject_python INTEGER NOT NULL DEFAULT 0"); err != nil {
+			return fmt.Errorf("upgrade job SDK setting in %s: %w", dbLoc, err)
 		}
 	case currentSchemaVersion:
 	default:
@@ -776,14 +781,14 @@ func insertJob(ctx context.Context, db executor, j *model.Job) error {
 
 	_, err = db.ExecContext(ctx, `
 		INSERT INTO jobs (
-			id, batch_id, name, command_json, work_dir, clean_workspace, node_req, require_tags_json,
+			id, batch_id, name, command_json, work_dir, clean_workspace, inject_python, node_req, require_tags_json,
 			gpus, min_vram_mb, min_disk_gb, collect_glob, env_json, priority, status,
 			assigned_node, assigned_gpus_json, execution_id, attempt, max_retries,
 			exit_code, failure_reason, git_commit, git_dirty, git_diff, sync_summary_json,
 			output_dir, artifacts_json, progress_json,
 			started_at, finished_at, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		j.ID, j.BatchID, j.Name, cmdJSON, j.WorkDir, boolToInt(j.CleanWorkspace), j.NodeReq, reqTagsJSON,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		j.ID, j.BatchID, j.Name, cmdJSON, j.WorkDir, boolToInt(j.CleanWorkspace), j.InjectPython, j.NodeReq, reqTagsJSON,
 		j.GPUs, j.MinVRAMMB, j.MinDiskGB, j.CollectGlob, envJSON, j.Priority, string(j.Status),
 		j.AssignedNode, assignedGPUsJSON, j.ExecutionID, j.Attempt, j.MaxRetries,
 		exitCode, j.FailureReason, j.GitCommit, boolToInt(j.GitDirty), j.GitDiff, syncSummaryJSON,
@@ -800,7 +805,7 @@ func insertJob(ctx context.Context, db executor, j *model.Job) error {
 }
 
 const jobSelectCols = `
-	id, batch_id, name, command_json, work_dir, clean_workspace, node_req, require_tags_json,
+	id, batch_id, name, command_json, work_dir, clean_workspace, inject_python, node_req, require_tags_json,
 	gpus, min_vram_mb, min_disk_gb, collect_glob, env_json, priority, status,
 	assigned_node, assigned_gpus_json, execution_id, attempt, max_retries,
 	exit_code, failure_reason, git_commit, git_dirty, git_diff, sync_summary_json,
@@ -939,7 +944,7 @@ func updateJob(ctx context.Context, db executor, j *model.Job) error {
 
 	res, err := db.ExecContext(ctx, `
 		UPDATE jobs SET
-			name = ?, command_json = ?, work_dir = ?, clean_workspace = ?, node_req = ?, require_tags_json = ?,
+			name = ?, command_json = ?, work_dir = ?, clean_workspace = ?, inject_python = ?, node_req = ?, require_tags_json = ?,
 			gpus = ?, min_vram_mb = ?, min_disk_gb = ?, collect_glob = ?, env_json = ?,
 			priority = ?, status = ?, assigned_node = ?, assigned_gpus_json = ?,
 			execution_id = ?, attempt = ?, max_retries = ?, exit_code = ?, failure_reason = ?,
@@ -947,7 +952,7 @@ func updateJob(ctx context.Context, db executor, j *model.Job) error {
 			progress_json = ?, started_at = ?, finished_at = ?, updated_at = ?,
 			silent_cancel = CASE WHEN ? THEN 0 WHEN ? THEN 1 ELSE silent_cancel END
 		WHERE id = ?`,
-		j.Name, cmdJSON, j.WorkDir, boolToInt(j.CleanWorkspace), j.NodeReq, reqTagsJSON,
+		j.Name, cmdJSON, j.WorkDir, boolToInt(j.CleanWorkspace), j.InjectPython, j.NodeReq, reqTagsJSON,
 		j.GPUs, j.MinVRAMMB, j.MinDiskGB, j.CollectGlob, envJSON,
 		j.Priority, string(j.Status), j.AssignedNode, assignedGPUsJSON,
 		j.ExecutionID, j.Attempt, j.MaxRetries, exitCode, j.FailureReason,
@@ -976,7 +981,7 @@ func scanJob(row scanner) (*model.Job, error) {
 	var cleanWorkspace, gitDirty int
 
 	err := row.Scan(
-		&j.ID, &j.BatchID, &j.Name, &cmdJSON, &j.WorkDir, &cleanWorkspace, &j.NodeReq, &reqTagsJSON,
+		&j.ID, &j.BatchID, &j.Name, &cmdJSON, &j.WorkDir, &cleanWorkspace, &j.InjectPython, &j.NodeReq, &reqTagsJSON,
 		&j.GPUs, &j.MinVRAMMB, &j.MinDiskGB, &j.CollectGlob, &envJSON, &j.Priority, &status,
 		&j.AssignedNode, &assignedGPUsJSON, &j.ExecutionID, &j.Attempt, &j.MaxRetries,
 		&exitCode, &j.FailureReason, &j.GitCommit, &gitDirty, &j.GitDiff, &syncSummaryJSON,
