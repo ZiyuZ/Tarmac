@@ -9,15 +9,18 @@ import (
 )
 
 func TestCancelAcknowledgement(t *testing.T) {
-	for _, tc := range []struct{ name, action, agent, ref, want string }{
-		{"paseo", "cancel", " agent-a ", "", "paseo:agent-a"},
-		{"explicit route wins", "cancel", "agent-a", " hook:host:thread ", "hook:host:thread"},
-		{"no identity", "cancel", "", "", ""},
-		{"invalid override", "cancel", "agent-a", "hook:", ""},
-		{"retry", "retry", "agent-a", "", ""},
+	for _, tc := range []struct{ name, action, agent, orca, ref, want string }{
+		{"paseo", "cancel", " agent-a ", "", "", "paseo:agent-a"},
+		{"orca", "cancel", "", "chat-a", "", "orca:chat-a"},
+		{"ambiguous", "cancel", "agent-a", "chat-a", "", ""},
+		{"explicit route wins", "cancel", "agent-a", "chat-a", " hook:host:thread ", "hook:host:thread"},
+		{"no identity", "cancel", "", "", "", ""},
+		{"invalid override", "cancel", "agent-a", "", "hook:", ""},
+		{"retry", "retry", "", "chat-a", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("PASEO_AGENT_ID", tc.agent)
+			t.Setenv("ORCA_AGENT_SESSION_ID", tc.orca)
 			t.Setenv("TARMAC_NOTIFY_REF", tc.ref)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != http.MethodPost || r.URL.Path != "/api/jobs/job1/"+tc.action {

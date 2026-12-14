@@ -17,7 +17,7 @@ GPU slots default to zero. For placement constraints, check `tarmac node ls`. Th
 
 For datasets and caches, run `tarmac resource ls --node <node_id>` from the project. See [the resource guide](references/resources.md) for uploads and path registration. Pin preparation and consumers to the same node. In Python, use `job.resource("imagenet")` to look up a resource by name.
 
-For completion notifications, see [callbacks](references/callbacks.md). Verify the channel and recipient before submitting. Add `--notify-self` to the original run or submit command. A batch shares one route. Keep session IDs out of shared configuration.
+To resume in the submitting Orca chat or Paseo agent, verify the channel and recipient in [callbacks](references/callbacks.md) and add `--notify-self` to the original run or submit command. Each batch shares one route. Keep session IDs out of shared configuration.
 
 Save the returned IDs. If submission times out, check whether the batch exists before resubmitting.
 

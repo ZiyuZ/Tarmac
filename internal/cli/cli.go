@@ -72,7 +72,7 @@ parsedGlobal:
 	sub := args[0]
 	rest := args[1:]
 	if globalAddr != "" && sub != "server" && sub != "worker" && sub != "service" && sub != "__askpass" && sub != "update" && sub != "skill" && sub != "python" && sub != "-h" && sub != "--help" && sub != "help" && sub != "version" && sub != "--version" && sub != "-v" {
-		if sub == "node" || sub == "resource" {
+		if sub == "node" || sub == "resource" || sub == "notifier" {
 			if len(rest) >= 1 && rest[0] != "-h" && rest[0] != "--help" && rest[0] != "help" {
 				rest = append([]string{rest[0], "--address", globalAddr}, rest[1:]...)
 			}
@@ -123,6 +123,8 @@ parsedGlobal:
 		err = cmdPurge(rest, stdout, stderr)
 	case "node":
 		err = cmdNode(rest, stdout, stderr)
+	case "notifier":
+		err = cmdNotifier(rest, stdout, stderr)
 	case "resource":
 		err = cmdResource(rest, stdout, stderr)
 	case "service":
@@ -197,6 +199,7 @@ Commands:
   unarchive  Restore an archived batch
   purge      Permanently delete archived batches and their files (--dry-run to preview)
   node       Manage nodes or pause and resume dispatch on a node
+  notifier   Install and check a shared notification channel
   resource   Manage project and shared files on a node
   service    Install, uninstall, restart, or inspect server/worker daemon
   python     Show the Python SDK source or vendor it into a project (see --help)

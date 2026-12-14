@@ -17,7 +17,7 @@ type callbackFlags struct {
 
 func addCallbackFlags(fs *flag.FlagSet, example string) *callbackFlags {
 	var flags callbackFlags
-	fs.BoolVar(&flags.self, "notify-self", false, "Notify TARMAC_NOTIFY_REF or this Paseo agent (defaults to batch_only)")
+	fs.BoolVar(&flags.self, "notify-self", false, "Notify TARMAC_NOTIFY_REF or this Orca chat or Paseo agent (defaults to batch_only)")
 	fs.StringVar(&flags.ref, "notify", "", "Registered notification channel, optionally with a target (name:target)")
 	fs.StringVar(&flags.policy, "notify-on", "", "Notification policy (smart|batch_only|every_job|failure_only|none)")
 	fs.Usage = func() {
@@ -69,15 +69,26 @@ func (flags callbackFlags) resolve(fileRef, filePolicy string) (string, string, 
 }
 
 func selfRef() (string, error) {
-	var ref string
-	if ref = strings.TrimSpace(os.Getenv("TARMAC_NOTIFY_REF")); ref != "" {
+	if ref := strings.TrimSpace(os.Getenv("TARMAC_NOTIFY_REF")); ref != "" {
 		if name, target := model.ParseNotifierRef(ref); name == "" || target == "" {
 			return "", fmt.Errorf("TARMAC_NOTIFY_REF must be a registered name:target")
 		}
-	} else if id := strings.TrimSpace(os.Getenv("PASEO_AGENT_ID")); id != "" && !strings.ContainsAny(id, " \t\r\n") {
-		ref = "paseo:" + id
-	} else {
-		return "", fmt.Errorf("--notify-self requires TARMAC_NOTIFY_REF=name:target or PASEO_AGENT_ID. Alternatively use --notify name:target")
+		return ref, nil
 	}
-	return ref, nil
+	orca := strings.TrimSpace(os.Getenv("ORCA_AGENT_SESSION_ID"))
+	paseo := strings.TrimSpace(os.Getenv("PASEO_AGENT_ID"))
+	switch {
+	case orca != "" && paseo != "":
+		return "", fmt.Errorf("both Orca and Paseo identities are present. Set TARMAC_NOTIFY_REF=name:target to choose the receiver")
+	case orca != "":
+		id := strings.TrimPrefix(orca, "orca_session_id:")
+		if id == "" || strings.ContainsAny(id, ": \t\r\n") {
+			return "", fmt.Errorf("invalid ORCA_AGENT_SESSION_ID")
+		}
+		return "orca:" + id, nil
+	case paseo != "" && !strings.ContainsAny(paseo, " \t\r\n"):
+		return "paseo:" + paseo, nil
+	default:
+		return "", fmt.Errorf("--notify-self requires TARMAC_NOTIFY_REF=name:target, ORCA_AGENT_SESSION_ID or PASEO_AGENT_ID. Alternatively use --notify name:target")
+	}
 }

@@ -12,6 +12,7 @@ import (
 )
 
 func TestCallbackFlags(t *testing.T) {
+	t.Setenv("ORCA_AGENT_SESSION_ID", "")
 	t.Setenv("PASEO_AGENT_ID", "test-agent")
 	t.Setenv("TARMAC_NOTIFY_REF", "")
 	file := filepath.Join(t.TempDir(), "jobs.yaml")
@@ -50,6 +51,17 @@ func TestCallbackFlags(t *testing.T) {
 			t.Fatalf("args %v: got %+v, want %+v", tc.args, got, tc.want)
 		}
 	}
+	t.Setenv("PASEO_AGENT_ID", "")
+	t.Setenv("ORCA_AGENT_SESSION_ID", " orca_session_id:chat-a ")
+	runCLI(t, "-a", server.URL, "submit", "--notify-self", file)
+	if got := <-requests; got != (submitted{"orca:chat-a", "batch_only"}) {
+		t.Fatalf("Orca route: %+v", got)
+	}
+	runCLI(t, "-a", server.URL, "submit", file)
+	if got := <-requests; got != (submitted{}) {
+		t.Fatalf("unexpected implicit route: %+v", got)
+	}
+	t.Setenv("PASEO_AGENT_ID", "test-agent")
 	t.Setenv("TARMAC_NOTIFY_REF", "hook:host:receiver")
 	runCLI(t, "-a", server.URL, "submit", "--notify-self", file)
 	if got := <-requests; got != (submitted{"hook:host:receiver", "batch_only"}) {
@@ -58,6 +70,7 @@ func TestCallbackFlags(t *testing.T) {
 }
 
 func TestCallbackConflictsRejectBeforeSubmission(t *testing.T) {
+	t.Setenv("ORCA_AGENT_SESSION_ID", "")
 	t.Setenv("PASEO_AGENT_ID", "test-agent")
 	t.Setenv("TARMAC_NOTIFY_REF", "")
 	t.Setenv("CODEX_THREAD_ID", "thread")
@@ -82,12 +95,20 @@ func TestCallbackConflictsRejectBeforeSubmission(t *testing.T) {
 	reject("notify_on", "run", "--notify-self", "--notify-on", "none", "--", "true")
 	t.Setenv("TARMAC_NOTIFY_REF", "missing-target:")
 	reject("TARMAC_NOTIFY_REF", "run", "--notify-self", "--", "true")
-	t.Setenv("PASEO_AGENT_ID", "")
 	t.Setenv("TARMAC_NOTIFY_REF", "")
+	t.Setenv("ORCA_AGENT_SESSION_ID", "chat")
+	reject("both Orca and Paseo", "run", "--notify-self", "--", "true")
+	t.Setenv("PASEO_AGENT_ID", "")
+	for _, bad := range []string{"orca_session_id:", "chat other", "chat\nother", "bot:unknown"} {
+		t.Setenv("ORCA_AGENT_SESSION_ID", bad)
+		reject("ORCA_AGENT_SESSION_ID", "run", "--notify-self", "--", "true")
+	}
+	t.Setenv("ORCA_AGENT_SESSION_ID", "")
 	reject("PASEO_AGENT_ID", "run", "--notify-self", "--", "true")
 }
 
 func TestNotifySelfRequiresRegisteredPreset(t *testing.T) {
+	t.Setenv("ORCA_AGENT_SESSION_ID", "")
 	t.Setenv("PASEO_AGENT_ID", "test-agent")
 	t.Setenv("TARMAC_NOTIFY_REF", "")
 	var stdout, stderr bytes.Buffer
