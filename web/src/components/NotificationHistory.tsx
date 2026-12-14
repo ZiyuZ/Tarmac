@@ -167,6 +167,7 @@ export function NotificationHistory({ archived, saving, setSaving }: Props) {
                 {history.map((item) => {
                   const isExpanded = expandedRow === item.id;
                   const isSent = item.status === 'sent';
+                  const successLabel = item.event_type === 'test' ? t.notifiers.testPassed : t.notifiers.statusSent;
                   const hasDetails = Boolean(item.payload || item.error);
                   return (
                     <Fragment key={item.id}>
@@ -212,7 +213,7 @@ export function NotificationHistory({ archived, saving, setSaving }: Props) {
                         </TableCell>
                         <TableCell className="font-sans @max-[640px]:col-start-3 @max-[640px]:row-start-1 @max-[640px]:text-right">
                           <Badge variant={isSent ? 'success' : 'destructive'}>
-                            {isSent ? t.notifiers.statusSent : t.notifiers.statusFailed}
+                            {isSent ? successLabel : t.notifiers.statusFailed}
                           </Badge>
                         </TableCell>
                         <TableCell className="truncate font-sans text-[var(--text-muted)] @max-[850px]:hidden">

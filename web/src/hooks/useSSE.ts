@@ -3,6 +3,7 @@ import type { Batch, Job, JobProgressEvent, Node, SystemSettings } from '../type
 
 export interface SSEHandlers {
   onNodeUpdated?: (node: Node) => void;
+  onNotifiersChanged: () => void;
   onBatchesArchived?: (ids: string[]) => void;
   onBatchUpdated?: (batch: Batch) => void;
   onBatchDeleted?: (id: string) => void;
@@ -42,6 +43,8 @@ export function useGlobalSSE(handlers: SSEHandlers) {
         const settings: SystemSettings = JSON.parse((e as MessageEvent).data);
         handlersRef.current.onSettingsUpdated(settings);
       });
+
+      es.addEventListener('notifiers_changed', () => handlersRef.current.onNotifiersChanged());
 
       es.addEventListener('node_updated', (e) => {
         try {

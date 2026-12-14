@@ -28,7 +28,7 @@ type Tab = 'history' | 'archived' | 'channels';
 
 interface NotifiersViewProps {
   notifiers: Notifier[];
-  onRefresh: () => void;
+  onRefresh?: () => void;
 }
 
 export function NotifiersView({ notifiers, onRefresh }: NotifiersViewProps) {
@@ -117,7 +117,7 @@ export function NotifiersView({ notifiers, onRefresh }: NotifiersViewProps) {
               }),
         },
       });
-      onRefresh();
+      onRefresh?.();
       setModalOpen(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save channel');
@@ -135,7 +135,7 @@ export function NotifiersView({ notifiers, onRefresh }: NotifiersViewProps) {
     if (!ok) return;
     try {
       await api.deleteNotifier(notifierName);
-      onRefresh();
+      onRefresh?.();
     } catch (err) {
       feedback.error(`${t.common.actionFailed}: ${errMessage(err)}`);
     }
@@ -153,7 +153,7 @@ export function NotifiersView({ notifiers, onRefresh }: NotifiersViewProps) {
       } else {
         setTestFeedback((prev) => ({
           ...prev,
-          [notifierName]: { ok: true, msg: t.notifiers.testSent },
+          [notifierName]: { ok: true, msg: t.notifiers.testPassed },
         }));
       }
     } catch (err) {

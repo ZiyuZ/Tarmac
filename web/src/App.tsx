@@ -58,7 +58,8 @@ const ResourcesView = lazy(() =>
   import('./components/ResourcesView').then((m) => ({ default: m.ResourcesView })),
 );
 
-type NavTab = 'batches' | 'nodes' | 'resources' | 'notifiers' | 'settings';
+type DashboardSection = 'batches' | 'nodes' | 'notifiers';
+type NavTab = DashboardSection | 'resources' | 'settings';
 const SIDEBAR_KEY = 'tarmac-sidebar-collapsed';
 
 class ViewBoundary extends Component<{ route: NavTab; children: ReactNode; fallback: ReactNode }> {
@@ -112,7 +113,7 @@ export function App() {
     notifiers: false,
     settings: true,
   });
-  const refreshId = useRef(0);
+  const refreshIds = useRef({ batches: 0, nodes: 0, notifiers: 0, version: 0 });
   const [failures, setFailures] = useState<Partial<Record<NavTab, string>>>({});
   const section = nav === 'resources' ? 'nodes' : nav;
   const error = failures[section];
@@ -135,40 +136,50 @@ export function App() {
     setNewJobOpen(true);
   };
 
-  const refreshAll = useCallback(async () => {
-    const id = ++refreshId.current;
-    setFailures({});
-    // A slow optional endpoint must not block the queue or clear a working view.
-    async function load<T>(section: keyof typeof ready, request: Promise<T>, apply: (value: T) => void) {
+  // A channel change can arrive while the initial dashboard request is still in flight.
+  const load = useCallback(
+    async <T,>(section: DashboardSection, request: Promise<T>, apply: (value: T) => void) => {
+      const id = ++refreshIds.current[section];
       try {
         const data = await request;
-        if (id !== refreshId.current) return;
+        if (id !== refreshIds.current[section]) return;
         apply(data);
+        setFailures((prev) => (prev[section] ? { ...prev, [section]: undefined } : prev));
         setReady((prev) => (prev[section] ? prev : { ...prev, [section]: true }));
       } catch (err) {
-        if (id === refreshId.current) {
+        if (id === refreshIds.current[section]) {
           setFailures((prev) => ({
             ...prev,
             [section]: err instanceof Error ? err.message : t.app.connectError,
           }));
         }
       }
-    }
+    },
+    [t.app.connectError],
+  );
+
+  const refreshNotifiers = useCallback(
+    () => load('notifiers', api.listNotifiers(), setNotifiers),
+    [load],
+  );
+
+  const refreshAll = useCallback(async () => {
+    const id = ++refreshIds.current.version;
     await Promise.all([
       load('batches', Promise.all([api.listBatches(), api.listJobs()]), ([b, j]) => {
         setBatches(b);
         setJobs(j);
       }),
       load('nodes', api.listNodes(), setNodes),
-      load('notifiers', api.listNotifiers(), setNotifiers),
+      refreshNotifiers(),
       api
         .getVersion()
         .then((info) => {
-          if (id === refreshId.current) setVersion(info.version);
+          if (id === refreshIds.current.version) setVersion(info.version);
         })
         .catch(() => {}),
     ]);
-  }, [t.app.connectError]);
+  }, [load, refreshNotifiers]);
 
   useEffect(() => {
     refreshAll();
@@ -225,6 +236,7 @@ export function App() {
 
   const { connected } = useGlobalSSE({
     onSettingsUpdated: receive,
+    onNotifiersChanged: refreshNotifiers,
     onNodeUpdated: handleNodeUpdated,
     onBatchUpdated: handleBatchUpdated,
     onBatchDeleted: (id) => {
@@ -589,7 +601,10 @@ export function App() {
                   )}
 
                   {nav === 'notifiers' && (
-                    <NotifiersView notifiers={notifiers} onRefresh={refreshAll} />
+                    <NotifiersView
+                      notifiers={notifiers}
+                      onRefresh={connected ? undefined : refreshNotifiers}
+                    />
                   )}
 
                   {nav === 'settings' && (

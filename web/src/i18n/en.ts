@@ -600,7 +600,7 @@ export const en = {
     disabled: 'disabled',
     test: 'Test',
     testing: 'Testing…',
-    testSent: 'Test sent',
+    testPassed: 'Test passed',
     testFailed: 'Test failed',
     edit: 'Edit',
     deleteTooltip: 'Delete channel',

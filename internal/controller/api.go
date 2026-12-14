@@ -1400,6 +1400,8 @@ func (c *Controller) handleUpsertNotifier(w http.ResponseWriter, r *http.Request
 		writeErr(w, err)
 		return
 	}
+	// Keep command templates and webhook credentials out of the event stream.
+	c.events.Publish("notifiers_changed", nil)
 	writeJSON(w, http.StatusOK, n)
 }
 
@@ -1409,6 +1411,7 @@ func (c *Controller) handleDeleteNotifier(w http.ResponseWriter, r *http.Request
 		writeErr(w, err)
 		return
 	}
+	c.events.Publish("notifiers_changed", nil)
 	writeJSON(w, http.StatusOK, map[string]string{"deleted": name})
 }
 
