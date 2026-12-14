@@ -11,6 +11,11 @@ import (
 	"github.com/ZiyuZ/Tarmac/internal/model"
 )
 
+var (
+	errWorkerOffline   = errors.New("worker offline")
+	errWorkerUpgrading = errors.New("worker awaiting upgrade")
+)
+
 // Serialize connection changes per node. A slow SSH handshake must not hold
 // up scheduling, other nodes, or a request to stop reconnecting.
 type nodeConnection struct {

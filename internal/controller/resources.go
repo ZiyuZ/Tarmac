@@ -43,12 +43,17 @@ func (c *Controller) handleResources(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	client, storageID, err := c.resourceWorker(r.Context(), id)
+	q := r.URL.Query()
+	// Do not start a file transfer that a pending upgrade could interrupt.
+	access := requireReadyWorker
+	if r.Method == http.MethodGet && q.Get("download") != "1" {
+		access = allowDrainingWorker
+	}
+	client, storageID, err := c.resourceWorker(r.Context(), id, access)
 	if err != nil {
 		writeResourceFailure(w, err)
 		return
 	}
-	q := r.URL.Query()
 	if r.Method == http.MethodPut && q.Get("path") != "" {
 		lock := c.resourceLock(id)
 		lock.RLock()

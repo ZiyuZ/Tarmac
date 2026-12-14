@@ -13,10 +13,22 @@ import (
 	"github.com/ZiyuZ/Tarmac/internal/transport"
 )
 
-func (c *Controller) resourceWorker(ctx context.Context, id string) (transport.WorkerClient, string, error) {
+type resourceAccess int
+
+const (
+	requireReadyWorker resourceAccess = iota
+	allowDrainingWorker
+)
+
+func (c *Controller) resourceWorker(ctx context.Context, id string, access resourceAccess) (transport.WorkerClient, string, error) {
 	client, ok := c.transport.Client(id)
-	if !ok || c.transport.Draining(id) {
-		return nil, "", errWorkerNotReady
+	if !ok {
+		return nil, "", errWorkerOffline
+	}
+	// The handshake only leaves protocol-compatible workers draining.
+	// Keep their live namespace readable until the connection is replaced.
+	if access != allowDrainingWorker && c.transport.Draining(id) {
+		return nil, "", errWorkerUpgrading
 	}
 	c.mu.RLock()
 	status := c.nodeStatuses[id]
@@ -33,20 +45,17 @@ func (c *Controller) resourceWorker(ctx context.Context, id string) (transport.W
 
 func writeResourceFailure(w http.ResponseWriter, err error) {
 	var rpc *transport.HTTPStatusError
-	switch {
-	case errors.Is(err, errWorkerNotReady):
-		writeJSONError(w, 503, err.Error())
-	case errors.As(err, &rpc):
-		var body struct {
-			Error string `json:"error"`
-		}
-		if rpc.StatusCode >= 400 && rpc.StatusCode < 500 && json.Unmarshal([]byte(rpc.Body), &body) == nil && body.Error != "" {
-			writeJSONError(w, rpc.StatusCode, body.Error)
-		} else {
-			writeJSONError(w, 502, err.Error())
-		}
-	default:
+	if !errors.As(err, &rpc) {
 		writeErr(w, err)
+		return
+	}
+	var body struct {
+		Error string `json:"error"`
+	}
+	if rpc.StatusCode >= 400 && rpc.StatusCode < 500 && json.Unmarshal([]byte(rpc.Body), &body) == nil && body.Error != "" {
+		writeJSONError(w, rpc.StatusCode, body.Error)
+	} else {
+		writeJSONError(w, 502, err.Error())
 	}
 }
 
@@ -65,7 +74,7 @@ func (c *Controller) handleResolveResources(w http.ResponseWriter, r *http.Reque
 		writeErr(w, err)
 		return
 	}
-	client, storage, err := c.resourceWorker(ctx, id)
+	client, storage, err := c.resourceWorker(ctx, id, allowDrainingWorker)
 	if err != nil {
 		writeResourceFailure(w, err)
 		return
@@ -88,7 +97,7 @@ func (c *Controller) handleResolveResources(w http.ResponseWriter, r *http.Reque
 // a disconnected worker or a running job may have created another entry.
 func (c *Controller) registerReference(ctx context.Context, node *model.Node, ref model.ExternalResource) error {
 	if ref.Token == "" {
-		client, storage, err := c.resourceWorker(ctx, node.ID)
+		client, storage, err := c.resourceWorker(ctx, node.ID, allowDrainingWorker)
 		if err == nil {
 			result, err := client.ResolveResources(ctx, model.ResolveResourcesRequest{
 				StorageID: storage, ResourceRoot: node.ResourceRoot, Project: ref.Project})
@@ -134,7 +143,7 @@ func (c *Controller) deleteReferenceSource(ctx context.Context, node *model.Node
 		}
 		req.Protected = append(req.Protected, dir)
 	}
-	client, storage, err := c.resourceWorker(ctx, node.ID)
+	client, storage, err := c.resourceWorker(ctx, node.ID, requireReadyWorker)
 	if err != nil {
 		return empty, err
 	}

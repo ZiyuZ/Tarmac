@@ -1518,6 +1518,8 @@ func (c *Controller) handleEvents(w http.ResponseWriter, r *http.Request) {
 
 func writeErr(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, errWorkerOffline), errors.Is(err, errWorkerUpgrading):
+		writeJSONError(w, http.StatusServiceUnavailable, err.Error())
 	case errors.Is(err, model.ErrNotFound):
 		writeJSONError(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, model.ErrAlreadyExists), errors.Is(err, model.ErrConflict):

@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -171,6 +172,19 @@ func TestWorkerUpgradeWaitsForAck(t *testing.T) {
 			if acks.Add(1) == 1 {
 				http.Error(w, "try again", 503)
 			}
+		case "/resources":
+			if r.Method != http.MethodGet || r.URL.Query().Get("storage_id") != "original" {
+				t.Errorf("unexpected worker request: %s %s", r.Method, r.URL)
+			}
+			json.NewEncoder(w).Encode(model.ResourceList{Entries: []model.ResourceEntry{}})
+		case "/resources/resolve":
+			var req model.ResolveResourcesRequest
+			if json.NewDecoder(r.Body).Decode(&req) != nil || req.StorageID != "original" || req.Project != "vision" {
+				t.Errorf("unexpected resolution: %+v", req)
+			}
+			json.NewEncoder(w).Encode(model.ResourceResolution{Entries: []model.ResolvedResource{{
+				ResourceEntry: model.ResourceEntry{Name: "images", Path: "/data/images"}, Project: req.Project, Kind: "managed",
+			}}})
 		default:
 			http.NotFound(w, r)
 		}
@@ -195,16 +209,31 @@ func TestWorkerUpgradeWaitsForAck(t *testing.T) {
 			t.Fatalf("unexpected dispatch during update: %+v %+v", plan, why)
 		}
 	}
-	for path, want := range map[string]int{
-		"/api/nodes/local/resources?scope=shared": http.StatusServiceUnavailable,
-		"/api/nodes/local/resources/external":     http.StatusOK,
-	} {
+	// The worker is still connected and protocol-compatible. Listing and
+	// resolving must reach it, but mutations must wait for the new build.
+	request := func(method, suffix string, want int) []byte {
+		t.Helper()
 		rec := httptest.NewRecorder()
-		c.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		c.Handler().ServeHTTP(rec, httptest.NewRequest(method, "/api/nodes/local/resources"+suffix, nil))
 		if rec.Code != want {
-			t.Fatalf("resource access during upgrade: %s: got %d, want %d", path, rec.Code, want)
+			t.Fatalf("%s %s during upgrade: got %d, want %d: %s", method, suffix, rec.Code, want, rec.Body)
 		}
+		return rec.Body.Bytes()
 	}
+	var result model.ResourceResolution
+	body := request("GET", "/resolve?project=vision", 200)
+	if json.Unmarshal(body, &result) != nil || len(result.Entries) != 1 || result.Entries[0].Path != "/data/images" {
+		t.Fatalf("unexpected resolution during upgrade: %s", body)
+	}
+	request("GET", "?scope=shared", 200)
+	request("GET", "/external", 200)
+	ref := model.ExternalResource{Project: "vision", Name: "images", Path: "/other/images"}
+	if err := c.registerReference(ctx, node, ref); !errors.Is(err, model.ErrAlreadyExists) {
+		t.Fatalf("missed managed name conflict during upgrade: %v", err)
+	}
+	request("GET", "?scope=shared&path=file&download=1", 503)
+	request("PUT", "?scope=shared&path=cache&mkdir=1", 503)
+	request("DELETE", "?scope=shared&path=cache", 503)
 	if acks.Load() != 2 {
 		t.Fatalf("ack attempts: %d", acks.Load())
 	}

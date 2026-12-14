@@ -3,7 +3,6 @@ package controller
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -147,17 +146,11 @@ func (c *Controller) handleStorageScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		if errors.Is(err, errWorkerNotReady) {
-			writeJSONError(w, http.StatusServiceUnavailable, err.Error())
-		} else {
-			writeErr(w, err)
-		}
+		writeErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
 }
-
-var errWorkerNotReady = errors.New("worker offline or awaiting upgrade")
 
 func (c *Controller) scanStorage(ctx context.Context, id string, external bool) (*model.StorageSnapshot, error) {
 	var node *model.Node
@@ -242,8 +235,11 @@ func (c *Controller) scanControllerFiles(ctx context.Context, result *model.Stor
 
 func (c *Controller) scanNodeFiles(ctx context.Context, node *model.Node, jobs []store.StorageJob, result *model.StorageSnapshot) error {
 	client, ok := c.transport.Client(node.ID)
-	if !ok || c.transport.Draining(node.ID) {
-		return errWorkerNotReady
+	if !ok {
+		return errWorkerOffline
+	}
+	if c.transport.Draining(node.ID) {
+		return errWorkerUpgrading
 	}
 	status, err := client.Status(ctx)
 	if err != nil {
