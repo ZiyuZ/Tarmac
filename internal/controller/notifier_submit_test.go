@@ -1,14 +1,108 @@
 package controller
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/ZiyuZ/Tarmac/internal/model"
 	"github.com/ZiyuZ/Tarmac/internal/store"
 )
+
+func TestEditBatchNotifierPreservesExecutionAndQueue(t *testing.T) {
+	ctx, dir := t.Context(), t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "jobs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	c := New(Config{DataDir: dir}, st, nil, nil, nil)
+	defer c.notify.Close()
+	api := httptest.NewServer(c.Handler())
+	defer api.Close()
+	for _, name := range []string{"orca", "off"} {
+		if err := st.UpsertNotifier(ctx, &model.Notifier{Name: name, Kind: model.NotifierKindCommand,
+			Enabled: name != "off", Config: model.NotifierConfig{RequireTarget: true}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The old channel may have been removed before the handoff.
+	b := &model.Batch{ID: "exp", NotifierRef: "paseo:old", NotifyOn: model.NotifySmart, NotifyDebounceSec: 42,
+		SummaryCursorAt: 10, Paused: true, UpdatedAt: 20, OnFailure: model.OnFailureStopBatch}
+	if err := st.CreateBatch(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	for _, j := range []*model.Job{
+		{ID: "done", Status: model.JobStatusSucceeded, Attempt: 1, ExecutionID: "first", FinishedAt: 10},
+		{ID: "running", Status: model.JobStatusRunning, Attempt: 2, ExecutionID: "alive", AssignedNode: "gpu"},
+		{ID: "second", Priority: 1}, {ID: "first", Priority: 9},
+	} {
+		j.BatchID, j.Name, j.Command = b.ID, j.ID, []string{"true"}
+		if err := st.CreateJob(ctx, j); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snapshot := func() []byte {
+		t.Helper()
+		jobs, err := st.ListJobs(ctx, store.JobFilter{BatchID: b.ID})
+		if err != nil || len(jobs) != 4 {
+			t.Fatal(jobs, err)
+		}
+		attempts, err := st.ListJobAttempts(ctx, "done")
+		if err != nil || len(attempts) != 1 {
+			t.Fatal(attempts, err)
+		}
+		data, err := json.Marshal([]any{jobs, attempts})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	before := snapshot()
+	url := api.URL + "/api/batches/"
+	events, stop := c.events.Subscribe()
+	defer stop()
+	for _, invalid := range []string{
+		`{}`, `{"notifier_ref":null}`, `{"notifier_ref":" "}`, `{"notifier_ref":"orca"}`,
+		`{"notifier_ref":"unknown:secret"}`, `{"notifier_ref":"off:secret","notify_on":"none"}`,
+		`{"notifier_ref":"orca:secret","notify_on":"invalid"}`, `{"notifier_ref":"orca:secret","notify_on":null}`,
+		`{"notifier_ref":"orca:secret","paused":false}`,
+	} {
+		code, data := doJSONReq(t, "PATCH", url+b.ID, json.RawMessage(invalid))
+		if code != 400 || strings.Contains(string(data), "secret") {
+			t.Fatalf("invalid patch %s: %d %s", invalid, code, data)
+		}
+	}
+	patch := map[string]string{"notifier_ref": " orca : new "}
+	if code, _ := doJSONReq(t, "PATCH", url+"missing", patch); code != 404 {
+		t.Fatal(code)
+	}
+	original, err := st.GetBatch(ctx, b.ID)
+	if err != nil || original.NotifierRef != b.NotifierRef || len(events) != 0 {
+		t.Fatal(original, err)
+	}
+	code, data := doJSONReq(t, "PATCH", url+b.ID, patch)
+	if code != 200 || len(events) != 1 {
+		t.Fatalf("patch: %d %s, %d events", code, data, len(events))
+	}
+	original.NotifierRef = "orca:new"
+	got, err := st.GetBatch(ctx, b.ID)
+	ev := <-events
+	if err != nil || *got != *original || ev.Type != "batch_updated" || strings.TrimSpace(string(data)) != string(ev.Data) {
+		t.Fatalf("unexpected batch: %+v, event %+v, %v", got, ev, err)
+	}
+	if !bytes.Equal(before, snapshot()) || c.queueRevision != 0 {
+		t.Fatal("notification edit changed jobs, attempts or queue")
+	}
+	if logs, err := st.ListNotificationLogs(ctx, store.NotificationFilter{BatchID: b.ID}); err != nil || len(logs) != 0 {
+		t.Fatal("unexpected delivery", logs, err)
+	}
+}
 
 func TestSubmitChecksNotifierBeforeEnqueue(t *testing.T) {
 	env := setupTestController(t)

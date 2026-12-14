@@ -15,32 +15,39 @@ type callbackFlags struct {
 	policy string
 }
 
-func addCallbackFlags(fs *flag.FlagSet, example string) *callbackFlags {
+func addCallbackFlags(fs *flag.FlagSet) *callbackFlags {
 	var flags callbackFlags
-	fs.BoolVar(&flags.self, "notify-self", false, "Notify TARMAC_NOTIFY_REF or this Orca chat or Paseo agent (defaults to batch_only)")
+	fs.BoolVar(&flags.self, "notify-self", false, "Notify TARMAC_NOTIFY_REF or this Orca chat or Paseo agent")
 	fs.StringVar(&flags.ref, "notify", "", "Registered notification channel, optionally with a target (name:target)")
 	fs.StringVar(&flags.policy, "notify-on", "", "Notification policy (smart|batch_only|every_job|failure_only|none)")
-	fs.Usage = func() {
-		fmt.Fprintf(fs.Output(), "Example: %s\n\n", example)
-		fs.PrintDefaults()
-	}
 	return &flags
 }
 
-// resolve never routes a job using ambient environment variables unless the
-// caller requested --notify-self. The controller validates registered channels.
-func (flags callbackFlags) resolve(fileRef, filePolicy string) (string, string, error) {
-	ref, policy := strings.TrimSpace(flags.ref), strings.TrimSpace(flags.policy)
-	if flags.self {
-		if ref != "" {
-			return "", "", fmt.Errorf("use either --notify-self or --notify")
-		}
-		var err error
-		ref, err = selfRef()
-		if err != nil {
-			return "", "", err
-		}
+func addSubmissionCallbacks(fs *flag.FlagSet, example string) *callbackFlags {
+	fs.Usage = func() {
+		fmt.Fprintf(fs.Output(), "Example: %s\n--notify-self defaults to batch_only on submission.\n\n", example)
+		fs.PrintDefaults()
 	}
+	return addCallbackFlags(fs)
+}
+
+// Only read the caller's environment when explicitly requested.
+func (flags callbackFlags) destination() (string, error) {
+	if !flags.self {
+		return strings.TrimSpace(flags.ref), nil
+	}
+	if flags.ref != "" {
+		return "", fmt.Errorf("use either --notify-self or --notify")
+	}
+	return selfRef()
+}
+
+func (flags callbackFlags) resolve(fileRef, filePolicy string) (string, string, error) {
+	ref, err := flags.destination()
+	if err != nil {
+		return "", "", err
+	}
+	policy := strings.TrimSpace(flags.policy)
 	if ref != "" && fileRef != "" {
 		name, target := model.ParseNotifierRef(ref)
 		fileName, fileTarget := model.ParseNotifierRef(fileRef)

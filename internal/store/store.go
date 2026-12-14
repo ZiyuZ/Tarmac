@@ -646,7 +646,11 @@ const batchSelectCols = `id, project_dir, on_failure, notify_on, notifier_ref,
 
 // GetBatch fetches a batch by ID.
 func (s *Store) GetBatch(ctx context.Context, id string) (*model.Batch, error) {
-	row := s.db.QueryRowContext(ctx, `SELECT `+batchSelectCols+` FROM batches WHERE id = ?`, id)
+	return getBatch(ctx, s.db, id)
+}
+
+func getBatch(ctx context.Context, db querier, id string) (*model.Batch, error) {
+	row := db.QueryRowContext(ctx, `SELECT `+batchSelectCols+` FROM batches WHERE id = ?`, id)
 	b, err := scanBatch(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("%w: batch %s", model.ErrNotFound, id)

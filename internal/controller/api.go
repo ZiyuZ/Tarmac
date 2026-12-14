@@ -56,6 +56,7 @@ func (c *Controller) routes() http.Handler {
 	// Batches
 	mux.HandleFunc("GET /api/batches", c.handleListBatches)
 	mux.HandleFunc("GET /api/batches/{id}", c.handleGetBatch)
+	mux.HandleFunc("PATCH /api/batches/{id}", c.handleEditBatch)
 	mux.HandleFunc("GET /api/batches/{id}/metrics-summary", c.handleBatchMetricsSummary)
 	mux.HandleFunc("POST /api/batches/archive-completed", c.handleArchiveCompletedBatches)
 	mux.HandleFunc("POST /api/batches/purge", c.handlePurge)

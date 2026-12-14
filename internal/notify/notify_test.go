@@ -82,6 +82,9 @@ func TestSmartFailureCoalescing(t *testing.T) {
 	// Two failures within 1s window while j3 is still running.
 	eng.OnJobTerminal(ctx, j1)
 	eng.OnJobTerminal(ctx, j2)
+	if _, err := st.SetBatchNotifier(ctx, batch.ID, "hook:new-chat", nil); err != nil {
+		t.Fatal(err)
+	}
 	// Mutating the caller’s copy must not change the queued failure receipt.
 	j1.Attempt++
 	j1.ExecutionID = "next"
@@ -107,7 +110,7 @@ func TestSmartFailureCoalescing(t *testing.T) {
 	p := received[0]
 	mu.Unlock()
 
-	if p.EventType != "failure_batch" || p.FailedCount != 2 || len(p.Jobs) != 2 {
+	if p.EventType != "failure_batch" || p.Target != "new-chat" || p.FailedCount != 2 || len(p.Jobs) != 2 {
 		t.Fatalf("unexpected coalesced payload: %+v", p)
 	}
 	for _, j := range p.Jobs {
@@ -154,6 +157,15 @@ func TestSummaryFollowsAttemptsAcrossConcurrentCallbacksAndRestart(t *testing.T)
 
 	// Batch finishes with j1.
 	eng.OnJobTerminal(ctx, j1)
+	// Switching the channel must not reset the per-execution summary receipts.
+	if err := st.UpsertNotifier(ctx, &model.Notifier{Name: "other", Kind: model.NotifierKindWebhook,
+		Config: model.NotifierConfig{URL: srv.URL}, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SetBatchNotifier(ctx, j1.BatchID, "other:new-chat", nil); err != nil {
+		t.Fatal(err)
+	}
+	eng.OnJobTerminal(ctx, j1)
 
 	// A second job finishes in exactly the same second.
 	j2 := &model.Job{ID: "j2", BatchID: "b-cursor", Name: "j2", Command: []string{"true"}, Status: model.JobStatusSucceeded, FinishedAt: 100}
@@ -190,7 +202,7 @@ func TestSummaryFollowsAttemptsAcrossConcurrentCallbacksAndRestart(t *testing.T)
 	if len(received[0].Jobs) != 1 || received[0].Jobs[0].ID != "j1" {
 		t.Fatalf("expected first summary to contain only j1, got %+v", received[0].Jobs)
 	}
-	if len(received[1].Jobs) != 1 || received[1].Jobs[0].ID != "j2" {
+	if received[1].Target != "new-chat" || len(received[1].Jobs) != 1 || received[1].Jobs[0].ID != "j2" {
 		t.Fatalf("expected second summary to contain only newly finished j2, got %+v", received[1].Jobs)
 	}
 }

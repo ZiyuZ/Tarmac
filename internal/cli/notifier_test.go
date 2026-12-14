@@ -92,3 +92,51 @@ func TestOrcaInstallRespectsExistingChannel(t *testing.T) {
 		}
 	}
 }
+
+func TestEditBatchRecipientAndShow(t *testing.T) {
+	addr := startCLIEnv(t)
+	client := newAPIClient(addr)
+	for _, name := range []string{"paseo", "orca"} {
+		n := model.Notifier{Name: name, Enabled: true, Kind: model.NotifierKindCommand,
+			Config: model.NotifierConfig{RequireTarget: true, CommandTemplate: "false"}}
+		if _, _, err := client.doJSON(t.Context(), http.MethodPost, "/api/notifiers", n, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("TARMAC_NOTIFY_REF", "")
+	t.Setenv("ORCA_AGENT_SESSION_ID", "orca_session_id:new")
+	t.Setenv("PASEO_AGENT_ID", "")
+	var job model.Job
+	out := runCLI(t, "-a", addr, "run", "--node", "absent", "--batch", "exp", "--notify", "paseo:old", "--notify-on", "failure_only", "--", "true")
+	if err := json.Unmarshal([]byte(out), &job); err != nil {
+		t.Fatal(err)
+	}
+	edit := func(wantRef string, wantPolicy model.NotifyPolicy, flags ...string) {
+		t.Helper()
+		args := append([]string{"-a", addr, "edit", "--batch"}, flags...)
+		out := runCLI(t, append(args, "exp")...)
+		var updated model.Batch
+		if err := json.Unmarshal([]byte(out), &updated); err != nil || updated.NotifierRef != wantRef || updated.NotifyOn != wantPolicy {
+			t.Fatalf("edit output: %s, %v", out, err)
+		}
+		var shown struct {
+			Batch model.Batch
+			Jobs  []model.Job
+		}
+		out = runCLI(t, "-a", addr, "show", "--batch", "exp")
+		if err := json.Unmarshal([]byte(out), &shown); err != nil || shown.Batch != updated || len(shown.Jobs) != 1 ||
+			shown.Jobs[0].ID != job.ID || shown.Jobs[0].Status != model.JobStatusQueued {
+			t.Fatalf("show after edit: %s, %v", out, err)
+		}
+	}
+	edit("orca:new", model.NotifyFailureOnly, "--notify-self")
+	edit("paseo:host:other", model.NotifyFailureOnly, "--notify", "paseo:host:other")
+	edit("orca:other", model.NotifyNone, "--notify", "orca:other", "--notify-on", "none")
+	t.Setenv("ORCA_AGENT_SESSION_ID", "")
+	t.Setenv("PASEO_AGENT_ID", "current")
+	edit("paseo:current", model.NotifyNone, "--notify-self")
+	edit("paseo:current", model.NotifyBatchOnly, "--notify-self", "--notify-on", "batch_only")
+	if out := runCLI(t, "-a", addr, "show", "exp"); !strings.Contains(out, "paseo:current") {
+		t.Fatalf("show missed batch recipient: %s", out)
+	}
+}

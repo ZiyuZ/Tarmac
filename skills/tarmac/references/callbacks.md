@@ -1,6 +1,6 @@
 # Notify the requesting agent on completion
 
-Choose the receiving **session** before submitting. One controller channel per service can serve many chats. Store the destination on the batch. Never save a session ID in the channel, a shared project file or the controller environment.
+One controller channel per service can serve many chats. Store the receiving session on the batch. Never save a session ID in the channel, a shared project file or the controller environment.
 
 ## For each submission
 
@@ -33,6 +33,22 @@ notify_on: batch_only
 ```
 
 All jobs in a batch share one route and policy. Use separate batch IDs for different receivers. Appending without a route inherits the existing one. A conflicting route is rejected. If a channel is disabled, unknown, or missing its required target, fix the submission error before retrying.
+
+## Hand off an existing batch
+
+When asked to move callbacks, inspect the current route with `tarmac show --batch "$batch_id"`. Choose **one** edit below. The first uses the same identity rules as submission.
+
+```bash
+tarmac edit --batch --notify-self "$batch_id"
+tarmac edit --batch --notify "orca:${session_id:?}" "$batch_id"
+tarmac edit --batch --notify "paseo:${agent_id:?}" "$batch_id"
+```
+
+Verify the result with `tarmac show --batch "$batch_id" | jq '.batch | {id, notifier_ref, notify_on}'`. Edits preserve the current policy, including `none`. To enable a final summary on a silent batch when requested, include `--notify-on batch_only` before the ID.
+
+The change applies to future deliveries, including pending smart alerts. An in-flight delivery may still reach the previous recipient. Running and queued jobs keep their IDs, history and order. Switching recipients does not replay notifications. For an already completed batch, read `tarmac result "$batch_id"`.
+
+HTTP clients send `PATCH /api/batches/{id}` with `{"notifier_ref":"orca:<session-id>"}` and optional `notify_on`. The response is the updated batch. Read it back under `batch` in `GET /api/batches/{id}`. The controller validates the registered channel and its target requirements before saving.
 
 ## One-time controller setup
 

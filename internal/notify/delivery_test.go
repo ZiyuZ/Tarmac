@@ -77,6 +77,53 @@ func TestDeliveryRechecksNotifierAfterSubmission(t *testing.T) {
 	}
 }
 
+func TestRecipientChangesDuringJobDelivery(t *testing.T) {
+	st, ctx := openNotifyTestStore(t), t.Context()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var p Payload
+		if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
+			t.Error(err)
+			return
+		}
+		switch p.EventType {
+		case "job_done":
+			if r.URL.Path != "/paseo" || p.Target != "old" {
+				t.Errorf("unexpected job receiver: %s %s", r.URL.Path, p.Target)
+			}
+			// Change the route before the first delivery returns.
+			if _, err := st.SetBatchNotifier(ctx, p.BatchID, "orca:new", nil); err != nil {
+				t.Error(err)
+			}
+		case "batch_summary":
+			if r.URL.Path != "/orca" || p.Target != "new" {
+				t.Errorf("unexpected summary receiver: %s %s", r.URL.Path, p.Target)
+			}
+		default:
+			t.Errorf("unexpected notification %s", p.EventType)
+		}
+	}))
+	defer srv.Close()
+	for _, name := range []string{"orca", "paseo"} {
+		if err := st.UpsertNotifier(ctx, &model.Notifier{Name: name, Kind: model.NotifierKindWebhook,
+			Config: model.NotifierConfig{URL: srv.URL + "/" + name, RequireTarget: true}, Enabled: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	batch := &model.Batch{ID: "exp", NotifyOn: model.NotifyEveryJob, NotifierRef: "paseo:old"}
+	job := &model.Job{ID: "j", BatchID: batch.ID, Name: "train", Command: []string{"true"}, Status: model.JobStatusSucceeded}
+	if _, err := st.SubmitJobs(ctx, batch, []*model.Job{job}); err != nil {
+		t.Fatal(err)
+	}
+	e := NewEngine(st, srv.Client())
+	defer e.Close()
+	e.OnJobTerminal(ctx, job)
+	logs, err := st.ListNotificationLogs(ctx, store.NotificationFilter{BatchID: batch.ID})
+	if err != nil || len(logs) != 2 || logs[0].NotifierName != "orca" || logs[1].NotifierName != "paseo" ||
+		logs[0].Status != "sent" || logs[1].Status != "sent" {
+		t.Fatalf("unexpected delivery receipts: %+v %v", logs, err)
+	}
+}
+
 func TestSendTestCanProbeWithoutTargetAndLogsBothOutcomes(t *testing.T) {
 	st := openNotifyTestStore(t)
 	ctx := t.Context()

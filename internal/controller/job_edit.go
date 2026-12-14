@@ -15,14 +15,40 @@ import (
 // argument or an empty environment value.
 var rejectEditNull = json.UnmarshalFromFunc(func(d *jsontext.Decoder, _ any) error {
 	if d.PeekKind() == 'n' {
-		return errors.New("null is not allowed in job edits")
+		return errors.New("null is not allowed in edits")
 	}
 	return errors.ErrUnsupported
 })
 
+func decodeEdit(r *http.Request, edit any) error {
+	return json.UnmarshalRead(r.Body, edit, json.RejectUnknownMembers(true), json.WithUnmarshalers(rejectEditNull))
+}
+
+func (c *Controller) handleEditBatch(w http.ResponseWriter, r *http.Request) {
+	var edit struct {
+		NotifierRef string              `json:"notifier_ref"`
+		NotifyOn    *model.NotifyPolicy `json:"notify_on"`
+	}
+	if err := decodeEdit(r, &edit); err != nil || edit.NotifierRef == "" {
+		writeJSONError(w, http.StatusBadRequest, "expected notifier_ref and optional notify_on")
+		return
+	}
+	if edit.NotifyOn != nil && !isValidNotifyOn(string(*edit.NotifyOn)) {
+		writeJSONError(w, http.StatusBadRequest, "invalid notify_on")
+		return
+	}
+	batch, err := c.store.SetBatchNotifier(r.Context(), r.PathValue("id"), edit.NotifierRef, edit.NotifyOn)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	c.events.Publish("batch_updated", batch)
+	writeJSON(w, http.StatusOK, batch)
+}
+
 func (c *Controller) handleEditJob(w http.ResponseWriter, r *http.Request) {
 	var edit store.JobEdit
-	if err := json.UnmarshalRead(r.Body, &edit, json.RejectUnknownMembers(true), json.WithUnmarshalers(rejectEditNull)); err != nil {
+	if err := decodeEdit(r, &edit); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid job edit: expected editable fields with non-null values")
 		return
 	}

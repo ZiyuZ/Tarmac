@@ -100,15 +100,19 @@ func validateBatchNotifier(ctx context.Context, tx *sql.Tx, requested *model.Bat
 	if requested.NotifierRef != "" && requested.NotifierRef != ref {
 		wantName, wantTarget := model.ParseNotifierRef(requested.NotifierRef)
 		if wantName != name || wantTarget != target {
-			return fmt.Errorf("%w: this batch has a different notifier_ref. Create a new batch for this destination", model.ErrConflict)
+			return fmt.Errorf("%w: this batch has a different notifier_ref. Edit the batch recipient explicitly or create a new batch", model.ErrConflict)
 		}
 	}
 	if policy == model.NotifyNone && requested.NotifierRef != "" && requested.NotifyOn != model.NotifyNone {
-		return fmt.Errorf("%w: notifications are disabled for this batch. Create a new batch to receive notifications", model.ErrConflict)
+		return fmt.Errorf("%w: notifications are disabled for this batch. Edit the batch notification policy or create a new batch", model.ErrConflict)
 	}
 	if policy == model.NotifyNone || ref == "" {
 		return nil
 	}
+	return validateDestination(ctx, tx, name, target)
+}
+
+func validateDestination(ctx context.Context, tx *sql.Tx, name, target string) error {
 	if name == "" {
 		return fmt.Errorf("%w: notifier_ref requires a notifier name", model.ErrInvalidInput)
 	}
@@ -120,6 +124,40 @@ func validateBatchNotifier(ctx context.Context, tx *sql.Tx, requested *model.Bat
 		return err
 	}
 	return notifier.ValidateTarget(target)
+}
+
+// SetBatchNotifier changes only the delivery route and any explicitly supplied
+// policy. Retention uses updated_at as the restore time. Leave it and all
+// per-attempt notification receipts untouched.
+func (s *Store) SetBatchNotifier(ctx context.Context, id, ref string, policy *model.NotifyPolicy) (*model.Batch, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	batch, err := getBatch(ctx, tx, id)
+	if err != nil {
+		return nil, err
+	}
+	if batch.PurgePending {
+		return nil, fmt.Errorf("%w: batch is pending deletion", model.ErrConflict)
+	}
+	name, target := model.ParseNotifierRef(ref)
+	if err := validateDestination(ctx, tx, name, target); err != nil {
+		return nil, err
+	}
+	batch.NotifierRef = name
+	if target != "" {
+		batch.NotifierRef += ":" + target
+	}
+	if policy != nil {
+		batch.NotifyOn = *policy
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE batches SET notifier_ref = ?, notify_on = ? WHERE id = ?",
+		batch.NotifierRef, batch.NotifyOn, id); err != nil {
+		return nil, err
+	}
+	return batch, tx.Commit()
 }
 
 // RetryJob resets a terminal job and restores its batch in a single transaction.

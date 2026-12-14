@@ -182,7 +182,7 @@ Commands:
   export     Export a batch manifest as YAML or JSON
   status     Show nodes, batches, and jobs
   show       Show details for a job or batch
-  edit       Edit a pending or failed job, including its retry limit
+  edit       Edit a pending or failed job, or change a batch recipient (--batch)
   settings   Show controller settings or change the default retry limit
   history    Show job configuration revisions and their attempts
   result     Summarize a job or batch, including config, metrics and artifacts
@@ -401,7 +401,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 	placement := addPlacementFlags(fs, "auto")
 	retries := addRetryFlags(fs)
 	collect := fs.String("collect", "", "Fallback artifact glob (e.g. '*.json,*.png')")
-	callback := addCallbackFlags(fs, "tarmac run --notify-self -- uv run python train.py")
+	callback := addSubmissionCallbacks(fs, "tarmac run --notify-self -- uv run python train.py")
 	onFailure := fs.String("on-failure", "", "Batch failure policy (continue|stop_batch, default from controller)")
 	cwd, _ := os.Getwd()
 	workDir := fs.String("work-dir", cwd, "Working directory")
@@ -525,7 +525,7 @@ func parseBatchSubmitDoc(data []byte) (batchSubmitDoc, error) {
 func cmdSubmit(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("submit", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	callback := addCallbackFlags(fs, "tarmac submit --notify-self batch.yaml")
+	callback := addSubmissionCallbacks(fs, "tarmac submit --notify-self batch.yaml")
 	address := fs.String("address", "", "Controller URL")
 	fs.StringVar(address, "a", "", "Shorthand for --address")
 	textOut := fs.Bool("text", false, "Human-readable text output (default: JSON)")
@@ -724,6 +724,7 @@ func cmdStatus(args []string, stdout, stderr io.Writer) error {
 func cmdShow(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("show", flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	batch := fs.Bool("batch", false, "Look up a batch directly, including its notifier_ref and notify_on")
 	address := fs.String("address", "", "Controller URL")
 	fs.StringVar(address, "a", "", "Shorthand for --address")
 	textOut := fs.Bool("text", false, "Human-readable text output (default: JSON)")
@@ -731,16 +732,19 @@ func cmdShow(args []string, stdout, stderr io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if fs.NArg() < 1 {
-		return fmt.Errorf("usage: tarmac show [--text] <id>")
+	if fs.NArg() != 1 {
+		return fmt.Errorf("usage: tarmac show [--batch] [--text] <id>")
 	}
 	id := fs.Arg(0)
 
 	client := newAPIClient(*address)
 	ctx := context.Background()
+	if *batch {
+		return showBatch(ctx, client, id, *textOut, stdout)
+	}
 
 	var job model.Job
-	code, raw, err := client.doJSON(ctx, http.MethodGet, "/api/jobs/"+url.PathEscape(id), nil, &job)
+	code, _, err := client.doJSON(ctx, http.MethodGet, "/api/jobs/"+url.PathEscape(id), nil, &job)
 	if err == nil {
 		var metrics []*model.JobMetric
 		if _, _, err := client.doJSON(ctx, http.MethodGet, "/api/jobs/"+url.PathEscape(id)+"/metrics", nil, &metrics); err != nil {
@@ -768,19 +772,23 @@ func cmdShow(args []string, stdout, stderr io.Writer) error {
 	if code != http.StatusNotFound {
 		return err
 	}
+	return showBatch(ctx, client, id, *textOut, stdout)
+}
 
-	var batchResp map[string]any
-	_, raw, err = client.doJSON(ctx, http.MethodGet, "/api/batches/"+url.PathEscape(id), nil, &batchResp)
+func showBatch(ctx context.Context, client *apiClient, id string, textOut bool, stdout io.Writer) error {
+	_, raw, err := client.doJSON(ctx, http.MethodGet, "/api/batches/"+url.PathEscape(id), nil, nil)
 	if err != nil {
 		return err
 	}
-	if !*textOut {
-		fmt.Fprintln(stdout, string(raw))
-		return nil
+	if textOut {
+		var pretty bytes.Buffer
+		if err := json.Indent(&pretty, raw, "", "  "); err != nil {
+			return err
+		}
+		raw = pretty.Bytes()
 	}
-	b, _ := json.MarshalIndent(batchResp, "", "  ")
-	fmt.Fprintln(stdout, string(b))
-	return nil
+	_, err = fmt.Fprintln(stdout, strings.TrimSpace(string(raw)))
+	return err
 }
 
 func cmdLogs(args []string, stdout, stderr io.Writer) error {

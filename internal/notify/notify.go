@@ -174,10 +174,6 @@ func (e *Engine) flushSmartFailure(batchID string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	batch, err := e.store.GetBatch(ctx, batchID)
-	if err != nil || batch.PurgePending {
-		return
-	}
 	failed := make([]JobSummary, 0, len(p.failedJobs))
 	for _, j := range p.failedJobs {
 		// Manual retries can supersede a failure during the debounce window.
@@ -187,6 +183,10 @@ func (e *Engine) flushSmartFailure(batchID string) {
 		}
 	}
 	if len(failed) == 0 {
+		return
+	}
+	batch, err := e.store.GetBatch(ctx, batchID)
+	if err != nil || batch.PurgePending || batch.NotifyOn != model.NotifySmart || batch.NotifierRef == "" {
 		return
 	}
 	msg := fmt.Sprintf("Batch %s: %d job(s) failed", batchID, len(failed))
@@ -242,7 +242,16 @@ func (e *Engine) checkBatch(ctx context.Context, batch *model.Batch, job *model.
 		}
 	}
 	if len(delta) > 0 {
-		e.send(ctx, batch, "batch_summary", delta, "")
+		// A job callback or another summary may have been in flight while the
+		// recipient changed. Resolve the new delivery independently.
+		current, err := e.store.GetBatch(ctx, batch.ID)
+		if err != nil || current.PurgePending || current.NotifierRef == "" {
+			return
+		}
+		switch current.NotifyOn {
+		case model.NotifySmart, model.NotifyBatchOnly, model.NotifyEveryJob:
+			e.send(ctx, current, "batch_summary", delta, "")
+		}
 	}
 }
 

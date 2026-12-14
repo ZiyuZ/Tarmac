@@ -102,6 +102,13 @@ func TestEditValidation(t *testing.T) {
 	for _, args := range [][]string{
 		{"edit"}, {"edit", "j"}, {"edit", "--node", "gpu"}, {"edit", "j", "--"}, {"edit", "j", "--", ""},
 		{"edit", "--retries", "-1", "j"},
+		{"edit", "--notify", "orca:secret", "j"},
+		{"edit", "--batch", "b"}, {"edit", "--batch", "--notify", " ", "b"},
+		{"edit", "--batch", "--notify-self", "--notify", "orca:secret", "b"},
+		{"edit", "--batch", "--notify-self", "--retries", "0", "b"},
+		{"edit", "--batch", "--notify-self", "--env", "KEY=secret", "b"},
+		{"edit", "--batch", "--notify-self", "b", "--", "true"},
+		{"edit", "--batch", "--notify-on", "smart", "b"},
 		{"edit", "-g", "-1", "j"}, {"edit", "--min-vram", "-2", "j"}, {"edit", "--min-disk", "-1", "j"},
 		{"edit", "j", "--node", "new"}, {"edit", "--env", "secret", "j"}, {"edit", "--env", "=secret", "j"},
 		{"edit", "--unset-env", "K=secret", "j"}, {"history"}, {"history", "a", "b"},

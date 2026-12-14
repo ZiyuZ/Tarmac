@@ -18,13 +18,15 @@ import (
 )
 
 func cmdEdit(args []string, stdout, stderr io.Writer) error {
-	const usage = "tarmac edit [flags] JOB_ID [-- command ...]"
+	const usage = `tarmac edit [flags] JOB_ID [-- command ...]
+       tarmac edit --batch (--notify-self | --notify name:target) [--notify-on POLICY] BATCH_ID`
 	fs := flag.NewFlagSet("edit", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "Usage:", usage)
 		fmt.Fprintln(stderr, "Edit a failed job or a job awaiting dispatch. Only specified fields change. Use --node '' or --require '' to clear a constraint.")
 		fmt.Fprintln(stderr, "Environment edits apply in order. Run tarmac retry JOB_ID to restart a failed job after editing.")
+		fmt.Fprintln(stderr, "Batch edits affect future notifications only. The existing policy (including none) is kept unless --notify-on is supplied.")
 		fs.PrintDefaults()
 	}
 	var address string
@@ -33,6 +35,8 @@ func cmdEdit(args []string, stdout, stderr io.Writer) error {
 	fs.StringVar(&address, "a", "", "Shorthand for --address")
 	fs.BoolVar(&text, "text", false, "Human-readable summary (default: JSON)")
 	fs.BoolVar(&text, "t", false, "Shorthand for --text")
+	batch := fs.Bool("batch", false, "Change the notification recipient for an existing batch")
+	callback := addCallbackFlags(fs)
 	placement := addPlacementFlags(fs, "")
 	retries := addRetryFlags(fs)
 	type change struct {
@@ -73,8 +77,13 @@ func cmdEdit(args []string, stdout, stderr io.Writer) error {
 		}
 	}
 	payload := map[string]any{}
+	var notificationEdit, policySet bool
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
+		case "notify", "notify-self":
+			notificationEdit = true
+		case "notify-on":
+			policySet = true
 		case "retries", "r":
 			payload["max_retries"] = *retries
 		case "node":
@@ -91,6 +100,15 @@ func cmdEdit(args []string, stdout, stderr io.Writer) error {
 	})
 	if fs.NArg() > 1 {
 		payload["command"] = fs.Args()[2:]
+	}
+	if *batch {
+		if len(payload) != 0 || len(env) != 0 {
+			return errors.New("job changes cannot be combined with --batch")
+		}
+		return newAPIClient(address).editBatchNotifier(id, callback, policySet, text, stdout)
+	}
+	if notificationEdit || policySet {
+		return errors.New("notification flags require --batch and a batch ID")
 	}
 	if len(payload) == 0 && len(env) == 0 {
 		return errors.New("specify at least one job change")
@@ -129,6 +147,31 @@ func cmdEdit(args []string, stdout, stderr io.Writer) error {
 	return json.NewEncoder(stdout).Encode(map[string]any{
 		"id": id, "config_revision": updated.ConfigRevision, "attempt": updated.Attempt, "status": updated.Status,
 	})
+}
+
+func (c *apiClient) editBatchNotifier(id string, flags *callbackFlags, policySet, text bool, stdout io.Writer) error {
+	ref, err := flags.destination()
+	if err != nil {
+		return err
+	}
+	if ref == "" {
+		return errors.New("specify --notify-self or --notify name:target for the batch")
+	}
+	payload := map[string]string{"notifier_ref": ref}
+	if policySet {
+		payload["notify_on"] = strings.TrimSpace(flags.policy)
+	}
+	var updated model.Batch
+	_, raw, err := c.doJSON(context.Background(), http.MethodPatch, "/api/batches/"+url.PathEscape(id), payload, &updated)
+	if err != nil {
+		return err
+	}
+	if text {
+		_, err = fmt.Fprintf(stdout, "Batch %s: %s (notify_on=%s)\n", updated.ID, updated.NotifierRef, updated.NotifyOn)
+	} else {
+		_, err = stdout.Write(raw)
+	}
+	return err
 }
 
 // A response may contain private command arguments or environment values.

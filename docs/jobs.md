@@ -58,6 +58,17 @@ The batch is complete when both jobs show `succeeded`. If submission times out, 
 
 For a project on a remote worker, set `project_dir` to the project’s absolute path on the controller and replace the example commands and nodes. To have an agent resume after completion, [configure the callback](../skills/tarmac/references/callbacks.md) and use `tarmac submit --notify-self batch.yaml` in place of the submit command above.
 
+## Change the notification recipient
+
+To hand off a queued or running batch to the current Orca chat or Paseo agent, run the following commands in the receiving session.
+
+```sh
+tarmac edit --batch --notify-self <batch_id>
+tarmac show --batch <batch_id>
+```
+
+For another session, replace `--notify-self` with `--notify orca:<session-id>` or `--notify paseo:<agent-id>`. Check `batch.notifier_ref` and `batch.notify_on`. The policy stays unchanged, including `none`, unless you specify `--notify-on`. The change affects future deliveries only. Running jobs continue and queued jobs keep their positions.
+
 ## Change queue order
 
 In the dashboard, `#N` shows a job’s global queue position. Use the arrows beside a job or the batch’s **…** menu to move it. For a quick check, move a single job to the front, or put it first within its batch before moving the batch.

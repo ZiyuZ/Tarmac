@@ -58,6 +58,17 @@ tarmac result smoke-test
 
 要在远端运行项目，请将顶层的 `project_dir` 设为项目在控制器上的绝对路径，并替换示例中的命令和节点。如果需要在批次完成后唤醒 Agent，请先[配置回调](../skills/tarmac/references/callbacks.md)，再将上面的提交命令换成 `tarmac submit --notify-self batch.yaml`。
 
+## 更换批次通知接收方
+
+要把排队中或运行中批次的通知转交给当前 Orca 或 Paseo 会话，在接收方会话里执行以下命令。
+
+```sh
+tarmac edit --batch --notify-self <batch_id>
+tarmac show --batch <batch_id>
+```
+
+指定其他会话时，将 `--notify-self` 换成 `--notify orca:<会话ID>` 或 `--notify paseo:<Agent ID>`。回读时核对 `batch.notifier_ref` 和 `batch.notify_on`。只有显式指定 `--notify-on` 才会改变原策略，原来为 `none` 的批次仍保持静默。更换接收方只影响后续投递，不补发历史通知，也不会中断任务或调整队列。
+
 ## 调整排队顺序
 
 网页中，等待任务旁的 `#N` 是全局排队位置。点任务右侧的上下箭头或批次右上角的「…」调整顺序。临时验证可以单独移到队首，也可以先调整批内顺序，再整批前移。
