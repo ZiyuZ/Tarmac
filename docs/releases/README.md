@@ -8,6 +8,8 @@ These notes describe each release at the time it shipped. Check intervening rele
 
 | 版本 · Version | 重点 · Highlights |
 | --- | --- |
+| [v0.10.0](v0.10.0.md) | 任务编辑与重试、Orca 回调、批次通知转交 · Job edits, retries, Orca callbacks and batch handoffs |
+| [v0.9.0](v0.9.0.md) | 按名称查询资源、存储用量 · Resource lookup by name and storage usage |
 | [v0.8.0](v0.8.0.md) | 资源管理、队列排序和批次暂停 · Resources, queue ordering and batch pause |
 | [v0.7.1](v0.7.1.md) | 进度标签、独立消息、SDK 接口变更 · Progress labels, messages and breaking SDK changes |
 | [v0.7.0](v0.7.0.md) | Worker 协议、永久清理、单文件 SDK · Worker protocol, purge and vendored SDK |
