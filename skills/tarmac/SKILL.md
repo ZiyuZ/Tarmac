@@ -13,7 +13,7 @@ Use the controller CLI for scheduling and queries. The default address is `http:
 tarmac run -n train -g 1 -- uv run python train.py
 ```
 
-GPU slots default to zero. For placement constraints, check `tarmac node ls`. The working directory defaults to the current project and remote sync respects `.gitignore`. See [submission](references/submit.md) for resource flags, retries, batch fields and editing queued jobs with `tarmac edit`.
+GPU slots default to zero. For placement constraints, check `tarmac node ls`. The working directory defaults to the current project and remote sync respects `.gitignore`. See [submission](references/submit.md) for resource flags, retries, batch fields and editing queued or failed jobs with `tarmac edit`.
 
 For datasets and caches, run `tarmac resource ls --node <node_id>` from the project. See [the resource guide](references/resources.md) for uploads and path registration. Pin preparation and consumers to the same node. In Python, use `job.resource("imagenet")` to look up a resource by name.
 

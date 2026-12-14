@@ -174,6 +174,7 @@ export interface JobConfig {
   gpus: number;
   min_vram_mb: number;
   min_disk_gb: number;
+  max_retries: number;
 }
 
 export interface JobRevision {
@@ -184,6 +185,7 @@ export interface JobRevision {
 }
 
 export interface JobPatch extends Partial<JobConfig> {
+  expected_status: JobStatus;
   expected_revision: number;
   expected_attempt: number;
 }
@@ -205,7 +207,6 @@ export interface Job extends Omit<JobConfig, 'node'> {
   assigned_gpus: string[];
   execution_id?: string;
   attempt: number;
-  max_retries: number;
   exit_code?: number;
   failure_reason?: string;
   git_commit?: string;

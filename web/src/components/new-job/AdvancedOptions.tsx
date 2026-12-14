@@ -2,7 +2,7 @@ import type { Notifier } from '../../types';
 import { useI18n } from '../../i18n';
 import type { NewJobForm } from '../../hooks/useNewJobForm';
 import { FieldLabel, Input } from '../ui/input';
-import { LimitFields, TagsField } from './RequirementFields';
+import { LimitFields, RetryField, TagsField } from './RequirementFields';
 import { JobPolicies } from './JobPolicies';
 
 export function AdvancedOptions({ form, notifiers }: { form: NewJobForm; notifiers: Notifier[] }) {
@@ -58,25 +58,11 @@ export function AdvancedOptions({ form, notifiers }: { form: NewJobForm; notifie
             className="tabular-nums"
           />
         </div>
-        <div>
-          <FieldLabel htmlFor="job-max-retries">{t.newJob.maxRetries}</FieldLabel>
-          <Input
-            id="job-max-retries"
-            type="number"
-            min={0}
-            max={10}
-            value={maxRetries ?? ''}
-            placeholder={
-              form.defaults
-                ? t.newJob.inherit + ' · ' + form.defaults.default_max_retries
-                : t.newJob.inherit
-            }
-            onChange={(e) =>
-              setMaxRetries(e.target.value === '' ? undefined : Number(e.target.value))
-            }
-            className="tabular-nums"
-          />
-        </div>
+        <RetryField
+          value={maxRetries}
+          onChange={setMaxRetries}
+          placeholder={form.defaults ? t.newJob.inherit + ' · ' + form.defaults.default_max_retries : t.newJob.inherit}
+        />
         <TagsField form={form} />
       </div>
 

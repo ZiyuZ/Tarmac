@@ -26,7 +26,7 @@ func (c *Controller) handleEditJob(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "invalid job edit: expected editable fields with non-null values")
 		return
 	}
-	job, err := c.editQueuedJob(r.Context(), r.PathValue("id"), edit)
+	job, err := c.editJob(r.Context(), r.PathValue("id"), edit)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -34,7 +34,7 @@ func (c *Controller) handleEditJob(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, job)
 }
 
-func (c *Controller) editQueuedJob(ctx context.Context, id string, edit store.JobEdit) (*model.Job, error) {
+func (c *Controller) editJob(ctx context.Context, id string, edit store.JobEdit) (*model.Job, error) {
 	// Same order as claimJob. Placements computed against the previous
 	// configuration must not reach the worker after a successful edit.
 	lock := c.dispatchLock(id)
@@ -42,7 +42,7 @@ func (c *Controller) editQueuedJob(ctx context.Context, id string, edit store.Jo
 	defer lock.Unlock()
 	c.queueMu.Lock()
 	defer c.queueMu.Unlock()
-	job, err := c.store.EditQueuedJob(ctx, id, edit)
+	job, err := c.store.EditJob(ctx, id, edit)
 	if err != nil {
 		return nil, err
 	}

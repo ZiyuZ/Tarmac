@@ -240,3 +240,18 @@ CREATE TABLE job_revisions (
     PRIMARY KEY (job_id, revision)
 );
 `
+
+// Before retry limits were editable, every revision used the job's limit.
+// A missing live revision follows the last snapshot. Legacy executions
+// without a revision predate editing and belong to the initial submission.
+const retrySchema = `
+ALTER TABLE jobs ADD COLUMN retry_base INTEGER NOT NULL DEFAULT 0;
+-- An active batch can now be previewed for deletion if every job is cancelled.
+UPDATE batches SET archive_token = hex(randomblob(16)) WHERE archived = 0;
+UPDATE jobs SET config_revision = 1 + coalesce((
+    SELECT max(revision) FROM job_revisions WHERE job_id = jobs.id
+), 0) WHERE coalesce(config_revision, 0) < 1;
+UPDATE job_attempts SET config_revision = 1 WHERE coalesce(config_revision, 0) < 1;
+UPDATE job_revisions AS r SET config_json = json_insert(r.config_json, '$.max_retries', j.max_retries)
+    FROM jobs AS j WHERE r.job_id = j.id;
+`

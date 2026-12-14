@@ -10,7 +10,7 @@ import (
 	"github.com/ZiyuZ/Tarmac/internal/store"
 )
 
-func TestEditQueuedJob(t *testing.T) {
+func TestEditJob(t *testing.T) {
 	env := setupTestController(t)
 	ctx := t.Context()
 	before := &model.Job{ID: "train", Name: "train", BatchID: "b", DependsOn: []string{"prep"}, Priority: 11, CreatedAt: 100,
@@ -63,7 +63,8 @@ func TestEditJobGuardrails(t *testing.T) {
 	}
 	for _, j := range []*model.Job{
 		{ID: "pending"}, {ID: "assigned", AssignedNode: "remote"}, {ID: "bound", ExecutionID: "x"},
-		{ID: "sync", Status: model.JobStatusSyncing}, {ID: "running", Status: model.JobStatusRunning}, {ID: "failed", Status: model.JobStatusFailed},
+		{ID: "sync", Status: model.JobStatusSyncing}, {ID: "running", Status: model.JobStatusRunning},
+		{ID: "succeeded", Status: model.JobStatusSucceeded}, {ID: "cancelled", Status: model.JobStatusCancelled}, {ID: "collecting", Status: model.JobStatusCollecting},
 	} {
 		j.Name, j.BatchID, j.Command = j.ID, "b", []string{"true"}
 		if err := env.store.CreateJob(ctx, j); err != nil {
@@ -79,6 +80,7 @@ func TestEditJobGuardrails(t *testing.T) {
 	url := env.baseURL + "/api/jobs/pending"
 	for _, extra := range []string{
 		"", `,"command":[]`, `,"command":[" "]`, `,"command":["a",null]`, `,"command":["a\u0000"]`, `,"node":null`,
+		`,"max_retries":-1`, `,"max_retries":null`, `,"max_retries":1.5`,
 		`,"gpus":-1`, `,"min_disk_gb":-1`, `,"min_vram_mb":-1`, `,"require_tags":[""]`, `,"env":{"A=B":"x"}`,
 		`,"env":{"KEY":null}`, `,"env":null`, `,"priority":1,"gpus":1`, `,"gpus":1,"gpus":2`, `,"attempt":0`,
 	} {
@@ -108,7 +110,7 @@ func TestEditAndDispatchMutuallyExclusive(t *testing.T) {
 		claimed <- err
 	}()
 	close(ready)
-	_, editErr := env.ctrl.editQueuedJob(ctx, j.ID, store.JobEdit{ExpectedRevision: 1, ExpectedAttempt: new(0), Command: []string{"new"}})
+	_, editErr := env.ctrl.editJob(ctx, j.ID, store.JobEdit{ExpectedRevision: 1, ExpectedAttempt: new(0), Command: []string{"new"}})
 	dispatchErr := <-claimed
 	current, err := env.store.GetJob(ctx, j.ID)
 	if err != nil {

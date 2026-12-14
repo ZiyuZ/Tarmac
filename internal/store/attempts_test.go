@@ -9,7 +9,8 @@ import (
 	"github.com/ZiyuZ/Tarmac/internal/model"
 )
 
-const dropJobRevisions = `DROP TABLE job_revisions;
+const dropRetryBase = `ALTER TABLE jobs DROP COLUMN retry_base;`
+const dropJobRevisions = dropRetryBase + `DROP TABLE job_revisions;
 ALTER TABLE jobs DROP COLUMN config_revision;
 ALTER TABLE job_attempts DROP COLUMN config_revision;
 `

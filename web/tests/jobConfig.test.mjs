@@ -4,11 +4,11 @@ import { canEditJob, editConflict, environmentValid, formatCommand, jobPatch, sc
 
 const config = {
   command: ['python', 'train v2.py', '--fast', '--tag', '', "data's $VAR"],
-  node: 'auto', gpus: 1, min_vram_mb: 0, min_disk_gb: 20,
+  node: 'auto', max_retries: 2, gpus: 1, min_vram_mb: 0, min_disk_gb: 20,
   env: { KEY: 'secret', DROP: '1' }, require_tags: ['cuda'],
 };
 const job = { ...config, node_req: config.node, status: 'queued', attempt: 2, config_revision: 4 };
-const expected = { expected_revision: 4, expected_attempt: 2 };
+const expected = { expected_status: 'queued', expected_revision: 4, expected_attempt: 2 };
 
 test('an unassigned retry can be edited until either its attempt, revision or dispatch changes', () => {
   assert.equal(canEditJob(job), true);
@@ -53,4 +53,16 @@ test('environment entries support empty values but reject invalid or duplicate k
   assert.equal(environmentValid([entry, entry]), false);
   for (const key of [' ', '', 'bad=key', 'bad\0key']) assert.equal(environmentValid([{ key, value: 'x' }]), false);
   assert.equal(environmentValid([{ ...entry, value: 'bad\0value' }]), false);
+});
+
+test('failed jobs keep their execution when editing and can disable retries explicitly', () => {
+  const failed = { ...job, status: 'failed', execution_id: 'last', assigned_node: 'worker' };
+  assert.equal(canEditJob(failed), true);
+  assert.equal(editConflict(failed, job), true);
+  assert.equal(editConflict(job, failed), true);
+  assert.deepEqual(jobPatch(failed, { ...config, max_retries: 0 }), { ...expected, expected_status: 'failed', max_retries: 0 });
+  assert.equal(jobPatch(failed, config), undefined);
+  for (const status of ['collecting', 'blocked', 'cancelled', 'succeeded']) {
+    assert.equal(canEditJob({ ...failed, status }), false);
+  }
 });

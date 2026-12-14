@@ -21,6 +21,7 @@ export function BatchPurgeDialog({ batches, jobs, onClose, onRefresh }: Props) {
   const p = t.purge;
   const feedback = useFeedback();
   // Freeze selection at preview time. New archives must never join a confirmed purge.
+  const cancelledOnly = batches.length === 1 && !batches[0].archived;
   const [selection, setSelection] = useState(new Set<string>());
   const [ids, setIds] = useState<string[] | null>(() => batches.length === 1 ? [batches[0].id] : null);
   const [rows, setRows] = useState<PurgeResult[]>([]);
@@ -57,7 +58,7 @@ export function BatchPurgeDialog({ batches, jobs, onClose, onRefresh }: Props) {
   useEffect(() => {
     if (!ids || finished) return;
     const controller = new AbortController();
-    api.previewPurge(ids, controller.signal)
+    api.previewPurge(ids, controller.signal, cancelledOnly)
       .then(({ batches }) => {
         if (controller.signal.aborted) return;
         const returned = new Set(batches.map((row) => row.id));
@@ -71,7 +72,7 @@ export function BatchPurgeDialog({ batches, jobs, onClose, onRefresh }: Props) {
         if (!controller.signal.aborted) setError(errMessage(err));
       });
     return () => controller.abort();
-  }, [ids, finished]);
+  }, [ids, finished, cancelledOnly]);
 
   const ready = rows.filter((row): row is PurgeResult & { token: string } =>
     row.status === 'preview' && !!row.token);
@@ -85,7 +86,7 @@ export function BatchPurgeDialog({ batches, jobs, onClose, onRefresh }: Props) {
     setSending(true);
     try {
       const tokens = Object.fromEntries(ready.map(({ id, token }) => [id, token]));
-      const { batches: results } = await api.purgeBatches(tokens);
+      const { batches: results } = await api.purgeBatches(tokens, cancelledOnly);
       if (results.length === ready.length && results.every((row) => row.status === 'deleted')) {
         feedback.success(interpolate(p.deleted, { count: results.length }));
         onClose();

@@ -12,10 +12,11 @@ import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover';
 
-export function RunDetails({ job, nodes, selectedRevision, onRefresh }: {
+export function RunDetails({ job, nodes, selectedRevision, onRefresh, purgePending }: {
   job: Job;
   nodes: Node[];
   selectedRevision?: number;
+  purgePending?: boolean;
   onRefresh: () => void;
 }) {
   const { t } = useI18n();
@@ -54,12 +55,9 @@ export function RunDetails({ job, nodes, selectedRevision, onRefresh }: {
               {job.assigned_node || t.jobDetail.unassigned}
             </dd>
             <dt>{t.jobDetail.attempt}</dt>
-            <dd className="tabular-nums">
-              {job.attempt || '—'}
-              {job.attempt > 0 && job.attempt <= job.max_retries + 1 && job.max_retries > 0 && (
-                <span className="text-[var(--text-muted)]"> / {job.max_retries + 1}</span>
-              )}
-            </dd>
+            <dd className="tabular-nums">{job.attempt || '—'}</dd>
+            <dt>{t.newJob.maxRetries}</dt>
+            <dd className="tabular-nums">{job.max_retries}</dd>
             {!!job.started_at && (
               <>
                 <dt>{t.jobDetail.started}</dt>
@@ -72,7 +70,7 @@ export function RunDetails({ job, nodes, selectedRevision, onRefresh }: {
             <Button size="sm" variant="ghost" onClick={() => show('history')}>
               <History className="size-3.5" />{t.jobConfig.history}
             </Button>
-            {canEditJob(job) && (
+            {!purgePending && canEditJob(job) && (
               <Button size="sm" variant="outline" onClick={() => show('edit')}>
                 <Pencil className="size-3.5" />{t.jobConfig.edit}
               </Button>

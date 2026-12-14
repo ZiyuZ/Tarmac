@@ -42,6 +42,8 @@ Cancel with `tarmac cancel <job_id>`. If it returns `cancelling`, check `show` u
 
 `tarmac archive <batch_id>` moves a finished batch out of the active list and preserves its files and records. Restore it with `tarmac unarchive <batch_id>`. Archiving alone frees no job storage.
 
+When every job in an active batch is cancelled, the trash button next to **Archive** opens a deletion preview. The CLI requires archiving first.
+
 1. Copy results you need outside the job directory. Preview IDs and known sizes with `tarmac purge --dry-run -t <batch_id>`. Offline workers can leave estimates incomplete.
 2. For permanent deletion, run `tarmac purge <batch_id>` and type `yes` in the terminal. You can list several IDs. The `--archived` option selects every batch archived at execution time.
 3. Check each status. `blocked` means deletion could not start. `pending` means cleanup will retry and some files may already be gone. Only `deleted` confirms removal of logs, artifacts, job outputs and database records. Project files and shared workspaces remain.

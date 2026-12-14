@@ -82,7 +82,8 @@ export function useBatchFilter(batches: Batch[], jobs: Job[], labels: Record<Job
         if (!visibleJobs.length && !(batchMatches && status === 'all')) return [];
         const counts = countJobs(visibleJobs);
         const busy = allJobs.some((j) => !isTerminalStatus(j.status));
-        return [{ batch, visibleJobs, counts, busy }];
+        const allCancelled = allJobs.length > 0 && allJobs.every((j) => j.status === 'cancelled');
+        return [{ batch, visibleJobs, counts, busy, allCancelled }];
       }),
     [matches, status],
   );

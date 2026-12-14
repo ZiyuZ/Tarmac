@@ -890,9 +890,6 @@ func (c *Controller) submitJobs(ctx context.Context, opts batchOptions, requests
 		if req.MaxRetries != nil {
 			maxRetries = *req.MaxRetries
 		}
-		if maxRetries < 0 {
-			return nil, fmt.Errorf("%w: job %q max_retries must be >= 0", model.ErrInvalidInput, req.Name)
-		}
 		jobs = append(jobs, &model.Job{
 			ID:             "j-" + randomHex(6),
 			BatchID:        batch.ID,
@@ -1027,12 +1024,17 @@ func (c *Controller) handleCancelJob(w http.ResponseWriter, r *http.Request) {
 }
 
 func (c *Controller) handleRetryJob(w http.ResponseWriter, r *http.Request) {
+	// Serialize requeue and event publication with edits and placement.
+	c.queueMu.Lock()
 	job, restored, err := c.store.RetryJob(r.Context(), r.PathValue("id"))
+	if err == nil {
+		c.publishQueuedJobs(restored, job)
+	}
+	c.queueMu.Unlock()
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	c.publishQueuedJobs(restored, job)
 	writeJSON(w, http.StatusOK, job)
 }
 

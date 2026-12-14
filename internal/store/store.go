@@ -66,13 +66,13 @@ func Open(dbPath string) (*Store, error) {
 	return &Store{db: db}, nil
 }
 
-const currentSchemaVersion = 14
+const currentSchemaVersion = 15
 
 var requiredSchemaColumns = map[string][]string{
 	"external_resources": {"node_id", "project", "name", "path", "token"},
 	"nodes":              {"id", "kind", "auto_connect", "resource_root", "worker_url", "cpu_percent", "mem_used_mb", "disk_free_gb", "os_info", "hostname"},
 	"batches":            {"id", "on_failure", "notify_on", "summary_cursor_at", "archived_at", "archive_token", "purge_pending", "purge_error", "paused"},
-	"jobs":               {"storage_id", "id", "batch_id", "name", "sync_summary_json", "status", "clean_workspace", "inject_python", "attempt", "execution_id", "silent_cancel", "config_revision"},
+	"jobs":               {"storage_id", "id", "batch_id", "name", "sync_summary_json", "status", "clean_workspace", "inject_python", "attempt", "execution_id", "silent_cancel", "config_revision", "retry_base", "max_retries"},
 	"job_attempts":       {"storage_id", "job_id", "output_dir", "output_removed", "attempt", "execution_id", "status", "assigned_node", "exit_code", "failure_reason", "started_at", "finished_at", "config_revision"},
 	"job_revisions":      {"job_id", "revision", "changed_at", "config_json"},
 	"job_deps":           {"job_id", "depends_on_job_id"},
@@ -104,7 +104,7 @@ func initOrValidateSchema(db *sql.DB, dsn string) error {
 		if tables != 0 {
 			return fmt.Errorf("incompatible database schema at %s (unversioned): please remove or rename this file and restart tarmac server", dbLoc)
 		}
-		if _, err := tx.Exec(schemaSQL + purgeSchema + storageSchema + nodeConnectionSchema + batchPauseSchema + resourceSchema + externalResourceSchema + jobRevisionSchema); err != nil {
+		if _, err := tx.Exec(schemaSQL + purgeSchema + storageSchema + nodeConnectionSchema + batchPauseSchema + resourceSchema + externalResourceSchema + jobRevisionSchema + retrySchema); err != nil {
 			return fmt.Errorf("init schema: %w", err)
 		}
 	case 1:
@@ -187,6 +187,11 @@ func initOrValidateSchema(db *sql.DB, dsn string) error {
 	case 13:
 		if _, err := tx.Exec(jobRevisionSchema); err != nil {
 			return fmt.Errorf("upgrade job revisions in %s: %w", dbLoc, err)
+		}
+		fallthrough
+	case 14:
+		if _, err := tx.Exec(retrySchema); err != nil {
+			return fmt.Errorf("upgrade job retries in %s: %w", dbLoc, err)
 		}
 	case currentSchemaVersion:
 	default:
@@ -619,13 +624,13 @@ func insertBatch(ctx context.Context, db executor, b *model.Batch, ifMissing boo
 			id, project_dir, on_failure, notify_on, notifier_ref,
 			notify_debounce_sec, summary_cursor_at, archived, created_at, updated_at, paused, archived_at, archive_token
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? THEN ? ELSE 0 END,
-			CASE WHEN ? THEN hex(randomblob(16)) ELSE '' END)`
+			hex(randomblob(16)))`
 	if ifMissing {
 		query += " ON CONFLICT(id) DO NOTHING"
 	}
 	_, err := db.ExecContext(ctx, query,
 		b.ID, b.ProjectDir, string(b.OnFailure), string(b.NotifyOn), b.NotifierRef,
-		b.NotifyDebounceSec, b.SummaryCursorAt, boolToInt(b.Archived), b.CreatedAt, b.UpdatedAt, b.Paused, b.Archived, now, b.Archived,
+		b.NotifyDebounceSec, b.SummaryCursorAt, boolToInt(b.Archived), b.CreatedAt, b.UpdatedAt, b.Paused, b.Archived, now,
 	)
 	if err != nil {
 		if isUniqueConstraintErr(err) {
@@ -733,7 +738,7 @@ func (s *Store) ArchiveCompletedBatches(ctx context.Context, ids []string, cutof
 // starts the batch can no longer safely be restored.
 func (s *Store) RestoreBatch(ctx context.Context, id string) (*model.Batch, error) {
 	b, err := scanBatch(s.db.QueryRowContext(ctx, `
-		UPDATE batches SET archived = 0, archived_at = 0, archive_token = '', updated_at = ?
+		UPDATE batches SET archived = 0, archived_at = 0, archive_token = hex(randomblob(16)), updated_at = ?
 		WHERE id = ? AND purge_pending = 0 RETURNING `+batchSelectCols, model.NowUnix(), id))
 	if errors.Is(err, sql.ErrNoRows) {
 		if _, err := s.GetBatch(ctx, id); err != nil {
@@ -837,14 +842,14 @@ func insertJob(ctx context.Context, db executor, j *model.Job) error {
 			assigned_node, assigned_gpus_json, execution_id, attempt, max_retries,
 			exit_code, failure_reason, git_commit, git_dirty, git_diff, sync_summary_json,
 			storage_id, output_dir, artifacts_json, progress_json,
-			started_at, finished_at, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			started_at, finished_at, created_at, updated_at, config_revision, retry_base
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		j.ID, j.BatchID, j.Name, cmdJSON, j.WorkDir, boolToInt(j.CleanWorkspace), j.InjectPython, j.NodeReq, reqTagsJSON,
 		j.GPUs, j.MinVRAMMB, j.MinDiskGB, j.CollectGlob, envJSON, j.Priority, string(j.Status),
 		j.AssignedNode, assignedGPUsJSON, j.ExecutionID, j.Attempt, j.MaxRetries,
 		exitCode, j.FailureReason, j.GitCommit, boolToInt(j.GitDirty), j.GitDiff, syncSummaryJSON,
 		j.StorageID, j.OutputDir, artifactsJSON, progressJSON,
-		j.StartedAt, j.FinishedAt, j.CreatedAt, j.UpdatedAt,
+		j.StartedAt, j.FinishedAt, j.CreatedAt, j.UpdatedAt, j.ConfigRevision, j.RetryBase,
 	)
 	if err != nil {
 		if isUniqueConstraintErr(err) {
@@ -861,7 +866,7 @@ const jobSelectCols = `
 	assigned_node, assigned_gpus_json, execution_id, attempt, max_retries,
 	exit_code, failure_reason, git_commit, git_dirty, git_diff, sync_summary_json,
 	storage_id, output_dir, artifacts_json, progress_json,
-	started_at, finished_at, created_at, updated_at, silent_cancel, config_revision,
+	started_at, finished_at, created_at, updated_at, silent_cancel, config_revision, retry_base,
 	CASE WHEN status IN ('queued','syncing') THEN (SELECT paused FROM batches WHERE id = jobs.batch_id) ELSE 0 END`
 
 // GetJob fetches a job by ID (including its DependsOn list).
@@ -985,13 +990,13 @@ func updateJob(ctx context.Context, db executor, j *model.Job) error {
 	res, err := db.ExecContext(ctx, `
 		UPDATE jobs SET
 			clean_workspace = ?, status = ?, assigned_node = ?, assigned_gpus_json = ?,
-			execution_id = ?, attempt = ?, max_retries = ?, exit_code = ?, failure_reason = ?,
+			execution_id = ?, attempt = ?, retry_base = ?, exit_code = ?, failure_reason = ?,
 			git_commit = ?, git_dirty = ?, git_diff = ?, sync_summary_json = ?, storage_id = ?, output_dir = ?, artifacts_json = ?,
 			progress_json = ?, started_at = ?, finished_at = ?, updated_at = ?,
 			silent_cancel = CASE WHEN ? THEN 0 WHEN ? THEN 1 ELSE silent_cancel END
 		WHERE id = ? AND config_revision = ?`,
 		boolToInt(j.CleanWorkspace), string(j.Status), j.AssignedNode, assignedGPUsJSON,
-		j.ExecutionID, j.Attempt, j.MaxRetries, exitCode, j.FailureReason,
+		j.ExecutionID, j.Attempt, j.RetryBase, exitCode, j.FailureReason,
 		j.GitCommit, boolToInt(j.GitDirty), j.GitDiff, syncSummaryJSON, j.StorageID, j.OutputDir, artifactsJSON,
 		progressJSON, j.StartedAt, j.FinishedAt, j.UpdatedAt,
 		j.Status == model.JobStatusQueued && j.ExecutionID == "", j.CancelAcknowledged(), j.ID, j.ConfigRevision,
@@ -1022,7 +1027,7 @@ func scanJob(row scanner) (*model.Job, error) {
 		&j.AssignedNode, &assignedGPUsJSON, &j.ExecutionID, &j.Attempt, &j.MaxRetries,
 		&exitCode, &j.FailureReason, &j.GitCommit, &gitDirty, &j.GitDiff, &syncSummaryJSON,
 		&j.StorageID, &j.OutputDir, &artifactsJSON, &progressJSON,
-		&j.StartedAt, &j.FinishedAt, &j.CreatedAt, &j.UpdatedAt, &j.SilentCancel, &j.ConfigRevision, &j.BatchPaused,
+		&j.StartedAt, &j.FinishedAt, &j.CreatedAt, &j.UpdatedAt, &j.SilentCancel, &j.ConfigRevision, &j.RetryBase, &j.BatchPaused,
 	)
 	if err != nil {
 		return nil, err

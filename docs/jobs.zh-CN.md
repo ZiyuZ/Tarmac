@@ -81,14 +81,16 @@ tarmac resume <batch_id>
 
 暂停状态在重启后保留。暂停期间可以调序，恢复时按最新顺序派发。要停止某个运行中的任务，用 `tarmac cancel <job_id>`。
 
-## 编辑排队中的任务
+## 编辑和重试任务
 
-用 `tarmac edit` 可以原地修改仍在控制器排队的任务，包括等待派发的重试。任务必须处于 `queued` 状态，且尚未分配节点和执行 ID。已进入 Worker 队列的任务不能编辑。
+可以编辑已失败的任务，或尚未分配节点和执行 ID 的排队任务。网页端在「运行详情」中选择「编辑任务」。失败任务保存后仍保持失败状态，点击「重试」或执行 `tarmac retry <job_id>` 即可重新排队。任务 ID、批次、依赖、通知配置及执行历史都会保留。
 
 ```sh
-tarmac edit -g 1 --env BATCH_SIZE=16 <job_id> -- uv run python train.py
+tarmac edit --retries 1 -g 1 --env BATCH_SIZE=16 <job_id> -- uv run python train.py
 tarmac history -t <job_id>
 ```
+
+`--retries 1` 表示本轮失败后最多再试一次，`0` 表示关闭自动重试。手动重试会重新计算次数，历史执行编号继续递增。自动重试期间不发送最终失败通知。可在「设置」中或用 `tarmac settings --default-max-retries 1` 设置新任务的默认值（0–10）。
 
 省略 `--` 和后面的命令即可保留原命令。每次执行都会记录所用配置的版本号 `config_revision`。`history -t` 从新到旧列出各版本及对应的执行编号。省略 `-t` 可查看完整 JSON，包含命令和任务环境变量值，分享前请移除敏感信息。
 

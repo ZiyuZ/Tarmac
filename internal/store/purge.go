@@ -26,7 +26,10 @@ func checkNotPurging(ctx context.Context, tx *sql.Tx, batchID string) error {
 
 // Even a pinned node can move between storage roots across retries.
 const purgeEligible = `
-    archived = 1 AND EXISTS (SELECT 1 FROM jobs WHERE batch_id = batches.id)
+    EXISTS (SELECT 1 FROM jobs WHERE batch_id = batches.id)
+    AND (archived = 1 OR NOT EXISTS (
+        SELECT 1 FROM jobs WHERE batch_id = batches.id AND status <> 'cancelled'
+    ))
     AND NOT EXISTS (
         SELECT 1 FROM jobs j WHERE j.batch_id = batches.id AND (
             j.status NOT IN ('succeeded','failed','cancelled','blocked')
@@ -43,26 +46,27 @@ const purgeEligible = `
 func (s *Store) PurgeCandidate(ctx context.Context, id string) (*model.Batch, error) {
 	b, err := scanBatch(s.db.QueryRowContext(ctx, `SELECT `+batchSelectCols+` FROM batches WHERE id = ? AND `+purgeEligible, id))
 	if err == sql.ErrNoRows {
-		return nil, fmt.Errorf("%w: batch is not archived, has active dependents or lacks worker history", model.ErrConflict)
+		return nil, fmt.Errorf("%w: batch must be archived or entirely cancelled, have complete worker history and no active dependents", model.ErrConflict)
 	}
 	return b, err
 }
 
-// A claim persists across restarts. It freezes the archive before the first
-// filesystem operation. The token changes even for two archives in one second.
+// Freeze the batch before the first filesystem operation. An explicitly
+// confirmed cancelled batch joins the same recovery loop as other archives.
 func (s *Store) ClaimPurge(ctx context.Context, id, token string) error {
 	if token == "" {
-		return fmt.Errorf("%w: preview the archive before deletion", model.ErrConflict)
+		return fmt.Errorf("%w: preview the batch before deletion", model.ErrConflict)
 	}
-	res, err := s.db.ExecContext(ctx, `UPDATE batches SET purge_pending = 1
-        WHERE id = ? AND archive_token = ? AND `+purgeEligible, id, token)
+	res, err := s.db.ExecContext(ctx, `UPDATE batches SET purge_pending = 1, archived = 1,
+        archived_at = CASE WHEN archived = 1 THEN archived_at ELSE ? END
+        WHERE id = ? AND archive_token = ? AND `+purgeEligible, model.NowUnix(), id, token)
 	if err != nil {
 		return err
 	}
 	if n, err := res.RowsAffected(); err != nil {
 		return err
 	} else if n != 1 {
-		return fmt.Errorf("%w: archive changed or still in use", model.ErrConflict)
+		return fmt.Errorf("%w: batch changed or still in use", model.ErrConflict)
 	}
 	return nil
 }

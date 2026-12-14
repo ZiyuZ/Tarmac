@@ -12,6 +12,7 @@ import (
 
 // Absent fields are unchanged. An empty map or slice clears the corresponding field.
 type JobEdit struct {
+	ExpectedStatus   model.JobStatus   `json:"expected_status"`
 	ExpectedRevision int               `json:"expected_revision"`
 	ExpectedAttempt  *int              `json:"expected_attempt"`
 	Command          []string          `json:"command"`
@@ -21,19 +22,24 @@ type JobEdit struct {
 	GPUs             *int              `json:"gpus"`
 	MinVRAMMB        *int              `json:"min_vram_mb"`
 	MinDiskGB        *int              `json:"min_disk_gb"`
+	MaxRetries       *int              `json:"max_retries"`
 }
 
 func (edit JobEdit) apply(job *model.Job) error {
 	if edit.ExpectedRevision < 1 || edit.ExpectedAttempt == nil || *edit.ExpectedAttempt < 0 {
 		return fmt.Errorf("%w: expected_revision and expected_attempt are required", model.ErrInvalidInput)
 	}
-	if job.Status != model.JobStatusQueued || job.ExecutionID != "" || job.AssignedNode != "" {
-		return fmt.Errorf("%w: only jobs awaiting dispatch can be edited", model.ErrConflict)
+	pending := job.Status == model.JobStatusQueued && job.ExecutionID == "" && job.AssignedNode == ""
+	if !pending && job.Status != model.JobStatusFailed {
+		return fmt.Errorf("%w: only failed jobs or jobs awaiting dispatch can be edited", model.ErrConflict)
 	}
-	if job.ConfigRevision != edit.ExpectedRevision || job.Attempt != *edit.ExpectedAttempt {
-		return fmt.Errorf("%w: job configuration or attempt changed, reload before editing", model.ErrConflict)
+	// Retrying changes failed to queued before either counter advances.
+	if job.ConfigRevision != edit.ExpectedRevision || job.Attempt != *edit.ExpectedAttempt ||
+		(edit.ExpectedStatus != "" && edit.ExpectedStatus != job.Status) {
+		return fmt.Errorf("%w: job changed, reload before editing", model.ErrConflict)
 	}
-	if edit.Command == nil && edit.Env == nil && edit.RequireTags == nil && edit.Node == nil && edit.GPUs == nil && edit.MinVRAMMB == nil && edit.MinDiskGB == nil {
+	if edit.Command == nil && edit.Env == nil && edit.RequireTags == nil && edit.Node == nil &&
+		edit.GPUs == nil && edit.MinVRAMMB == nil && edit.MinDiskGB == nil && edit.MaxRetries == nil {
 		return fmt.Errorf("%w: no editable fields supplied", model.ErrInvalidInput)
 	}
 	if edit.Command != nil {
@@ -60,10 +66,13 @@ func (edit JobEdit) apply(job *model.Job) error {
 	if edit.MinDiskGB != nil {
 		job.MinDiskGB = *edit.MinDiskGB
 	}
+	if edit.MaxRetries != nil {
+		job.MaxRetries = *edit.MaxRetries
+	}
 	return job.Config().Validate()
 }
 
-func (s *Store) EditQueuedJob(ctx context.Context, id string, edit JobEdit) (*model.Job, error) {
+func (s *Store) EditJob(ctx context.Context, id string, edit JobEdit) (*model.Job, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -71,6 +80,9 @@ func (s *Store) EditQueuedJob(ctx context.Context, id string, edit JobEdit) (*mo
 	defer tx.Rollback()
 	job, err := getJob(ctx, tx, id)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkNotPurging(ctx, tx, job.BatchID); err != nil {
 		return nil, err
 	}
 	before := job.Config()
@@ -103,8 +115,8 @@ func (s *Store) EditQueuedJob(ctx context.Context, id string, edit JobEdit) (*mo
 	}
 	job.ConfigRevision++
 	_, err = tx.ExecContext(ctx, `UPDATE jobs SET command_json=?,env_json=?,node_req=?,require_tags_json=?,gpus=?,
-        min_vram_mb=?,min_disk_gb=?,config_revision=?,updated_at=? WHERE id=?`,
-		string(cmd), string(env), job.NodeReq, string(tags), job.GPUs, job.MinVRAMMB, job.MinDiskGB, job.ConfigRevision, job.UpdatedAt, id)
+        min_vram_mb=?,min_disk_gb=?,max_retries=?,config_revision=?,updated_at=? WHERE id=?`,
+		string(cmd), string(env), job.NodeReq, string(tags), job.GPUs, job.MinVRAMMB, job.MinDiskGB, job.MaxRetries, job.ConfigRevision, job.UpdatedAt, id)
 	if err != nil {
 		return nil, err
 	}

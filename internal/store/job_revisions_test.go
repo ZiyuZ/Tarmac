@@ -40,7 +40,7 @@ func TestJobRevisionsAcrossRetriesAndUpgrade(t *testing.T) {
 		t.Fatalf("upgrade: %+v, %v", queued, err)
 	}
 	edit := JobEdit{ExpectedRevision: 1, ExpectedAttempt: new(1), Command: []string{"python", "train.py"}, Env: map[string]string{}, Node: new(""), GPUs: new(0)}
-	next, err := s.EditQueuedJob(ctx, j.ID, edit)
+	next, err := s.EditJob(ctx, j.ID, edit)
 	if err != nil || next.ConfigRevision != 2 || next.NodeReq != "auto" || next.GPUs != 0 || len(next.Env) != 0 {
 		t.Fatalf("edit: %+v, %v", next, err)
 	}
@@ -54,7 +54,7 @@ func TestJobRevisionsAcrossRetriesAndUpgrade(t *testing.T) {
 	}
 	edit.ExpectedRevision = 2
 	edit.Command = []string{"stale"}
-	if _, err := s.EditQueuedJob(ctx, j.ID, edit); !errors.Is(err, model.ErrConflict) {
+	if _, err := s.EditJob(ctx, j.ID, edit); !errors.Is(err, model.ErrConflict) {
 		t.Fatalf("stale attempt: %v", err)
 	}
 	next.Attempt, next.ExecutionID, next.Status = 3, "third", model.JobStatusRunning
@@ -93,7 +93,7 @@ func TestEditAtomicityAndConcurrentEdits(t *testing.T) {
 	if _, err := s.db.Exec(`CREATE TRIGGER fail_edit AFTER UPDATE ON jobs BEGIN SELECT RAISE(ABORT,'storage failure'); END;`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.EditQueuedJob(ctx, "j", edit); err == nil {
+	if _, err := s.EditJob(ctx, "j", edit); err == nil {
 		t.Fatal("expected write failure")
 	}
 	if h, err := s.ListJobRevisions(ctx, "j"); err != nil || len(h) != 1 || !h[0].Config.Equal(job.Config()) {
@@ -104,7 +104,7 @@ func TestEditAtomicityAndConcurrentEdits(t *testing.T) {
 	}
 	results := make(chan error, 2)
 	for range 2 {
-		go func() { _, err := s.EditQueuedJob(ctx, "j", edit); results <- err }()
+		go func() { _, err := s.EditJob(ctx, "j", edit); results <- err }()
 	}
 	a, b := <-results, <-results
 	if a != nil {
@@ -112,5 +112,52 @@ func TestEditAtomicityAndConcurrentEdits(t *testing.T) {
 	}
 	if a != nil || !errors.Is(b, model.ErrConflict) {
 		t.Fatalf("concurrent edits: %v, %v", a, b)
+	}
+}
+
+func TestUpgradeZeroJobRevisionsAndRetryConfig(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "v14.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateBatch(ctx, &model.Batch{ID: "b"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"original", "edited"} {
+		j := &model.Job{ID: id, BatchID: "b", Name: id, Command: []string{"old"}, Status: model.JobStatusFailed, ExecutionID: id, Attempt: 1, MaxRetries: 3}
+		if err := s.CreateJob(ctx, j); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.db.Exec(dropRetryBase + `
+		INSERT INTO job_revisions(job_id, revision, changed_at, config_json)
+		  VALUES('edited', 1, 20, '{"command":["old"]}');
+		UPDATE jobs SET command_json='["new"]' WHERE id='edited';
+		UPDATE jobs SET config_revision=0;
+		UPDATE job_attempts SET config_revision=0;
+		PRAGMA user_version=14;`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	for id, rev := range map[string]int{"original": 1, "edited": 2} {
+		job, err := s.EditJob(ctx, id, JobEdit{ExpectedRevision: rev, ExpectedAttempt: new(1), MaxRetries: new(0)})
+		if err != nil || job.ConfigRevision != rev+1 || job.Status != model.JobStatusFailed || job.MaxRetries != 0 {
+			t.Fatalf("%s: %+v %v", id, job, err)
+		}
+		rows, err := s.ListJobRevisions(ctx, id)
+		if err != nil || len(rows) != rev+1 || rows[0].Config.MaxRetries != 0 || rows[rev].Config.MaxRetries != 3 ||
+			!slices.Equal(rows[rev].Attempts, []int{1}) || len(rows[0].Attempts) != 0 {
+			t.Fatalf("%s history %+v: %v", id, rows, err)
+		}
 	}
 }

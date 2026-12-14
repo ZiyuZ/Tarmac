@@ -148,16 +148,16 @@ export const api = {
     request<{ batch: Batch; jobs: Job[] }>(`/api/batches/${encodeURIComponent(id)}`),
   getBatchMetricsSummary: (id: string) =>
     request<BatchMetricsSummary>(`/api/batches/${encodeURIComponent(id)}/metrics-summary`),
-  previewPurge: (ids: string[], signal: AbortSignal) =>
+  previewPurge: (ids: string[], signal: AbortSignal, cancelledOnly: boolean) =>
     request<PurgeResponse>('/api/batches/purge', {
       method: 'POST',
-      body: JSON.stringify({ ids, dry_run: true }),
+      body: JSON.stringify({ ids, dry_run: true, cancelled_only: cancelledOnly }),
       signal,
     }),
-  purgeBatches: (tokens: Record<string, string>) =>
+  purgeBatches: (tokens: Record<string, string>, cancelledOnly: boolean) =>
     request<PurgeResponse>('/api/batches/purge', {
       method: 'POST',
-      body: JSON.stringify({ ids: Object.keys(tokens), tokens, dry_run: false }),
+      body: JSON.stringify({ ids: Object.keys(tokens), tokens, dry_run: false, cancelled_only: cancelledOnly }),
     }),
   archiveCompleted: (ids: string[]) =>
     request<{ archived: string[]; count: number }>('/api/batches/archive-completed', {

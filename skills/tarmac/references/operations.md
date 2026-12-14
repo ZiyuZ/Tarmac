@@ -25,6 +25,8 @@ Use `tarmac pause <batch_id>` to hold future dispatches for a batch. Jobs alread
 
 For a queue change, verify the IDs with `tarmac status` and choose the requested scope. A batch move affects only jobs currently awaiting dispatch (`queued` with no `execution_id`). It preserves dependencies and running work. Use `--back` for the end of the queue. Single jobs also support `--up`, `--down` and `--pos N` (zero-based within the chosen scope). If a queued job already has an execution ID, an unscoped single-job move acts on that worker's local queue.
 
+Use `tarmac settings` to inspect `default_max_retries`. Only on request, set it with `tarmac settings --default-max-retries N` (0–10). It affects new submissions. For an individual job use `tarmac edit --retries N <job_id>`.
+
 Read `GET /api/settings` for the controller-wide archive policy. Change it only on request. Send `PUT /api/settings` with `{"auto_archive_hours":72}` for 3 days. Valid hours are 0 (off, the default), 24, 72 and 168. The controller checks on startup, on policy changes and every minute. Enabling it can archive existing batches immediately. The timer starts at the last job's completion or the last restore, whichever came later. A successful append or retry restores the batch automatically. Archiving preserves all logs and artifacts.
 
 ```bash
@@ -45,7 +47,9 @@ tarmac service logs server|worker [-f] [-n 100]   # Linux (journalctl)
 
 `GET /api/settings` includes `ui`. Send only changed fields to `PUT /api/settings`. For example, `{"ui":{"metricsView":"table","sort":{"key":"","ascending":true}}}` sorts the coordinate column ascending. The controller shares theme, language, chart layout, precision, table orientation (`metricsTransposed` for a job and `comparisonTransposed` for a batch), sorting, project metrics and saved filters across browsers. Change these only when requested. Set `palette` to `default`, `tokyo` or `one`. Switching `theme` between `light` and `dark` keeps the selected palette family. Keep secrets out of saved filters.
 
-### Permanently delete archived batches
+### Permanently delete batches
+
+The web app also offers direct deletion for active batches whose jobs are all cancelled. The CLI purge command requires archived batches.
 
 - Use `tarmac purge --dry-run <batch_id> [<batch_id> ...]` to inspect the scope and known file sizes. A preview error can mean a worker was unreachable and the estimate is incomplete.
 - Only with explicit authorization for permanent deletion, run `tarmac purge --yes <batch_id> [<batch_id> ...]`. Use `--archived` instead of IDs only when authorized to delete **every** archived batch. Each invocation selects the current archives. For a reviewed subset use its exact IDs.

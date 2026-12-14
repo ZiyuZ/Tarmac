@@ -365,8 +365,12 @@ func (c *Controller) reconcileOrphanedJobs(ctx context.Context, nodeID string, a
 			} else {
 				job.FailureReason = "worker lost execution (restarted or crashed)"
 				job.FinishedAt = model.NowUnix()
-				if st == model.JobStatusQueued || st == model.JobStatusSyncing || job.Attempt <= job.MaxRetries {
+				if st == model.JobStatusQueued || st == model.JobStatusSyncing {
+					// Keep the lost reservation in history without charging a run.
+					job.RetryBase++
 					save = c.store.RequeueFailedJob
+				} else {
+					save = c.saveExecutionOutcome
 				}
 			}
 			if err := save(ctx, job); err != nil {
@@ -496,7 +500,6 @@ func (c *Controller) reconcileCompletedExec(ctx context.Context, client transpor
 	job.Artifacts = c.collectArtifacts(ctx, client, job, exec.ExecutionID)
 	c.collectFinalLog(ctx, client, job, exec.ExecutionID)
 
-	save := c.store.UpdateJob
 	if exec.Cancelled {
 		job.Status = model.JobStatusCancelled
 	} else if exec.ExitCode != nil && *exec.ExitCode == 0 {
@@ -510,12 +513,9 @@ func (c *Controller) reconcileCompletedExec(ctx context.Context, client transpor
 		} else if exec.ExitCode != nil {
 			job.FailureReason = fmt.Sprintf("exit %d", *exec.ExitCode)
 		}
-		if job.Attempt <= job.MaxRetries {
-			save = c.store.RequeueFailedJob
-		}
 	}
 
-	if err := save(ctx, job); err != nil {
+	if err := c.saveExecutionOutcome(ctx, job); err != nil {
 		return
 	}
 	c.events.Publish("job_updated", job)
@@ -528,6 +528,15 @@ func (c *Controller) reconcileCompletedExec(ctx context.Context, client transpor
 	if job.Status.IsTerminal() {
 		c.handleJobTerminal(ctx, job)
 	}
+}
+
+// Persist the attempt and its next state together. Only an exhausted failure
+// becomes visible to dependencies, batch policies and notification delivery.
+func (c *Controller) saveExecutionOutcome(ctx context.Context, job *model.Job) error {
+	if job.Status == model.JobStatusFailed && job.Attempt-job.RetryBase <= job.MaxRetries {
+		return c.store.RequeueFailedJob(ctx, job)
+	}
+	return c.store.UpdateJob(ctx, job)
 }
 
 func (c *Controller) collectArtifacts(ctx context.Context, client transport.WorkerClient, job *model.Job, execID string) []model.ArtifactInfo {
@@ -875,11 +884,13 @@ func (c *Controller) dispatchJob(ctx context.Context, candidate *model.Job, plan
 		job.Status = model.JobStatusFailed
 		job.FailureReason = fmt.Sprintf("sync failed: %v", err)
 		job.FinishedAt = model.NowUnix()
-		if saveErr := c.store.UpdateJob(ctx, job); saveErr != nil {
+		if saveErr := c.saveExecutionOutcome(ctx, job); saveErr != nil {
 			return errors.Join(err, saveErr)
 		}
 		c.events.Publish("job_updated", job)
-		c.handleJobTerminal(ctx, job)
+		if job.Status.IsTerminal() {
+			c.handleJobTerminal(ctx, job)
+		}
 		return err
 	}
 	job.CleanWorkspace = false

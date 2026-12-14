@@ -23,8 +23,8 @@ func cmdEdit(args []string, stdout, stderr io.Writer) error {
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "Usage:", usage)
-		fmt.Fprintln(stderr, "Only specified fields change. Use --node '' or --require '' to clear a constraint.")
-		fmt.Fprintln(stderr, "Environment edits apply in order. Editing does not retry the job.")
+		fmt.Fprintln(stderr, "Edit a failed job or a job awaiting dispatch. Only specified fields change. Use --node '' or --require '' to clear a constraint.")
+		fmt.Fprintln(stderr, "Environment edits apply in order. Run tarmac retry JOB_ID to restart a failed job after editing.")
 		fs.PrintDefaults()
 	}
 	var address string
@@ -34,6 +34,7 @@ func cmdEdit(args []string, stdout, stderr io.Writer) error {
 	fs.BoolVar(&text, "text", false, "Human-readable summary (default: JSON)")
 	fs.BoolVar(&text, "t", false, "Shorthand for --text")
 	placement := addPlacementFlags(fs, "")
+	retries := addRetryFlags(fs)
 	type change struct {
 		key, value string
 		unset      bool
@@ -58,6 +59,9 @@ func cmdEdit(args []string, stdout, stderr io.Writer) error {
 	if strings.TrimSpace(id) == "" || fs.NArg() > 1 && (fs.Arg(1) != "--" || strings.TrimSpace(fs.Arg(2)) == "") {
 		return fmt.Errorf("usage: %s", usage)
 	}
+	if *retries < 0 {
+		return errors.New("retries must be non-negative")
+	}
 	if placement.gpus < 0 || placement.minVRAM < 0 || placement.minDisk < 0 {
 		return errors.New("resource requirements must be non-negative")
 	}
@@ -71,6 +75,8 @@ func cmdEdit(args []string, stdout, stderr io.Writer) error {
 	payload := map[string]any{}
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
+		case "retries", "r":
+			payload["max_retries"] = *retries
 		case "node":
 			payload["node"] = placement.node
 		case "require":
@@ -95,6 +101,7 @@ func cmdEdit(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	payload["expected_status"] = current.Status
 	payload["expected_revision"] = current.ConfigRevision
 	payload["expected_attempt"] = current.Attempt
 	if len(env) > 0 {
@@ -141,8 +148,11 @@ func (c *apiClient) editJobRequest(method, id string, body any) (*model.Job, err
 	if err != nil {
 		return nil, err
 	}
-	if job.ID != id || job.ConfigRevision < 1 {
-		return nil, errors.New("missing or invalid job configuration revision")
+	if job.ID != id {
+		return nil, errors.New("controller returned a different job")
+	}
+	if job.ConfigRevision < 1 {
+		return nil, errors.New("controller returned no valid config_revision. Update and restart the controller to migrate job configurations")
 	}
 	return &job, nil
 }

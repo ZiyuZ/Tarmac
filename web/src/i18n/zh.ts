@@ -291,6 +291,7 @@ export const zh: TranslationKeys = {
     gpuHint: '利用率包含整张卡上的其他程序。探测失败或读数过期时隐藏数值。',
   },
   jobConfig: {
+    savedFailed: '任务已更新。点击「重试」即可按新配置运行。',
     edit: '编辑任务',
     history: '配置历史',
     revision: '版本 {n}',

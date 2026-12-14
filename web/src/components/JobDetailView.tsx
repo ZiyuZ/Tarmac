@@ -116,7 +116,7 @@ export function JobDetailView({ job, nodes, purgePending, connected, onClose, on
             </div>
           </div>
           <div className="col-start-2 row-start-1 flex items-center gap-1.5">
-            <RunDetails job={job} nodes={nodes} onRefresh={onRefresh}
+            <RunDetails job={job} purgePending={purgePending} nodes={nodes} onRefresh={onRefresh}
               selectedRevision={tab === 'logs' ? previous?.config_revision : undefined} />
             {canCancelJob(job.status) && (
               <CancelJobButton job={job} onRefresh={onRefresh} />

@@ -78,6 +78,29 @@ export function LimitFields({ form }: { form: JobRequirements }) {
   );
 }
 
+export function RetryField({ value, onChange, placeholder }: {
+  value: number | undefined;
+  onChange: (value: number | undefined) => void;
+  placeholder?: string;
+}) {
+  const { t } = useI18n();
+  return (
+    <div>
+      <FieldLabel htmlFor="job-max-retries">{t.newJob.maxRetries}</FieldLabel>
+      <Input
+        id="job-max-retries"
+        type="number"
+        min={0}
+        required={!placeholder}
+        value={value ?? ''}
+        placeholder={placeholder}
+        onChange={(e) => onChange(e.target.value === '' ? undefined : Number(e.target.value))}
+        className="tabular-nums"
+      />
+    </div>
+  );
+}
+
 export function TagsField({ form }: { form: JobRequirements }) {
   const { t } = useI18n();
   const { requireTagsText, setRequireTagsText } = form;

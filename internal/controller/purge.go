@@ -23,7 +23,7 @@ import (
 func (c *Controller) handlePurge(w http.ResponseWriter, r *http.Request) {
 	var req model.PurgeRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.IDs) == 0 {
-		writeJSONError(w, 400, "provide archived batch ids")
+		writeJSONError(w, 400, "provide batch ids")
 		return
 	}
 	seen := map[string]bool{}
@@ -35,22 +35,34 @@ func (c *Controller) handlePurge(w http.ResponseWriter, r *http.Request) {
 		seen[id] = true
 	}
 	if !req.DryRun && len(req.Tokens) == 0 {
-		writeJSONError(w, 400, "preview the archive first and include its tokens")
+		writeJSONError(w, 400, "preview the batch first and include its tokens")
 		return
+	}
+	mode := purgeArchived
+	if req.CancelledOnly {
+		mode = purgeCancelled
 	}
 	var out model.PurgeResponse
 	for _, id := range req.IDs {
 		if r.Context().Err() != nil {
 			return
 		}
-		out.Batches = append(out.Batches, c.purgeBatch(r.Context(), id, req.Tokens[id], req.DryRun, false))
+		out.Batches = append(out.Batches, c.purgeBatch(r.Context(), id, req.Tokens[id], req.DryRun, mode))
 	}
 	writeJSON(w, 200, out)
 }
 
-// The archive token binds confirmation to the exact previewed archive, even
+type purgeMode int
+
+const (
+	purgeArchived purgeMode = iota
+	purgeCancelled
+	purgeAutomatic
+)
+
+// The archive token binds confirmation to the exact previewed batch, even
 // if an ID has been restored, reused or archived again in the meantime.
-func (c *Controller) purgeBatch(ctx context.Context, id, token string, dry, automatic bool) model.PurgeResult {
+func (c *Controller) purgeBatch(ctx context.Context, id, token string, dry bool, mode purgeMode) model.PurgeResult {
 	result := model.PurgeResult{ID: id, Status: "blocked"}
 	// Serialize replays with the final commit. A delayed replay must never
 	// remove the files of a new batch which reused the deleted batch's name.
@@ -61,8 +73,9 @@ func (c *Controller) purgeBatch(ctx context.Context, id, token string, dry, auto
 		result.Error = err.Error()
 		return result
 	}
-	if b.ArchiveToken == "" || (!dry && b.ArchiveToken != token) {
-		result.Error = "batch is not archived or preview has expired"
+	wantArchived := mode != purgeCancelled
+	if b.Archived != wantArchived || b.ArchiveToken == "" || (!dry && b.ArchiveToken != token) {
+		result.Error = "batch changed or preview has expired"
 		return result
 	}
 	plan, err := c.purgePlan(ctx, id)
@@ -77,7 +90,7 @@ func (c *Controller) purgeBatch(ctx context.Context, id, token string, dry, auto
 		if !b.PurgePending {
 			// Serialize policy changes with the claim only, never with worker I/O.
 			c.settingsWriteMu.Lock()
-			if automatic && !purgeDue(b, c.getSettings().AutoPurgeDays, model.NowUnix()) {
+			if mode == purgeAutomatic && !purgeDue(b, c.getSettings().AutoPurgeDays, model.NowUnix()) {
 				c.settingsWriteMu.Unlock()
 				result.Error = "retention period has not elapsed"
 				return result
@@ -89,6 +102,10 @@ func (c *Controller) purgeBatch(ctx context.Context, id, token string, dry, auto
 				return result
 			}
 			b.PurgePending = true
+			if !b.Archived {
+				b.Archived = true
+				b.ArchivedAt = model.NowUnix()
+			}
 			c.events.Publish("batch_updated", b)
 		}
 		result.Status = "pending"
@@ -300,7 +317,7 @@ func (c *Controller) resumePurges(ctx context.Context) {
 			return
 		}
 		if purgeDue(b, days, model.NowUnix()) {
-			c.purgeBatch(ctx, b.ID, b.ArchiveToken, false, true)
+			c.purgeBatch(ctx, b.ID, b.ArchiveToken, false, purgeAutomatic)
 		}
 	}
 }

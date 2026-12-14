@@ -101,6 +101,8 @@ parsedGlobal:
 		err = cmdResults(sub, rest, stdout, stderr)
 	case "show":
 		err = cmdShow(rest, stdout, stderr)
+	case "settings":
+		err = cmdSettings(rest, stdout, stderr)
 	case "edit":
 		err = cmdEdit(rest, stdout, stderr)
 	case "history":
@@ -178,7 +180,8 @@ Commands:
   export     Export a batch manifest as YAML or JSON
   status     Show nodes, batches, and jobs
   show       Show details for a job or batch
-  edit       Edit a job's command, environment or resource requirements
+  edit       Edit a pending or failed job, including its retry limit
+  settings   Show controller settings or change the default retry limit
   history    Show job configuration revisions and their attempts
   result     Summarize a job or batch, including config, metrics and artifacts
   compare    Compare a batch or multiple jobs against a baseline
@@ -377,6 +380,12 @@ func addPlacementFlags(fs *flag.FlagSet, defaultNode string) *placementFlags {
 	return &p
 }
 
+func addRetryFlags(fs *flag.FlagSet) *int {
+	retries := fs.Int("retries", 0, "Automatic retries after failure (0 disables retries)")
+	fs.IntVar(retries, "r", 0, "Shorthand for --retries")
+	return retries
+}
+
 func cmdRun(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -387,8 +396,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 	name := fs.String("name", "", "Job name")
 	fs.StringVar(name, "n", "", "Shorthand for --name")
 	placement := addPlacementFlags(fs, "auto")
-	retries := fs.Int("retries", 0, "Max retries on failure (default from controller)")
-	fs.IntVar(retries, "r", 0, "Shorthand for --retries")
+	retries := addRetryFlags(fs)
 	collect := fs.String("collect", "", "Fallback artifact glob (e.g. '*.json,*.png')")
 	callback := addCallbackFlags(fs, "tarmac run --notify-self -- uv run python train.py")
 	onFailure := fs.String("on-failure", "", "Batch failure policy (continue|stop_batch, default from controller)")

@@ -62,6 +62,7 @@ export function JobHistoryDialog({ job, selectedRevision, onClose }: {
                     <dt>{t.newJob.targetNode}</dt><dd>{config.node || 'auto'}</dd>
                     {!!config.require_tags?.length && <><dt>{c.tags}</dt><dd>{config.require_tags.join(', ')}</dd></>}
                     <dt>{t.newJob.gpus}</dt><dd>{config.gpus}</dd>
+                    <dt>{t.newJob.maxRetries}</dt><dd>{config.max_retries}</dd>
                     {!!config.min_vram_mb && <><dt>{t.newJob.minVram}</dt><dd>{config.min_vram_mb}</dd></>}
                     {!!config.min_disk_gb && <><dt>{t.jobActions.minDisk}</dt><dd>{config.min_disk_gb}</dd></>}
                   </dl>

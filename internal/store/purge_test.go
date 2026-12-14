@@ -43,7 +43,7 @@ func TestUpgradeDoesNotBackdatePurge(t *testing.T) {
 		}
 		token = old.ArchiveToken
 		active, err := st.GetBatch(ctx, "active")
-		if err != nil || active.ArchivedAt != 0 || active.ArchiveToken != "" {
+		if err != nil || active.ArchivedAt != 0 || active.ArchiveToken == "" {
 			t.Fatal(active, err)
 		}
 		attempts, err := st.ListJobAttempts(ctx, "j")

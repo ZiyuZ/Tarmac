@@ -17,6 +17,7 @@ type JobConfig struct {
 	GPUs        int               `json:"gpus"`
 	MinVRAMMB   int               `json:"min_vram_mb"`
 	MinDiskGB   int               `json:"min_disk_gb"`
+	MaxRetries  int               `json:"max_retries"`
 }
 
 type JobRevision struct {
@@ -29,12 +30,12 @@ type JobRevision struct {
 func (j *Job) Config() JobConfig {
 	return JobConfig{
 		Command: j.Command, Env: j.Env, Node: j.NodeReq, RequireTags: j.RequireTags,
-		GPUs: j.GPUs, MinVRAMMB: j.MinVRAMMB, MinDiskGB: j.MinDiskGB,
+		GPUs: j.GPUs, MinVRAMMB: j.MinVRAMMB, MinDiskGB: j.MinDiskGB, MaxRetries: j.MaxRetries,
 	}
 }
 
 func (a JobConfig) Equal(b JobConfig) bool {
-	return a.Node == b.Node && a.GPUs == b.GPUs && a.MinVRAMMB == b.MinVRAMMB && a.MinDiskGB == b.MinDiskGB &&
+	return a.MaxRetries == b.MaxRetries && a.Node == b.Node && a.GPUs == b.GPUs && a.MinVRAMMB == b.MinVRAMMB && a.MinDiskGB == b.MinDiskGB &&
 		slices.Equal(a.Command, b.Command) && slices.Equal(a.RequireTags, b.RequireTags) && maps.Equal(a.Env, b.Env)
 }
 
@@ -46,6 +47,9 @@ func (cfg JobConfig) Validate() error {
 		if strings.ContainsRune(arg, 0) {
 			return fmt.Errorf("%w: command contains NUL", ErrInvalidInput)
 		}
+	}
+	if cfg.MaxRetries < 0 {
+		return fmt.Errorf("%w: max_retries must be >= 0", ErrInvalidInput)
 	}
 	if cfg.GPUs < 0 || cfg.MinVRAMMB < 0 || cfg.MinDiskGB < 0 {
 		return fmt.Errorf("%w: gpus, min_vram_mb and min_disk_gb must be >= 0", ErrInvalidInput)

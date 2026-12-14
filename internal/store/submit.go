@@ -137,6 +137,9 @@ func (s *Store) RetryJob(ctx context.Context, id string) (*model.Job, *model.Bat
 	if !job.Status.IsTerminal() {
 		return nil, nil, fmt.Errorf("%w: cannot retry job in status %q", model.ErrConflict, job.Status)
 	}
+	// A manual restart gets its own retry budget. Attempt remains the
+	// monotonic identifier used for logs, history and notification receipts.
+	job.RetryBase = job.Attempt
 	resetForRetry(job)
 	if err := updateJob(ctx, tx, job); err != nil {
 		return nil, nil, err
@@ -152,8 +155,14 @@ func commitQueuedJobs(ctx context.Context, tx *sql.Tx, batchID string) (*model.B
 	if err := checkNotPurging(ctx, tx, batchID); err != nil {
 		return nil, err
 	}
+	// A retry or append invalidates a cancelled-batch preview even if the
+	// newly queued work is cancelled again before the user confirms.
+	if _, err := tx.ExecContext(ctx, `UPDATE batches SET archive_token=hex(randomblob(16))
+        WHERE id=? AND archived=0`, batchID); err != nil {
+		return nil, err
+	}
 	restored, err := scanBatch(tx.QueryRowContext(ctx, `
-		UPDATE batches SET archived = 0, archived_at=0, archive_token='', updated_at = ?
+		UPDATE batches SET archived = 0, archived_at=0, archive_token=hex(randomblob(16)), updated_at = ?
 		WHERE id = ? AND archived = 1 RETURNING `+batchSelectCols, model.NowUnix(), batchID))
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err

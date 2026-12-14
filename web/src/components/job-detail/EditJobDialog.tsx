@@ -5,7 +5,7 @@ import { interpolate, useI18n } from '../../i18n';
 import { editConflict, environmentValid, jobPatch, scriptIndex } from '../../jobConfig';
 import type { Job, Node } from '../../types';
 import { EnvPairsEditor } from '../EnvPairsEditor';
-import { LimitFields, TagsField, TargetFields } from '../new-job/RequirementFields';
+import { LimitFields, RetryField, TagsField, TargetFields } from '../new-job/RequirementFields';
 import { Alert } from '../ui/alert';
 import { Button } from '../ui/button';
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../ui/dialog';
@@ -25,6 +25,7 @@ export function EditJobDialog({ job, nodes, onClose, onRefresh }: Props) {
   const feedback = useFeedback();
   // A live update must never move the version check forward underneath a draft.
   const [original] = useState(job);
+  const [maxRetries, setMaxRetries] = useState<number | undefined>(original.max_retries);
   const [command, setCommand] = useState(original.command);
   const [env, setEnv] = useState(() => Object.entries(original.env ?? {}).map(([key, value]) => ({ key, value })));
   const [shellConfirmed, setShellConfirmed] = useState(false);
@@ -43,12 +44,13 @@ export function EditJobDialog({ job, nodes, onClose, onRefresh }: Props) {
     env: Object.fromEntries(env.map(({ key, value }) => [key, value])),
     node: form.nodeReq,
     gpus: form.gpus,
+    max_retries: maxRetries ?? original.max_retries,
     min_vram_mb: form.minVramMb,
     min_disk_gb: form.minDiskGb,
     require_tags: form.requireTagsText === tags.join(', ') ? tags
       : form.requireTagsText.split(',').map(tag => tag.trim()).filter(Boolean),
   });
-  const disabled = !patch || stale || saving || !validCommand || !validEnv || (switchToShell && !shellConfirmed);
+  const disabled = maxRetries === undefined || !patch || stale || saving || !validCommand || !validEnv || (switchToShell && !shellConfirmed);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -57,7 +59,7 @@ export function EditJobDialog({ job, nodes, onClose, onRefresh }: Props) {
     setError('');
     try {
       await api.updateJob(original.id, patch);
-      feedback.success(c.saved);
+      feedback.success(original.status === 'failed' ? c.savedFailed : c.saved);
       onClose();
       onRefresh();
     } catch (err) {
@@ -98,7 +100,10 @@ export function EditJobDialog({ job, nodes, onClose, onRefresh }: Props) {
               <div className="grid grid-cols-2 gap-3 border-y border-[var(--border-hairline)] py-3 sm:grid-cols-[minmax(0,1.6fr)_5rem_minmax(0,1fr)_minmax(0,1fr)]">
                 <TargetFields form={form} nodes={nodes} />
                 <LimitFields form={form} />
-                <TagsField form={form} />
+                <div className="col-span-full grid grid-cols-[minmax(0,1fr)_7rem] gap-3 sm:grid-cols-[minmax(0,1fr)_9rem]">
+                  <div><TagsField form={form} /></div>
+                  <RetryField value={maxRetries} onChange={setMaxRetries} />
+                </div>
               </div>
               <EnvPairsEditor envPairs={env} setEnvPairs={setEnv} maskValues />
               {!validEnv && <Alert>{c.envInvalid}</Alert>}

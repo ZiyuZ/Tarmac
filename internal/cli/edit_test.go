@@ -18,6 +18,7 @@ func TestEditJob(t *testing.T) {
 		args []string
 		want string
 	}{
+		{"zero retries", []string{"-r", "0", "j"}, `{"max_retries":0}`},
 		{"placement", []string{"--node", "gpu", "--gpus", "2", "--min-vram", "8192", "--min-disk", "40", "--require", "a, b", "--require", "c", "j"}, `{"node":"gpu","gpus":2,"min_vram_mb":8192,"min_disk_gb":40,"require_tags":["a","b","c"]}`},
 		{"clear", []string{"--node", "", "-g", "0", "--min-disk", "0", "--require=", "j"}, `{"node":"","gpus":0,"min_disk_gb":0,"require_tags":[]}`},
 		{"argv", []string{"j", "--", "python", "a b.py", "--gpus", "2", "--", ""}, `{"command":["python","a b.py","--gpus","2","--",""]}`},
@@ -29,6 +30,7 @@ func TestEditJob(t *testing.T) {
 			if err := json.Unmarshal([]byte(tc.want), &want); err != nil {
 				t.Fatal(err)
 			}
+			want["expected_status"] = "failed"
 			want["expected_revision"] = 4.0
 			want["expected_attempt"] = 2.0
 			var calls atomic.Int32
@@ -41,7 +43,7 @@ func TestEditJob(t *testing.T) {
 					if r.Method != "GET" {
 						t.Errorf("expected GET, got %s", r.Method)
 					}
-					fmt.Fprint(w, `{"id":"j","config_revision":4,"attempt":2,"env":{"KEEP":"secret","DELETE":"old"}}`)
+					fmt.Fprint(w, `{"id":"j","status":"failed","config_revision":4,"attempt":2,"env":{"KEEP":"secret","DELETE":"old"}}`)
 				case 2:
 					var patch map[string]any
 					if err := json.NewDecoder(r.Body).Decode(&patch); err != nil || !reflect.DeepEqual(patch, want) || r.Method != "PATCH" {
@@ -99,6 +101,7 @@ func TestEditValidation(t *testing.T) {
 	defer server.Close()
 	for _, args := range [][]string{
 		{"edit"}, {"edit", "j"}, {"edit", "--node", "gpu"}, {"edit", "j", "--"}, {"edit", "j", "--", ""},
+		{"edit", "--retries", "-1", "j"},
 		{"edit", "-g", "-1", "j"}, {"edit", "--min-vram", "-2", "j"}, {"edit", "--min-disk", "-1", "j"},
 		{"edit", "j", "--node", "new"}, {"edit", "--env", "secret", "j"}, {"edit", "--env", "=secret", "j"},
 		{"edit", "--unset-env", "K=secret", "j"}, {"history"}, {"history", "a", "b"},

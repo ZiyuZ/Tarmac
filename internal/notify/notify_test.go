@@ -64,7 +64,8 @@ func TestSmartFailureCoalescing(t *testing.T) {
 	j1 := &model.Job{ID: "j1", BatchID: "b-smart", Name: "j1", Command: []string{"false"}, Status: model.JobStatusFailed, FinishedAt: 100}
 	j2 := &model.Job{ID: "j2", BatchID: "b-smart", Name: "j2", Command: []string{"false"}, Status: model.JobStatusFailed, FinishedAt: 101}
 	j3 := &model.Job{ID: "j3", BatchID: "b-smart", Name: "j3", Command: []string{"sleep"}, Status: model.JobStatusRunning}
-	for _, j := range []*model.Job{j1, j2, j3} {
+	retried := &model.Job{ID: "retried", BatchID: batch.ID, Name: "retried", Command: []string{"false"}, Status: model.JobStatusFailed, Attempt: 1, ExecutionID: "old"}
+	for _, j := range []*model.Job{j1, j2, j3, retried} {
 		if err := st.CreateJob(ctx, j); err != nil {
 			t.Fatal(err)
 		}
@@ -73,10 +74,15 @@ func TestSmartFailureCoalescing(t *testing.T) {
 	eng := NewEngine(st, srv.Client())
 	defer eng.Close()
 
+	// A failure superseded before the debounce timer fires must be dropped.
+	eng.OnJobTerminal(ctx, retried)
+	if _, _, err := st.RetryJob(ctx, retried.ID); err != nil {
+		t.Fatal(err)
+	}
 	// Two failures within 1s window while j3 is still running.
 	eng.OnJobTerminal(ctx, j1)
 	eng.OnJobTerminal(ctx, j2)
-	// A retry during debounce must not mutate the queued failure receipt.
+	// Mutating the caller’s copy must not change the queued failure receipt.
 	j1.Attempt++
 	j1.ExecutionID = "next"
 	j1.Status = model.JobStatusRunning

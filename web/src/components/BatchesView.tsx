@@ -236,7 +236,7 @@ export function BatchesView({
           </Card>
         ) : (
           <div className="space-y-3 pb-2">
-            {filteredBatches.map(({ batch, visibleJobs, counts, busy }) => {
+            {filteredBatches.map(({ batch, visibleJobs, counts, busy, allCancelled }) => {
               const first = firstByBatch.get(batch.id);
               const { canSchedule, canMove, canArchive } = batchQueueActions(batch, busy, firstByBatch);
               const purgeLabel = batch.purge_pending ? t.purge.retry : t.purge.remove;
@@ -322,30 +322,15 @@ export function BatchesView({
                           </Button>
                         </Hint>
                       )}
-                      {batch.archived && (
-                        <>
-                          {!batch.purge_pending && (
-                            <Hint text={t.batches.unarchiveTooltip}>
-                              <Button size="icon-sm" aria-label={t.batches.unarchiveTooltip}
-                                variant="ghost" disabled={busyId === batch.id}
-                                onClick={() => runAction(batch.id, api.unarchiveBatch(batch.id))}
-                                className="text-[var(--text-muted)] hover:text-[var(--text-primary)]">
-                                <ArchiveRestore className="h-3.5 w-3.5" />
-                              </Button>
-                            </Hint>
-                          )}
-                          {!selection.ids && (
-                            <Hint text={purgeLabel}>
-                              <Button size="icon-sm" aria-label={purgeLabel} variant="ghost"
-                                disabled={busy || busyId !== null} onClick={() => setPurgeTargets([batch])}
-                                className="text-[var(--text-muted)] hover:text-[var(--danger-text)]">
-                                {batch.purge_pending
-                                  ? <RotateCcw className="h-3.5 w-3.5" />
-                                  : <Trash2 className="h-3.5 w-3.5" />}
-                              </Button>
-                            </Hint>
-                          )}
-                        </>
+                      {batch.archived && !batch.purge_pending && (
+                        <Hint text={t.batches.unarchiveTooltip}>
+                          <Button size="icon-sm" aria-label={t.batches.unarchiveTooltip}
+                            variant="ghost" disabled={busyId === batch.id}
+                            onClick={() => runAction(batch.id, api.unarchiveBatch(batch.id))}
+                            className="text-[var(--text-muted)] hover:text-[var(--text-primary)]">
+                            <ArchiveRestore className="h-3.5 w-3.5" />
+                          </Button>
+                        </Hint>
                       )}
                       {canArchive && (
                         <Hint text={t.batches.archiveTooltip}>
@@ -354,6 +339,17 @@ export function BatchesView({
                             onClick={() => runAction(batch.id, api.archiveBatch(batch.id))}
                             className="text-[var(--text-muted)] hover:text-[var(--text-primary)]">
                             <Archive className="h-3.5 w-3.5" />
+                          </Button>
+                        </Hint>
+                      )}
+                      {(batch.archived || allCancelled) && !selection.ids && (
+                        <Hint text={purgeLabel}>
+                          <Button size="icon-sm" aria-label={purgeLabel} variant="ghost"
+                            disabled={busy || busyId !== null} onClick={() => setPurgeTargets([batch])}
+                            className="text-[var(--text-muted)] hover:text-[var(--danger-text)]">
+                            {batch.purge_pending
+                              ? <RotateCcw className="h-3.5 w-3.5" />
+                              : <Trash2 className="h-3.5 w-3.5" />}
                           </Button>
                         </Hint>
                       )}

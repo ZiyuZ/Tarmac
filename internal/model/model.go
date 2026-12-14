@@ -286,6 +286,7 @@ type Job struct {
 	ExecutionID    string            `json:"execution_id,omitempty"`
 	Attempt        int               `json:"attempt"`
 	MaxRetries     int               `json:"max_retries"`
+	RetryBase      int               `json:"-"` // Attempts excluded from the current automatic retry budget.
 	ExitCode       *int              `json:"exit_code,omitempty"`
 	FailureReason  string            `json:"failure_reason,omitempty"`
 	GitCommit      string            `json:"git_commit,omitempty"`

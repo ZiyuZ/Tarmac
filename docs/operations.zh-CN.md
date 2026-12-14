@@ -42,6 +42,8 @@ tarmac logs --attempt 1 --tail 40 <job_id>
 
 `tarmac archive <batch_id>` 将已结束的批次移出活动列表，保留文件和记录。用 `tarmac unarchive <batch_id>` 恢复。归档本身不会释放任务文件占用的空间。
 
+如果整批任务都已取消，可以在活动列表点击批次右侧的垃圾桶，预览并确认永久删除。命令行清理需要先归档。
+
 1. 先将要保留的结果复制到任务目录以外。用 `tarmac purge --dry-run -t <batch_id>` 核对批次和已知文件大小。节点离线时估算可能不全。
 2. 确认要永久删除后，运行 `tarmac purge <batch_id>`，在终端输入 `yes`。可列出多个 ID。`--archived` 会选择执行时的全部归档批次。
 3. 逐批查看状态。`blocked` 表示未能开始，`pending` 表示会继续清理，部分文件可能已经删除。只有 `deleted` 表示日志、产物、任务输出及数据库记录均已删除。项目和共享工作区保留。

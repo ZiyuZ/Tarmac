@@ -87,14 +87,14 @@ func TestPurgeRestartWithPartialWorkerAcknowledgements(t *testing.T) {
 	}
 	other := filepath.Join(data, "logs/b-00.log")
 	purgeFile(t, other, "untouched")
-	preview := c.purgeBatch(ctx, "b", "", true, false)
+	preview := c.purgeBatch(ctx, "b", "", true, purgeArchived)
 	if preview.Status != "preview" || preview.Bytes <= 12 || !strings.Contains(preview.Error, "second") || preview.Token == "" {
 		t.Fatalf("preview %+v", preview)
 	}
 	if _, err := os.Stat(paths[0]); err != nil {
 		t.Fatal(err)
 	}
-	pending := c.purgeBatch(ctx, "b", preview.Token, false, false)
+	pending := c.purgeBatch(ctx, "b", preview.Token, false, purgeArchived)
 	if pending.Status != "pending" || !strings.Contains(pending.Error, "offline") {
 		t.Fatal(pending)
 	}
@@ -210,7 +210,7 @@ func TestPurgeRequiresCurrentArchivePreview(t *testing.T) {
 	if code, _ := doJSONReq(t, "POST", url, model.PurgeRequest{IDs: []string{"b"}}); code != 400 {
 		t.Fatal(code)
 	}
-	result := env.ctrl.purgeBatch(ctx, "b", row.Token, false, false)
+	result := env.ctrl.purgeBatch(ctx, "b", row.Token, false, purgeArchived)
 	if result.Status != "blocked" {
 		t.Fatal(result)
 	}
@@ -302,13 +302,13 @@ func TestPurgeRejectsReusedNode(t *testing.T) {
 	if _, err := db.ArchiveCompletedBatches(ctx, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	preview := c.purgeBatch(ctx, "b", "", true, false)
+	preview := c.purgeBatch(ctx, "b", "", true, purgeArchived)
 	if preview.Status != "preview" || preview.Error != "" || preview.Bytes == 0 {
 		t.Fatal(preview)
 	}
 	replacement := t.TempDir()
 	mount(replacement)
-	if out := c.purgeBatch(ctx, "b", preview.Token, false, false); out.Status != "pending" || !strings.Contains(out.Error, "storage changed") {
+	if out := c.purgeBatch(ctx, "b", preview.Token, false, purgeArchived); out.Status != "pending" || !strings.Contains(out.Error, "storage changed") {
 		t.Fatal(out)
 	}
 	if _, err := db.GetBatch(ctx, "b"); err != nil {
@@ -331,5 +331,68 @@ func TestPurgeRejectsReusedNode(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Dir(filepath.Join(original, dir))); !os.IsNotExist(err) {
 		t.Fatal("original batch directory survived purge", err)
+	}
+}
+
+func TestPurgeCancelledBatchRequiresUnchangedWholeBatch(t *testing.T) {
+	env := setupTestController(t)
+	ctx := t.Context()
+	cancelled := model.Job{Status: model.JobStatusCancelled}
+	seedArchiveBatch(t, env.store, "all", cancelled, cancelled)
+	seedArchiveBatch(t, env.store, "mixed", cancelled, model.Job{Status: model.JobStatusSucceeded})
+	purge := func(id, token string, cancelledOnly bool) model.PurgeResult {
+		t.Helper()
+		req := model.PurgeRequest{IDs: []string{id}, DryRun: token == "", Tokens: map[string]string{id: token}, CancelledOnly: cancelledOnly}
+		code, data := doJSONReq(t, "POST", env.baseURL+"/api/batches/purge", req)
+		var out model.PurgeResponse
+		if code != 200 || json.Unmarshal(data, &out) != nil || len(out.Batches) != 1 {
+			t.Fatal(code, string(data))
+		}
+		return out.Batches[0]
+	}
+	if r := purge("mixed", "", true); r.Status != "blocked" {
+		t.Fatal(r)
+	}
+	if r := purge("all", "", false); r.Status != "blocked" {
+		t.Fatal(r)
+	}
+	log := env.ctrl.logPath("all-0")
+	purgeFile(t, log, "test")
+	first := purge("all", "", true)
+	if first.Status != "preview" || first.Token == "" || first.Bytes != 4 {
+		t.Fatal(first)
+	}
+	if b, err := env.store.GetBatch(ctx, "all"); err != nil || b.Archived || b.PurgePending {
+		t.Fatal(b, err)
+	}
+	retry, _, err := env.store.RetryJob(ctx, "all-0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := purge("all", first.Token, true); r.Status != "blocked" {
+		t.Fatal(r)
+	}
+	retry.Status = model.JobStatusCancelled
+	if err := env.store.UpdateJob(ctx, retry); err != nil {
+		t.Fatal(err)
+	}
+	if r := purge("all", first.Token, true); r.Status != "blocked" {
+		t.Fatal(r)
+	}
+	next := purge("all", "", true)
+	if next.Status != "preview" || next.Token == first.Token || next.Bytes != 4 {
+		t.Fatal(next)
+	}
+	if r := purge("all", next.Token, true); r.Status != "deleted" {
+		t.Fatal(r)
+	}
+	if _, err := os.Stat(log); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("log retained", err)
+	}
+	if _, err := env.store.GetBatch(ctx, "all"); !errors.Is(err, model.ErrNotFound) {
+		t.Fatal(err)
+	}
+	if _, err := env.store.GetJob(ctx, "mixed-0"); err != nil {
+		t.Fatal(err)
 	}
 }

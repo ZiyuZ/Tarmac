@@ -1,11 +1,11 @@
 import type { EnvPair, Job, JobConfig, JobPatch } from './types';
 
 export function canEditJob(job: Job) {
-  return job.status === 'queued' && !job.execution_id && !job.assigned_node;
+  return job.status === 'failed' || (job.status === 'queued' && !job.execution_id && !job.assigned_node);
 }
 
 export function editConflict(original: Job, live: Job) {
-  return !canEditJob(live) || original.config_revision !== live.config_revision || original.attempt !== live.attempt;
+  return !canEditJob(live) || original.status !== live.status || original.config_revision !== live.config_revision || original.attempt !== live.attempt;
 }
 
 // The worker treats one string as a shell script. New jobs created in the UI
@@ -35,7 +35,7 @@ export function jobPatch(job: Job, config: JobConfig): JobPatch | undefined {
   if (JSON.stringify(config.command) !== JSON.stringify(job.command)) patch.command = config.command;
   if (JSON.stringify(config.require_tags) !== JSON.stringify(job.require_tags ?? [])) patch.require_tags = config.require_tags;
   if (config.node !== (job.node_req || 'auto')) patch.node = config.node;
-  for (const key of ['gpus', 'min_vram_mb', 'min_disk_gb'] as const) {
+  for (const key of ['gpus', 'min_vram_mb', 'min_disk_gb', 'max_retries'] as const) {
     if (config[key] !== job[key]) patch[key] = config[key];
   }
   const prev = job.env ?? {};
@@ -44,5 +44,5 @@ export function jobPatch(job: Job, config: JobConfig): JobPatch | undefined {
     patch.env = config.env;
   }
   if (!Object.keys(patch).length) return;
-  return { expected_revision: job.config_revision, expected_attempt: job.attempt, ...patch };
+  return { expected_status: job.status, expected_revision: job.config_revision, expected_attempt: job.attempt, ...patch };
 }

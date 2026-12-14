@@ -289,6 +289,7 @@ export const en = {
     gpuHint: 'Load covers the entire GPU, including other programs. Stale readings are hidden.',
   },
   jobConfig: {
+    savedFailed: 'Job updated. Select Retry to run with the new configuration.',
     edit: 'Edit job',
     history: 'Configuration history',
     revision: 'Revision {n}',

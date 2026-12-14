@@ -81,14 +81,16 @@ tarmac resume <batch_id>
 
 The pause survives restarts. You can reorder jobs while paused. Resuming uses the current order. To stop a running job, use `tarmac cancel <job_id>`.
 
-## Edit a queued job
+## Edit and retry a job
 
-Use `tarmac edit` to change a job in place while it waits on the controller, including a pending retry. The job must be `queued` with no assigned node or execution ID. A job already in a worker's queue cannot be edited.
+Edit a failed job or a queued job with no assigned node or execution ID. In the web app, choose **Run details → Edit job**. A failed job stays failed until you click **Retry** or run `tarmac retry <job_id>`. The job keeps its ID, batch, dependencies, notification settings and execution history.
 
 ```sh
-tarmac edit -g 1 --env BATCH_SIZE=16 <job_id> -- uv run python train.py
+tarmac edit --retries 1 -g 1 --env BATCH_SIZE=16 <job_id> -- uv run python train.py
 tarmac history -t <job_id>
 ```
+
+`--retries 1` allows one extra attempt after a failure. Use `0` to disable automatic retries. A manual retry resets the allowance and keeps attempt numbers increasing. Intermediate failures do not trigger final failure notifications. Set the default for new jobs (0–10) in **Settings** or with `tarmac settings --default-max-retries 1`.
 
 Omit `--` and the command to keep the current command. Each execution records the `config_revision` it used. `history -t` lists revisions and their attempts, newest revision first. Omit `-t` for full JSON, including commands and job environment values. Redact secrets before sharing.
 

@@ -95,7 +95,7 @@ func (e *Engine) Close() {
 
 // OnJobTerminal should be called by the Controller whenever a job transitions to a terminal state.
 func (e *Engine) OnJobTerminal(ctx context.Context, job *model.Job) {
-	if job == nil {
+	if job == nil || !job.Status.IsTerminal() {
 		return
 	}
 	batch, err := e.store.GetBatch(ctx, job.BatchID)
@@ -180,7 +180,14 @@ func (e *Engine) flushSmartFailure(batchID string) {
 	}
 	failed := make([]JobSummary, 0, len(p.failedJobs))
 	for _, j := range p.failedJobs {
-		failed = append(failed, j)
+		// Manual retries can supersede a failure during the debounce window.
+		current, err := e.store.GetJob(ctx, j.ID)
+		if err == nil && current.Status == model.JobStatusFailed && current.Attempt == j.Attempt && current.ExecutionID == j.ExecutionID {
+			failed = append(failed, j)
+		}
+	}
+	if len(failed) == 0 {
+		return
 	}
 	msg := fmt.Sprintf("Batch %s: %d job(s) failed", batchID, len(failed))
 	e.send(ctx, batch, "failure_batch", failed, msg)
