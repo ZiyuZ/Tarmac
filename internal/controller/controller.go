@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -664,7 +665,11 @@ func (c *Controller) handleJobTerminal(ctx context.Context, job *model.Job) {
 				job.SilentCancel = current.SilentCancel
 			}
 		}
-		c.blockDownstream(ctx, job)
+		if dependents, err := c.store.ListJobDependents(ctx, job.ID); err == nil {
+			for _, id := range dependents {
+				c.blockDependent(ctx, job.ID, id)
+			}
+		}
 	}
 
 	if job.Status == model.JobStatusFailed {
@@ -676,28 +681,24 @@ func (c *Controller) handleJobTerminal(ctx context.Context, job *model.Job) {
 	c.notify.OnJobTerminal(ctx, job)
 }
 
-func (c *Controller) blockDownstream(ctx context.Context, upstream *model.Job) {
-	dependents, err := c.store.ListJobDependents(ctx, upstream.ID)
-	if err != nil {
-		return
-	}
-	for _, depID := range dependents {
-		depJob := c.blockDependent(ctx, upstream, depID)
-		if depJob == nil {
-			continue
-		}
-		c.blockDownstream(ctx, depJob)
-		c.notify.OnJobTerminal(ctx, depJob)
+// Both a scheduler tick and a terminal callback can observe the same failure.
+// Only the caller that transitions the queued job propagates it and notifies.
+func (c *Controller) blockDependent(ctx context.Context, upstreamID, id string) {
+	if job := c.markDependentBlocked(ctx, upstreamID, id); job != nil {
+		c.handleJobTerminal(ctx, job)
 	}
 }
 
-// A concurrent edit must not undo a dependency failure or suppress a batch
-// stop. Keep the queue lock only for the state transition, never for delivery.
-func (c *Controller) blockDependent(ctx context.Context, upstream *model.Job, id string) *model.Job {
+// Recheck both sides under the queue lock in case of a retry or stale snapshot.
+func (c *Controller) markDependentBlocked(ctx context.Context, upstreamID, id string) *model.Job {
 	c.queueMu.Lock()
 	defer c.queueMu.Unlock()
 	job, err := c.store.GetJob(ctx, id)
-	if err != nil || job.Status.IsTerminal() {
+	if err != nil || job.Status != model.JobStatusQueued || job.ExecutionID != "" || !slices.Contains(job.DependsOn, upstreamID) {
+		return nil
+	}
+	upstream, err := c.store.GetJob(ctx, upstreamID)
+	if err != nil || !upstream.Status.IsTerminal() || upstream.Status == model.JobStatusSucceeded {
 		return nil
 	}
 	job.SilentCancel = upstream.CancelAcknowledged() && upstream.BatchID == job.BatchID

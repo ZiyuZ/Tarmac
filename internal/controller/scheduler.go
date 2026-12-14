@@ -101,24 +101,17 @@ func (c *Controller) scheduleQueuedJobs(ctx context.Context) {
 			reasons[job.ID] = []model.QueueReason{{Code: "worker", Node: job.AssignedNode}}
 			continue
 		}
-		waiting, blocked := pendingDependency(job, jobByID)
+		dependency, blocked := pendingDependency(job, jobByID)
 		if blocked {
-			job.Status = model.JobStatusBlocked
-			job.FailureReason = "upstream dependency failed"
-			job.FinishedAt = model.NowUnix()
-			if err := c.store.UpdateJob(ctx, job); err != nil {
-				continue
-			}
-			c.events.Publish("job_updated", job)
-			c.notify.OnJobTerminal(ctx, job)
+			c.blockDependent(ctx, dependency, job.ID)
 			continue
 		}
 		if job.BatchPaused {
 			reasons[job.ID] = []model.QueueReason{{Code: "batch_paused"}}
 			continue
 		}
-		if waiting != "" {
-			reasons[job.ID] = []model.QueueReason{{Code: "dependency", Detail: waiting}}
+		if dependency != "" {
+			reasons[job.ID] = []model.QueueReason{{Code: "dependency", Detail: dependency}}
 			continue
 		}
 

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -128,6 +129,43 @@ func TestAcknowledgedCancelBlocksDependentsQuietly(t *testing.T) {
 	}
 	if logs := cancelReceipts(t, env); len(logs) != 0 {
 		t.Fatalf("unexpected cancellation notification: %v", logs)
+	}
+}
+
+func TestSchedulerObservesAcknowledgedCancelBeforePropagation(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(filepath.Join(t.TempDir(), "jobs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	c := New(Config{}, st, nil, nil, nil)
+	defer c.notify.Close()
+	if err := st.UpsertNotifier(ctx, &model.Notifier{
+		Name: "hook", Kind: model.NotifierKindCommand, Enabled: true,
+		Config: model.NotifierConfig{CommandTemplate: "true"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	batch := &model.Batch{ID: "cancel", NotifyOn: model.NotifyEveryJob, NotifierRef: cancelRoute}
+	first := &model.Job{ID: "first", BatchID: batch.ID, Name: "first", Command: []string{"true"}}
+	next := &model.Job{ID: "next", BatchID: batch.ID, Name: "next", Command: []string{"true"}, DependsOn: []string{first.ID}}
+	if _, err := st.SubmitJobs(ctx, batch, []*model.Job{first, next}); err != nil {
+		t.Fatal(err)
+	}
+	// Run a scheduler tick between the cancel handler's write and its cascade.
+	first.Status, first.SilentCancel = model.JobStatusCancelled, true
+	if err := st.UpdateJob(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	c.scheduleQueuedJobs(ctx)
+	c.handleJobTerminal(ctx, first)
+	got, err := st.GetJob(ctx, next.ID)
+	if err != nil || got.Status != model.JobStatusBlocked || !got.CancelAcknowledged() {
+		t.Fatalf("lost cancellation acknowledgment: %+v %v", got, err)
+	}
+	if logs, err := st.ListNotificationLogs(ctx, store.NotificationFilter{BatchID: batch.ID}); err != nil || len(logs) != 0 {
+		t.Fatalf("unexpected notification count: %d, %v", len(logs), err)
 	}
 }
 
