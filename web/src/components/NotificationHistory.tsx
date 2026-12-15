@@ -83,6 +83,13 @@ export function NotificationHistory({ archived, saving, setSaving }: Props) {
     }
   };
 
+  const deliveryStates = {
+    pending: ['warning', t.notifiers.statusPending],
+    skipped: ['muted', t.notifiers.statusSkipped],
+    expired: ['muted', t.notifiers.statusExpired],
+    failed: ['destructive', t.notifiers.statusFailed],
+    sent: ['success', t.notifiers.statusSent],
+  } as const;
   const eventNames = new Map([
     ['batch_summary', t.notifiers.eventSummary],
     ['failure_batch', t.notifiers.eventFailure],
@@ -166,8 +173,7 @@ export function NotificationHistory({ archived, saving, setSaving }: Props) {
               <TableBody className="@max-[640px]:block">
                 {history.map((item) => {
                   const isExpanded = expandedRow === item.id;
-                  const isSent = item.status === 'sent';
-                  const successLabel = item.event_type === 'test' ? t.notifiers.testPassed : t.notifiers.statusSent;
+                  const [variant, statusLabel] = deliveryStates[item.status];
                   const hasDetails = Boolean(item.payload || item.error);
                   return (
                     <Fragment key={item.id}>
@@ -212,8 +218,8 @@ export function NotificationHistory({ archived, saving, setSaving }: Props) {
                           {eventNames.get(item.event_type) ?? item.event_type}
                         </TableCell>
                         <TableCell className="font-sans @max-[640px]:col-start-3 @max-[640px]:row-start-1 @max-[640px]:text-right">
-                          <Badge variant={isSent ? 'success' : 'destructive'}>
-                            {isSent ? successLabel : t.notifiers.statusFailed}
+                          <Badge variant={variant}>
+                            {item.event_type === 'test' && item.status === 'sent' ? t.notifiers.testPassed : statusLabel}
                           </Badge>
                         </TableCell>
                         <TableCell className="truncate font-sans text-[var(--text-muted)] @max-[850px]:hidden">

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"sync"
+	"sync/atomic"
 	"text/template"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 // JobSummary is shared by callbacks and stored delivery receipts. Batch
 // deduplication uses the ID, status, attempt and execution ID, even when zero.
 type JobSummary struct {
+	BatchID      string          `json:"batch_id,omitempty"` // Included in a multi-batch digest.
 	ID           string          `json:"id"`
 	Name         string          `json:"name"`
 	Status       model.JobStatus `json:"status"`
@@ -43,7 +45,7 @@ func summarize(job *model.Job) JobSummary {
 
 // Payload is the structured notification payload delivered to webhooks and templates.
 type Payload struct {
-	EventType      string       `json:"event_type"` // "failure_batch" | "batch_summary" | "job_done" | "test"
+	EventType      string       `json:"event_type"` // "failure_batch" | "batch_summary" | "job_done" | "digest" | "test"
 	BatchID        string       `json:"batch_id"`
 	Target         string       `json:"target,omitempty"`
 	Message        string       `json:"message"`
@@ -63,9 +65,10 @@ type Engine struct {
 	store      *store.Store
 	httpClient *http.Client
 
-	mu        sync.Mutex
-	pending   map[string]*batchPending
-	summaries map[string]chan struct{}
+	ttlSeconds atomic.Int64
+	mu         sync.Mutex
+	pending    map[string]*batchPending
+	summaries  map[string]chan struct{}
 }
 
 // NewEngine creates a new notification Engine.
@@ -73,12 +76,14 @@ func NewEngine(st *store.Store, httpClient *http.Client) *Engine {
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 10 * time.Second}
 	}
-	return &Engine{
+	e := &Engine{
 		store:      st,
 		httpClient: httpClient,
 		pending:    make(map[string]*batchPending),
 		summaries:  make(map[string]chan struct{}),
 	}
+	e.SetTTLMinutes(DefaultTTLMinutes)
+	return e
 }
 
 // Close cancels all pending debounce timers.
@@ -112,12 +117,12 @@ func (e *Engine) OnJobTerminal(ctx context.Context, job *model.Job) {
 			if job.ExitCode != nil {
 				msg += fmt.Sprintf(" (exit code %d)", *job.ExitCode)
 			}
-			e.send(ctx, batch, "job_done", []JobSummary{summarize(job)}, msg)
+			e.send(ctx, batch, job.FinishedAt, "job_done", []JobSummary{summarize(job)}, msg)
 		}
 		return
 	case model.NotifyEveryJob:
 		if !job.CancelAcknowledged() {
-			e.send(ctx, batch, "job_done", []JobSummary{summarize(job)}, fmt.Sprintf("Job %s (%s) finished: %s", job.Name, job.ID, job.Status))
+			e.send(ctx, batch, job.FinishedAt, "job_done", []JobSummary{summarize(job)}, fmt.Sprintf("Job %s (%s) finished: %s", job.Name, job.ID, job.Status))
 		}
 	case model.NotifySmart, model.NotifyBatchOnly:
 	default:
@@ -174,11 +179,13 @@ func (e *Engine) flushSmartFailure(batchID string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
+	var latest int64
 	failed := make([]JobSummary, 0, len(p.failedJobs))
 	for _, j := range p.failedJobs {
 		// Manual retries can supersede a failure during the debounce window.
 		current, err := e.store.GetJob(ctx, j.ID)
 		if err == nil && current.Status == model.JobStatusFailed && current.Attempt == j.Attempt && current.ExecutionID == j.ExecutionID {
+			latest = max(latest, current.FinishedAt)
 			failed = append(failed, j)
 		}
 	}
@@ -190,7 +197,7 @@ func (e *Engine) flushSmartFailure(batchID string) {
 		return
 	}
 	msg := fmt.Sprintf("Batch %s: %d job(s) failed", batchID, len(failed))
-	e.send(ctx, batch, "failure_batch", failed, msg)
+	e.send(ctx, batch, latest, "failure_batch", failed, msg)
 }
 
 // Serialize delivery for this batch only. Concurrent terminal events recheck
@@ -236,8 +243,10 @@ func (e *Engine) checkBatch(ctx context.Context, batch *model.Batch, job *model.
 		return
 	}
 	var delta []JobSummary
+	var latest int64
 	for _, j := range jobs {
 		if !sent[j.ID] && !j.CancelAcknowledged() {
+			latest = max(latest, j.FinishedAt)
 			delta = append(delta, summarize(j))
 		}
 	}
@@ -250,12 +259,12 @@ func (e *Engine) checkBatch(ctx context.Context, batch *model.Batch, job *model.
 		}
 		switch current.NotifyOn {
 		case model.NotifySmart, model.NotifyBatchOnly, model.NotifyEveryJob:
-			e.send(ctx, current, "batch_summary", delta, "")
+			e.send(ctx, current, latest, "batch_summary", delta, "")
 		}
 	}
 }
 
-func (e *Engine) send(ctx context.Context, batch *model.Batch, eventType string, jobs []JobSummary, msg string) {
+func (e *Engine) send(ctx context.Context, batch *model.Batch, finishedAt int64, eventType string, jobs []JobSummary, msg string) {
 	notifierName, target := model.ParseNotifierRef(batch.NotifierRef)
 	payload := Payload{
 		EventType: eventType,
@@ -265,7 +274,19 @@ func (e *Engine) send(ctx context.Context, batch *model.Batch, eventType string,
 		Jobs:      jobs,
 		Timestamp: model.NowUnix(),
 	}
-	for _, j := range jobs {
+	if finishedAt > 0 && finishedAt < payload.Timestamp {
+		payload.Timestamp = finishedAt
+	}
+	payload.countJobs()
+	if eventType == "batch_summary" {
+		payload.Message = fmt.Sprintf("Batch %s summary: %d job(s) finished (%d succeeded, %d failed/blocked)", batch.ID, len(jobs), payload.SucceededCount, payload.FailedCount)
+	}
+	_ = e.deliverAndLog(ctx, notifierName, payload)
+}
+
+func (payload *Payload) countJobs() {
+	payload.SucceededCount, payload.FailedCount = 0, 0
+	for _, j := range payload.Jobs {
 		switch j.Status {
 		case model.JobStatusSucceeded:
 			payload.SucceededCount++
@@ -273,10 +294,6 @@ func (e *Engine) send(ctx context.Context, batch *model.Batch, eventType string,
 			payload.FailedCount++
 		}
 	}
-	if eventType == "batch_summary" {
-		payload.Message = fmt.Sprintf("Batch %s summary: %d job(s) finished (%d succeeded, %d failed/blocked)", batch.ID, len(jobs), payload.SucceededCount, payload.FailedCount)
-	}
-	_ = e.deliverAndLog(ctx, notifierName, payload)
 }
 
 // SendTest probes a preset without sending to a job's target.
@@ -292,21 +309,20 @@ func (e *Engine) SendTest(ctx context.Context, notifierName string) error {
 
 func (e *Engine) deliverAndLog(ctx context.Context, name string, payload Payload) error {
 	body, err := json.Marshal(payload)
-	if err == nil {
-		err = e.deliver(ctx, name, payload, body)
+	if err != nil {
+		return err
 	}
 	entry := &model.NotificationLog{
 		BatchID:      payload.BatchID,
 		NotifierName: name,
 		EventType:    payload.EventType,
-		Status:       "sent",
 		Payload:      string(body),
 	}
 	if len(payload.Jobs) == 1 {
 		entry.JobID = payload.Jobs[0].ID
 	}
+	entry.Status, err = e.firstDelivery(ctx, name, payload, body)
 	if err != nil {
-		entry.Status = "failed"
 		entry.Error = err.Error()
 	}
 	// A delivery timeout must not also suppress its failure record.
@@ -357,11 +373,15 @@ func (e *Engine) deliverWebhook(ctx context.Context, cfg model.NotifierConfig, p
 		if errors.As(err, &requestErr) {
 			err = requestErr.Err
 		}
-		return fmt.Errorf("webhook request failed: %w", err)
+		return transientError{fmt.Errorf("webhook request failed: %w", err)}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("webhook returned HTTP %d", resp.StatusCode)
+		err := fmt.Errorf("webhook returned HTTP %d", resp.StatusCode)
+		if resp.StatusCode >= 500 || resp.StatusCode == 408 || resp.StatusCode == 429 {
+			return transientError{err}
+		}
+		return err
 	}
 	return nil
 }
@@ -394,7 +414,7 @@ func (e *Engine) deliverCommand(ctx context.Context, cfg model.NotifierConfig, p
 	cmd.Stdin = bytes.NewReader(payloadBytes)
 	// A receiver may echo credentials or arbitrarily large diagnostics.
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("command failed: %w", err)
+		return transientError{fmt.Errorf("command failed: %w", err)}
 	}
 	return nil
 }

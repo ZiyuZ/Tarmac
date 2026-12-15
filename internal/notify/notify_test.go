@@ -61,8 +61,8 @@ func TestSmartFailureCoalescing(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	j1 := &model.Job{ID: "j1", BatchID: "b-smart", Name: "j1", Command: []string{"false"}, Status: model.JobStatusFailed, FinishedAt: 100}
-	j2 := &model.Job{ID: "j2", BatchID: "b-smart", Name: "j2", Command: []string{"false"}, Status: model.JobStatusFailed, FinishedAt: 101}
+	j1 := &model.Job{ID: "j1", BatchID: "b-smart", Name: "j1", Command: []string{"false"}, Status: model.JobStatusFailed, FinishedAt: model.NowUnix()}
+	j2 := &model.Job{ID: "j2", BatchID: "b-smart", Name: "j2", Command: []string{"false"}, Status: model.JobStatusFailed, FinishedAt: model.NowUnix()}
 	j3 := &model.Job{ID: "j3", BatchID: "b-smart", Name: "j3", Command: []string{"sleep"}, Status: model.JobStatusRunning}
 	retried := &model.Job{ID: "retried", BatchID: batch.ID, Name: "retried", Command: []string{"false"}, Status: model.JobStatusFailed, Attempt: 1, ExecutionID: "old"}
 	for _, j := range []*model.Job{j1, j2, j3, retried} {
@@ -149,7 +149,7 @@ func TestSummaryFollowsAttemptsAcrossConcurrentCallbacksAndRestart(t *testing.T)
 		NotifierRef: "hook",
 	})
 
-	j1 := &model.Job{ID: "j1", BatchID: "b-cursor", Name: "j1", Command: []string{"true"}, Status: model.JobStatusSucceeded, FinishedAt: 100}
+	j1 := &model.Job{ID: "j1", BatchID: "b-cursor", Name: "j1", Command: []string{"true"}, Status: model.JobStatusSucceeded, FinishedAt: model.NowUnix()}
 	_ = st.CreateJob(ctx, j1)
 
 	eng := NewEngine(st, srv.Client())
@@ -168,7 +168,7 @@ func TestSummaryFollowsAttemptsAcrossConcurrentCallbacksAndRestart(t *testing.T)
 	eng.OnJobTerminal(ctx, j1)
 
 	// A second job finishes in exactly the same second.
-	j2 := &model.Job{ID: "j2", BatchID: "b-cursor", Name: "j2", Command: []string{"true"}, Status: model.JobStatusSucceeded, FinishedAt: 100}
+	j2 := &model.Job{ID: "j2", BatchID: "b-cursor", Name: "j2", Command: []string{"true"}, Status: model.JobStatusSucceeded, FinishedAt: j1.FinishedAt}
 	if err := st.CreateJob(ctx, j2); err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +185,7 @@ func TestSummaryFollowsAttemptsAcrossConcurrentCallbacksAndRestart(t *testing.T)
 	next.OnJobTerminal(ctx, j2)
 	j1.Attempt++
 	j1.ExecutionID = "retry"
-	j1.FinishedAt = 99
+	j1.FinishedAt--
 	if err := st.UpdateJob(ctx, j1); err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +225,7 @@ func TestCommandNotifier(t *testing.T) {
 		NotifyOn:    model.NotifyBatchOnly,
 		NotifierRef: "cmd:thread_99",
 	})
-	j1 := &model.Job{ID: "j1", BatchID: "b-cmd", Name: "j1", Command: []string{"true"}, Status: model.JobStatusSucceeded, FinishedAt: 100}
+	j1 := &model.Job{ID: "j1", BatchID: "b-cmd", Name: "j1", Command: []string{"true"}, Status: model.JobStatusSucceeded, FinishedAt: model.NowUnix()}
 	_ = st.CreateJob(ctx, j1)
 
 	eng := NewEngine(st, nil)

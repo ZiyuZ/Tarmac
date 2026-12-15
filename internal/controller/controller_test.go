@@ -537,7 +537,7 @@ func TestSettingsAPI(t *testing.T) {
 		s.DefaultMaxRetries != 1 ||
 		s.DefaultOnFailure != "continue" ||
 		s.DefaultNotifyOn != "smart" ||
-		!s.NotifyOnWebCancel ||
+		s.NotifyTTLMinutes != 30 || !s.NotifyOnWebCancel ||
 		s.DefaultNotifyDebounceSec != 30 ||
 		s.CancelGraceSeconds != 5 ||
 		s.ExternalGPUBusyPercent != 50 ||
@@ -556,6 +556,8 @@ func TestSettingsAPI(t *testing.T) {
 		{"default_max_retries": 20},
 		{"default_on_failure": "invalid"},
 		{"default_notify_on": "invalid"},
+		{"notify_ttl_minutes": 0},
+		{"notify_ttl_minutes": 1441},
 		{"notify_on_web_cancel": "false"},
 		{"cancel_grace_seconds": 0},
 		{"external_gpu_busy_percent": -1},
@@ -578,6 +580,7 @@ func TestSettingsAPI(t *testing.T) {
 		"default_on_failure":          "stop_batch",
 		"default_notify_on":           "batch_only",
 		"notify_on_web_cancel":        false,
+		"notify_ttl_minutes":          45,
 		"default_notify_debounce_sec": 60,
 		"cancel_grace_seconds":        15,
 		"external_gpu_busy_percent":   0,
@@ -598,7 +601,7 @@ func TestSettingsAPI(t *testing.T) {
 		s.DefaultMaxRetries != 3 ||
 		s.DefaultOnFailure != "stop_batch" ||
 		s.DefaultNotifyOn != "batch_only" ||
-		s.NotifyOnWebCancel ||
+		s.NotifyTTLMinutes != 45 || s.NotifyOnWebCancel ||
 		s.DefaultNotifyDebounceSec != 60 ||
 		s.CancelGraceSeconds != 15 ||
 		s.ExternalGPUBusyPercent != 0 ||
@@ -607,7 +610,9 @@ func TestSettingsAPI(t *testing.T) {
 	}
 
 	kv, err := env.store.GetSettings(context.Background())
-	if err != nil || kv["usage_sample_interval_sec"] != "25" || kv["artifact_max_mb"] != "250" || loadSettings(env.store).NotifyOnWebCancel {
+	saved := loadSettings(env.store)
+	if err != nil || kv["usage_sample_interval_sec"] != "25" || kv["artifact_max_mb"] != "250" ||
+		saved.NotifyOnWebCancel || saved.NotifyTTLMinutes != 45 {
 		t.Fatalf("settings not persisted in SQLite: %+v err=%v", kv, err)
 	}
 	for _, n := range []int{8, 3, 12, 0} {

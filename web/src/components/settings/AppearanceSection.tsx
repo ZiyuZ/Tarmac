@@ -4,7 +4,7 @@ import { useI18n } from '../../i18n';
 import { useChartPrefs } from '../../hooks/useChartPrefs';
 import type { Theme } from '../../hooks/useTheme';
 import { Card } from '../ui/card';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
+import { NumericStepper } from './inputs';
 import { Switch } from '../ui/switch';
 import { Tabs, TabsList, TabsTrigger } from '../ui/tabs';
 import { useSystemSettings, type SectionKey } from '../../hooks/useSystemSettings';
@@ -103,6 +103,11 @@ export function ChartSection({ saved, disabled }: Controls) {
   const { t } = useI18n();
   const { settings, updateSetting } = useSystemSettings();
   const { prefs: chartPrefs, updatePrefs } = useChartPrefs();
+  const digits = settings?.report_significant_digits;
+  const [lastDigits, setLastDigits] = useState(digits || 6);
+  useEffect(() => {
+    if (digits) setLastDigits(digits);
+  }, [digits]);
   const [alpha, setAlpha] = useState(chartPrefs.emaAlpha);
   useEffect(() => setAlpha(chartPrefs.emaAlpha), [chartPrefs.emaAlpha]);
   const commitAlpha = (value: number) => {
@@ -121,41 +126,37 @@ export function ChartSection({ saved, disabled }: Controls) {
         desc={t.settings.reportDigitsDesc}
         tip={t.settings.reportDigitsTip}
       >
-        <Select
-          disabled={disabled}
-          value={String(settings?.report_significant_digits)}
-          onValueChange={(v) => updateSetting('charts', 'report_significant_digits', Number(v))}
-        >
-          <SelectTrigger aria-label={t.settings.reportDigits} className="w-32 tabular-nums">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="0">{t.settings.originalPrecision}</SelectItem>
-            {[3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((n) => (
-              <SelectItem key={n} value={String(n)}>{n}</SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <div className="flex items-center gap-2">
+          <label className="flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
+            <input
+              type="checkbox"
+              disabled={disabled}
+              checked={digits === 0}
+              onChange={(e) => updateSetting('charts', 'report_significant_digits', e.target.checked ? 0 : lastDigits)}
+              className="size-3.5 accent-[var(--accent)]"
+            />
+            {t.settings.originalPrecision}
+          </label>
+          <NumericStepper
+            label={t.settings.reportDigits}
+            disabled={disabled || digits === 0}
+            value={digits || lastDigits}
+            min={3}
+            max={12}
+            onChange={(v) => updateSetting('charts', 'report_significant_digits', v)}
+          />
+        </div>
       </SettingRow>
 
       <SettingRow label={t.settings.metricDecimals} desc={t.settings.metricDecimalsDesc}>
-        <Tabs
-          value={String(chartPrefs.metricDecimals)}
-          onValueChange={(v) => updatePrefs({ metricDecimals: Number(v) })}
-        >
-          <TabsList aria-label={t.settings.metricDecimals}>
-            {[1, 2, 3, 4, 5, 6].map((n) => (
-              <TabsTrigger
-                disabled={disabled}
-                key={n}
-                value={String(n)}
-                className="w-7 px-0 tabular-nums"
-              >
-                {n}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
+        <NumericStepper
+          label={t.settings.metricDecimals}
+          disabled={disabled}
+          min={1}
+          max={6}
+          value={chartPrefs.metricDecimals}
+          onChange={(v) => updatePrefs({ metricDecimals: v })}
+        />
       </SettingRow>
 
       <SettingRow

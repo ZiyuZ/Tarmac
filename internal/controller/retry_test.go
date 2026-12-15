@@ -79,7 +79,7 @@ func TestFailedEditRetryAndFinalNotification(t *testing.T) {
 		if err := st.UpdateJob(ctx, job); err != nil {
 			t.Fatal(err)
 		}
-		result := model.WorkerExecSummary{JobID: job.ID, ExecutionID: id, ExitCode: new(4), StartedAt: 2, FinishedAt: 7}
+		result := model.WorkerExecSummary{JobID: job.ID, ExecutionID: id, ExitCode: new(4), StartedAt: model.NowUnix() - 5, FinishedAt: model.NowUnix()}
 		c.reconcileCompletedExec(ctx, wc, result, 0)
 		c.reconcileCompletedExec(ctx, wc, result, 0) // replay after lost ACK
 		logs, err := st.ListNotificationLogs(ctx, store.NotificationFilter{})

@@ -356,7 +356,7 @@ export interface NotificationLog {
   job_id?: string;
   notifier_name?: string;
   event_type: string;
-  status: string;
+  status: 'sent' | 'pending' | 'expired' | 'skipped' | 'failed';
   payload?: string;
   error?: string;
   created_at: number;
@@ -417,6 +417,7 @@ export interface SystemSettings {
   external_gpu_busy_percent: number;
   default_notify_on: NotifyPolicy;
   notify_on_web_cancel: boolean;
+  notify_ttl_minutes: number;
   default_notify_debounce_sec: number;
   artifact_max_mb: number;
 }

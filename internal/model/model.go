@@ -187,6 +187,7 @@ type Settings struct {
 	DefaultMaxRetries        int    `json:"default_max_retries"`
 	DefaultOnFailure         string `json:"default_on_failure"`
 	DefaultNotifyOn          string `json:"default_notify_on"`
+	NotifyTTLMinutes         int    `json:"notify_ttl_minutes"`
 	NotifyOnWebCancel        bool   `json:"notify_on_web_cancel"`
 	DefaultNotifyDebounceSec int    `json:"default_notify_debounce_sec"`
 	CancelGraceSeconds       int    `json:"cancel_grace_seconds"`
@@ -382,7 +383,7 @@ func (n *Notifier) ValidateTarget(target string) error {
 	return nil
 }
 
-// NotificationLog records a sent or failed notification attempt.
+// NotificationLog tracks one notification from creation through final delivery or expiry.
 type NotificationLog struct {
 	Archived     bool   `json:"archived"`
 	ID           int64  `json:"id"`

@@ -116,6 +116,7 @@ func New(cfg Config, st *store.Store, tm *transport.Manager, sy *syncer.Syncer, 
 		lastNodeState:   make(map[string]string),
 		settings:        loadSettings(st),
 	}
+	c.notify.SetTTLMinutes(c.settings.NotifyTTLMinutes)
 	c.mux = c.routes()
 	c.httpServer = &http.Server{
 		Handler:           c.mux,
@@ -152,6 +153,8 @@ func (c *Controller) Start(ctx context.Context) error {
 		c.connecting.Wait()
 		c.transport.DetachAll()
 	}()
+	stopNotifications := c.notify.StartRetries(ctx)
+	defer stopNotifications()
 	stopRetention := c.startRetentionLoop(ctx)
 	defer stopRetention()
 	stopPurge := c.startPurgeLoop(ctx)
@@ -275,6 +278,7 @@ func (c *Controller) reconcileNodes(ctx context.Context) {
 		stateKey := fmt.Sprintf("%s|%d|%d|%s", node.Status, len(status.Running), len(status.Completed), node.GPUProbeError)
 
 		c.mu.Lock()
+		reconnected := c.nodeStatuses[node.ID] == nil
 		c.nodeStatuses[node.ID] = status
 		sampleInterval := int64(c.settings.UsageSampleIntervalSec)
 		if sampleInterval <= 0 {
@@ -332,11 +336,15 @@ func (c *Controller) reconcileNodes(ctx context.Context) {
 		for _, exec := range status.Queued {
 			activeExecs[exec.ExecutionID] = struct{}{}
 		}
+		completionCtx := ctx
+		if reconnected {
+			completionCtx = notify.FromReconnectedWorker(ctx)
+		}
 		for _, exec := range status.Completed {
 			activeExecs[exec.ExecutionID] = struct{}{}
-			c.reconcileCompletedExec(ctx, client, exec, offset)
+			c.reconcileCompletedExec(completionCtx, client, exec, offset)
 		}
-		c.reconcileOrphanedJobs(ctx, node.ID, activeExecs)
+		c.reconcileOrphanedJobs(completionCtx, node.ID, activeExecs)
 	}
 }
 

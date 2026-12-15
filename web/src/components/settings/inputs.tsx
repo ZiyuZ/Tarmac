@@ -91,12 +91,14 @@ export function UnitNumberInput({
 }
 
 export function NumericStepper({
+  label,
   value,
   min,
   max,
   disabled,
   onChange,
 }: {
+  label?: string;
   value: number;
   min: number;
   max: number;
@@ -105,7 +107,7 @@ export function NumericStepper({
 }) {
   const { t } = useI18n();
   return (
-    <div className="inline-flex h-8 items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-0.5">
+    <div role="group" aria-label={label} className="inline-flex h-8 items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-0.5">
       <Button
         type="button"
         variant="ghost"

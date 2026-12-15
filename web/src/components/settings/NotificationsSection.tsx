@@ -77,6 +77,22 @@ export function NotificationsSection({ settings, disabled, saved, update }: Prop
         />
       </SettingRow>
 
+      <SettingRow
+        label={t.settings.notifyTTL}
+        desc={t.settings.notifyTTLDesc}
+        tip={t.settings.notifyTTLTip}
+      >
+        <UnitNumberInput
+          label={t.settings.notifyTTL}
+          value={settings.notify_ttl_minutes}
+          min={1}
+          max={1440}
+          unit={t.settings.minutesUnit}
+          disabled={disabled}
+          onCommit={(v) => update('notifications', 'notify_ttl_minutes', v)}
+        />
+      </SettingRow>
+
       <SettingRow label={t.settings.debounceLabel} tip={t.settings.debounceTip}>
         <UnitNumberInput
           label={t.settings.debounceLabel}

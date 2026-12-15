@@ -128,7 +128,7 @@ func validateDestination(ctx context.Context, tx *sql.Tx, name, target string) e
 
 // SetBatchNotifier changes only the delivery route and any explicitly supplied
 // policy. Retention uses updated_at as the restore time. Leave it and all
-// per-attempt notification receipts untouched.
+// completed receipts untouched.
 func (s *Store) SetBatchNotifier(ctx context.Context, id, ref string, policy *model.NotifyPolicy) (*model.Batch, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -146,12 +146,19 @@ func (s *Store) SetBatchNotifier(ctx context.Context, id, ref string, policy *mo
 	if err := validateDestination(ctx, tx, name, target); err != nil {
 		return nil, err
 	}
+	oldRef, oldPolicy := batch.NotifierRef, batch.NotifyOn
 	batch.NotifierRef = name
 	if target != "" {
 		batch.NotifierRef += ":" + target
 	}
 	if policy != nil {
 		batch.NotifyOn = *policy
+	}
+	if oldRef != batch.NotifierRef || oldPolicy != batch.NotifyOn {
+		// A route change must not forward the old backlog, even after switching back.
+		if _, err := tx.ExecContext(ctx, `UPDATE notification_logs SET status='skipped' WHERE batch_id=? AND status='pending'`, id); err != nil {
+			return nil, err
+		}
 	}
 	if _, err := tx.ExecContext(ctx, "UPDATE batches SET notifier_ref = ?, notify_on = ? WHERE id = ?",
 		batch.NotifierRef, batch.NotifyOn, id); err != nil {

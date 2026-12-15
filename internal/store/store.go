@@ -201,6 +201,9 @@ func initOrValidateSchema(db *sql.DB, dsn string) error {
 	if err := validateSchema(tx); err != nil {
 		return fmt.Errorf("incompatible database schema at %s: %w", dbLoc, err)
 	}
+	if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS idx_notifications_pending ON notification_logs(notifier_name, id) WHERE status = 'pending'`); err != nil {
+		return fmt.Errorf("index pending notifications: %w", err)
+	}
 	if version != currentSchemaVersion {
 		if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", currentSchemaVersion)); err != nil {
 			return fmt.Errorf("set schema version: %w", err)
@@ -1377,15 +1380,16 @@ func scanNotifier(row scanner) (*model.Notifier, error) {
 
 // --- Notification Logs CRUD ---
 
-// SummarizedJobs returns current attempts already delivered in a successful
-// summary. Timestamp order cannot identify a retry or a same-second append.
+// SummarizedJobs returns attempts already covered by a summary. Pending
+// receipts own their retries. Never replay expired or failed notifications
+// when a later job is appended or the recipient changes.
 func (s *Store) SummarizedJobs(ctx context.Context, batchID string) (map[string]bool, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT j.id
 		FROM notification_logs AS l
 		CROSS JOIN json_each(l.payload, '$.jobs') AS item
 		JOIN jobs AS j ON j.id = (item.value ->> 'id') AND j.batch_id = l.batch_id
-		WHERE l.batch_id = ? AND l.event_type = 'batch_summary' AND l.status = 'sent'
+		WHERE l.batch_id = ? AND l.event_type = 'batch_summary'
 			AND j.attempt = (item.value ->> 'attempt')
 			AND j.execution_id = COALESCE(item.value ->> 'execution_id', '')
 			AND j.status = (item.value ->> 'status')`, batchID)
@@ -1452,10 +1456,11 @@ func (s *Store) InsertNotificationLog(ctx context.Context, l *model.Notification
 }
 
 type NotificationFilter struct {
-	BatchID  string
-	Archived *bool
-	BeforeID int64
-	Limit    int
+	PendingOnly bool
+	BatchID     string
+	Archived    *bool
+	BeforeID    int64
+	Limit       int
 }
 
 // ListNotificationLogs returns the newest receipts first. Leave Archived
@@ -1472,6 +1477,9 @@ func (s *Store) ListNotificationLogs(ctx context.Context, filter NotificationFil
 	if filter.Archived != nil {
 		query += " AND archived = ?"
 		args = append(args, *filter.Archived)
+	}
+	if filter.PendingOnly {
+		query += " AND status = 'pending'"
 	}
 	if filter.BeforeID > 0 {
 		query += " AND id < ?"

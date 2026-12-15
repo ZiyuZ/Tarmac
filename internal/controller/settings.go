@@ -8,6 +8,7 @@ import (
 
 	"github.com/ZiyuZ/Tarmac/internal/gpu"
 	"github.com/ZiyuZ/Tarmac/internal/model"
+	"github.com/ZiyuZ/Tarmac/internal/notify"
 	"github.com/ZiyuZ/Tarmac/internal/store"
 )
 
@@ -21,6 +22,7 @@ func defaultSettings() model.Settings {
 		DefaultOnFailure:         string(model.OnFailureContinue),
 		DefaultNotifyOn:          string(model.NotifySmart),
 		NotifyOnWebCancel:        true,
+		NotifyTTLMinutes:         notify.DefaultTTLMinutes,
 		DefaultNotifyDebounceSec: 30,
 		CancelGraceSeconds:       5,
 		ExternalGPUBusyPercent:   gpu.DefaultExternalBusyPercent,
@@ -69,6 +71,9 @@ func loadSettings(st *store.Store) model.Settings {
 	}
 	if raw, ok := kv["default_notify_on"]; ok && isValidNotifyOn(raw) {
 		cfg.DefaultNotifyOn = raw
+	}
+	if v, err := strconv.Atoi(kv["notify_ttl_minutes"]); err == nil && v >= 1 && v <= 1440 {
+		cfg.NotifyTTLMinutes = v
 	}
 	if v, err := strconv.ParseBool(kv["notify_on_web_cancel"]); err == nil {
 		cfg.NotifyOnWebCancel = v
@@ -135,6 +140,7 @@ func (c *Controller) handleUpdateSettings(w http.ResponseWriter, r *http.Request
 		DefaultMaxRetries        *int    `json:"default_max_retries"`
 		DefaultOnFailure         *string `json:"default_on_failure"`
 		DefaultNotifyOn          *string `json:"default_notify_on"`
+		NotifyTTLMinutes         *int    `json:"notify_ttl_minutes"`
 		NotifyOnWebCancel        *bool   `json:"notify_on_web_cancel"`
 		DefaultNotifyDebounceSec *int    `json:"default_notify_debounce_sec"`
 		CancelGraceSeconds       *int    `json:"cancel_grace_seconds"`
@@ -218,6 +224,14 @@ func (c *Controller) handleUpdateSettings(w http.ResponseWriter, r *http.Request
 		cur.DefaultNotifyOn = *req.DefaultNotifyOn
 		changes["default_notify_on"] = cur.DefaultNotifyOn
 	}
+	if req.NotifyTTLMinutes != nil {
+		if *req.NotifyTTLMinutes < 1 || *req.NotifyTTLMinutes > 1440 {
+			writeJSONError(w, http.StatusBadRequest, "notify_ttl_minutes must be between 1 and 1440")
+			return
+		}
+		cur.NotifyTTLMinutes = *req.NotifyTTLMinutes
+		changes["notify_ttl_minutes"] = strconv.Itoa(cur.NotifyTTLMinutes)
+	}
 	if req.NotifyOnWebCancel != nil {
 		cur.NotifyOnWebCancel = *req.NotifyOnWebCancel
 		changes["notify_on_web_cancel"] = strconv.FormatBool(cur.NotifyOnWebCancel)
@@ -277,6 +291,7 @@ func (c *Controller) handleUpdateSettings(w http.ResponseWriter, r *http.Request
 	c.mu.Lock()
 	previous := c.settings
 	c.settings = cur
+	c.notify.SetTTLMinutes(cur.NotifyTTLMinutes)
 	c.mu.Unlock()
 
 	if previous.AutoArchiveHours != cur.AutoArchiveHours {
