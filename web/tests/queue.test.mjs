@@ -72,15 +72,15 @@ test('batch pause and resume are independent of reordering and do not prevent ar
   const actions = (batch, busy, ids = []) => batchQueueActions(
     { id: 'A', ...batch }, busy, new Map(ids.map((id, i) => [id, i + 1])),
   );
-  const pauseOnly = { canSchedule: true, canMove: false, canArchive: false };
-  assert.deepEqual(actions({}, true), pauseOnly); // only running jobs
-  assert.deepEqual(actions({}, true, ['A']), pauseOnly);
-  assert.deepEqual(actions({ paused: true }, true, ['A', 'B']), { ...pauseOnly, canMove: true });
-  assert.deepEqual(actions({ paused: true }, false), { ...pauseOnly, canArchive: true });
-  assert.deepEqual(actions({}, false), { canSchedule: false, canMove: false, canArchive: true });
+  const schedulable = { canAppend: true, canSchedule: true, canMove: false, canArchive: false };
+  assert.deepEqual(actions({}, true), schedulable); // only running jobs
+  assert.deepEqual(actions({}, true, ['A']), schedulable);
+  assert.deepEqual(actions({ paused: true }, true, ['A', 'B']), { ...schedulable, canMove: true });
+  assert.deepEqual(actions({ paused: true }, false), { ...schedulable, canArchive: true });
+  assert.deepEqual(actions({}, false), { canAppend: true, canSchedule: false, canMove: false, canArchive: true });
   for (const flags of [{ archived: true }, { purge_pending: true }]) {
     assert.deepEqual(actions({ paused: true, ...flags }, false), {
-      canSchedule: false, canMove: false, canArchive: false,
+      canAppend: false, canSchedule: false, canMove: false, canArchive: false,
     });
   }
 });

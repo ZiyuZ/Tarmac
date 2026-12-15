@@ -37,6 +37,7 @@ export function queueOrder(jobs: Job[]) {
 export function batchQueueActions(batch: Batch, busy: boolean, firstByBatch: ReadonlyMap<string, number>) {
   const active = !batch.archived && !batch.purge_pending;
   return {
+    canAppend: active,
     canSchedule: active && (busy || !!batch.paused),
     canMove: active && firstByBatch.size > 1 && firstByBatch.has(batch.id),
     canArchive: active && !busy,

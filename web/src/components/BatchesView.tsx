@@ -155,7 +155,7 @@ export function BatchesView({
           </TabsList>
         </Tabs>
 
-        <div className={`relative order-1 flex w-full items-center justify-self-end @min-[620px]:order-none @min-[620px]:max-w-64 ${showArchive || showPurge ? '' : '@max-[620px]:col-span-full'}`}>
+        <div className={`relative order-1 flex w-full items-center justify-self-end @min-[620px]:order-none @min-[620px]:max-w-64 ${showArchive ? '' : '@max-[620px]:col-span-full'}`}>
           <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[var(--text-muted)]" />
           <Input ref={searchInput} value={search} onChange={(e) => setSearch(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Escape') setSearch(''); }}
@@ -172,15 +172,28 @@ export function BatchesView({
         </div>
         <div className="flex items-center justify-self-end gap-1">
           <SelectionToggle selection={selection} />
-          <Button className="h-8 @max-[340px]:w-8 @max-[340px]:px-0" aria-label={t.batches.newJob} onClick={() => onOpenNewJob()}>
-            <Plus className="h-3.5 w-3.5" />
-            <span className="@max-[340px]:hidden">{t.batches.newJob}</span>
-          </Button>
+          {tab === 'active' && (
+            <Button className="h-8 @max-[340px]:w-8 @max-[340px]:px-0" aria-label={t.batches.newJob} onClick={() => onOpenNewJob()}>
+              <Plus className="h-3.5 w-3.5" />
+              <span className="@max-[340px]:hidden">{t.batches.newJob}</span>
+            </Button>
+          )}
+          {showPurge && (
+            <Hint text={t.purge.manage}>
+              <Button variant="outline" size="sm"
+                className="h-8 hover:text-[var(--danger-text)] @max-[340px]:w-8 @max-[340px]:px-0"
+                aria-label={t.purge.manage} disabled={busyId !== null}
+                onClick={() => setPurgeTargets(batches.filter((b) => b.archived))}>
+                <Trash2 className="h-3.5 w-3.5" />
+                <span className="@max-[340px]:hidden">{t.purge.manage}</span>
+              </Button>
+            </Hint>
+          )}
         </div>
 
-        {(totals.all > 0 || status !== 'all' || (tab === 'active' && activeCount > 0) || showPurge) && (
+        {(totals.all > 0 || status !== 'all' || (tab === 'active' && activeCount > 0)) && (
           <div role="group" aria-label={t.batches.filterStatus}
-            className={`order-2 col-span-full flex flex-wrap items-center gap-1 @max-[540px]:gap-0.5 ${showArchive || showPurge ? '@min-[620px]:col-span-2' : ''}`}>
+            className={`order-2 col-span-full flex flex-wrap items-center gap-1 @max-[540px]:gap-0.5 ${showArchive ? '@min-[620px]:col-span-2' : ''}`}>
             {(['all', ...statuses] as const).map((key) => {
               if (key !== 'all' && !totals[key] && status !== key) return null;
               return (
@@ -194,17 +207,6 @@ export function BatchesView({
               );
             })}
           </div>
-        )}
-        {showPurge && (
-          <Hint text={t.purge.manage}>
-            <Button variant="outline" size="sm"
-              className="order-1 justify-self-end hover:text-[var(--danger-text)] @max-[620px]:h-8 @max-[440px]:w-full @max-[440px]:px-2 @min-[620px]:order-2"
-              aria-label={t.purge.manage} disabled={busyId !== null}
-              onClick={() => setPurgeTargets(batches.filter((b) => b.archived))}>
-              <Trash2 className="h-3.5 w-3.5" />
-              <span className="@max-[440px]:hidden">{t.purge.manage}</span>
-            </Button>
-          </Hint>
         )}
         {showArchive && (
           <Button variant="outline" size="sm" className="order-1 justify-self-end @max-[620px]:h-8 @max-[440px]:w-full @max-[440px]:px-2 @min-[620px]:order-2"
@@ -239,7 +241,7 @@ export function BatchesView({
           <div className="space-y-3 pb-2">
             {filteredBatches.map(({ batch, visibleJobs, counts, busy, allCancelled }) => {
               const first = firstByBatch.get(batch.id);
-              const { canSchedule, canMove, canArchive } = batchQueueActions(batch, busy, firstByBatch);
+              const { canAppend, canSchedule, canMove, canArchive } = batchQueueActions(batch, busy, firstByBatch);
               const purgeLabel = batch.purge_pending ? t.purge.retry : t.purge.remove;
               const collapsed = !!(filtering ? filteredCollapsed : collapsedBatches)[batch.id];
               return (
@@ -325,7 +327,7 @@ export function BatchesView({
                         </TooltipTrigger>
                         <TooltipContent>{t.batches.compareTooltip}</TooltipContent>
                       </Tooltip>
-                      {!batch.purge_pending && (
+                      {canAppend && (
                         <Hint text={t.batches.addJobTooltip}>
                           <Button size="sm" variant="ghost" aria-label={t.batches.addJobTooltip}
                             className="h-7 px-2 text-xs @max-[460px]:w-7 @max-[460px]:px-0"
