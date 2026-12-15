@@ -934,6 +934,8 @@ func (c *Controller) dispatchJob(ctx context.Context, candidate *model.Job, plan
 	}
 
 	request := model.WorkerExecRequest{
+		ReportSignificantDigits: c.getSettings().ReportSignificantDigits,
+
 		ResourceRoot: node.ResourceRoot,
 		Project:      plan.project,
 		StorageID:    job.StorageID,

@@ -72,6 +72,7 @@ resources_dir = _resource_dir("TARMAC_RESOURCES_DIR")
 _resources = _resource_paths(os.getenv("TARMAC_RESOURCES", ""))
 _url = os.getenv("TARMAC_REPORT_URL", "").strip()
 enabled = bool(_url)
+_report_digits = int(os.getenv("TARMAC_REPORT_DIGITS", "6")) if enabled else 0
 
 # The endpoint is local to the worker. Never forward it to an HTTP proxy.
 _http = build_opener(ProxyHandler({}))
@@ -90,6 +91,13 @@ def _number(value: float) -> int | float:
     return value
 
 
+def _report_number(value: int | float) -> int | float:
+    """Use the precision selected at dispatch without rounding integer counters."""
+    if not _report_digits or isinstance(value, int) or value.is_integer():
+        return value
+    return float(format(value, f".{_report_digits}g"))
+
+
 def _text(value: str, name: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{name} must be non-empty text")
@@ -101,7 +109,9 @@ def _measurements(values: Mapping[str, float]) -> dict:
         raise TypeError("expected a mapping of metric names to numbers")
     if not values:
         raise ValueError("expected at least one metric")
-    return {_text(k, "metric name"): _number(v) for k, v in values.items()}
+    return {
+        _text(k, "metric name"): _report_number(_number(v)) for k, v in values.items()
+    }
 
 
 def config(values: Mapping[str, object]) -> bool:
@@ -115,9 +125,12 @@ def progress(percent: float | None = None, *, label: str | None = None) -> bool:
     """Update the progress bar's percentage (0–100), label, or both."""
     payload = {}
     if percent is not None:
-        payload["percent"] = _number(percent)
-        if not 0 <= payload["percent"] <= 100:
+        percent = _number(percent)
+        if not 0 <= percent <= 100:
             raise ValueError("percent must be between 0 and 100")
+        payload["percent"] = _report_number(percent)
+        if percent < 100 and payload["percent"] == 100:
+            payload["percent"] = 100 - 10 ** (2 - _report_digits)
     if label is not None:
         payload["label"] = _text(label, "label").strip()
     # Only adjacent updates to the same fields can replace one another.
@@ -186,7 +199,7 @@ def metrics(
     """Record one measurement, e.g. metrics({"epoch": 2, "loss": 0.4})."""
     payload = {"metrics": _measurements(values), "phase": _text(phase, "phase").strip()}
     if step is not None:
-        payload["step"] = _number(step)
+        payload["step"] = _report_number(_number(step))
     return _send(payload)
 
 

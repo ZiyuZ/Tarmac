@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -369,6 +370,10 @@ func (s *Server) handleExec(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "execution_id, job_id, command, and output_dir are required")
 		return
 	}
+	if !model.ValidReportDigits(req.ReportSignificantDigits) {
+		writeJSONError(w, http.StatusBadRequest, "report_significant_digits must be 0 or between 3 and 12")
+		return
+	}
 	caller := callerOwner(r.Context())
 	if err := s.checkStorage(caller, req.StorageID); err != nil {
 		writeJSONError(w, http.StatusConflict, err.Error())
@@ -698,6 +703,7 @@ func buildEnv(req model.WorkerExecRequest, listenAddr, pythonDir string) []strin
 	envMap["TARMAC_BATCH_ID"] = req.BatchID
 	envMap["TARMAC_OUTPUT_DIR"] = req.OutputDir
 	envMap["TARMAC_ARTIFACTS_DIR"] = req.ArtifactsDir
+	envMap["TARMAC_REPORT_DIGITS"] = strconv.Itoa(req.ReportSignificantDigits)
 	// Jobs run on this host. A wildcard bind address is not a portable HTTP destination.
 	if host, port, err := net.SplitHostPort(listenAddr); err == nil {
 		if ip := net.ParseIP(host); ip != nil && ip.IsUnspecified() {
@@ -1071,6 +1077,16 @@ func safeResolvePath(baseDir, relPath string) (string, string, error) {
 	return targetAbs, cleanRel, nil
 }
 
+// Keep counters intact and preserve the scale of small measurements such as
+// learning rates. Finite, fractional float64s are well below the overflow limit.
+func reportNumber(v float64, digits int) float64 {
+	if math.Trunc(v) == v {
+		return v
+	}
+	rounded, _ := strconv.ParseFloat(strconv.FormatFloat(v, 'g', digits, 64), 64)
+	return rounded
+}
+
 func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 	execID := r.PathValue("exec_id")
 	ex, ok := s.getExec(execID)
@@ -1105,6 +1121,20 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 		report.Label == "" && report.Percent == nil && report.Step == nil && len(report.Metrics) == 0 {
 		writeJSONError(w, http.StatusBadRequest, "empty report")
 		return
+	}
+	// Normalize once before the report enters the worker log and is replayed
+	// to the controller. Configuration and free text are application data.
+	if digits := ex.req.ReportSignificantDigits; digits > 0 {
+		for key, value := range report.Metrics {
+			report.Metrics[key] = reportNumber(value, digits)
+		}
+		if report.Step != nil {
+			*report.Step = reportNumber(*report.Step, digits)
+		}
+		if report.Percent != nil && *report.Percent < 100 {
+			// Only an explicit 100 can indicate completion.
+			*report.Percent = min(reportNumber(*report.Percent, digits), 100-math.Pow10(2-digits))
+		}
 	}
 	record := model.WorkerMetricEntry{
 		Config:     report.Config,

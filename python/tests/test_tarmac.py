@@ -104,6 +104,51 @@ class TarmacTest(unittest.TestCase):
         )
         self.assertIs(type(self.server.received[3]["metrics"]["count"]), int)
 
+    def test_report_precision_on_the_wire(self):
+        self.run_job("""
+            values = {"epoch": 0.25007303534910896, "loss": 0.6871535181999207,
+                      "lr": 1.23456789e-7, "count": 12345678}
+            assert job.metrics(values, step=1.23456789)
+            assert job.config({"loss": values["loss"]})
+            assert job.progress(100 / 3, label="Training")
+            assert job.progress(99.99999999)
+            assert job.progress(100)
+            assert job.result({"offset": -0.12345678}, conclusion="score 0.12345678")
+            assert job.flush()
+        """)
+        self.assertEqual(
+            self.server.received,
+            [
+                {
+                    "phase": "train",
+                    "step": 1.23457,
+                    "metrics": {
+                        "epoch": 0.250073,
+                        "loss": 0.687154,
+                        "lr": 1.23457e-7,
+                        "count": 12345678,
+                    },
+                },
+                {"config": {"loss": 0.6871535181999207}},
+                {"percent": 33.3333, "label": "Training"},
+                {"percent": 99.9999},
+                {"percent": 100},
+                {
+                    "phase": "summary",
+                    "metrics": {"offset": -0.123457},
+                    "conclusion": "score 0.12345678",
+                },
+            ],
+        )
+
+    def test_precision_from_worker(self):
+        for digits, expected in [(0, 1.23456789), (3, 1.23), (8, 1.2345679)]:
+            self.run_job(
+                'assert job.metrics({"loss": 1.23456789})',
+                TARMAC_REPORT_DIGITS=str(digits),
+            )
+            self.assertEqual(self.server.received[-1]["metrics"]["loss"], expected)
+
     def test_resource_paths(self):
         self.run_job(
             """
@@ -314,6 +359,7 @@ class InputTests(unittest.TestCase):
             {"percent": float("nan")},
             {"percent": -1},
             {"percent": 101},
+            {"percent": 100.0000001},
             {"label": " "},
             {"percent": 50, "label": ""},
         ):

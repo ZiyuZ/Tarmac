@@ -4,6 +4,7 @@ import { useI18n } from '../../i18n';
 import { useChartPrefs } from '../../hooks/useChartPrefs';
 import type { Theme } from '../../hooks/useTheme';
 import { Card } from '../ui/card';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { Switch } from '../ui/switch';
 import { Tabs, TabsList, TabsTrigger } from '../ui/tabs';
 import { useSystemSettings, type SectionKey } from '../../hooks/useSystemSettings';
@@ -100,6 +101,7 @@ export function AppearanceSection({
 
 export function ChartSection({ saved, disabled }: Controls) {
   const { t } = useI18n();
+  const { settings, updateSetting } = useSystemSettings();
   const { prefs: chartPrefs, updatePrefs } = useChartPrefs();
   const [alpha, setAlpha] = useState(chartPrefs.emaAlpha);
   useEffect(() => setAlpha(chartPrefs.emaAlpha), [chartPrefs.emaAlpha]);
@@ -113,6 +115,28 @@ export function ChartSection({ saved, disabled }: Controls) {
         title={t.settings.chartsTitle}
         right={<SavedPill section="charts" saved={saved} />}
       />
+
+      <SettingRow
+        label={t.settings.reportDigits}
+        desc={t.settings.reportDigitsDesc}
+        tip={t.settings.reportDigitsTip}
+      >
+        <Select
+          disabled={disabled}
+          value={String(settings?.report_significant_digits)}
+          onValueChange={(v) => updateSetting('charts', 'report_significant_digits', Number(v))}
+        >
+          <SelectTrigger aria-label={t.settings.reportDigits} className="w-32 tabular-nums">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="0">{t.settings.originalPrecision}</SelectItem>
+            {[3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((n) => (
+              <SelectItem key={n} value={String(n)}>{n}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </SettingRow>
 
       <SettingRow label={t.settings.metricDecimals} desc={t.settings.metricDecimalsDesc}>
         <Tabs

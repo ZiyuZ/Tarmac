@@ -21,6 +21,9 @@ func TestBundledPythonReports(t *testing.T) {
 	}
 	env := setupTestController(t)
 	registerAndStartLocalNode(t, env)
+	if code, data := doJSONReq(t, "PUT", env.baseURL+"/api/settings", map[string]int{"report_significant_digits": 8}); code != 200 {
+		t.Fatalf("change report precision: %d %s", code, data)
+	}
 	projectDir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(projectDir, ".tarmac.toml"), []byte("project = 'vision'"), 0600); err != nil {
 		t.Fatal(err)
@@ -38,6 +41,7 @@ func TestBundledPythonReports(t *testing.T) {
 	purgeFile(t, filepath.Join(env.workerDir, "resources/shared/corpus"), "shared data")
 	script := `import tarmac as job
 import json, os
+assert os.environ["TARMAC_REPORT_DIGITS"] == "8"
 assert job.project_resources_dir.is_dir() and job.resources_dir.is_dir()
 assert job.project_resources_dir != job.resources_dir
 assert set(json.loads(os.environ["TARMAC_RESOURCES"])) == {"sample", "corpus"}
@@ -50,7 +54,7 @@ assert job.progress(50, label="Epoch 2/4")
 assert job.progress(label="Validating")
 assert job.metrics({"loss": 0.25}, step=1)
 assert job.message("evaluating")
-assert job.result({"test/acc": 0.9}, conclusion="Ready")
+assert job.result({"test/acc": 0.9123456789}, conclusion="Ready")
 assert job.config({"build": ["test", 42]})
 job.artifact("results/score.txt").write_text("0.9", encoding="utf-8")
 `
@@ -84,7 +88,7 @@ job.artifact("results/score.txt").write_text("0.9", encoding="utf-8")
 		}
 		code, data = doJSONReq(t, "GET", env.baseURL+"/api/results/"+j.ID, nil)
 		var result results.Row
-		if code != 200 || json.Unmarshal(data, &result) != nil || result.Conclusion != "Ready" || string(result.Config) != `{"build":["test",42]}` || result.PhaseMetrics["summary"]["test/acc"].Value != 0.9 || len(result.Artifacts) != 1 {
+		if code != 200 || json.Unmarshal(data, &result) != nil || result.Conclusion != "Ready" || string(result.Config) != `{"build":["test",42]}` || result.PhaseMetrics["summary"]["test/acc"].Value != 0.91234568 || len(result.Artifacts) != 1 {
 			t.Fatalf("result: %s", data)
 		}
 		for _, tc := range []struct {
@@ -94,7 +98,7 @@ job.artifact("results/score.txt").write_text("0.9", encoding="utf-8")
 			query, n := tc.query, tc.count
 			code, data = doJSONReq(t, "GET", url+"/metrics"+query, nil)
 			var rows []model.JobMetric
-			if code != 200 || json.Unmarshal(data, &rows) != nil || len(rows) != n || rows[tc.summaryIndex].Phase != "summary" || rows[tc.summaryIndex].Metrics["test/acc"] != 0.9 {
+			if code != 200 || json.Unmarshal(data, &rows) != nil || len(rows) != n || rows[tc.summaryIndex].Phase != "summary" || rows[tc.summaryIndex].Metrics["test/acc"] != 0.91234568 {
 				t.Fatalf("metrics %s: %s", query, data)
 			}
 			if n == 5 && (len(rows[0].Message) != 70007 || rows[2].Message != "evaluating") {

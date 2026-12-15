@@ -172,8 +172,14 @@ type NodeUsage struct {
 	CreatedAt   int64   `json:"created_at"`
 }
 
+// Zero keeps the original numeric precision.
+func ValidReportDigits(n int) bool {
+	return n == 0 || n >= 3 && n <= 12
+}
+
 // Settings stores configurable Controller runtime settings.
 type Settings struct {
+	ReportSignificantDigits  int    `json:"report_significant_digits"`
 	UsageSampleIntervalSec   int    `json:"usage_sample_interval_sec"`
 	UsageRetentionHours      int    `json:"usage_retention_hours"`
 	AutoPurgeDays            int    `json:"auto_purge_days"`
@@ -507,11 +513,12 @@ type WorkerStatusResponse struct {
 
 // WorkerExecRequest is the payload for POST /exec.
 type WorkerExecRequest struct {
-	References   []ExternalResource `json:"references,omitempty"`
-	ResourceRoot string             `json:"resource_root,omitempty"`
-	Project      string             `json:"project,omitempty"`
-	StorageID    string             `json:"storage_id"`
-	InjectPython bool               `json:"inject_python,omitempty"`
+	ReportSignificantDigits int                `json:"report_significant_digits"`
+	References              []ExternalResource `json:"references,omitempty"`
+	ResourceRoot            string             `json:"resource_root,omitempty"`
+	Project                 string             `json:"project,omitempty"`
+	StorageID               string             `json:"storage_id"`
+	InjectPython            bool               `json:"inject_python,omitempty"`
 
 	ExecutionID  string            `json:"execution_id"`
 	JobID        string            `json:"job_id"`

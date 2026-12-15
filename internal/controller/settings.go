@@ -14,6 +14,7 @@ import (
 func defaultSettings() model.Settings {
 	return model.Settings{
 		UI:                       defaultUISettings(),
+		ReportSignificantDigits:  6,
 		UsageSampleIntervalSec:   30,
 		UsageRetentionHours:      72,
 		DefaultMaxRetries:        1,
@@ -37,6 +38,9 @@ func loadSettings(st *store.Store) model.Settings {
 	}
 	if raw, ok := kv["ui"]; ok {
 		cfg.UI, _ = mergeUISettings(cfg.UI, json.RawMessage(raw))
+	}
+	if n, err := strconv.Atoi(kv["report_significant_digits"]); err == nil && model.ValidReportDigits(n) {
+		cfg.ReportSignificantDigits = n
 	}
 	if raw, ok := kv["usage_sample_interval_sec"]; ok {
 		if v, err := strconv.Atoi(raw); err == nil && v >= 5 && v <= 300 {
@@ -119,6 +123,7 @@ func (c *Controller) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 
 func (c *Controller) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
+		ReportSignificantDigits  *int    `json:"report_significant_digits"`
 		UsageSampleIntervalSec   *int    `json:"usage_sample_interval_sec"`
 		UsageRetentionHours      *int    `json:"usage_retention_hours"`
 		AutoArchiveHours         *int    `json:"auto_archive_hours"`
@@ -144,6 +149,14 @@ func (c *Controller) handleUpdateSettings(w http.ResponseWriter, r *http.Request
 	defer c.settingsWriteMu.Unlock()
 	cur := c.getSettings()
 	changes := make(map[string]string)
+	if req.ReportSignificantDigits != nil {
+		if !model.ValidReportDigits(*req.ReportSignificantDigits) {
+			writeJSONError(w, http.StatusBadRequest, "report_significant_digits must be 0 or between 3 and 12")
+			return
+		}
+		cur.ReportSignificantDigits = *req.ReportSignificantDigits
+		changes["report_significant_digits"] = strconv.Itoa(cur.ReportSignificantDigits)
+	}
 	if req.UsageSampleIntervalSec != nil {
 		if *req.UsageSampleIntervalSec < 5 || *req.UsageSampleIntervalSec > 300 {
 			writeJSONError(w, http.StatusBadRequest, "usage_sample_interval_sec must be between 5 and 300")

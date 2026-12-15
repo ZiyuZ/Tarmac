@@ -405,6 +405,7 @@ export interface UISettings {
 export type SettingsPatch = Partial<Omit<SystemSettings, 'ui'>> & { ui?: Partial<UISettings> };
 
 export interface SystemSettings {
+  report_significant_digits: number;
   ui: UISettings;
   usage_sample_interval_sec: number;
   usage_retention_hours: number;

@@ -24,6 +24,8 @@ The queue and job details share one progress label and percentage. For example, 
 
 Only explicit messages such as `job.message("Training started")` appear in Messages. The epoch in `metrics` is a chart coordinate. `result` accepts final numbers, a written conclusion or both.
 
+In **Settings → Metrics & charts**, choose the significant digits for new dispatches (default 6, range 3–12, or **Keep original**). The SDK and HTTP endpoint round fractional metrics, results, steps and percentages. For example, `1.23456789` becomes `1.23457`. Ranking and CSV use the saved values. Displayed decimal places only affect the dashboard.
+
 This example uses Python 3.9+ and uv. Run the script directly, then submit the same command to the local worker. Outside a job, reporting is disabled and local logs and artifacts still work. For a remote worker, check Python and uv there and include both `tarmac.py` and `train.py` in the sync.
 
 ```sh

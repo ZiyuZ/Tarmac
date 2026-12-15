@@ -531,6 +531,7 @@ func TestSettingsAPI(t *testing.T) {
 	}
 	var s model.Settings
 	if err := json.Unmarshal(data, &s); err != nil ||
+		s.ReportSignificantDigits != 6 ||
 		s.UsageSampleIntervalSec != 30 ||
 		s.UsageRetentionHours != 72 ||
 		s.DefaultMaxRetries != 1 ||
@@ -545,6 +546,10 @@ func TestSettingsAPI(t *testing.T) {
 
 	// Out-of-range / invalid enum validation.
 	for _, badBody := range []map[string]any{
+		{"report_significant_digits": -1},
+		{"report_significant_digits": 2},
+		{"report_significant_digits": 13},
+		{"report_significant_digits": 4.5},
 		{"usage_sample_interval_sec": 2},
 		{"usage_retention_hours": 1000},
 		{"default_max_retries": 20},
@@ -564,6 +569,7 @@ func TestSettingsAPI(t *testing.T) {
 
 	// Valid update + persistence.
 	code, data = doJSONReq(t, "PUT", env.baseURL+"/api/settings", map[string]any{
+		"report_significant_digits":   8,
 		"usage_sample_interval_sec":   25,
 		"usage_retention_hours":       168,
 		"default_max_retries":         3,
@@ -583,6 +589,7 @@ func TestSettingsAPI(t *testing.T) {
 		t.Fatalf("GET /api/settings after update: %d", code)
 	}
 	if err := json.Unmarshal(data, &s); err != nil ||
+		s.ReportSignificantDigits != 8 ||
 		s.UsageSampleIntervalSec != 25 ||
 		s.UsageRetentionHours != 168 ||
 		s.DefaultMaxRetries != 3 ||
@@ -598,6 +605,14 @@ func TestSettingsAPI(t *testing.T) {
 	kv, err := env.store.GetSettings(context.Background())
 	if err != nil || kv["usage_sample_interval_sec"] != "25" || kv["artifact_max_mb"] != "250" {
 		t.Fatalf("settings not persisted in SQLite: %+v err=%v", kv, err)
+	}
+	for _, n := range []int{8, 3, 12, 0} {
+		if n != 8 {
+			code, data = doJSONReq(t, "PUT", env.baseURL+"/api/settings", map[string]int{"report_significant_digits": n})
+		}
+		if code != 200 || loadSettings(env.store).ReportSignificantDigits != n {
+			t.Fatalf("report precision %d not persisted: %s", n, data)
+		}
 	}
 
 	// Creating a job without explicit retries/policy inherits updated settings.
