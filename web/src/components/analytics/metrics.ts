@@ -1,5 +1,6 @@
 import goals from '../../../../internal/results/goals.json' with { type: 'json' };
 import type { JobMetric } from '../../types';
+import { formatEpoch } from '../../utils.ts';
 
 export function finalPhase(phase: string): phase is 'test' | 'summary' {
   return phase === 'test' || phase === 'summary';
@@ -45,13 +46,20 @@ export function curveAxis(points: Coordinates[]) {
   return increasing('epoch') ? 'epoch' : increasing('step') ? 'step' : 'sample';
 }
 
+export function coordinateAxis(field: ReturnType<typeof curveAxis>, sampleLabel: string) {
+  return {
+    axis: field === 'epoch' ? 'Epoch' : field === 'step' ? 'Step' : sampleLabel,
+    formatX: field === 'epoch' ? formatEpoch : String,
+  };
+}
+
 export function coordinateDetail(
   field: ReturnType<typeof curveAxis>,
   epoch?: number,
   step?: number,
 ) {
   return [
-    field !== 'epoch' && epoch != null ? 'Epoch ' + epoch : '',
+    field !== 'epoch' && epoch != null ? 'Epoch ' + formatEpoch(epoch) : '',
     field !== 'step' && step != null && (field !== 'epoch' || step !== epoch) ? 'Step ' + step : '',
   ]
     .filter(Boolean)
@@ -62,12 +70,11 @@ export function metricLayout(rows: JobMetric[], sampleLabel: string) {
   const field = curveAxis(
     rows.map((row) => ({ phase: row.phase, epoch: row.metrics.epoch, step: row.step })),
   );
-  const axis = field === 'epoch' ? 'Epoch' : field === 'step' ? 'Step' : sampleLabel;
   const samples = rows.map((row, i) => ({
     ...row,
     x: field === 'epoch' ? row.metrics.epoch : field === 'step' ? row.step! : i + 1,
   }));
-  return { axis, field, samples } as const;
+  return { ...coordinateAxis(field, sampleLabel), field, samples } as const;
 }
 
 export interface MetricColumn {
@@ -118,7 +125,7 @@ export function metricColumns(entries: { phase: string; key: string }[]): Metric
 // Only align values with an actual common coordinate. Different phases with
 // the same key always get separate columns, regardless of reporting order.
 export function trainingView(rows: JobMetric[], sampleLabel: string) {
-  const { axis, field, samples } = metricLayout(rows, sampleLabel);
+  const { axis, formatX, field, samples } = metricLayout(rows, sampleLabel);
   const entries = new Map<string, { phase: string; key: string }>();
   const aligned = new Map<number, Observation>();
   for (const row of samples) {
@@ -140,6 +147,7 @@ export function trainingView(rows: JobMetric[], sampleLabel: string) {
   }
   return {
     axis,
+    formatX,
     columns: metricColumns([...entries.values()]),
     observations: [...aligned.values()].sort((a, b) => a.x - b.x),
   };

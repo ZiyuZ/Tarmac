@@ -14,7 +14,7 @@ import { createPortal } from 'react-dom';
 import { ExportCsvButton } from './ExportCsvButton';
 import { exportCsv } from './csv';
 import { curvePoints } from './curves';
-import { coordinateDetail, curveAxis } from './metrics';
+import { coordinateAxis, coordinateDetail, curveAxis } from './metrics';
 import type { ComparisonColumn } from './comparison';
 
 const colors = palette.slice(0, 6);
@@ -94,7 +94,7 @@ export function ComparisonCurves({ exportSlot, summary, columns, prefs, onSelect
   const outliers = useMemo(() => points.filter((p) => p.outlier), [points]);
   const chosen = outliers[index];
   const x = useMemo(() => curveAxis(points), [points]);
-  const axis = x === 'epoch' ? 'Epoch' : x === 'step' ? 'Step' : t.analytics.sample;
+  const { axis, formatX } = coordinateAxis(x, t.analytics.sample);
   const [pin, setPin] = useState<number | null>(null);
   const series = useMemo<MetricSeries[]>(
     () =>
@@ -209,6 +209,7 @@ export function ComparisonCurves({ exportSlot, summary, columns, prefs, onSelect
             highlight={highlight}
             series={series}
             axis={axis}
+            formatX={formatX}
             smooth={false}
             pinned={pin ?? chosen?.[x] ?? null}
             onPin={(position) => setPin((current) => (current === position ? null : position))}
@@ -253,8 +254,8 @@ export function ComparisonCurves({ exportSlot, summary, columns, prefs, onSelect
                   {chosen.name}
                 </Button>
                 <span className="font-mono">
-                  {chosen.phase} · {axis} {chosen[x]} ·{' '}
-                  {formatMetric(chosen.value, prefs.metricDecimals)}
+                  {chosen.phase} · {axis} {formatX(chosen[x]!)} ·{' '}
+                  {formatMetric(chosen.value, prefs.metricDecimals, metric.key)}
                 </span>
               </div>
               <p className="text-[11px] text-[var(--text-muted)]">{t.analytics.fences}</p>

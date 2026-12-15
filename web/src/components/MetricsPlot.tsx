@@ -42,7 +42,7 @@ export function MetricsPlot({
   const [highlight, setHighlight] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
 
-  const { columns, observations, axis } = useMemo(
+  const { columns, observations, axis, formatX } = useMemo(
     () => trainingView(metrics, t.analytics.sample),
     [metrics, t.analytics.sample],
   );
@@ -122,6 +122,7 @@ export function MetricsPlot({
   const chart = metricsView === 'chart';
   const chartProps = {
     axis,
+    formatX,
     decimals: metricDecimals,
     smooth: emaEnabled,
     pinned,
@@ -156,8 +157,8 @@ export function MetricsPlot({
               }}
               className="cursor-pointer rounded-md bg-[var(--accent-soft)] px-2 py-1 font-medium tabular-nums text-[var(--accent)]"
             >
-              {t.metrics.best} · {axis} {best.x} ·{' '}
-              {formatMetric(best.values.get(primary.id)!, metricDecimals)}
+              {t.metrics.best} · {axis} {formatX(best.x)} ·{' '}
+              {formatMetric(best.values.get(primary.id)!, metricDecimals, primary.key)}
             </button>
           </Hint>
         )}
@@ -168,7 +169,7 @@ export function MetricsPlot({
             onClick={() => setPin(null)}
             aria-label={t.metrics.unpin}
           >
-            {axis} {pinned} ×
+            {axis} {formatX(pinned)} ×
           </button>
         )}
         {groups.size > 0 && (

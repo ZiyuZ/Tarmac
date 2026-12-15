@@ -1,4 +1,5 @@
 import type { BatchMetricsSummary, BatchMetricsSummaryRow, MetricSample } from '../../types';
+import { formatEpoch } from '../../utils.ts';
 import { finalPhase, metricColumns, type MetricColumn } from './metrics.ts';
 
 export interface ComparisonColumn extends MetricColumn {
@@ -31,7 +32,7 @@ export function comparisonColumns(summary: BatchMetricsSummary, mode: 'latest' |
 
 export function sampleTitle(sample: MetricSample) {
   return [
-    sample.epoch !== undefined && 'Epoch ' + sample.epoch,
+    sample.epoch !== undefined && 'Epoch ' + formatEpoch(sample.epoch),
     sample.step !== undefined && sample.step !== sample.epoch && 'Step ' + sample.step,
     String(sample.value),
   ]

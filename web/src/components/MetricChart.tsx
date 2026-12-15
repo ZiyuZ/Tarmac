@@ -21,6 +21,7 @@ export interface MetricSeries {
 interface Props {
   series: MetricSeries[];
   axis: string;
+  formatX: (x: number) => string;
   highlight?: string | null;
   compact?: boolean;
   domain?: [number, number];
@@ -44,6 +45,7 @@ interface Tip {
 export function MetricChart({
   series,
   axis,
+  formatX,
   compact,
   highlight = null,
   smooth,
@@ -147,7 +149,7 @@ export function MetricChart({
           labelOffset: 39,
           line: true,
           inset: 5,
-          tickFormat: (d: number) => (wholeSteps && !Number.isInteger(d) ? '' : String(d)),
+          tickFormat: (d: number) => (wholeSteps && !Number.isInteger(d) ? '' : formatX(d)),
         },
         y: {
           ticks: compact ? 4 : 6,
@@ -260,7 +262,7 @@ export function MetricChart({
       host.removeEventListener('pointerleave', leave);
       host.removeEventListener('pointercancel', clear);
     };
-  }, [series, compact, smooth, domain, onCursor, axis]);
+  }, [series, compact, smooth, domain, onCursor, axis, formatX]);
 
   const position = cursor ?? pinned;
   const inside = (x: number) =>
@@ -300,7 +302,7 @@ export function MetricChart({
           <div className="truncate font-medium">{tip.label}</div>
           <div className="flex justify-between gap-2 text-[var(--text-secondary)]">
             <span>
-              {axis} {tip.x}
+              {axis} {formatX(tip.x)}
             </span>
             <strong className="text-[var(--text-primary)]">{formatMetric(tip.value, 6)}</strong>
           </div>

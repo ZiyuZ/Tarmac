@@ -39,6 +39,7 @@ test('winners are scoped to their metric and phase, keeping raw precision and co
     ],
   );
   assert.equal(sampleTitle(latest[1].sample(rows[1])), 'Epoch 3 · Step 42 · 0.3');
+  assert.equal(sampleTitle({ epoch: 1.25007, step: 50, value: 0.3 }), 'Epoch 1+25% · Step 50 · 0.3');
   const final = comparisonColumns({ rows }, 'test');
   assert.deepEqual(
     final.map((c) => [c.name, c.best]),

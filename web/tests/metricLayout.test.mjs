@@ -53,6 +53,22 @@ test('one measurement per epoch has one axis, without synthetic counter series',
   assert.equal(metricLayout([{ step: 200, metrics: { loss: 1 } }], 'Sample').axis, 'Step');
 });
 
+test('rounded epoch labels preserve distinct samples, alignment, and numeric ordering', () => {
+  const rows = [
+    { phase: 'train', metrics: { epoch: 0.2499, loss: 0.6 } },
+    { phase: 'train', metrics: { epoch: 0.2501, loss: 0.4 } },
+    { phase: 'val', metrics: { epoch: 0.2501, loss: 0.5 } },
+  ];
+  const { formatX, observations } = trainingView(rows, 'Sample');
+  assert.deepEqual(observations.map((r) => r.x), [0.2499, 0.2501]);
+  assert.deepEqual(observations.map((r) => formatX(r.x)), ['0+25%', '0+25%']);
+  assert.equal(observations[1].values.size, 2);
+  const steps = trainingView([1, 2].map((step) => ({ ...rows[0], step })), 'Sample');
+  assert.equal(steps.axis, 'Step');
+  assert.equal(steps.formatX(2), '2');
+  assert.equal(steps.observations[0].detail, 'Epoch 0+25%');
+});
+
 test('across resets use observation order for latest and smoothing, or an explicit global step', () => {
   const reports = [
     [1, 1, 4],

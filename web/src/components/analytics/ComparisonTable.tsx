@@ -154,7 +154,7 @@ export function ComparisonTable({
       );
     }
     const sample = field.sample(job);
-    const display = sample ? formatMetric(sample.value, decimals) : '—';
+    const display = sample ? formatMetric(sample.value, decimals, field.key) : '—';
     const detail =
       sample &&
       (sample.epoch !== undefined || sample.step !== undefined || Number(display) !== sample.value)

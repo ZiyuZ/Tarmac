@@ -9,6 +9,7 @@ import { Card } from './ui/card';
 interface Props {
   series: MetricSeries[];
   axis: string;
+  formatX: (x: number) => string;
   decimals: number;
   smooth: boolean;
   pinned: number | null;
@@ -22,6 +23,7 @@ interface Props {
 export function MetricGrid({
   series,
   axis,
+  formatX,
   decimals,
   smooth,
   onExpand,
@@ -59,7 +61,7 @@ export function MetricGrid({
         </span>
         <span className="font-medium text-[var(--text-secondary)]">
           {smooth && 'EMA · '}
-          {cursor === null ? t.metrics.latest : axis + ' ' + cursor}
+          {cursor === null ? t.metrics.latest : axis + ' ' + formatX(cursor)}
         </span>
       </div>
       <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))] gap-2.5">
@@ -96,6 +98,7 @@ export function MetricGrid({
               <MetricChart
                 series={lines}
                 axis={axis}
+                formatX={formatX}
                 smooth={smooth}
                 compact
                 domain={domain}

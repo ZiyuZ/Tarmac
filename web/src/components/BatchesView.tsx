@@ -26,6 +26,7 @@ import { JobActivity } from './JobActivity';
 import type { Batch, Job, Node } from '../types';
 import {
   canCancelJob,
+  formatProgressLabel,
   formatRelativeTime,
   isOOMOrSigkill,
   isTerminalStatus,
@@ -454,7 +455,8 @@ export function BatchesView({
                           const node = job.assigned_node ? nodesById.get(job.assigned_node) : undefined;
                           const position = positions.get(job.id);
                           const running = job.status === 'running';
-                          const { label, percent } = job.progress ?? {};
+                          const label = formatProgressLabel(job.progress?.label);
+                          const percent = job.progress?.percent;
                           const [queueWarning] = queueWarnings(job, t.waiting);
                           return (
                             <div

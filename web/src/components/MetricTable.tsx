@@ -13,13 +13,14 @@ interface Props {
   rows: Observation[];
   columns: MetricColumn[];
   axis: string;
+  formatX: (x: number) => string;
   decimals: number;
   bestX?: number;
   pinned: number | null;
   onPin: (x: number) => void;
 }
 
-export function MetricTable({ rows, columns, axis, decimals, bestX, pinned, onPin }: Props) {
+export function MetricTable({ rows, columns, axis, formatX, decimals, bestX, pinned, onPin }: Props) {
   const { t } = useI18n();
   const {
     prefs: { sort, metricsTransposed: transposed },
@@ -135,7 +136,7 @@ export function MetricTable({ rows, columns, axis, decimals, bestX, pinned, onPi
             className="w-full cursor-pointer text-right"
           >
             {x === bestX && <span className="mr-2 font-sans text-[10px]">{t.metrics.best}</span>}
-            {x}
+            {formatX(x)}
             {detail && (
               <span className="ml-2 text-[10px] font-normal text-[var(--text-muted)]">
                 {detail}
@@ -146,9 +147,9 @@ export function MetricTable({ rows, columns, axis, decimals, bestX, pinned, onPi
       );
     }
 
-    function valueCell(row: Observation, { id, best }: (typeof ranked)[number]) {
+    function valueCell(row: Observation, { id, key, best }: (typeof ranked)[number]) {
       const value = row.values.get(id);
-      const display = value === undefined ? '—' : formatMetric(value, decimals);
+      const display = value === undefined ? '—' : formatMetric(value, decimals, key);
       const isBest = best !== undefined && best === value;
       const detail =
         value !== undefined && Number(display) !== value
@@ -216,6 +217,7 @@ export function MetricTable({ rows, columns, axis, decimals, bestX, pinned, onPi
     sortKey,
     ascending,
     axis,
+    formatX,
     decimals,
     bestX,
     pinned,

@@ -86,7 +86,7 @@ export function MetricsPanel({
           </div>
           <div className="flex flex-wrap gap-x-6 gap-y-2">
             {entries.map(([key, val]) => {
-              const display = formatMetric(val, prefs.metricDecimals);
+              const display = formatMetric(val, prefs.metricDecimals, key);
               return (
                 <div key={key} className="min-w-[80px]">
                   <div className="font-mono text-[10px] text-[var(--text-muted)]">{key}</div>

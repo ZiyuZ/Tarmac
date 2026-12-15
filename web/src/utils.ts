@@ -120,8 +120,26 @@ export function computeEMA(values: number[], smoothing: number): number[] {
   return result;
 }
 
+/** Round once so a percentage that reaches 100 carries into the next epoch. */
+export function formatEpoch(value: number): string {
+  if (!Number.isFinite(value) || value < 0 || Number.isInteger(value)) return String(value);
+  const hundredths = Math.round((value + value * Number.EPSILON) * 100);
+  const percent = hundredths % 100;
+  const whole = Math.floor(hundredths / 100);
+  return percent ? `${whole}+${percent}%` : String(whole);
+}
+
+// Progress labels are free text. Only rewrite explicit decimal epoch counters.
+export function formatProgressLabel(label?: string): string | undefined {
+  return label?.replace(
+    /\b(epoch\s+)(\d+\.\d+)(?=$|[\s/·,;)])/gi,
+    (_, prefix, value) => prefix + formatEpoch(Number(value)),
+  );
+}
+
 /** Format for display only. Keep small nonzero learning rates visible. */
-export function formatMetric(v: number, decimals = 4): string {
+export function formatMetric(v: number, decimals = 4, key?: string): string {
+  if (key === 'best_epoch' || key === 'epoch') return formatEpoch(v);
   if (!Number.isFinite(v) || Number.isInteger(v)) return String(v);
   if (Math.abs(v) < 10 ** -decimals) {
     const [coefficient, exponent] = v.toExponential(decimals).split('e');
