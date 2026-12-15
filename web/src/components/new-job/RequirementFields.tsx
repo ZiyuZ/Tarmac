@@ -1,18 +1,18 @@
-import type { JobRequirements } from '../../hooks/useJobRequirements';
+import type { JobFields } from '../../hooks/useJobFields';
 import type { Node } from '../../types';
 import { useI18n } from '../../i18n';
 import { FieldLabel, Input } from '../ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 
-export function TargetFields({ form, nodes }: { form: JobRequirements; nodes: Node[] }) {
+export function TargetFields({ form, nodes }: { form: JobFields; nodes: Node[] }) {
   const { t } = useI18n();
-  const { nodeReq, setNodeReq, gpus, setGpus } = form;
+  const { nodeReq, gpus, updateFields } = form;
   const unavailable = nodeReq !== 'auto' && !nodes.some(n => n.id === nodeReq);
   return (
     <>
       <div>
         <FieldLabel htmlFor="job-target-node">{t.newJob.targetNode}</FieldLabel>
-        <Select value={nodeReq} onValueChange={setNodeReq}>
+        <Select value={nodeReq} onValueChange={nodeReq => updateFields({ nodeReq })}>
           <SelectTrigger id="job-target-node">
             <SelectValue />
           </SelectTrigger>
@@ -38,7 +38,7 @@ export function TargetFields({ form, nodes }: { form: JobRequirements; nodes: No
           type="number"
           min={0}
           value={gpus}
-          onChange={(e) => setGpus(Number(e.target.value))}
+          onChange={(e) => updateFields({ gpus: Number(e.target.value) })}
           className="tabular-nums"
         />
       </div>
@@ -46,9 +46,8 @@ export function TargetFields({ form, nodes }: { form: JobRequirements; nodes: No
   );
 }
 
-export function LimitFields({ form }: { form: JobRequirements }) {
+export function LimitFields({ form }: { form: JobFields }) {
   const { t } = useI18n();
-  const { minVramMb, setMinVramMb } = form;
   return (
     <>
       <div>
@@ -58,8 +57,8 @@ export function LimitFields({ form }: { form: JobRequirements }) {
           type="number"
           min={0}
           step={1}
-          value={minVramMb}
-          onChange={(e) => setMinVramMb(Number(e.target.value))}
+          value={form.minVramMb}
+          onChange={(e) => form.updateFields({ minVramMb: Number(e.target.value) })}
           className="tabular-nums"
         />
       </div>
@@ -71,7 +70,7 @@ export function LimitFields({ form }: { form: JobRequirements }) {
           className="tabular-nums"
           min={0}
           value={form.minDiskGb}
-          onChange={(e) => form.setMinDiskGb(Number(e.target.value))}
+          onChange={(e) => form.updateFields({ minDiskGb: Number(e.target.value) })}
         />
       </div>
     </>
@@ -101,16 +100,15 @@ export function RetryField({ value, onChange, placeholder }: {
   );
 }
 
-export function TagsField({ form }: { form: JobRequirements }) {
+export function TagsField({ form }: { form: JobFields }) {
   const { t } = useI18n();
-  const { requireTagsText, setRequireTagsText } = form;
   return (
     <div className="col-span-full">
       <FieldLabel htmlFor="job-require-tags">{t.newJob.requireTags}</FieldLabel>
       <Input
         id="job-require-tags"
-        value={requireTagsText}
-        onChange={(e) => setRequireTagsText(e.target.value)}
+        value={form.requireTagsText}
+        onChange={(e) => form.updateFields({ requireTagsText: e.target.value })}
         placeholder="4090, nvme"
       />
     </div>

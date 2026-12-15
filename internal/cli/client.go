@@ -66,7 +66,15 @@ func (c *apiClient) doJSON(ctx context.Context, method, path string, reqBody any
 		return resp.StatusCode, nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return resp.StatusCode, raw, fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+		// Job responses can include command arguments and environment values.
+		// Only expose the controller's error field on failure.
+		var failure struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(raw, &failure) != nil || failure.Error == "" {
+			failure.Error = http.StatusText(resp.StatusCode)
+		}
+		return resp.StatusCode, raw, fmt.Errorf("HTTP %d: %s", resp.StatusCode, failure.Error)
 	}
 	if respBody != nil && len(raw) > 0 {
 		if err := json.Unmarshal(raw, respBody); err != nil {

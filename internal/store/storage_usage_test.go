@@ -38,6 +38,10 @@ func TestStorageJobs(t *testing.T) {
 		}
 	}
 	update("b", "different", "out", "second", model.JobStatusFailed)
+	job, err := s.EditJob(ctx, job.ID, JobEdit{ExpectedRevision: 1, ExpectedAttempt: new(2), JobOptions: model.JobOptions{WorkDir: new("/new")}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	update("a", "old", "out", "third", model.JobStatusFailed)
 	update("a", "disk", "out", "fourth", model.JobStatusRunning)
 
@@ -64,7 +68,7 @@ func TestStorageJobs(t *testing.T) {
 	done := StorageJob{ID: "done", BatchID: "archived", Name: "evaluation", Status: model.JobStatusSucceeded, Archived: true}
 	pending := StorageJob{ID: "pending", BatchID: "active", Name: "pending", Status: model.JobStatusQueued}
 	queued := StorageJob{ID: "queued", BatchID: "active", Name: "queued", Status: model.JobStatusQueued}
-	running := StorageJob{ID: "running", BatchID: "active", Name: "train", WorkDir: "/src", Status: model.JobStatusRunning}
+	running := StorageJob{ID: "running", BatchID: "active", Name: "train", WorkDir: "/new", Status: model.JobStatusRunning}
 	check := func(node string, want ...StorageJob) {
 		t.Helper()
 		got, err := s.StorageJobs(ctx, node)
@@ -78,6 +82,7 @@ func TestStorageJobs(t *testing.T) {
 	running.Outputs = []StorageOutput{{"disk", "out", []string{"first", "fourth"}}, {"old", "out", []string{"third"}}}
 	check("a", queued, running)
 	done.Outputs = []StorageOutput{{"volume", "results", []string{"old"}}}
+	running.WorkDir = "/src"
 	running.Outputs = []StorageOutput{{"different", "out", []string{"second"}}}
 	check("b", done, running)
 }

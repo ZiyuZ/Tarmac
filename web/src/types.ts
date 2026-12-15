@@ -158,7 +158,9 @@ export interface ArtifactInfo {
 export interface SyncSummary {
   uploaded?: string[];
   deleted?: string[];
-  skipped_local?: boolean;
+  mode?: 'synced' | 'local' | 'no_work_dir';
+  source_dir?: string;
+  target_dir?: string;
 }
 
 export interface EnvPair {
@@ -168,6 +170,11 @@ export interface EnvPair {
 
 export interface JobConfig {
   command: string[];
+  work_dir?: string;
+  clean_workspace?: boolean;
+  inject_python?: boolean;
+  collect_glob?: string;
+  depends_on?: string[];
   env: Record<string, string>;
   node: string;
   require_tags: string[];
@@ -195,11 +202,8 @@ export interface Job extends Omit<JobConfig, 'node'> {
   id: string;
   batch_id: string;
   name: string;
-  work_dir?: string;
-  clean_workspace?: boolean;
-  inject_python?: boolean;
   node_req: string;
-  collect_glob?: string;
+  workspace_cleaned?: boolean;
   priority: number;
   status: JobStatus;
   queue_reasons?: { code: string; node?: string; detail?: string }[];
@@ -216,7 +220,6 @@ export interface Job extends Omit<JobConfig, 'node'> {
   artifacts: ArtifactInfo[];
   sync_summary?: SyncSummary;
   progress?: JobProgress;
-  depends_on?: string[];
   started_at?: number;
   finished_at?: number;
   created_at: number;
@@ -233,38 +236,25 @@ export interface JobAttempt {
   log_available: boolean;
 }
 
-export interface CreateJobRequest {
+interface BatchOptions {
   batch_id?: string;
   project_dir?: string;
   on_failure?: BatchFailurePolicy;
   notify_on?: NotifyPolicy;
   notifier_ref?: string;
   notify_debounce_sec?: number;
-  name?: string;
-  command: string[];
-  work_dir?: string;
-  clean_workspace?: boolean;
-  inject_python?: boolean;
-  node?: string;
-  require_tags?: string[];
-  gpus?: number;
-  min_vram_mb?: number;
-  min_disk_gb?: number;
-  collect_glob?: string;
-  env?: Record<string, string>;
-  priority?: number;
-  max_retries?: number;
-  depends_on?: string[];
 }
 
-export interface SubmitBatchRequest {
-  batch_id?: string;
-  project_dir?: string;
-  on_failure?: BatchFailurePolicy;
-  notify_on?: NotifyPolicy;
-  notifier_ref?: string;
-  notify_debounce_sec?: number;
-  jobs: CreateJobRequest[];
+export interface JobSubmission extends Partial<JobConfig> {
+  command: string[];
+  name?: string;
+  priority?: number;
+}
+
+export interface CreateJobRequest extends JobSubmission, BatchOptions {}
+
+export interface SubmitBatchRequest extends BatchOptions {
+  jobs: JobSubmission[];
 }
 
 export interface ReportMetadata {

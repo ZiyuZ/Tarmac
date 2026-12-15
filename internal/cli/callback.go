@@ -23,9 +23,9 @@ func addCallbackFlags(fs *flag.FlagSet) *callbackFlags {
 	return &flags
 }
 
-func addSubmissionCallbacks(fs *flag.FlagSet, example string) *callbackFlags {
+func addSubmissionCallbacks(fs *flag.FlagSet, usage, example string) *callbackFlags {
 	fs.Usage = func() {
-		fmt.Fprintf(fs.Output(), "Example: %s\n--notify-self defaults to batch_only on submission.\n\n", example)
+		fmt.Fprintf(fs.Output(), "Usage: %s\nExample: %s\n--notify-self defaults to batch_only on submission.\n\n", usage, example)
 		fs.PrintDefaults()
 	}
 	return addCallbackFlags(fs)

@@ -19,7 +19,7 @@ Omit `--node` for automatic placement. Use `--require dataset-a,ssd` to require 
 
 ## Which files run?
 
-`run` uses the current directory unless you pass `-w`. The controller needs access to this directory. Local jobs use the source files directly. Remote sync happens at dispatch, so edits made while a job waits can affect what runs.
+`run` starts a new batch in the current directory. Appending to a batch inherits its `project_dir`. Use `-w DIR` to choose another source for a job, or `-w ''` to run without project files. The controller needs access to this directory. Local jobs use the source files directly. Remote sync happens at dispatch, so edits made while a job waits can affect what runs.
 
 Optionally add `.tarmac.toml` at the project root. Give projects with identical directory names distinct `project` values to separate their remote workspaces.
 
@@ -56,7 +56,7 @@ tarmac result smoke-test
 
 The batch is complete when both jobs show `succeeded`. If submission times out, check the batch before trying again. See the [batch schema](../skills/tarmac/references/submit.md) for all fields.
 
-For a project on a remote worker, set `project_dir` to the project’s absolute path on the controller and replace the example commands and nodes. To have an agent resume after completion, [configure the callback](../skills/tarmac/references/callbacks.md) and use `tarmac submit --notify-self batch.yaml` in place of the submit command above.
+Set `project_dir` to the project’s absolute path on the controller. Each job inherits it unless it specifies `work_dir`. If both are omitted on append, the stored batch directory applies. To have an agent resume after completion, [configure the callback](../skills/tarmac/references/callbacks.md) and use `tarmac submit --notify-self batch.yaml` in place of the submit command above.
 
 ## Change the notification recipient
 
@@ -94,9 +94,10 @@ The pause survives restarts. You can reorder jobs while paused. Resuming uses th
 
 ## Edit and retry a job
 
-Edit a failed job or a queued job with no assigned node or execution ID. In the web app, choose **Run details → Edit job**. A failed job stays failed until you click **Retry** or run `tarmac retry <job_id>`. The job keeps its ID, batch, dependencies, notification settings and execution history.
+Edit a failed job or a queued job with no assigned node or execution ID. In the web app, choose **Run details → Edit job**. A failed job stays failed until you click **Retry** or run `tarmac retry <job_id>`. The job keeps its ID, batch, queue position, notification settings and execution history. Only specified fields change. Use `--after` to replace dependencies.
 
 ```sh
+tarmac edit --work-dir /path/to/project <job_id>
 tarmac edit --retries 1 -g 1 --env BATCH_SIZE=16 <job_id> -- uv run python train.py
 tarmac history -t <job_id>
 ```

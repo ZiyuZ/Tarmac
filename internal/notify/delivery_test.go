@@ -40,7 +40,7 @@ func TestDeliveryRechecksNotifierAfterSubmission(t *testing.T) {
 			}
 			batch := &model.Batch{ID: "run", NotifyOn: model.NotifyFailureOnly, NotifierRef: tc.ref}
 			job := &model.Job{ID: "j1", BatchID: batch.ID, Name: "train", Command: []string{"false"}}
-			if _, err := st.SubmitJobs(ctx, batch, []*model.Job{job}); err != nil {
+			if _, err := st.SubmitJobs(ctx, batch, []store.JobSubmission{{Job: job}}); err != nil {
 				t.Fatal(err)
 			}
 			if tc.change == "deleted" {
@@ -117,7 +117,7 @@ func TestRecipientChangesDuringJobDelivery(t *testing.T) {
 	batch := &model.Batch{ID: "exp", NotifyOn: model.NotifyEveryJob, NotifierRef: "paseo:old"}
 	job := &model.Job{ID: "j", BatchID: batch.ID, Name: "train", Command: []string{"true"}, Status: model.JobStatusSucceeded}
 	other := &model.Job{ID: "other", Name: "other", BatchID: batch.ID, Command: []string{"true"}, Status: model.JobStatusRunning}
-	if _, err := st.SubmitJobs(ctx, batch, []*model.Job{job, other}); err != nil {
+	if _, err := st.SubmitJobs(ctx, batch, []store.JobSubmission{{Job: job}, {Job: other}}); err != nil {
 		t.Fatal(err)
 	}
 	e := NewEngine(st, srv.Client())
@@ -189,7 +189,7 @@ func TestEveryJobConcurrentCallbacksAndManualRetry(t *testing.T) {
 	batch := &model.Batch{ID: "parallel", NotifyOn: model.NotifyEveryJob, NotifierRef: "hook"}
 	first := &model.Job{ID: "first", Name: "first", BatchID: batch.ID, Command: []string{"false"}, Attempt: 1, ExecutionID: "initial", Status: model.JobStatusFailed}
 	other := &model.Job{ID: "other", Name: "other", BatchID: batch.ID, Command: []string{"true"}, Attempt: 1, ExecutionID: "second", Status: model.JobStatusSucceeded}
-	if _, err := st.SubmitJobs(ctx, batch, []*model.Job{first, other}); err != nil {
+	if _, err := st.SubmitJobs(ctx, batch, []store.JobSubmission{{Job: first}, {Job: other}}); err != nil {
 		t.Fatal(err)
 	}
 	engine := NewEngine(st, srv.Client())

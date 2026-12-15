@@ -526,7 +526,7 @@ func TestCLISubmitStrictParsingAndNodeField(t *testing.T) {
 
 	dir := t.TempDir()
 
-	// 1. YAML with `node: carla` forwards `node_req: "carla"` in the submit payload.
+	// 1. YAML with `node: carla` forwards `node: "carla"` in the submit payload.
 	yamlOK := filepath.Join(dir, "ok.yaml")
 	if err := os.WriteFile(yamlOK, []byte("batch_id: b-test\njobs:\n  - name: step-1\n    command: [\"echo\", \"hi\"]\n    node: carla\n    gpus: 0\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -543,7 +543,7 @@ func TestCLISubmitStrictParsingAndNodeField(t *testing.T) {
 	}
 	runCLI(t, "submit", "-a", srv.URL, jsonOK)
 	if reqCount != 2 || len(lastPayload.Jobs) != 1 || lastPayload.Jobs[0].Node != "carla" {
-		t.Fatalf("JSON submit did not forward node=carla as node_req: count=%d payload=%+v", reqCount, lastPayload)
+		t.Fatalf("JSON submit did not forward node=carla: count=%d payload=%+v", reqCount, lastPayload)
 	}
 
 	// 3. YAML with unknown field fails before sending any HTTP request and names the field.

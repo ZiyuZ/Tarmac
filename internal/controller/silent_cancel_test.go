@@ -219,7 +219,7 @@ func TestSchedulerObservesAcknowledgedCancelBeforePropagation(t *testing.T) {
 	batch := &model.Batch{ID: "cancel", NotifyOn: model.NotifyEveryJob, NotifierRef: cancelRoute}
 	first := &model.Job{ID: "first", BatchID: batch.ID, Name: "first", Command: []string{"true"}}
 	next := &model.Job{ID: "next", BatchID: batch.ID, Name: "next", Command: []string{"true"}, DependsOn: []string{first.ID}}
-	if _, err := st.SubmitJobs(ctx, batch, []*model.Job{first, next}); err != nil {
+	if _, err := st.SubmitJobs(ctx, batch, []store.JobSubmission{{Job: first}, {Job: next}}); err != nil {
 		t.Fatal(err)
 	}
 	// Run a scheduler tick between the cancel handler's write and its cascade.

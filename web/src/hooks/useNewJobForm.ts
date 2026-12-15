@@ -1,13 +1,13 @@
-import { formatCommand, scriptIndex } from '../jobConfig';
-import { useJobRequirements } from './useJobRequirements';
+import { formatCommand, jobCreateOptions, scriptIndex } from '../jobConfig';
+import { useJobFields } from './useJobFields';
 import { useSystemSettings } from './useSystemSettings';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import type {
   BatchFailurePolicy,
-  CreateJobRequest,
   Job,
+  JobSubmission,
   NotifyPolicy,
   SubmitBatchRequest,
 } from '../types';
@@ -27,13 +27,12 @@ function commandForEditing(argv: string[]) {
 
 interface Options {
   source?: Job;
-  open: boolean;
   onClose: () => void;
   defaultBatchId: string;
   onCreated: (job: Job) => void;
 }
 
-export function useNewJobForm({ source, open, onClose, defaultBatchId, onCreated }: Options) {
+export function useNewJobForm({ source, onClose, defaultBatchId, onCreated }: Options) {
   const { t } = useI18n();
   const [mode, setMode] = useState<'single' | 'batch'>('single');
   const [advancedOpen, setAdvancedOpen] = useState(Boolean(source));
@@ -42,16 +41,11 @@ export function useNewJobForm({ source, open, onClose, defaultBatchId, onCreated
   const [name, setName] = useState(source ? source.name + '-copy' : '');
   const [batchId, setBatchId] = useState(defaultBatchId);
   const [commandText, setCommandText] = useState(() => source ? commandForEditing(source.command) : '');
-  const [workDir, setWorkDir] = useState(source?.work_dir ?? '');
-  const [cleanWorkspace, setCleanWorkspace] = useState(false);
-  const [injectPython, setInjectPython] = useState(source?.inject_python ?? false);
-  const requirements = useJobRequirements(source);
-  const { nodeReq, gpus, minVramMb, minDiskGb, requireTagsText } = requirements;
+  const fields = useJobFields(source);
+  const { workDir, options } = fields;
   // A copied job should not inherit a queue position assigned by reordering.
   const [priority, setPriority] = useState(0);
   const [maxRetries, setMaxRetries] = useState(source?.max_retries);
-  const [collectGlob, setCollectGlob] = useState(source?.collect_glob ?? '');
-  const [dependsOnText, setDependsOnText] = useState('');
   const [onFailure, setOnFailure] = useState<BatchFailurePolicy>();
   const [notifyOn, setNotifyOn] = useState<NotifyPolicy>();
   const { settings: defaults } = useSystemSettings();
@@ -68,17 +62,6 @@ export function useNewJobForm({ source, open, onClose, defaultBatchId, onCreated
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    if (!open) return;
-    setBatchId(defaultBatchId);
-    setError('');
-    setMaxRetries(source?.max_retries);
-    setInjectPython(source?.inject_python ?? false);
-    setOnFailure(undefined);
-    setNotifyOn(undefined);
-    setNotifierRef('');
-  }, [open, defaultBatchId, source?.max_retries, source?.inject_python]);
-
   const handleSingleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError('');
@@ -88,15 +71,10 @@ export function useNewJobForm({ source, open, onClose, defaultBatchId, onCreated
       return;
     }
 
-    const require_tags = requireTagsText
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
-
-    const depends_on = dependsOnText
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
+    if (!fields.validEnv) {
+      setAdvancedOpen(true);
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -106,28 +84,15 @@ export function useNewJobForm({ source, open, onClose, defaultBatchId, onCreated
         command: source && commandText === commandForEditing(source.command)
           ? source.command
           : ['bash', '-lc', trimmed],
-        node: nodeReq,
-        min_disk_gb: minDiskGb || undefined,
-        work_dir: workDir.trim() || undefined,
-        clean_workspace: cleanWorkspace || undefined,
-        inject_python: injectPython || undefined,
-        project_dir: workDir.trim() || undefined,
-        require_tags: require_tags.length > 0 ? require_tags : undefined,
-        gpus,
-        min_vram_mb: minVramMb > 0 ? minVramMb : undefined,
+        ...jobCreateOptions(options),
         priority,
         max_retries: maxRetries,
-        collect_glob: collectGlob.trim() || undefined,
-        depends_on: depends_on.length > 0 ? depends_on : undefined,
         on_failure: onFailure,
         notify_on: notifyOn,
         notifier_ref: notifierRef.trim() || undefined,
       });
       onCreated(created);
       onClose();
-      setName('');
-      setCommandText('');
-      setDependsOnText('');
     } catch (err) {
       setError(err instanceof Error ? err.message : t.newJob.submitError);
     } finally {
@@ -148,13 +113,12 @@ export function useNewJobForm({ source, open, onClose, defaultBatchId, onCreated
           return;
         }
         payload = {
+          ...parsed,
           batch_id: parsed.batch_id ?? (batchId.trim() || undefined),
           project_dir: parsed.project_dir ?? (workDir.trim() || undefined),
           on_failure: parsed.on_failure ?? onFailure,
           notify_on: parsed.notify_on ?? notifyOn,
           notifier_ref: parsed.notifier_ref ?? (notifierRef.trim() || undefined),
-          notify_debounce_sec: parsed.notify_debounce_sec,
-          jobs: parsed.jobs,
         };
       } catch {
         setError(t.newJob.invalidJson);
@@ -166,7 +130,7 @@ export function useNewJobForm({ source, open, onClose, defaultBatchId, onCreated
         setError(t.newJob.jobsRequired);
         return;
       }
-      const jobs: CreateJobRequest[] = validRows.map((row, idx) => {
+      const jobs: JobSubmission[] = validRows.map((row, idx) => {
         const jobName = row.name.trim() || `job-${idx + 1}`;
         const prevName = idx > 0 ? validRows[idx - 1].name.trim() || `job-${idx}` : undefined;
         return {
@@ -206,15 +170,10 @@ export function useNewJobForm({ source, open, onClose, defaultBatchId, onCreated
     name, setName,
     batchId, setBatchId,
     commandText, setCommandText,
-    workDir, setWorkDir,
-    cleanWorkspace, setCleanWorkspace,
-    injectPython, setInjectPython,
-    ...requirements,
+    ...fields,
     priority, setPriority,
     defaults,
     maxRetries, setMaxRetries,
-    collectGlob, setCollectGlob,
-    dependsOnText, setDependsOnText,
     onFailure, setOnFailure,
     notifyOn, setNotifyOn,
     notifierRef, setNotifierRef,

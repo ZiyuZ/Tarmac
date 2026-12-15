@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync/atomic"
@@ -13,12 +14,19 @@ import (
 )
 
 func TestEditJob(t *testing.T) {
+	abs, err := filepath.Abs("project path")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		name string
 		args []string
 		want string
 	}{
+		{"workspace", []string{"--work-dir", "project path", "--clean", "--inject-python", "--collect", "*.pt,*.png", "--after", "a,b", "--after", "c", "j"}, fmt.Sprintf(`{"work_dir":%q,"clean_workspace":true,"inject_python":true,"collect_glob":"*.pt,*.png","depends_on":["a","b","c"]}`, abs)},
+		{"clear workspace", []string{"-w", "", "--clean=false", "--inject-python=false", "--collect=", "--after=", "j"}, `{"work_dir":"","clean_workspace":false,"inject_python":false,"collect_glob":"","depends_on":[]}`},
 		{"zero retries", []string{"-r", "0", "j"}, `{"max_retries":0}`},
+		{"clear dependencies only", []string{"--after=", "j"}, `{"depends_on":[]}`},
 		{"placement", []string{"--node", "gpu", "--gpus", "2", "--min-vram", "8192", "--min-disk", "40", "--require", "a, b", "--require", "c", "j"}, `{"node":"gpu","gpus":2,"min_vram_mb":8192,"min_disk_gb":40,"require_tags":["a","b","c"]}`},
 		{"clear", []string{"--node", "", "-g", "0", "--min-disk", "0", "--require=", "j"}, `{"node":"","gpus":0,"min_disk_gb":0,"require_tags":[]}`},
 		{"argv", []string{"j", "--", "python", "a b.py", "--gpus", "2", "--", ""}, `{"command":["python","a b.py","--gpus","2","--",""]}`},
@@ -102,6 +110,11 @@ func TestEditValidation(t *testing.T) {
 	for _, args := range [][]string{
 		{"edit"}, {"edit", "j"}, {"edit", "--node", "gpu"}, {"edit", "j", "--"}, {"edit", "j", "--", ""},
 		{"edit", "--retries", "-1", "j"},
+		{"edit", "--work-dir", " ", "j"},
+		{"edit", "--batch", "--notify-self", "--clean=false", "b"},
+		{"edit", "--batch", "--notify-self", "--after=", "b"},
+		{"edit", "--batch", "--notify-self", "-w", "", "b"},
+		{"run", "--env", "secret", "--", "true"},
 		{"edit", "--notify", "orca:secret", "j"},
 		{"edit", "--batch", "b"}, {"edit", "--batch", "--notify", " ", "b"},
 		{"edit", "--batch", "--notify-self", "--notify", "orca:secret", "b"},

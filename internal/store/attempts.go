@@ -61,7 +61,7 @@ func (s *Store) RequeueFailedJob(ctx context.Context, job *model.Job) error {
 		return fmt.Errorf("%w: expected a failed execution", model.ErrInvalidInput)
 	}
 	queued := *job
-	resetForRetry(&queued)
+	queued.ResetForQueue()
 	queued.FailureReason = job.FailureReason
 	err := s.persistJob(ctx, job, func(ctx context.Context, db executor, _ *model.Job) error {
 		return updateJob(ctx, db, &queued)

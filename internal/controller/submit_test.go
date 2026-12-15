@@ -100,7 +100,7 @@ func TestBatchForwardReferencesAndNodeConstraints(t *testing.T) {
 	if status != http.StatusCreated || json.Unmarshal(data, &post) != nil || !slices.Equal(post.DependsOn, []string{eval.ID}) || !slices.Equal(post.RequireTags, tags) {
 		t.Fatalf("append: %d %s", status, data)
 	}
-	if batch, err := env.store.GetBatch(t.Context(), "pipeline"); err != nil || batch.OnFailure != model.OnFailureStopBatch || batch.ProjectDir != "project" {
+	if batch, err := env.store.GetBatch(t.Context(), "pipeline"); err != nil || batch.OnFailure != model.OnFailureStopBatch || batch.ProjectDir != projectDir || post.WorkDir != projectDir {
 		t.Fatalf("existing batch changed: %+v %v", batch, err)
 	}
 	status, data = doJSONReq(t, "POST", env.baseURL+"/api/jobs", map[string]any{
@@ -137,5 +137,30 @@ func TestFailedAppendRollsBackOnDependencyWriteError(t *testing.T) {
 	jobs, err := env.store.ListJobs(ctx, store.JobFilter{BatchID: "old"})
 	if err != nil || len(jobs) != 1 || jobs[0].ID != "existing" || jobs[0].Status != model.JobStatusSucceeded {
 		t.Fatalf("failed append changed existing batch: %+v %v", jobs, err)
+	}
+}
+
+func TestAppendWorkspacePrecedence(t *testing.T) {
+	env := setupTestController(t)
+	project, other := t.TempDir(), t.TempDir()
+	if err := env.store.CreateBatch(t.Context(), &model.Batch{ID: "b", ProjectDir: project}); err != nil {
+		t.Fatal(err)
+	}
+	for i, docDir := range []string{"", other} {
+		payload := map[string]any{"batch_id": "b", "project_dir": docDir, "jobs": []map[string]any{
+			{"command": []string{"train"}},
+			{"command": []string{"test"}, "work_dir": project},
+			{"command": []string{"report"}, "work_dir": ""},
+		}}
+		code, body := doJSONReq(t, "POST", env.baseURL+"/api/batches/submit", payload)
+		var got struct{ Jobs []model.Job }
+		if code != 201 || json.Unmarshal(body, &got) != nil || len(got.Jobs) != 3 ||
+			got.Jobs[0].WorkDir != []string{project, other}[i] || got.Jobs[1].WorkDir != project || got.Jobs[2].WorkDir != "" {
+			t.Fatalf("append: %d %s", code, body)
+		}
+	}
+	b, err := env.store.GetBatch(t.Context(), "b")
+	if err != nil || b.ProjectDir != project {
+		t.Fatalf("mutated default: %+v %v", b, err)
 	}
 }

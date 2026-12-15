@@ -111,7 +111,7 @@ func TestPythonInjectionSubmittedAndExported(t *testing.T) {
 		t.Fatal(doc, err)
 	}
 	for _, j := range doc.Jobs {
-		if j.InjectPython != (j.Name == "one") {
+		if (j.InjectPython != nil && *j.InjectPython) != (j.Name == "one") {
 			t.Errorf("incorrect opt-in for %s: %v", j.Name, j.InjectPython)
 		}
 	}

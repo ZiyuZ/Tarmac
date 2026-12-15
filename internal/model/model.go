@@ -233,12 +233,21 @@ type ArtifactInfo struct {
 	SizeBytes int64  `json:"size_bytes"`
 }
 
-// SyncSummary records which files were synced (or skipped on local same-path) for a job.
+type SyncMode string
+
+const (
+	SyncTransferred SyncMode = "synced"
+	SyncLocal       SyncMode = "local"
+	SyncNoWorkDir   SyncMode = "no_work_dir"
+)
+
+// SyncSummary belongs to the last execution. An unfinished sync has no mode.
 type SyncSummary struct {
-	TargetDir    string   `json:"target_dir,omitempty"`
-	Uploaded     []string `json:"uploaded,omitempty"`
-	Deleted      []string `json:"deleted,omitempty"`
-	SkippedLocal bool     `json:"skipped_local,omitempty"`
+	Mode      SyncMode `json:"mode,omitempty"`
+	SourceDir string   `json:"source_dir,omitempty"`
+	TargetDir string   `json:"target_dir,omitempty"`
+	Uploaded  []string `json:"uploaded,omitempty"`
+	Deleted   []string `json:"deleted,omitempty"`
 }
 
 // QueueReason describes a constraint observed in the latest scheduler pass.
@@ -268,47 +277,48 @@ type JobAttempt struct {
 
 // Job represents a single execution task within a batch.
 type Job struct {
-	ConfigRevision int               `json:"config_revision"`
-	BatchPaused    bool              `json:"-"` // Read from the batch for pending dispatches.
-	StorageID      string            `json:"-"`
-	ID             string            `json:"id"`
-	BatchID        string            `json:"batch_id"`
-	Name           string            `json:"name"`
-	Command        []string          `json:"command"`
-	WorkDir        string            `json:"work_dir,omitempty"`
-	InjectPython   bool              `json:"inject_python,omitempty"`
-	CleanWorkspace bool              `json:"clean_workspace,omitempty"`
-	NodeReq        string            `json:"node_req"`
-	RequireTags    []string          `json:"require_tags"`
-	GPUs           int               `json:"gpus"`
-	MinVRAMMB      int               `json:"min_vram_mb"`
-	MinDiskGB      int               `json:"min_disk_gb"`
-	CollectGlob    string            `json:"collect_glob,omitempty"`
-	Env            map[string]string `json:"env"`
-	Priority       int               `json:"priority"`
-	Status         JobStatus         `json:"status"`
-	SilentCancel   bool              `json:"-"`
-	QueueReasons   []QueueReason     `json:"queue_reasons,omitempty"`
-	AssignedNode   string            `json:"assigned_node,omitempty"`
-	AssignedGPUs   []string          `json:"assigned_gpus"`
-	ExecutionID    string            `json:"execution_id,omitempty"`
-	Attempt        int               `json:"attempt"`
-	MaxRetries     int               `json:"max_retries"`
-	RetryBase      int               `json:"-"` // Attempts excluded from the current automatic retry budget.
-	ExitCode       *int              `json:"exit_code,omitempty"`
-	FailureReason  string            `json:"failure_reason,omitempty"`
-	GitCommit      string            `json:"git_commit,omitempty"`
-	GitDirty       bool              `json:"git_dirty"`
-	GitDiff        string            `json:"git_diff,omitempty"`
-	SyncSummary    *SyncSummary      `json:"sync_summary,omitempty"`
-	OutputDir      string            `json:"output_dir,omitempty"`
-	Artifacts      []ArtifactInfo    `json:"artifacts"`
-	Progress       *JobProgress      `json:"progress,omitempty"`
-	DependsOn      []string          `json:"depends_on,omitempty"`
-	StartedAt      int64             `json:"started_at,omitempty"`
-	FinishedAt     int64             `json:"finished_at,omitempty"`
-	CreatedAt      int64             `json:"created_at"`
-	UpdatedAt      int64             `json:"updated_at"`
+	ConfigRevision   int               `json:"config_revision"`
+	BatchPaused      bool              `json:"-"` // Read from the batch for pending dispatches.
+	StorageID        string            `json:"-"`
+	ID               string            `json:"id"`
+	BatchID          string            `json:"batch_id"`
+	Name             string            `json:"name"`
+	Command          []string          `json:"command"`
+	WorkDir          string            `json:"work_dir"`
+	InjectPython     bool              `json:"inject_python,omitempty"`
+	WorkspaceCleaned bool              `json:"workspace_cleaned,omitempty"`
+	CleanWorkspace   bool              `json:"clean_workspace,omitempty"`
+	NodeReq          string            `json:"node_req"`
+	RequireTags      []string          `json:"require_tags"`
+	GPUs             int               `json:"gpus"`
+	MinVRAMMB        int               `json:"min_vram_mb"`
+	MinDiskGB        int               `json:"min_disk_gb"`
+	CollectGlob      string            `json:"collect_glob,omitempty"`
+	Env              map[string]string `json:"env"`
+	Priority         int               `json:"priority"`
+	Status           JobStatus         `json:"status"`
+	SilentCancel     bool              `json:"-"`
+	QueueReasons     []QueueReason     `json:"queue_reasons,omitempty"`
+	AssignedNode     string            `json:"assigned_node,omitempty"`
+	AssignedGPUs     []string          `json:"assigned_gpus"`
+	ExecutionID      string            `json:"execution_id,omitempty"`
+	Attempt          int               `json:"attempt"`
+	MaxRetries       int               `json:"max_retries"`
+	RetryBase        int               `json:"-"` // Attempts excluded from the current automatic retry budget.
+	ExitCode         *int              `json:"exit_code,omitempty"`
+	FailureReason    string            `json:"failure_reason,omitempty"`
+	GitCommit        string            `json:"git_commit,omitempty"`
+	GitDirty         bool              `json:"git_dirty"`
+	GitDiff          string            `json:"git_diff,omitempty"`
+	SyncSummary      *SyncSummary      `json:"sync_summary,omitempty"`
+	OutputDir        string            `json:"output_dir,omitempty"`
+	Artifacts        []ArtifactInfo    `json:"artifacts"`
+	Progress         *JobProgress      `json:"progress,omitempty"`
+	DependsOn        []string          `json:"depends_on,omitempty"`
+	StartedAt        int64             `json:"started_at,omitempty"`
+	FinishedAt       int64             `json:"finished_at,omitempty"`
+	CreatedAt        int64             `json:"created_at"`
+	UpdatedAt        int64             `json:"updated_at"`
 }
 
 // CancelAcknowledged only suppresses the requested cancellation and its

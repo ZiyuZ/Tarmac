@@ -145,16 +145,26 @@ func TestPureGoIncrementalSync(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Sync same path: %v", err)
 	}
-	if !resSame.SkippedSync {
-		t.Fatalf("expected SkippedSync=true when src == target")
+	if resSame.Mode != model.SyncLocal {
+		t.Fatalf("expected local mode when src == target")
 	}
 
 	// 1. Initial sync to dst.
-	res1, err := s.Sync(ctx, client, localNode, src, dst)
+	alias := filepath.Join(t.TempDir(), "project")
+	if err := os.Symlink(src, alias); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SyncWithReset(ctx, client, localNode, alias, src, true); err == nil {
+		t.Fatal("resetting source through alias")
+	}
+	if _, err := s.Sync(ctx, client, localNode, filepath.Join(src, "train.py"), dst); err == nil {
+		t.Fatal("file accepted as sync root")
+	}
+	res1, err := s.Sync(ctx, client, localNode, alias, dst)
 	if err != nil {
 		t.Fatalf("initial Sync: %v", err)
 	}
-	if res1.SkippedSync || res1.UploadedFiles != 5 {
+	if res1.Mode != model.SyncTransferred || res1.UploadedFiles != 5 {
 		// .gitignore, .tarmac.toml, train.py, run.sh, sub/helper.py = 5 files
 		t.Fatalf("expected 5 uploaded files, got %+v", res1)
 	}

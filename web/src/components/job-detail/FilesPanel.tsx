@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { api } from '../../api';
 import { interpolate, useI18n } from '../../i18n';
-import type { Job, WorkerFileEntry } from '../../types';
+import type { Job, SyncSummary, WorkerFileEntry } from '../../types';
 import { formatBytes } from '../../utils';
 import { Button } from '../ui/button';
 import { StorageReadout } from '../resources/StorageReadout';
@@ -67,88 +67,8 @@ export function FilesPanel({
   return (
     <div className="min-h-0 flex-1 space-y-4 overflow-y-auto [overflow-wrap:anywhere]">
       <StorageReadout scope="job" id={job.id} />
-      {job.sync_summary && (
-        <div className="overflow-hidden rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/30">
-          {job.sync_summary.skipped_local ? (
-            <div className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
-              <span className="flex items-center gap-2 font-medium text-[var(--text-secondary)]">
-                <FolderSync className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
-                {t.jobDetail.syncedCode}
-              </span>
-              <span className="text-[11px] text-[var(--text-muted)]">
-                {t.jobDetail.skippedLocal}
-              </span>
-            </div>
-          ) : (
-            (() => {
-              const uploaded = job.sync_summary.uploaded ?? [];
-              const deleted = job.sync_summary.deleted ?? [];
-              const hasChanges = uploaded.length > 0 || deleted.length > 0;
-              return (
-                <div>
-                  <button
-                    type="button"
-                    onClick={() => hasChanges && onToggleSync()}
-                    className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-xs ${
-                      hasChanges ? 'cursor-pointer hover:bg-[var(--bg-hover)]/40' : ''
-                    }`}
-                  >
-                    <span className="flex items-center gap-2 font-medium text-[var(--text-secondary)]">
-                      {hasChanges ? (
-                        syncOpen ? (
-                          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
-                        ) : (
-                          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
-                        )
-                      ) : (
-                        <FolderSync className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
-                      )}
-                      {t.jobDetail.syncedCode}
-                    </span>
-                    <div className="flex items-center gap-1.5 tabular-nums text-[10px] font-medium">
-                      {!hasChanges ? (
-                        <span className="text-[var(--text-muted)]">
-                          {t.jobDetail.noSyncChanges}
-                        </span>
-                      ) : (
-                        <>
-                          {uploaded.length > 0 && (
-                            <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[var(--success-text)]">
-                              {interpolate(t.jobDetail.uploadedCount, {
-                                n: uploaded.length,
-                              })}
-                            </span>
-                          )}
-                          {deleted.length > 0 && (
-                            <span className="rounded-full bg-rose-500/10 px-2 py-0.5 text-[var(--danger-text)]">
-                              {interpolate(t.jobDetail.deletedCount, {
-                                n: deleted.length,
-                              })}
-                            </span>
-                          )}
-                        </>
-                      )}
-                    </div>
-                  </button>
-                  {syncOpen && hasChanges && (
-                    <div className="max-h-48 overflow-y-auto border-t border-[var(--border-hairline)] bg-[var(--code-bg)] px-3 py-2 font-mono text-[11px] leading-5">
-                      {uploaded.map((file) => (
-                        <div key={`up-${file}`} className="truncate text-[var(--success-text)]">
-                          + {file}
-                        </div>
-                      ))}
-                      {deleted.map((file) => (
-                        <div key={`del-${file}`} className="truncate text-[var(--danger-text)]">
-                          - {file}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              );
-            })()
-          )}
-        </div>
+      {job.sync_summary?.mode && (
+        <SyncDetails sync={job.sync_summary} open={syncOpen} onToggle={onToggleSync} />
       )}
 
       {job.artifacts && job.artifacts.length > 0 && (
@@ -281,6 +201,66 @@ export function FilesPanel({
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+function SyncDetails({ sync, open, onToggle }: {
+  sync: SyncSummary;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  const { t } = useI18n();
+  const { mode, source_dir, target_dir, uploaded = [], deleted = [] } = sync;
+  const hasChanges = uploaded.length > 0 || deleted.length > 0;
+  const expandable = !!source_dir || !!target_dir || hasChanges;
+  const Icon = expandable ? (open ? ChevronDown : ChevronRight) : FolderSync;
+  const status = mode === 'local' ? t.jobDetail.sharedLocal
+    : mode === 'no_work_dir' ? t.jobDetail.noWorkDir
+    : !hasChanges ? t.jobDetail.noSyncChanges : undefined;
+
+  return (
+    <div className="overflow-hidden rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/30">
+      <button
+        type="button"
+        disabled={!expandable}
+        aria-expanded={expandable ? open : undefined}
+        onClick={onToggle}
+        className="flex w-full items-center justify-between gap-2 px-3 py-2 text-xs enabled:cursor-pointer enabled:hover:bg-[var(--bg-hover)]/40"
+      >
+        <span className="flex shrink-0 items-center gap-2 font-medium text-[var(--text-secondary)]">
+          <Icon className="size-3.5 text-[var(--text-muted)]" />
+          {t.jobDetail.syncedCode}
+        </span>
+        {status ? (
+          <span className="text-right text-[11px] text-[var(--text-muted)]">{status}</span>
+        ) : (
+          <span className="flex flex-wrap justify-end gap-1.5 text-[10px] font-medium tabular-nums">
+            {uploaded.length > 0 && (
+              <span className="rounded-full bg-[var(--success-soft)] px-2 py-0.5 text-[var(--success-text)]">
+                {interpolate(t.jobDetail.uploadedCount, { n: uploaded.length })}
+              </span>
+            )}
+            {deleted.length > 0 && (
+              <span className="rounded-full bg-[var(--danger-soft)] px-2 py-0.5 text-[var(--danger-text)]">
+                {interpolate(t.jobDetail.deletedCount, { n: deleted.length })}
+              </span>
+            )}
+          </span>
+        )}
+      </button>
+      {open && expandable && (
+        <div className="max-h-48 overflow-y-auto border-t border-[var(--border-hairline)] bg-[var(--code-bg)] px-3 py-2 font-mono text-[11px] leading-5">
+          {(source_dir || target_dir) && (
+            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 text-[var(--text-secondary)] [&>dt]:font-sans">
+              {source_dir && <><dt>{t.newJob.workDir}</dt><dd>{source_dir}</dd></>}
+              {target_dir && target_dir !== source_dir && <><dt>{t.jobDetail.workspace}</dt><dd>{target_dir}</dd></>}
+            </dl>
+          )}
+          {uploaded.map(file => <div key={file} className="text-[var(--success-text)]">+ {file}</div>)}
+          {deleted.map(file => <div key={file} className="text-[var(--danger-text)]">- {file}</div>)}
+        </div>
+      )}
     </div>
   );
 }

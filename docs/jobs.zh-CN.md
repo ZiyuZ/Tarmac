@@ -19,7 +19,7 @@ tarmac run -t --node worker-01 -g 1 -- uv run python train.py
 
 ## 哪些文件会被执行？
 
-`run` 默认使用当前目录，可用 `-w` 指定。控制器需要能访问这个目录。本机任务直接使用源文件，远端任务在派发时同步。排队期间修改代码可能影响执行内容。
+`run` 新建批次时默认使用当前目录，追加任务时沿用批次的 `project_dir`。用 `-w DIR` 单独指定任务的源目录，或用 `-w ''` 跳过项目同步。控制器需要能访问这个目录。本机任务直接使用源文件，远端任务在派发时同步。排队期间修改代码可能影响执行内容。
 
 在项目根目录创建可选的 `.tarmac.toml`。不同项目的目录同名时，分别设置不同的 `project`，避免共享远端工作区。
 
@@ -56,7 +56,7 @@ tarmac result smoke-test
 
 等两个任务都显示 `succeeded`，批次就完成了。提交请求超时时，先查批次再决定是否重提。完整字段见[批次格式](../skills/tarmac/references/submit.md)。
 
-要在远端运行项目，请将顶层的 `project_dir` 设为项目在控制器上的绝对路径，并替换示例中的命令和节点。如果需要在批次完成后唤醒 Agent，请先[配置回调](../skills/tarmac/references/callbacks.md)，再将上面的提交命令换成 `tarmac submit --notify-self batch.yaml`。
+将 `project_dir` 设为项目在控制器上的绝对路径。单个任务可以用 `work_dir` 覆盖它。追加时两者都没填，就沿用原批次的项目目录。如果需要在批次完成后唤醒 Agent，请先[配置回调](../skills/tarmac/references/callbacks.md)，再将上面的提交命令换成 `tarmac submit --notify-self batch.yaml`。
 
 ## 更换批次通知接收方
 
@@ -94,9 +94,10 @@ tarmac resume <batch_id>
 
 ## 编辑和重试任务
 
-可以编辑已失败的任务，或尚未分配节点和执行 ID 的排队任务。网页端在「运行详情」中选择「编辑任务」。失败任务保存后仍保持失败状态，点击「重试」或执行 `tarmac retry <job_id>` 即可重新排队。任务 ID、批次、依赖、通知配置及执行历史都会保留。
+可以编辑已失败的任务，或尚未分配节点和执行 ID 的排队任务。网页端在「运行详情」中选择「编辑任务」。失败任务保存后仍保持失败状态，点击「重试」或执行 `tarmac retry <job_id>` 即可重新排队。任务 ID、批次、排队位置、通知配置和执行历史都会保留。只有指定的字段会改变，例如用 `--after` 替换依赖列表。
 
 ```sh
+tarmac edit --work-dir /path/to/project <job_id>
 tarmac edit --retries 1 -g 1 --env BATCH_SIZE=16 <job_id> -- uv run python train.py
 tarmac history -t <job_id>
 ```

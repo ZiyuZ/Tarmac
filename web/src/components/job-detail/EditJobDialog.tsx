@@ -1,10 +1,10 @@
 import { useState, type FormEvent } from 'react';
 import { api, ApiError } from '../../api';
-import { useJobRequirements } from '../../hooks/useJobRequirements';
+import { useJobFields } from '../../hooks/useJobFields';
 import { interpolate, useI18n } from '../../i18n';
-import { editConflict, environmentValid, jobPatch, scriptIndex } from '../../jobConfig';
+import { editConflict, jobPatch, scriptIndex } from '../../jobConfig';
 import type { Job, Node } from '../../types';
-import { EnvPairsEditor } from '../EnvPairsEditor';
+import { JobOptionsFields, WorkDirField } from '../new-job/JobOptionsFields';
 import { LimitFields, RetryField, TagsField, TargetFields } from '../new-job/RequirementFields';
 import { Alert } from '../ui/alert';
 import { Button } from '../ui/button';
@@ -27,30 +27,21 @@ export function EditJobDialog({ job, nodes, onClose, onRefresh }: Props) {
   const [original] = useState(job);
   const [maxRetries, setMaxRetries] = useState<number | undefined>(original.max_retries);
   const [command, setCommand] = useState(original.command);
-  const [env, setEnv] = useState(() => Object.entries(original.env ?? {}).map(([key, value]) => ({ key, value })));
   const [shellConfirmed, setShellConfirmed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [conflict, setConflict] = useState(false);
   const [error, setError] = useState('');
-  const form = useJobRequirements(original);
+  const form = useJobFields(original, true);
   const script = scriptIndex(original.command);
   const switchToShell = script < 0 && command.length === 1;
-  const validEnv = environmentValid(env);
   const validCommand = !!command[Math.max(0, script)]?.trim() && !command.some(arg => arg.includes('\0'));
   const stale = conflict || editConflict(original, job);
-  const tags = original.require_tags ?? [];
   const patch = jobPatch(original, {
+    ...form.options,
     command,
-    env: Object.fromEntries(env.map(({ key, value }) => [key, value])),
-    node: form.nodeReq,
-    gpus: form.gpus,
     max_retries: maxRetries ?? original.max_retries,
-    min_vram_mb: form.minVramMb,
-    min_disk_gb: form.minDiskGb,
-    require_tags: form.requireTagsText === tags.join(', ') ? tags
-      : form.requireTagsText.split(',').map(tag => tag.trim()).filter(Boolean),
   });
-  const disabled = maxRetries === undefined || !patch || stale || saving || !validCommand || !validEnv || (switchToShell && !shellConfirmed);
+  const disabled = maxRetries === undefined || !patch || stale || saving || !validCommand || !form.validEnv || form.missingCleanDir || (switchToShell && !shellConfirmed);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -98,6 +89,7 @@ export function EditJobDialog({ job, nodes, onClose, onRefresh }: Props) {
                 </Alert>
               )}
               <div className="grid grid-cols-2 gap-3 border-y border-[var(--border-hairline)] py-3 sm:grid-cols-[minmax(0,1.6fr)_5rem_minmax(0,1fr)_minmax(0,1fr)]">
+                <WorkDirField form={form} mode="edit" />
                 <TargetFields form={form} nodes={nodes} />
                 <LimitFields form={form} />
                 <div className="col-span-full grid grid-cols-[minmax(0,1fr)_7rem] gap-3 sm:grid-cols-[minmax(0,1fr)_9rem]">
@@ -105,8 +97,7 @@ export function EditJobDialog({ job, nodes, onClose, onRefresh }: Props) {
                   <RetryField value={maxRetries} onChange={setMaxRetries} />
                 </div>
               </div>
-              <EnvPairsEditor envPairs={env} setEnvPairs={setEnv} maskValues />
-              {!validEnv && <Alert>{c.envInvalid}</Alert>}
+              <JobOptionsFields form={form} />
             </fieldset>
           </form>
         </DialogBody>

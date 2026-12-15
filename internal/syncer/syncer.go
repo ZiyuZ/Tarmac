@@ -46,8 +46,7 @@ type GitSnapshot struct {
 
 // SyncResult holds the outcome of a Sync-on-Dispatch operation.
 type SyncResult struct {
-	SkippedSync   bool
-	SkippedLocal  bool
+	Mode          model.SyncMode
 	TargetDir     string
 	Git           GitSnapshot
 	UploadedFiles int
@@ -176,23 +175,37 @@ func (s *Syncer) Sync(ctx context.Context, client transport.WorkerClient, node *
 // SyncWithReset performs Sync-on-Dispatch, optionally wiping the remote targetDir first.
 func (s *Syncer) SyncWithReset(ctx context.Context, client transport.WorkerClient, node *model.Node, srcDir, targetDir string, reset bool) (*SyncResult, error) {
 	if srcDir == "" {
-		return &SyncResult{SkippedSync: true, SkippedLocal: true, TargetDir: targetDir}, nil
+		if reset {
+			return nil, fmt.Errorf("clean_workspace requires a work_dir")
+		}
+		return &SyncResult{Mode: model.SyncNoWorkDir}, nil
 	}
 	srcAbs, err := filepath.Abs(srcDir)
 	if err != nil {
 		return nil, err
 	}
+	// WalkDir does not follow a symlink at its root. Never send a deletion
+	// plan for an empty tree just because the project is a symlink or file.
+	srcAbs, err = filepath.EvalSymlinks(srcAbs)
+	if err != nil {
+		return nil, err
+	}
+	source, err := os.Stat(srcAbs)
+	if err != nil {
+		return nil, err
+	}
+	if !source.IsDir() {
+		return nil, fmt.Errorf("work_dir %q is not a directory", srcDir)
+	}
 
 	snap := CaptureGitSnapshot(ctx, srcAbs)
-
-	// Local node sharing the exact same workspace path skips sync.
 	if node == nil || node.Kind == model.NodeKindLocal {
-		if targetDir == "" {
-			return &SyncResult{SkippedSync: true, SkippedLocal: true, TargetDir: srcAbs, Git: snap}, nil
-		}
-		targetAbs, err := filepath.Abs(targetDir)
-		if err == nil && filepath.Clean(targetAbs) == filepath.Clean(srcAbs) {
-			return &SyncResult{SkippedSync: true, SkippedLocal: true, TargetDir: srcAbs, Git: snap}, nil
+		target, err := os.Stat(targetDir)
+		if targetDir == "" || (err == nil && os.SameFile(source, target)) {
+			if reset {
+				return nil, fmt.Errorf("cannot reset the source work_dir")
+			}
+			return &SyncResult{Mode: model.SyncLocal, TargetDir: srcAbs, Git: snap}, nil
 		}
 	}
 
@@ -238,7 +251,7 @@ func (s *Syncer) SyncWithReset(ctx context.Context, client transport.WorkerClien
 
 	if len(plan.NeedUpload) == 0 && len(plan.ToDelete) == 0 {
 		return &SyncResult{
-			SkippedSync:   false,
+			Mode:          model.SyncTransferred,
 			TargetDir:     targetDir,
 			Git:           snap,
 			UploadedFiles: 0,
@@ -290,8 +303,7 @@ func (s *Syncer) SyncWithReset(ctx context.Context, client transport.WorkerClien
 	}
 
 	return &SyncResult{
-		SkippedSync:   false,
-		SkippedLocal:  false,
+		Mode:          model.SyncTransferred,
 		TargetDir:     targetDir,
 		Git:           snap,
 		UploadedFiles: len(plan.NeedUpload),

@@ -15,10 +15,10 @@ func TestEditJob(t *testing.T) {
 	ctx := t.Context()
 	before := &model.Job{ID: "train", Name: "train", BatchID: "b", DependsOn: []string{"prep"}, Priority: 11, CreatedAt: 100,
 		Command: []string{"python", "train.py", "--raw", "/dataset"}, Env: map[string]string{"OLD": "1"}, MaxRetries: 2}
-	jobs := []*model.Job{
-		{ID: "prep", Name: "prep", BatchID: "b", Command: []string{"true"}, Priority: 12},
-		before,
-		{ID: "eval", Name: "eval", BatchID: "b", Command: []string{"true"}, DependsOn: []string{"train"}},
+	jobs := []store.JobSubmission{
+		{Job: &model.Job{ID: "prep", Name: "prep", BatchID: "b", Command: []string{"true"}, Priority: 12}},
+		{Job: before},
+		{Job: &model.Job{ID: "eval", Name: "eval", BatchID: "b", Command: []string{"true"}, DependsOn: []string{"train"}}},
 	}
 	if _, err := env.store.SubmitJobs(ctx, &model.Batch{ID: "b"}, jobs); err != nil {
 		t.Fatal(err)
@@ -81,6 +81,7 @@ func TestEditJobGuardrails(t *testing.T) {
 	for _, extra := range []string{
 		"", `,"command":[]`, `,"command":[" "]`, `,"command":["a",null]`, `,"command":["a\u0000"]`, `,"node":null`,
 		`,"max_retries":-1`, `,"max_retries":null`, `,"max_retries":1.5`,
+		`,"work_dir":null`, `,"work_dir":"  "`, `,"collect_glob":"["`, `,"clean_workspace":true`, `,"depends_on":[null]`,
 		`,"gpus":-1`, `,"min_disk_gb":-1`, `,"min_vram_mb":-1`, `,"require_tags":[""]`, `,"env":{"A=B":"x"}`,
 		`,"env":{"KEY":null}`, `,"env":null`, `,"priority":1,"gpus":1`, `,"gpus":1,"gpus":2`, `,"attempt":0`,
 	} {
@@ -98,7 +99,7 @@ func TestEditAndDispatchMutuallyExclusive(t *testing.T) {
 	env := setupTestController(t)
 	ctx := t.Context()
 	j := &model.Job{ID: "race", BatchID: "b", Name: "race", Command: []string{"old"}}
-	if _, err := env.store.SubmitJobs(ctx, &model.Batch{ID: "b"}, []*model.Job{j}); err != nil {
+	if _, err := env.store.SubmitJobs(ctx, &model.Batch{ID: "b"}, []store.JobSubmission{{Job: j}}); err != nil {
 		t.Fatal(err)
 	}
 	plan := &placement{node: &model.Node{ID: "test-node", DataDir: t.TempDir()}}
@@ -110,7 +111,7 @@ func TestEditAndDispatchMutuallyExclusive(t *testing.T) {
 		claimed <- err
 	}()
 	close(ready)
-	_, editErr := env.ctrl.editJob(ctx, j.ID, store.JobEdit{ExpectedRevision: 1, ExpectedAttempt: new(0), Command: []string{"new"}})
+	_, editErr := env.ctrl.editJob(ctx, j.ID, store.JobEdit{ExpectedRevision: 1, ExpectedAttempt: new(0), JobOptions: model.JobOptions{Command: []string{"new"}}})
 	dispatchErr := <-claimed
 	current, err := env.store.GetJob(ctx, j.ID)
 	if err != nil {
@@ -122,5 +123,97 @@ func TestEditAndDispatchMutuallyExclusive(t *testing.T) {
 		}
 	} else if !errors.Is(editErr, model.ErrConflict) || dispatchErr != nil || current.ExecutionID == "" || current.Command[0] != "old" || current.ConfigRevision != 1 {
 		t.Fatalf("claimed job changed: %+v, edit=%v, dispatch=%v", current, editErr, dispatchErr)
+	}
+}
+
+func TestRepairJobWorkspaceAndDependencies(t *testing.T) {
+	env := setupTestController(t)
+	ctx := t.Context()
+	project := t.TempDir()
+	batch := &model.Batch{ID: "experiment", ProjectDir: project, NotifyOn: model.NotifyNone, NotifierRef: "orca:session"}
+	if err := env.store.CreateBatch(ctx, batch); err != nil {
+		t.Fatal(err)
+	}
+	for _, j := range []*model.Job{
+		{ID: "a", Name: "prep"},
+		{ID: "b", Name: "cache"},
+		{ID: "j", Name: "train", Status: model.JobStatusFailed, Attempt: 1, ExecutionID: "original", AssignedNode: "remote",
+			Priority: 7, FailureReason: "missing project", SyncSummary: &model.SyncSummary{Mode: model.SyncNoWorkDir}},
+		{ID: "d", Name: "downstream"},
+	} {
+		j.BatchID, j.Command = batch.ID, []string{"train"}
+		if err := env.store.CreateJob(ctx, j); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := env.store.AddJobDep(ctx, "j", "a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.store.AddJobDep(ctx, "d", "j"); err != nil {
+		t.Fatal(err)
+	}
+	url := env.baseURL + "/api/jobs/j"
+	patch := map[string]any{"expected_status": "failed", "expected_attempt": 1, "expected_revision": 1,
+		"work_dir": project, "inject_python": true, "clean_workspace": true, "collect_glob": "*.json"}
+	for _, ref := range []string{"downstream", "j", "missing"} {
+		patch["depends_on"] = []string{"cache", ref}
+		if code, data := doJSONReq(t, "PATCH", url, patch); code != 400 {
+			t.Fatalf("%s: %d %s", ref, code, data)
+		}
+		current, err := env.store.GetJob(ctx, "j")
+		if err != nil || current.WorkDir != "" || current.ConfigRevision != 1 || !slices.Equal(current.DependsOn, []string{"a"}) {
+			t.Fatalf("partial edit: %+v %v", current, err)
+		}
+	}
+	patch["depends_on"] = []string{"cache", "b"}
+	if code, data := doJSONReq(t, "PATCH", url, patch); code != 200 {
+		t.Fatalf("edit: %d %s", code, data)
+	}
+	j, err := env.store.GetJob(ctx, "j")
+	if err != nil || j.WorkDir != project || !j.InjectPython || !j.NeedsWorkspaceReset() || j.CollectGlob != "*.json" ||
+		!slices.Equal(j.DependsOn, []string{"b"}) || j.Status != model.JobStatusFailed || j.Attempt != 1 || j.Priority != 7 ||
+		j.BatchID != batch.ID || j.ExecutionID != "original" || j.SyncSummary == nil || j.SyncSummary.Mode != model.SyncNoWorkDir {
+		t.Fatalf("repaired job: %+v %v", j, err)
+	}
+	b, err := env.store.GetBatch(ctx, batch.ID)
+	if err != nil || b.NotifyOn != batch.NotifyOn || b.NotifierRef != batch.NotifierRef || b.ProjectDir != project {
+		t.Fatalf("changed batch: %+v %v", b, err)
+	}
+	h, err := env.store.ListJobRevisions(ctx, "j")
+	if err != nil || len(h) != 2 || !h[0].Config.Equal(j.Config()) || len(h[0].Attempts) != 0 || h[1].Config.WorkDir != "" ||
+		!slices.Equal(h[1].Attempts, []int{1}) || !slices.Equal(h[1].Config.DependsOn, []string{"a"}) {
+		t.Fatalf("history: %+v %v", h, err)
+	}
+	code, data := doJSONReq(t, "GET", url+"/diagnose", nil)
+	var diag diagnosis
+	if code != 200 || json.Unmarshal(data, &diag) != nil || diag.SyncMode != model.SyncNoWorkDir {
+		t.Fatalf("diagnosis: %s", data)
+	}
+}
+
+// A configuration returned by history must be usable as a complete edit,
+// including an empty environment and dependency list.
+func TestJobConfigRoundTrip(t *testing.T) {
+	env := setupTestController(t)
+	url := env.baseURL + "/api/jobs"
+	code, body := doJSONReq(t, "POST", url, map[string]any{"command": []string{"true"}, "node": "absent"})
+	var job model.Job
+	if code != 201 || json.Unmarshal(body, &job) != nil {
+		t.Fatalf("create: %d %s", code, body)
+	}
+	url += "/" + job.ID
+	code, body = doJSONReq(t, "GET", url+"/revisions", nil)
+	var history []struct {
+		Config map[string]any `json:"config"`
+	}
+	if code != 200 || json.Unmarshal(body, &history) != nil || len(history) != 1 {
+		t.Fatalf("history: %d %s", code, body)
+	}
+	edit := history[0].Config
+	edit["expected_status"], edit["expected_revision"], edit["expected_attempt"] = job.Status, job.ConfigRevision, job.Attempt
+	code, body = doJSONReq(t, "PATCH", url, edit)
+	var current model.Job
+	if code != 200 || json.Unmarshal(body, &current) != nil || current.ConfigRevision != job.ConfigRevision {
+		t.Fatalf("no-op: %d %s", code, body)
 	}
 }

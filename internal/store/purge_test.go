@@ -105,6 +105,10 @@ func TestPurgeProtectsActiveDependents(t *testing.T) {
 	if err := st.FinishPurge(ctx, parent.ID, parent.ArchiveToken); err != nil {
 		t.Fatal(err)
 	}
+	h, err := st.ListJobRevisions(ctx, "child")
+	if err != nil || len(h) != 2 || len(h[0].Config.DependsOn) != 0 || len(h[1].Config.DependsOn) != 1 || h[1].Config.DependsOn[0] != "parent" {
+		t.Fatalf("lost original dependencies: %+v %v", h, err)
+	}
 	if err := st.InsertNotificationLog(ctx, &model.NotificationLog{BatchID: parent.ID, EventType: "job_done", Status: "sent"}); err != nil {
 		t.Fatal(err)
 	}

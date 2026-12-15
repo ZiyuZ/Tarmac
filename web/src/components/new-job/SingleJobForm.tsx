@@ -6,6 +6,7 @@ import { Button } from '../ui/button';
 import { FieldLabel, Input, Textarea } from '../ui/input';
 import { TargetFields } from './RequirementFields';
 import { AdvancedOptions } from './AdvancedOptions';
+import { WorkDirField } from './JobOptionsFields';
 
 interface Props {
   form: NewJobForm;
@@ -23,8 +24,6 @@ export function SingleJobForm({ form, nodes, notifiers, onClose }: Props) {
     setBatchId,
     commandText,
     setCommandText,
-    workDir,
-    setWorkDir,
     nodeReq,
     advancedOpen,
     setAdvancedOpen,
@@ -79,18 +78,9 @@ export function SingleJobForm({ form, nodes, notifiers, onClose }: Props) {
 
       {/* Target Section */}
       <div className="border-t border-[var(--border-hairline)] pt-3">
-        <div className="grid grid-cols-[minmax(0,1fr)_5rem] gap-3 sm:grid-cols-[minmax(0,1fr)_6rem_minmax(0,1fr)]">
+        <div className="grid grid-cols-[minmax(0,1fr)_5rem] gap-3 sm:grid-cols-[minmax(0,1fr)_6rem]">
           <TargetFields form={form} nodes={nodes} />
-          <div className="col-span-full sm:col-span-1">
-            <FieldLabel htmlFor="job-work-dir">{t.newJob.workDir}</FieldLabel>
-            <Input
-              id="job-work-dir"
-              value={workDir}
-              onChange={(e) => setWorkDir(e.target.value)}
-              placeholder={t.newJob.workDirPlaceholder}
-              className="font-mono"
-            />
-          </div>
+          <WorkDirField form={form} mode="create" />
         </div>
       </div>
 

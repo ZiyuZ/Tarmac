@@ -19,7 +19,7 @@ func terminalJob(t *testing.T, ctx context.Context, e *Engine, id, ref string, p
 	t.Helper()
 	b := &model.Batch{ID: id, NotifierRef: ref, NotifyOn: policy}
 	j := &model.Job{ID: "job-" + id, Name: "sample", BatchID: id, Command: []string{"true"}, Status: model.JobStatusSucceeded, Attempt: 1, ExecutionID: "exec-" + id, FinishedAt: model.NowUnix() - age}
-	if _, err := e.store.SubmitJobs(t.Context(), b, []*model.Job{j}); err != nil {
+	if _, err := e.store.SubmitJobs(t.Context(), b, []store.JobSubmission{{Job: j}}); err != nil {
 		t.Fatal(err)
 	}
 	e.OnJobTerminal(ctx, j)

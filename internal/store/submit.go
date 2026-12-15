@@ -19,10 +19,17 @@ type executor interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }
 
+// JobSubmission keeps omitted options distinct until the batch defaults
+// have been read inside the submission transaction.
+type JobSubmission struct {
+	Job     *model.Job
+	Options model.JobOptions
+}
+
 // SubmitJobs appends jobs atomically, creating the batch only if it does not exist.
 // On success DependsOn contains resolved, unique job IDs in request order.
 // The returned batch is non-nil only if it was restored from the archive.
-func (s *Store) SubmitJobs(ctx context.Context, batch *model.Batch, jobs []*model.Job) (*model.Batch, error) {
+func (s *Store) SubmitJobs(ctx context.Context, batch *model.Batch, jobs []JobSubmission) (*model.Batch, error) {
 	if len(jobs) == 0 {
 		return nil, fmt.Errorf("%w: jobs list is required", model.ErrInvalidInput)
 	}
@@ -35,67 +42,79 @@ func (s *Store) SubmitJobs(ctx context.Context, batch *model.Batch, jobs []*mode
 	if err := insertBatch(ctx, tx, batch, true); err != nil {
 		return nil, err
 	}
-	if err := validateBatchNotifier(ctx, tx, batch); err != nil {
+	stored, err := getBatch(ctx, tx, batch.ID)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateBatchNotifier(ctx, tx, batch, stored); err != nil {
 		return nil, err
 	}
 
-	if err := insertJobs(ctx, tx, batch.ID, jobs); err != nil {
+	if err := insertJobs(ctx, tx, stored, jobs); err != nil {
 		return nil, err
 	}
 	return commitQueuedJobs(ctx, tx, batch.ID)
 }
 
-func insertJobs(ctx context.Context, tx *sql.Tx, batchID string, jobs []*model.Job) error {
+func insertJobs(ctx context.Context, tx *sql.Tx, batch *model.Batch, jobs []JobSubmission) error {
 	// Insert every name before resolving references, including forward references.
-	for _, job := range jobs {
-		if job == nil || job.BatchID != batchID {
-			return fmt.Errorf("%w: expected jobs for batch %s", model.ErrInvalidInput, batchID)
+	for _, sub := range jobs {
+		job, options := sub.Job, sub.Options
+		if job == nil || job.BatchID != batch.ID {
+			return fmt.Errorf("%w: expected jobs for batch %s", model.ErrInvalidInput, batch.ID)
+		}
+		if options.WorkDir == nil && job.WorkDir == "" {
+			options.WorkDir = &batch.ProjectDir
+		}
+		if err := options.Apply(job); err != nil {
+			return err
 		}
 		if err := insertJob(ctx, tx, job); err != nil {
 			return err
 		}
 	}
-	for _, job := range jobs {
-		if len(job.DependsOn) == 0 {
-			continue
+	for _, sub := range jobs {
+		if err := insertDependencies(ctx, tx, sub.Job); err != nil {
+			return err
 		}
-		seen := make(map[string]bool)
-		var deps []string
-		for _, ref := range job.DependsOn {
-			// Local names take precedence over IDs, which may reference other batches.
-			var id string
-			err := tx.QueryRowContext(ctx, `
+	}
+	return nil
+}
+
+func insertDependencies(ctx context.Context, tx *sql.Tx, job *model.Job) error {
+	batchID := job.BatchID
+	seen := make(map[string]bool)
+	deps := make([]string, 0, len(job.DependsOn))
+	for _, ref := range job.DependsOn {
+		// Local names take precedence over IDs, which may reference other batches.
+		var id string
+		err := tx.QueryRowContext(ctx, `
 				SELECT id FROM jobs WHERE (batch_id = ? AND name = ?) OR id = ?
 				ORDER BY (batch_id = ? AND name = ?) DESC LIMIT 1`,
-				batchID, ref, ref, batchID, ref).Scan(&id)
-			if errors.Is(err, sql.ErrNoRows) {
-				return fmt.Errorf("%w: job %q depends on unknown job %q", model.ErrInvalidInput, job.Name, ref)
-			}
-			if err != nil {
-				return err
-			}
-			if seen[id] {
-				continue
-			}
-			if err := addJobDep(ctx, tx, job.ID, id); err != nil {
-				return fmt.Errorf("job %q depends on %q: %w", job.Name, ref, err)
-			}
-			seen[id] = true
-			deps = append(deps, id)
+			batchID, ref, ref, batchID, ref).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: job %q depends on unknown job %q", model.ErrInvalidInput, job.Name, ref)
 		}
-		job.DependsOn = deps
+		if err != nil {
+			return err
+		}
+		if seen[id] {
+			continue
+		}
+		if err := addJobDep(ctx, tx, job.ID, id); err != nil {
+			return fmt.Errorf("job %q depends on %q: %w", job.Name, ref, err)
+		}
+		seen[id] = true
+		deps = append(deps, id)
 	}
+	job.DependsOn = deps
 	return nil
 }
 
 // Existing batches retain their policy. Check the stored destination in the
 // same transaction as submission so an append cannot silently switch agents.
-func validateBatchNotifier(ctx context.Context, tx *sql.Tx, requested *model.Batch) error {
-	var policy model.NotifyPolicy
-	var ref string
-	if err := tx.QueryRowContext(ctx, "SELECT notify_on, notifier_ref FROM batches WHERE id = ?", requested.ID).Scan(&policy, &ref); err != nil {
-		return err
-	}
+func validateBatchNotifier(ctx context.Context, tx *sql.Tx, requested, stored *model.Batch) error {
+	policy, ref := stored.NotifyOn, stored.NotifierRef
 	name, target := model.ParseNotifierRef(ref)
 	if requested.NotifierRef != "" && requested.NotifierRef != ref {
 		wantName, wantTarget := model.ParseNotifierRef(requested.NotifierRef)
@@ -185,7 +204,7 @@ func (s *Store) RetryJob(ctx context.Context, id string) (*model.Job, *model.Bat
 	// A manual restart gets its own retry budget. Attempt remains the
 	// monotonic identifier used for logs, history and notification receipts.
 	job.RetryBase = job.Attempt
-	resetForRetry(job)
+	job.ResetForQueue()
 	if err := updateJob(ctx, tx, job); err != nil {
 		return nil, nil, err
 	}
@@ -216,19 +235,4 @@ func commitQueuedJobs(ctx context.Context, tx *sql.Tx, batchID string) (*model.B
 		return nil, err
 	}
 	return restored, nil
-}
-
-func resetForRetry(job *model.Job) {
-	job.Status = model.JobStatusQueued
-	job.SilentCancel = false
-	job.AssignedNode = ""
-	job.AssignedGPUs = nil
-	job.ExecutionID = ""
-	job.StorageID = ""
-	job.Artifacts = nil
-	job.ExitCode = nil
-	job.FailureReason = ""
-	job.StartedAt = 0
-	job.Progress = nil
-	job.FinishedAt = 0
 }

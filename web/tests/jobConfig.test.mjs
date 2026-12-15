@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { canEditJob, editConflict, environmentValid, formatCommand, jobPatch, scriptIndex } from '../src/jobConfig.ts';
+import {
+  canEditJob, editConflict, environmentValid, formatCommand, jobCreateOptions,
+  jobFields, jobOptions, jobPatch, scriptIndex,
+} from '../src/jobConfig.ts';
 
 const config = {
   command: ['python', 'train v2.py', '--fast', '--tag', '', "data's $VAR"],
@@ -9,6 +12,53 @@ const config = {
 };
 const job = { ...config, node_req: config.node, status: 'queued', attempt: 2, config_revision: 4 };
 const expected = { expected_status: 'queued', expected_revision: 4, expected_attempt: 2 };
+
+const configured = {
+  ...job, work_dir: '/project files', clean_workspace: true, workspace_cleaned: true,
+  collect_glob: '*.csv,*.png', depends_on: ['j-data', 'j-model'], inject_python: true,
+  node_req: 'requested', assigned_node: 'actual',
+};
+
+test('creation omits both directories to inherit the batch project and copies safe job inputs', () => {
+  const inherited = jobCreateOptions(jobOptions(jobFields()));
+  assert.equal('work_dir' in inherited, false);
+  assert.equal('project_dir' in inherited, false);
+  const copy = jobCreateOptions(jobOptions(jobFields(configured), configured));
+  assert.equal(copy.work_dir, configured.work_dir);
+  assert.equal(copy.project_dir, configured.work_dir);
+  assert.equal(copy.node, configured.node_req);
+  assert.deepEqual(copy.depends_on, configured.depends_on);
+  assert.equal(copy.collect_glob, configured.collect_glob);
+  assert.equal(copy.inject_python, true);
+  assert.deepEqual(copy.env, {});
+  assert.equal(copy.clean_workspace, false);
+  assert.equal('workspace_cleaned' in copy, false);
+});
+
+test('a failed job directory fix only patches the directory, even with missing optional fields', () => {
+  const failed = { ...job, status: 'failed', assigned_node: 'worker', execution_id: 'last' };
+  const fields = jobFields(failed, true);
+  const draft = () => ({ ...config, ...jobOptions(fields, failed) });
+  assert.equal(jobPatch(failed, draft()), undefined);
+  fields.workDir = '/new project';
+  assert.deepEqual(jobPatch(failed, draft()), {
+    ...expected, expected_status: 'failed', work_dir: '/new project',
+  });
+});
+
+test('editing replaces dependencies and distinguishes explicit clears from unchanged defaults', () => {
+  const fields = jobFields(configured, true);
+  const draft = () => ({ ...config, ...jobOptions(fields, configured) });
+  assert.equal(jobPatch(configured, draft()), undefined);
+  fields.dependsOnText = 'prepare, j-other, ';
+  assert.deepEqual(jobPatch(configured, draft()), { ...expected, depends_on: ['prepare', 'j-other'] });
+  Object.assign(fields, {
+    workDir: '', cleanWorkspace: false, injectPython: false, collectGlob: '', dependsOnText: '',
+  });
+  assert.deepEqual(jobPatch(configured, draft()), {
+    ...expected, work_dir: '', clean_workspace: false, inject_python: false, collect_glob: '', depends_on: [],
+  });
+});
 
 test('an unassigned retry can be edited until either its attempt, revision or dispatch changes', () => {
   assert.equal(canEditJob(job), true);

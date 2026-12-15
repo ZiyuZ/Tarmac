@@ -366,29 +366,6 @@ func (s *stringSliceFlag) Set(v string) error {
 	return nil
 }
 
-type placementFlags struct {
-	node                   string
-	tags                   stringSliceFlag
-	gpus, minVRAM, minDisk int
-}
-
-func addPlacementFlags(fs *flag.FlagSet, defaultNode string) *placementFlags {
-	var p placementFlags
-	fs.StringVar(&p.node, "node", defaultNode, "Target node ID or 'auto'")
-	fs.Var(&p.tags, "require", "Required node tags (repeatable or comma-separated)")
-	fs.IntVar(&p.gpus, "gpus", 0, "Optional GPU slots to allocate (0 for CPU-only)")
-	fs.IntVar(&p.gpus, "g", 0, "Shorthand for --gpus")
-	fs.IntVar(&p.minVRAM, "min-vram", 0, "Minimum free VRAM in MB")
-	fs.IntVar(&p.minDisk, "min-disk", 0, "Minimum free disk in GB")
-	return &p
-}
-
-func addRetryFlags(fs *flag.FlagSet) *int {
-	retries := fs.Int("retries", 0, "Automatic retries after failure (0 disables retries)")
-	fs.IntVar(retries, "r", 0, "Shorthand for --retries")
-	return retries
-}
-
 func cmdRun(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -398,21 +375,11 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 	fs.StringVar(batchID, "b", "", "Shorthand for --batch")
 	name := fs.String("name", "", "Job name")
 	fs.StringVar(name, "n", "", "Shorthand for --name")
-	placement := addPlacementFlags(fs, "auto")
-	retries := addRetryFlags(fs)
-	collect := fs.String("collect", "", "Fallback artifact glob (e.g. '*.json,*.png')")
-	callback := addSubmissionCallbacks(fs, "tarmac run --notify-self -- uv run python train.py")
+	flags := addJobFlags(fs, false)
+	callback := addSubmissionCallbacks(fs, "tarmac run [flags] -- command ...", "tarmac run --notify-self -- uv run python train.py")
 	onFailure := fs.String("on-failure", "", "Batch failure policy (continue|stop_batch, default from controller)")
-	cwd, _ := os.Getwd()
-	workDir := fs.String("work-dir", cwd, "Working directory")
-	fs.StringVar(workDir, "w", cwd, "Shorthand for --work-dir")
-	injectPython := fs.Bool("inject-python", false, "Temporarily add the bundled tarmac module to PYTHONPATH for this job")
-	cleanWS := fs.Bool("clean", false, "Reset remote workspace before syncing (clean start)")
-	textOut := fs.Bool("text", false, "Human-readable text output (default: JSON)")
+	textOut := fs.Bool("text", false, "Show only a summary (default JSON includes command and environment)")
 	fs.BoolVar(textOut, "t", false, "Shorthand for --text")
-
-	var after stringSliceFlag
-	fs.Var(&after, "after", "Job name/ID dependency (repeatable or comma-separated)")
 
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -429,37 +396,33 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	payload := map[string]any{
-		"batch_id":        *batchID,
-		"project_dir":     *workDir,
-		"notifier_ref":    notifyRef,
-		"name":            *name,
-		"command":         cmdArgs,
-		"work_dir":        *workDir,
-		"clean_workspace": *cleanWS,
-		"node":            placement.node,
-		"require_tags":    []string(placement.tags),
-		"gpus":            placement.gpus,
-		"min_vram_mb":     placement.minVRAM,
-		"min_disk_gb":     placement.minDisk,
-		"collect_glob":    *collect,
-		"depends_on":      []string(after),
+	opts, err := flags.options(fs)
+	if err != nil {
+		return err
 	}
-
-	// Only explicit flags override the controller settings. Zero retries is
-	// a valid override, including when given via the -r alias.
-	fs.Visit(func(f *flag.Flag) {
-		switch f.Name {
-		case "inject-python":
-			payload["inject_python"] = *injectPython
-		case "retries", "r":
-			payload["max_retries"] = *retries
-		case "on-failure":
-			payload["on_failure"] = *onFailure
+	opts.Command = cmdArgs
+	opts.Env = flags.applyEnv(nil)
+	payload := struct {
+		model.JobOptions
+		BatchID     string `json:"batch_id,omitempty"`
+		Name        string `json:"name,omitempty"`
+		ProjectDir  string `json:"project_dir"`
+		OnFailure   string `json:"on_failure,omitempty"`
+		NotifierRef string `json:"notifier_ref,omitempty"`
+		NotifyOn    string `json:"notify_on,omitempty"`
+	}{
+		JobOptions: opts, BatchID: *batchID, Name: *name,
+		OnFailure: *onFailure, NotifierRef: notifyRef, NotifyOn: notifyOn,
+	}
+	// project_dir initializes a new batch. Only work_dir overrides its
+	// stored project directory when appending a job.
+	if opts.WorkDir != nil {
+		payload.ProjectDir = *opts.WorkDir
+	} else {
+		payload.ProjectDir, err = os.Getwd()
+		if err != nil {
+			return fmt.Errorf("get default project directory: %w", err)
 		}
-	})
-	if notifyOn != "" {
-		payload["notify_on"] = notifyOn
 	}
 	client := newAPIClient(*address)
 	var job model.Job
@@ -476,21 +439,9 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 }
 
 type batchSubmitJobDoc struct {
-	Name           string            `json:"name" yaml:"name"`
-	Command        []string          `json:"command" yaml:"command"`
-	WorkDir        string            `json:"work_dir,omitempty" yaml:"work_dir,omitempty"`
-	InjectPython   bool              `json:"inject_python,omitempty" yaml:"inject_python,omitempty"`
-	CleanWorkspace bool              `json:"clean_workspace,omitempty" yaml:"clean_workspace,omitempty"`
-	Node           string            `json:"node,omitempty" yaml:"node,omitempty"`
-	RequireTags    []string          `json:"require_tags,omitempty" yaml:"require_tags,omitempty"`
-	GPUs           *int              `json:"gpus,omitempty" yaml:"gpus,omitempty"`
-	MinVRAMMB      int               `json:"min_vram_mb,omitempty" yaml:"min_vram_mb,omitempty"`
-	MinDiskGB      int               `json:"min_disk_gb,omitempty" yaml:"min_disk_gb,omitempty"`
-	CollectGlob    string            `json:"collect_glob,omitempty" yaml:"collect_glob,omitempty"`
-	Env            map[string]string `json:"env,omitempty" yaml:"env,omitempty"`
-	Priority       int               `json:"priority,omitempty" yaml:"priority,omitempty"`
-	MaxRetries     *int              `json:"max_retries,omitempty" yaml:"max_retries,omitempty"`
-	DependsOn      []string          `json:"depends_on,omitempty" yaml:"depends_on,omitempty"`
+	Name             string `json:"name" yaml:"name"`
+	Priority         int    `json:"priority,omitempty" yaml:"priority,omitempty"`
+	model.JobOptions `yaml:",inline"`
 }
 
 type batchSubmitDoc struct {
@@ -519,16 +470,35 @@ func parseBatchSubmitDoc(data []byte) (batchSubmitDoc, error) {
 	if err := dec.Decode(&extra); err != io.EOF {
 		return batchSubmitDoc{}, fmt.Errorf("parse batch file: unexpected trailing document")
 	}
+	// Resolve relative paths in the CLI's working directory, never in the
+	// controller service's working directory. Omitted paths stay omitted.
+	dir, err := model.SourceDir(doc.ProjectDir)
+	if err != nil {
+		return batchSubmitDoc{}, fmt.Errorf("project_dir: %w", err)
+	}
+	doc.ProjectDir = dir
+	for i, j := range doc.Jobs {
+		if j.WorkDir != nil {
+			dir, err := model.SourceDir(*j.WorkDir)
+			if err != nil {
+				return batchSubmitDoc{}, fmt.Errorf("jobs[%d].work_dir: %w", i, err)
+			}
+			doc.Jobs[i].WorkDir = &dir
+		}
+	}
 	return doc, nil
 }
 
 func cmdSubmit(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("submit", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	callback := addSubmissionCallbacks(fs, "tarmac submit --notify-self batch.yaml")
+	callback := addSubmissionCallbacks(fs, `tarmac submit [flags] <file|->
+Relative paths resolve from the CLI working directory. If work_dir is omitted, jobs inherit
+the file's project_dir, then the stored batch directory. Appending keeps the batch default.
+Set work_dir: "" to skip project sync for a job.`, "tarmac submit --notify-self batch.yaml")
 	address := fs.String("address", "", "Controller URL")
 	fs.StringVar(address, "a", "", "Shorthand for --address")
-	textOut := fs.Bool("text", false, "Human-readable text output (default: JSON)")
+	textOut := fs.Bool("text", false, "Show only a summary (default JSON includes command and environment)")
 	fs.BoolVar(textOut, "t", false, "Shorthand for --text")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -578,6 +548,11 @@ func cmdSubmit(args []string, stdout, stderr io.Writer) error {
 func cmdExport(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("export", flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	fs.Usage = func() {
+		fmt.Fprintln(stderr, "Usage: tarmac export [flags] BATCH_ID")
+		fmt.Fprintln(stderr, "Exports a batch for tarmac submit, including commands and environment values.")
+		fs.PrintDefaults()
+	}
 	address := fs.String("address", "", "Controller URL")
 	fs.StringVar(address, "a", "", "Shorthand for --address")
 	format := fs.String("format", "yaml", "Output format (yaml|json)")
@@ -585,7 +560,7 @@ func cmdExport(args []string, stdout, stderr io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if fs.NArg() < 1 {
+	if fs.NArg() != 1 {
 		return fmt.Errorf("usage: tarmac export [--format yaml|json] <batch_id>")
 	}
 	batchID := fs.Arg(0)
@@ -614,8 +589,6 @@ func cmdExport(args []string, stdout, stderr io.Writer) error {
 		Jobs:              make([]batchSubmitJobDoc, 0, len(resp.Jobs)),
 	}
 	for _, j := range resp.Jobs {
-		gpus := j.GPUs
-		retries := j.MaxRetries
 		var deps []string
 		for _, depID := range j.DependsOn {
 			if name, ok := idToName[depID]; ok {
@@ -624,22 +597,29 @@ func cmdExport(args []string, stdout, stderr io.Writer) error {
 				deps = append(deps, depID)
 			}
 		}
-		doc.Jobs = append(doc.Jobs, batchSubmitJobDoc{
-			Name:         j.Name,
-			Command:      j.Command,
-			WorkDir:      j.WorkDir,
-			InjectPython: j.InjectPython,
-			Node:         j.NodeReq,
-			RequireTags:  j.RequireTags,
-			GPUs:         &gpus,
-			MinVRAMMB:    j.MinVRAMMB,
-			MinDiskGB:    j.MinDiskGB,
-			CollectGlob:  j.CollectGlob,
-			Env:          j.Env,
-			Priority:     j.Priority,
-			MaxRetries:   &retries,
-			DependsOn:    deps,
-		})
+		opts := model.JobOptions{
+			Command: j.Command, Node: &j.NodeReq, RequireTags: j.RequireTags,
+			GPUs: &j.GPUs, MaxRetries: &j.MaxRetries, Env: j.Env, DependsOn: deps,
+		}
+		if j.WorkDir != resp.Batch.ProjectDir {
+			opts.WorkDir = &j.WorkDir
+		}
+		if j.InjectPython {
+			opts.InjectPython = &j.InjectPython
+		}
+		if j.CleanWorkspace {
+			opts.CleanWorkspace = &j.CleanWorkspace
+		}
+		if j.CollectGlob != "" {
+			opts.CollectGlob = &j.CollectGlob
+		}
+		if j.MinVRAMMB != 0 {
+			opts.MinVRAMMB = &j.MinVRAMMB
+		}
+		if j.MinDiskGB != 0 {
+			opts.MinDiskGB = &j.MinDiskGB
+		}
+		doc.Jobs = append(doc.Jobs, batchSubmitJobDoc{Name: j.Name, Priority: j.Priority, JobOptions: opts})
 	}
 
 	switch strings.ToLower(*format) {

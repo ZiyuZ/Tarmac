@@ -32,6 +32,9 @@ func workspaceDir(node *model.Node, source, project string) string {
 		return ""
 	}
 	if node.Kind == model.NodeKindLocal {
+		if real, err := filepath.EvalSymlinks(source); err == nil {
+			return real
+		}
 		return filepath.Clean(source)
 	}
 	return filepath.Join(node.WorkRoot, project)

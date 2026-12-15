@@ -836,13 +836,13 @@ func (c *Controller) reserveJob(ctx context.Context, candidate *model.Job, plan 
 	job.FailureReason = ""
 	job.AssignedNode = node.ID
 	job.AssignedGPUs = plan.gpus
-	job.SyncSummary = &model.SyncSummary{TargetDir: plan.targetDir}
+	job.SyncSummary = &model.SyncSummary{SourceDir: job.WorkDir, TargetDir: plan.targetDir}
 	job.Attempt++
 	job.ExecutionID = fmt.Sprintf("%s-%d-%d", job.ID, job.Attempt, time.Now().UnixNano())
 	job.StorageID = plan.storageID
 	job.OutputDir = filepath.Join(node.DataDir, "jobs", job.BatchID, job.Name)
 	job.StartedAt = model.NowUnix()
-	if job.CleanWorkspace && node.Kind == model.NodeKindLocal && job.WorkDir != "" {
+	if job.NeedsWorkspaceReset() && node.Kind == model.NodeKindLocal && job.WorkDir != "" {
 		job.Status = model.JobStatusFailed
 		job.FailureReason = "clean_workspace cannot be used when local node shares the source work_dir"
 		job.FinishedAt = model.NowUnix()
@@ -868,7 +868,7 @@ func (c *Controller) dispatchJob(ctx context.Context, candidate *model.Job, plan
 		return err
 	}
 	execID, outputDir := job.ExecutionID, job.OutputDir
-	syncRes, err := c.syncer.SyncWithReset(ctx, client, node, job.WorkDir, plan.targetDir, job.CleanWorkspace)
+	syncRes, err := c.syncer.SyncWithReset(ctx, client, node, job.WorkDir, plan.targetDir, job.NeedsWorkspaceReset())
 	var status *model.WorkerStatusResponse
 	if err == nil && job.GPUs > 0 {
 		// Status reads the worker cache, never a synchronous nvidia-smi call.
@@ -902,24 +902,21 @@ func (c *Controller) dispatchJob(ctx context.Context, candidate *model.Job, plan
 		}
 		return err
 	}
-	job.CleanWorkspace = false
+	job.WorkspaceCleaned = job.CleanWorkspace
 	job.GitCommit = syncRes.Git.Commit
 	job.GitDirty = syncRes.Git.Dirty
 	job.GitDiff = syncRes.Git.Diff
 	job.SyncSummary = &model.SyncSummary{
-		TargetDir:    syncRes.TargetDir,
-		Uploaded:     syncRes.Uploaded,
-		Deleted:      syncRes.Deleted,
-		SkippedLocal: syncRes.SkippedLocal,
+		TargetDir: syncRes.TargetDir,
+		Uploaded:  syncRes.Uploaded,
+		Deleted:   syncRes.Deleted,
+		Mode:      syncRes.Mode,
+		SourceDir: job.WorkDir,
 	}
 	if job.BatchPaused || (job.GPUs > 0 && !placementStillValid(job, gpus, status, c.getSettings())) {
 		// No process started. Release the reservation without spending a retry.
-		job.Status = model.JobStatusQueued
-		job.AssignedNode = ""
-		job.AssignedGPUs = nil
-		job.ExecutionID = ""
+		job.ResetForQueue()
 		job.Attempt--
-		job.StartedAt = 0
 		if err := c.store.UpdateJob(ctx, job); err != nil {
 			return err
 		}

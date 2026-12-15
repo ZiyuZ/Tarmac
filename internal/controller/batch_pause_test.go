@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ZiyuZ/Tarmac/internal/model"
+	"github.com/ZiyuZ/Tarmac/internal/store"
 )
 
 func TestBatchPauseDuringExecution(t *testing.T) {
@@ -108,7 +109,7 @@ func TestPauseWhileSyncingReleasesReservation(t *testing.T) {
 	env := setupTestController(t)
 	ctx := t.Context()
 	job := &model.Job{BatchID: "sync", ID: "job", Name: "sync", WorkDir: t.TempDir(), Command: []string{"true"}}
-	if _, err := env.store.SubmitJobs(ctx, &model.Batch{ID: job.BatchID}, []*model.Job{job}); err != nil {
+	if _, err := env.store.SubmitJobs(ctx, &model.Batch{ID: job.BatchID}, []store.JobSubmission{{Job: job}}); err != nil {
 		t.Fatal(err)
 	}
 	node := &model.Node{ID: "remote", Kind: model.NodeKindSSH, DataDir: env.workerDir}

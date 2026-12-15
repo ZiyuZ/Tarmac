@@ -5,6 +5,7 @@ import type { NewJobForm } from '../../hooks/useNewJobForm';
 import { Button } from '../ui/button';
 import { FieldLabel, Input, Textarea } from '../ui/input';
 import { JobPolicies } from './JobPolicies';
+import { WorkDirField } from './JobOptionsFields';
 import { Switch } from '../ui/switch';
 import { Tabs, TabsList, TabsTrigger } from '../ui/tabs';
 
@@ -19,8 +20,6 @@ export function BatchForm({ form, notifiers, onClose }: Props) {
   const {
     batchId,
     setBatchId,
-    workDir,
-    setWorkDir,
     batchInputMode,
     setBatchInputMode,
     batchRows,
@@ -43,16 +42,7 @@ export function BatchForm({ form, notifiers, onClose }: Props) {
             className="font-mono"
           />
         </div>
-        <div>
-          <FieldLabel htmlFor="job-batch-project-dir">{t.newJob.batchProjectDir}</FieldLabel>
-          <Input
-            id="job-batch-project-dir"
-            value={workDir}
-            onChange={(e) => setWorkDir(e.target.value)}
-            placeholder={t.newJob.workDirPlaceholder}
-            className="font-mono"
-          />
-        </div>
+        <WorkDirField form={form} mode="batch" />
       </div>
 
       <JobPolicies form={form} notifiers={notifiers} />
@@ -126,7 +116,6 @@ export function BatchForm({ form, notifiers, onClose }: Props) {
                   <Input
                     type="number"
                     min={0}
-                    max={16}
                     value={row.gpus}
                     onChange={(e) => {
                       const next = [...batchRows];

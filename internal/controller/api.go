@@ -789,22 +789,9 @@ type batchOptions struct {
 }
 
 type createJobRequest struct {
-	batchOptions
-	Name           string            `json:"name"`
-	Command        []string          `json:"command"`
-	WorkDir        string            `json:"work_dir"`
-	InjectPython   bool              `json:"inject_python,omitempty"`
-	CleanWorkspace bool              `json:"clean_workspace"`
-	Node           string            `json:"node"`
-	RequireTags    []string          `json:"require_tags"`
-	GPUs           int               `json:"gpus"`
-	MinVRAMMB      int               `json:"min_vram_mb"`
-	MinDiskGB      int               `json:"min_disk_gb"`
-	CollectGlob    string            `json:"collect_glob"`
-	Env            map[string]string `json:"env"`
-	Priority       int               `json:"priority"`
-	MaxRetries     *int              `json:"max_retries"`
-	DependsOn      []string          `json:"depends_on"`
+	model.JobOptions
+	Name     string `json:"name"`
+	Priority int    `json:"priority"`
 }
 
 type submitBatchRequest struct {
@@ -813,14 +800,22 @@ type submitBatchRequest struct {
 }
 
 func (c *Controller) handleCreateJob(w http.ResponseWriter, r *http.Request) {
-	var req createJobRequest
+	var req struct {
+		batchOptions
+		createJobRequest
+	}
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	jobs, err := c.submitJobs(r.Context(), req.batchOptions, []createJobRequest{req})
+	// project_dir is the creation default. Only an explicit work_dir
+	// overrides the stored project on a single-job append.
+	if req.ProjectDir == "" && req.WorkDir != nil {
+		req.ProjectDir = *req.WorkDir
+	}
+	jobs, err := c.submitJobs(r.Context(), req.batchOptions, []createJobRequest{req.createJobRequest})
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -835,6 +830,15 @@ func (c *Controller) handleSubmitBatch(w http.ResponseWriter, r *http.Request) {
 	if err := dec.Decode(&req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	// An explicit project in a batch file applies to its rows without
+	// changing the stored default for subsequent submissions.
+	if req.ProjectDir != "" {
+		for i := range req.Jobs {
+			if req.Jobs[i].WorkDir == nil {
+				req.Jobs[i].WorkDir = &req.ProjectDir
+			}
+		}
 	}
 	jobs, err := c.submitJobs(r.Context(), req.batchOptions, req.Jobs)
 	if err != nil {
@@ -864,12 +868,17 @@ func (c *Controller) submitJobs(ctx context.Context, opts batchOptions, requests
 	if opts.NotifyDebounceSec == 0 {
 		opts.NotifyDebounceSec = settings.DefaultNotifyDebounceSec
 	}
+	projectDir, err := model.SourceDir(opts.ProjectDir)
+	if err != nil {
+		return nil, err
+	}
 	batch := &model.Batch{
-		ID: opts.BatchID, ProjectDir: opts.ProjectDir,
+		ID: opts.BatchID, ProjectDir: projectDir,
 		OnFailure: opts.OnFailure, NotifyOn: opts.NotifyOn,
 		NotifierRef: opts.NotifierRef, NotifyDebounceSec: opts.NotifyDebounceSec,
 	}
 	jobs := make([]*model.Job, 0, len(requests))
+	submissions := make([]store.JobSubmission, 0, len(requests))
 	for _, req := range requests {
 		if req.Name == "" {
 			req.Name = "job-" + randomHex(3)
@@ -877,41 +886,11 @@ func (c *Controller) submitJobs(ctx context.Context, opts batchOptions, requests
 		if !model.ValidPathComponent(req.Name) {
 			return nil, fmt.Errorf("%w: job name must be a single directory name", model.ErrInvalidInput)
 		}
-		if req.WorkDir == "" {
-			req.WorkDir = opts.ProjectDir
-		}
-		if req.WorkDir != "" {
-			dir, err := filepath.Abs(req.WorkDir)
-			if err != nil {
-				return nil, fmt.Errorf("%w: job %q working directory: %v", model.ErrInvalidInput, req.Name, err)
-			}
-			req.WorkDir = dir
-		}
-		maxRetries := settings.DefaultMaxRetries
-		if req.MaxRetries != nil {
-			maxRetries = *req.MaxRetries
-		}
-		jobs = append(jobs, &model.Job{
-			ID:             "j-" + randomHex(6),
-			BatchID:        batch.ID,
-			Name:           req.Name,
-			Command:        req.Command,
-			WorkDir:        req.WorkDir,
-			CleanWorkspace: req.CleanWorkspace,
-			InjectPython:   req.InjectPython,
-			NodeReq:        req.Node,
-			RequireTags:    req.RequireTags,
-			GPUs:           req.GPUs,
-			MinVRAMMB:      req.MinVRAMMB,
-			MinDiskGB:      req.MinDiskGB,
-			CollectGlob:    req.CollectGlob,
-			Env:            req.Env,
-			Priority:       req.Priority,
-			MaxRetries:     maxRetries,
-			DependsOn:      req.DependsOn,
-		})
+		job := &model.Job{ID: "j-" + randomHex(6), BatchID: batch.ID, Name: req.Name, Priority: req.Priority, MaxRetries: settings.DefaultMaxRetries}
+		jobs = append(jobs, job)
+		submissions = append(submissions, store.JobSubmission{Job: job, Options: req.JobOptions})
 	}
-	restored, err := c.store.SubmitJobs(ctx, batch, jobs)
+	restored, err := c.store.SubmitJobs(ctx, batch, submissions)
 	if err != nil {
 		return nil, err
 	}

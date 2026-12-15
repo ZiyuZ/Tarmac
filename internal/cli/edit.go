@@ -25,6 +25,7 @@ func cmdEdit(args []string, stdout, stderr io.Writer) error {
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "Usage:", usage)
 		fmt.Fprintln(stderr, "Edit a failed job or a job awaiting dispatch. Only specified fields change. Use --node '' or --require '' to clear a constraint.")
+		fmt.Fprintln(stderr, "Use --after to replace dependencies or --after '' to clear them. Use --clean=false or --inject-python=false to disable.")
 		fmt.Fprintln(stderr, "Environment edits apply in order. Run tarmac retry JOB_ID to restart a failed job after editing.")
 		fmt.Fprintln(stderr, "Batch edits affect future notifications only. The existing policy (including none) is kept unless --notify-on is supplied.")
 		fs.PrintDefaults()
@@ -37,25 +38,7 @@ func cmdEdit(args []string, stdout, stderr io.Writer) error {
 	fs.BoolVar(&text, "t", false, "Shorthand for --text")
 	batch := fs.Bool("batch", false, "Change the notification recipient for an existing batch")
 	callback := addCallbackFlags(fs)
-	placement := addPlacementFlags(fs, "")
-	retries := addRetryFlags(fs)
-	type change struct {
-		key, value string
-		unset      bool
-	}
-	var env []change
-	fs.Func("env", "Set KEY=VALUE (repeatable)", func(s string) error {
-		key, value, ok := strings.Cut(s, "=")
-		if !ok {
-			key = ""
-		}
-		env = append(env, change{key: key, value: value})
-		return nil
-	})
-	fs.Func("unset-env", "Remove KEY (repeatable)", func(key string) error {
-		env = append(env, change{key: key, unset: true})
-		return nil
-	})
+	flags := addJobFlags(fs, true)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -63,20 +46,10 @@ func cmdEdit(args []string, stdout, stderr io.Writer) error {
 	if strings.TrimSpace(id) == "" || fs.NArg() > 1 && (fs.Arg(1) != "--" || strings.TrimSpace(fs.Arg(2)) == "") {
 		return fmt.Errorf("usage: %s", usage)
 	}
-	if *retries < 0 {
-		return errors.New("retries must be non-negative")
+	opts, err := flags.options(fs)
+	if err != nil {
+		return err
 	}
-	if placement.gpus < 0 || placement.minVRAM < 0 || placement.minDisk < 0 {
-		return errors.New("resource requirements must be non-negative")
-	}
-	// flag.Func includes the argument in a parse error. Validate here so even
-	// malformed input cannot print a secret to stderr.
-	for _, e := range env {
-		if e.key == "" || strings.TrimSpace(e.key) != e.key || strings.ContainsAny(e.key, "=\x00") || strings.ContainsRune(e.value, 0) {
-			return errors.New("expected --env KEY=VALUE or --unset-env KEY")
-		}
-	}
-	payload := map[string]any{}
 	var notificationEdit, policySet bool
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
@@ -84,25 +57,13 @@ func cmdEdit(args []string, stdout, stderr io.Writer) error {
 			notificationEdit = true
 		case "notify-on":
 			policySet = true
-		case "retries", "r":
-			payload["max_retries"] = *retries
-		case "node":
-			payload["node"] = placement.node
-		case "require":
-			payload["require_tags"] = append([]string{}, placement.tags...)
-		case "gpus", "g":
-			payload["gpus"] = placement.gpus
-		case "min-vram":
-			payload["min_vram_mb"] = placement.minVRAM
-		case "min-disk":
-			payload["min_disk_gb"] = placement.minDisk
 		}
 	})
 	if fs.NArg() > 1 {
-		payload["command"] = fs.Args()[2:]
+		opts.Command = fs.Args()[2:]
 	}
 	if *batch {
-		if len(payload) != 0 || len(env) != 0 {
+		if !opts.Empty() || len(flags.env) != 0 {
 			return errors.New("job changes cannot be combined with --batch")
 		}
 		return newAPIClient(address).editBatchNotifier(id, callback, policySet, text, stdout)
@@ -110,7 +71,7 @@ func cmdEdit(args []string, stdout, stderr io.Writer) error {
 	if notificationEdit || policySet {
 		return errors.New("notification flags require --batch and a batch ID")
 	}
-	if len(payload) == 0 && len(env) == 0 {
+	if opts.Empty() && len(flags.env) == 0 {
 		return errors.New("specify at least one job change")
 	}
 
@@ -119,23 +80,13 @@ func cmdEdit(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	payload["expected_status"] = current.Status
-	payload["expected_revision"] = current.ConfigRevision
-	payload["expected_attempt"] = current.Attempt
-	if len(env) > 0 {
-		if current.Env == nil {
-			current.Env = make(map[string]string)
-		}
-		for _, e := range env {
-			if e.unset {
-				delete(current.Env, e.key)
-			} else {
-				current.Env[e.key] = e.value
-			}
-		}
-		payload["env"] = current.Env
-	}
-
+	opts.Env = flags.applyEnv(current.Env)
+	payload := struct {
+		model.JobOptions
+		ExpectedStatus   model.JobStatus `json:"expected_status"`
+		ExpectedRevision int             `json:"expected_revision"`
+		ExpectedAttempt  int             `json:"expected_attempt"`
+	}{opts, current.Status, current.ConfigRevision, current.Attempt}
 	updated, err := client.editJobRequest(http.MethodPatch, id, payload)
 	if err != nil {
 		return err
@@ -174,20 +125,9 @@ func (c *apiClient) editBatchNotifier(id string, flags *callbackFlags, policySet
 	return err
 }
 
-// A response may contain private command arguments or environment values.
-// Only the controller's error message is suitable for display on failure.
 func (c *apiClient) editJobRequest(method, id string, body any) (*model.Job, error) {
 	var job model.Job
-	code, raw, err := c.doJSON(context.Background(), method, "/api/jobs/"+url.PathEscape(id), body, &job)
-	if code >= 400 {
-		var failure struct {
-			Error string `json:"error"`
-		}
-		if json.Unmarshal(raw, &failure) != nil || failure.Error == "" {
-			failure.Error = http.StatusText(code)
-		}
-		return nil, fmt.Errorf("HTTP %d: %s", code, failure.Error)
-	}
+	_, _, err := c.doJSON(context.Background(), method, "/api/jobs/"+url.PathEscape(id), body, &job)
 	if err != nil {
 		return nil, err
 	}

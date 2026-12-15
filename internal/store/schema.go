@@ -255,3 +255,25 @@ UPDATE job_attempts SET config_revision = 1 WHERE coalesce(config_revision, 0) <
 UPDATE job_revisions AS r SET config_json = json_insert(r.config_json, '$.max_retries', j.max_retries)
     FROM jobs AS j WHERE r.job_id = j.id;
 `
+
+// Before v16 these settings could not be edited. Snapshot their stored values
+// before a later edit can change them. Never infer missing job directories
+// from a batch: doing so would rewrite the record of what actually ran.
+const workspaceSchema = `
+ALTER TABLE jobs ADD COLUMN workspace_cleaned INTEGER NOT NULL DEFAULT 0;
+UPDATE job_revisions AS r SET config_json=json_insert(r.config_json,
+ '$.work_dir', j.work_dir, '$.clean_workspace', json(iif(j.clean_workspace,'true','false')),
+ '$.inject_python', json(iif(j.inject_python,'true','false')), '$.collect_glob',j.collect_glob,
+ '$.depends_on',json((SELECT json_group_array(depends_on_job_id ORDER BY depends_on_job_id)
+     FROM job_deps WHERE job_id=j.id)))
+ FROM jobs j WHERE j.id=r.job_id;
+UPDATE jobs SET sync_summary_json=json_remove(json_set(sync_summary_json,
+ '$.source_dir', work_dir,
+ '$.mode',CASE
+   WHEN status='syncing' OR failure_reason LIKE 'sync failed:%'
+     OR failure_reason LIKE 'clean_workspace cannot%' THEN NULL
+   WHEN work_dir='' THEN 'no_work_dir'
+   WHEN json_extract(sync_summary_json,'$.skipped_local') THEN 'local'
+   ELSE 'synced' END),'$.skipped_local')
+ WHERE json_valid(sync_summary_json) AND sync_summary_json NOT IN ('null','{}');
+`

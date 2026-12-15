@@ -59,6 +59,9 @@ export function JobHistoryDialog({ job, selectedRevision, onClose }: {
                   </div>
                   <CommandBlock command={config.command} />
                   <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-[11px] text-[var(--text-secondary)] [&>dd]:text-right [&>dd]:[overflow-wrap:anywhere]">
+                    <dt>{t.newJob.workDir}</dt><dd className="font-mono">{config.work_dir || c.noWorkDir}</dd>
+                    {!!config.depends_on?.length && <><dt>{c.dependencies}</dt><dd>{config.depends_on.join(', ')}</dd></>}
+                    {!!config.collect_glob && <><dt>{t.newJob.collectGlob}</dt><dd className="font-mono">{config.collect_glob}</dd></>}
                     <dt>{t.newJob.targetNode}</dt><dd>{config.node || 'auto'}</dd>
                     {!!config.require_tags?.length && <><dt>{c.tags}</dt><dd>{config.require_tags.join(', ')}</dd></>}
                     <dt>{t.newJob.gpus}</dt><dd>{config.gpus}</dd>
@@ -66,6 +69,12 @@ export function JobHistoryDialog({ job, selectedRevision, onClose }: {
                     {!!config.min_vram_mb && <><dt>{t.newJob.minVram}</dt><dd>{config.min_vram_mb}</dd></>}
                     {!!config.min_disk_gb && <><dt>{t.jobActions.minDisk}</dt><dd>{config.min_disk_gb}</dd></>}
                   </dl>
+                  {(config.clean_workspace || config.inject_python) && (
+                    <ul className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-[var(--text-secondary)]">
+                      {config.clean_workspace && <li>{t.newJob.cleanWorkspace}</li>}
+                      {config.inject_python && <li>{t.newJob.injectPython}</li>}
+                    </ul>
+                  )}
                   {Object.keys(config.env ?? {}).length > 0 && <Environment env={config.env} />}
                 </section>
               );

@@ -119,7 +119,7 @@ func TestPurgeRestartWithPartialWorkerAcknowledgements(t *testing.T) {
 	if _, _, err := st.RetryJob(ctx, job.ID); !errors.Is(err, model.ErrConflict) {
 		t.Fatal("retried pending job", err)
 	}
-	if _, err := st.SubmitJobs(ctx, &model.Batch{ID: "b"}, []*model.Job{{ID: "extra", BatchID: "b", Name: "new", Command: []string{"true"}}}); !errors.Is(err, model.ErrConflict) {
+	if _, err := st.SubmitJobs(ctx, &model.Batch{ID: "b"}, []store.JobSubmission{{Job: &model.Job{ID: "extra", BatchID: "b", Name: "new", Command: []string{"true"}}}}); !errors.Is(err, model.ErrConflict) {
 		t.Fatal("appended pending batch", err)
 	}
 	if err := st.Close(); err != nil {

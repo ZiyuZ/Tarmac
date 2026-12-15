@@ -114,6 +114,42 @@ func (s *Store) ConfirmOutputRemoval(ctx context.Context, jobID, node, dir, stor
 	return nil
 }
 
+// snapshotDependents runs before the FK cascade removes their edges.
+func snapshotDependents(ctx context.Context, tx *sql.Tx, batchID string) error {
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT child.id FROM jobs parent
+		JOIN job_deps d ON parent.id=d.depends_on_job_id
+		JOIN jobs child ON child.id=d.job_id
+		WHERE parent.batch_id=? AND child.batch_id<>?`, batchID, batchID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		job, err := getJob(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if err := snapshotJobConfig(ctx, tx, job, job.Config()); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE jobs SET config_revision=?,updated_at=? WHERE id=?`, job.ConfigRevision, job.UpdatedAt, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // FinishPurge is only called after all workers and controller storage confirm
 // removal. Receipts have no FK. Delete them in the same transaction as jobs.
 func (s *Store) FinishPurge(ctx context.Context, id, token string) error {
@@ -124,6 +160,9 @@ func (s *Store) FinishPurge(ctx context.Context, id, token string) error {
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx, `DELETE FROM notification_logs WHERE event_type <> 'test'
         AND (batch_id = ? OR job_id IN (SELECT id FROM jobs WHERE batch_id = ?))`, id, id); err != nil {
+		return err
+	}
+	if err := snapshotDependents(ctx, tx, id); err != nil {
 		return err
 	}
 	res, err := tx.ExecContext(ctx, `
