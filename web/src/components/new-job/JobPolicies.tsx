@@ -1,22 +1,26 @@
 import type { BatchFailurePolicy, Notifier, NotifyPolicy } from '../../types';
 import { useI18n } from '../../i18n';
 import type { NewJobForm } from '../../hooks/useNewJobForm';
+import { notifierParts } from '../../batchConfig';
 import { FieldLabel, Input } from '../ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 
-export function JobPolicies({ form, notifiers }: { form: NewJobForm; notifiers: Notifier[] }) {
+interface Props {
+  form: Pick<NewJobForm, 'onFailure' | 'setOnFailure' | 'notifyOn' | 'setNotifyOn' | 'notifierRef' | 'setNotifierRef'>
+    & Partial<Pick<NewJobForm, 'defaults' | 'batchId'>>;
+  notifiers: Notifier[];
+  editing?: boolean;
+}
+
+export function JobPolicies({ form, notifiers, editing = false }: Props) {
   const { t } = useI18n();
   const { defaults, onFailure, setOnFailure, notifyOn, setNotifyOn, notifierRef, setNotifierRef } =
     form;
   const inherited = (policy?: NotifyPolicy | BatchFailurePolicy) =>
     policy ? t.newJob.inherit + ' · ' + t.policies[policy] : t.newJob.inherit;
-  const [channel, ...target] = notifierRef.split(':');
-  const missingTarget =
-    notifyOn !== 'none' &&
-    !target.join(':').trim() &&
-    notifiers.some((n) => n.name === channel.trim() && n.config.require_target);
+  const { channel, target, required, unavailable } = notifierParts(notifierRef, notifiers);
   return (
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
       <div>
         <FieldLabel htmlFor="job-on-failure">{t.newJob.onFailure}</FieldLabel>
         <Select
@@ -29,7 +33,7 @@ export function JobPolicies({ form, notifiers }: { form: NewJobForm; notifiers: 
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="inherit">{inherited(defaults?.default_on_failure)}</SelectItem>
+            {!editing && <SelectItem value="inherit">{inherited(defaults?.default_on_failure)}</SelectItem>}
             <SelectItem value="continue">{t.policies.continue}</SelectItem>
             <SelectItem value="stop_batch">{t.policies.stop_batch}</SelectItem>
           </SelectContent>
@@ -45,7 +49,7 @@ export function JobPolicies({ form, notifiers }: { form: NewJobForm; notifiers: 
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="inherit">{inherited(defaults?.default_notify_on)}</SelectItem>
+            {!editing && <SelectItem value="inherit">{inherited(defaults?.default_notify_on)}</SelectItem>}
             <SelectItem value="smart">{t.policies.smart}</SelectItem>
             <SelectItem value="batch_only">{t.policies.batch_only}</SelectItem>
             <SelectItem value="every_job">{t.policies.every_job}</SelectItem>
@@ -54,27 +58,34 @@ export function JobPolicies({ form, notifiers }: { form: NewJobForm; notifiers: 
           </SelectContent>
         </Select>
       </div>
+      {editing && notifyOn && (
+        <p className="-mt-1.5 text-[11px] text-[var(--text-muted)] sm:col-span-2">
+          {t.settings[`notifyOnDesc_${notifyOn}`]}
+        </p>
+      )}
       <div>
-        <FieldLabel htmlFor="job-notifier-preset">{t.newJob.notifierPreset}</FieldLabel>
-        <Input
-          id="job-notifier-preset"
-          list="tarmac-notifiers-list"
-          value={notifierRef}
-          onChange={(e) => setNotifierRef(e.target.value)}
-          placeholder={t.newJob.notifierPlaceholder}
-        />
-        <datalist id="tarmac-notifiers-list">
-          {notifiers
-            .filter((n) => n.enabled)
-            .map((n) => (
-              <option key={n.name} value={n.config.require_target ? n.name + ':' : n.name} />
-            ))}
-        </datalist>
-        {missingTarget && (
+        <FieldLabel htmlFor="job-notifier">{t.newJob.notifierChannel}</FieldLabel>
+        <Select value={channel ? ':' + channel : 'unset'} onValueChange={value =>
+          setNotifierRef(value === 'unset' ? '' : value.slice(1))}>
+          <SelectTrigger id="job-notifier"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="unset">{t.newJob.noChannel}</SelectItem>
+            {unavailable && <SelectItem value={':' + channel} disabled>{channel} · {t.newJob.unavailable}</SelectItem>}
+            {notifiers.filter(n => n.enabled).map(n =>
+              <SelectItem key={n.name} value={':' + n.name}>{n.name}</SelectItem>)}
+          </SelectContent>
+        </Select>
+      </div>
+      <div>
+        <FieldLabel htmlFor="job-recipient" required={required}>{t.newJob.recipient}</FieldLabel>
+        <Input id="job-recipient" disabled={!channel} spellCheck={false} autoComplete="off"
+          className="font-mono" value={target} placeholder={required ? t.newJob.recipientHint : t.newJob.optionalRecipient}
+          onChange={e => setNotifierRef(channel + (e.target.value ? ':' + e.target.value : ''))} />
+        {required && !target.trim() && (
           <p className="mt-1.5 text-xs text-[var(--warning-text)]">{t.newJob.specifyRecipient}</p>
         )}
       </div>
-      {form.batchId.trim() && (
+      {form.batchId?.trim() && (
         <p className="col-span-full text-xs text-[var(--text-muted)]">
           {t.newJob.existingPolicies}
         </p>

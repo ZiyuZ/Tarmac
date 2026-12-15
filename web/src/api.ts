@@ -6,6 +6,7 @@ import { controllerClock } from './clock';
 import type {
   Batch,
   BatchMetricsSummary,
+  BatchPatch,
   CreateJobRequest,
   Job,
   JobMetric,
@@ -146,6 +147,10 @@ export const api = {
   },
   getBatch: (id: string) =>
     request<{ batch: Batch; jobs: Job[] }>(`/api/batches/${encodeURIComponent(id)}`),
+  updateBatch: (id: string, patch: BatchPatch) =>
+    request<Batch>(`/api/batches/${encodeURIComponent(id)}`, {
+      method: 'PATCH', body: JSON.stringify(patch),
+    }),
   getBatchMetricsSummary: (id: string) =>
     request<BatchMetricsSummary>(`/api/batches/${encodeURIComponent(id)}/metrics-summary`),
   previewPurge: (ids: string[], signal: AbortSignal, cancelledOnly: boolean) =>

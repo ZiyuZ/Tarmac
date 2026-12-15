@@ -142,6 +142,11 @@ export interface Batch {
   updated_at: number;
 }
 
+export type BatchConfig = Required<Pick<Batch,
+  'project_dir' | 'on_failure' | 'notify_on' | 'notifier_ref' | 'notify_debounce_sec'
+>>;
+export type BatchPatch = Partial<BatchConfig> & { expected: BatchConfig };
+
 export interface JobProgress {
   label?: string;
   percent?: number;

@@ -53,7 +53,7 @@ tarmac service logs server|worker [-f] [-n 100]   # Linux (journalctl)
 
 The web app also offers direct deletion for active batches whose jobs are all cancelled. The CLI purge command requires archived batches.
 
-- Use `tarmac purge --dry-run <batch_id> [<batch_id> ...]` to inspect the scope and known file sizes. A preview error can mean a worker was unreachable and the estimate is incomplete.
+- Use `tarmac purge --dry-run <batch_id> [<batch_id> ...]` to inspect the scope and known file sizes. A preview error can mean a worker was unreachable and the estimate is incomplete. If a blocked batch returns `history_gaps`, report the affected jobs and their recorded and expected attempt counts. Missing executions may have written files on other workers.
 - Only with explicit authorization for permanent deletion, run `tarmac purge --yes <batch_id> [<batch_id> ...]`. Use `--archived` instead of IDs only when authorized to delete **every** archived batch. Each invocation selects the current archives. For a reviewed subset use its exact IDs.
 - Read `batches[].status` even on nonzero exit. `blocked` means deletion could not start. `pending` means cleanup will retry automatically and some files may already be gone. Only `deleted` confirms that the controller and workers have cleared the job files and the controller has removed the records. Project files and shared workspaces are preserved.
 - If storage verification fails, reconnect the original worker data directory and owner. A reused node name or an empty path on another machine cannot confirm deletion. Never clear database records manually to bypass this check.

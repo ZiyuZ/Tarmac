@@ -69,6 +69,8 @@ tarmac show --batch <batch_id>
 
 For another session, replace `--notify-self` with `--notify orca:<session-id>` or `--notify paseo:<agent-id>`. Check `batch.notifier_ref` and `batch.notify_on`. The policy stays unchanged, including `none`, unless you specify `--notify-on`. The change affects future deliveries only. Running jobs continue and queued jobs keep their positions.
 
+Open **Batch settings** to edit failure handling, the notification channel, recipient and smart alert window. The batch project directory applies only to future jobs added without an explicit directory. Use `tarmac edit --batch --notify-on batch_only <batch_id>` to change just the policy and keep the recipient.
+
 ## Change queue order
 
 In the dashboard, `#N` shows a job’s global queue position. Use the arrows beside a job or the batch’s **…** menu to move it. For a quick check, move a single job to the front, or put it first within its batch before moving the batch.

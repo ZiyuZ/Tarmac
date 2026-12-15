@@ -69,6 +69,8 @@ tarmac show --batch <batch_id>
 
 指定其他会话时，将 `--notify-self` 换成 `--notify orca:<会话ID>` 或 `--notify paseo:<Agent ID>`。回读时核对 `batch.notifier_ref` 和 `batch.notify_on`。只有显式指定 `--notify-on` 才会改变原策略，原来为 `none` 的批次仍保持静默。更换接收方只影响后续投递，不补发历史通知，也不会中断任务或调整队列。
 
+在网页打开「批次配置」可修改失败策略、通知渠道、接收方和智能合并窗口。批次项目目录只影响之后追加且未指定目录的任务。只改通知策略并保留接收方，可运行 `tarmac edit --batch --notify-on batch_only <batch_id>`。
+
 ## 调整排队顺序
 
 网页中，等待任务旁的 `#N` 是全局排队位置。点任务右侧的上下箭头或批次右上角的「…」调整顺序。临时验证可以单独移到队首，也可以先调整批内顺序，再整批前移。

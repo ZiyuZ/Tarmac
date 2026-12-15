@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"net/http"
+	"path/filepath"
 
 	"github.com/ZiyuZ/Tarmac/internal/model"
 	"github.com/ZiyuZ/Tarmac/internal/store"
@@ -25,19 +26,28 @@ func decodeEdit(r *http.Request, edit any) error {
 }
 
 func (c *Controller) handleEditBatch(w http.ResponseWriter, r *http.Request) {
-	var edit struct {
-		NotifierRef string              `json:"notifier_ref"`
-		NotifyOn    *model.NotifyPolicy `json:"notify_on"`
-	}
-	if err := decodeEdit(r, &edit); err != nil || edit.NotifierRef == "" {
-		writeJSONError(w, http.StatusBadRequest, "expected notifier_ref and optional notify_on")
+	var edit store.BatchEdit
+	if err := decodeEdit(r, &edit); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "expected editable batch fields with non-null values")
 		return
 	}
 	if edit.NotifyOn != nil && !isValidNotifyOn(string(*edit.NotifyOn)) {
 		writeJSONError(w, http.StatusBadRequest, "invalid notify_on")
 		return
 	}
-	batch, err := c.store.SetBatchNotifier(r.Context(), r.PathValue("id"), edit.NotifierRef, edit.NotifyOn)
+	if edit.OnFailure != nil && !isValidOnFailure(string(*edit.OnFailure)) {
+		writeJSONError(w, http.StatusBadRequest, "invalid on_failure")
+		return
+	}
+	if edit.NotifyDebounceSec != nil && (*edit.NotifyDebounceSec < 0 || *edit.NotifyDebounceSec > 600) {
+		writeJSONError(w, http.StatusBadRequest, "notify_debounce_sec must be between 0 and 600")
+		return
+	}
+	if edit.ProjectDir != nil && *edit.ProjectDir != "" && !filepath.IsAbs(*edit.ProjectDir) {
+		writeJSONError(w, http.StatusBadRequest, "project_dir must be an absolute path on the controller")
+		return
+	}
+	batch, err := c.store.EditBatch(r.Context(), r.PathValue("id"), edit)
 	if err != nil {
 		writeErr(w, err)
 		return

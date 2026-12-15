@@ -136,6 +136,7 @@ func TestEditBatchRecipientAndShow(t *testing.T) {
 	t.Setenv("PASEO_AGENT_ID", "current")
 	edit("paseo:current", model.NotifyNone, "--notify-self")
 	edit("paseo:current", model.NotifyBatchOnly, "--notify-self", "--notify-on", "batch_only")
+	edit("paseo:current", model.NotifyEveryJob, "--notify-on", "every_job")
 	if out := runCLI(t, "-a", addr, "show", "exp"); !strings.Contains(out, "paseo:current") {
 		t.Fatalf("show missed batch recipient: %s", out)
 	}

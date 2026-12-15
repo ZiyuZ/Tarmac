@@ -134,7 +134,7 @@ func TestRecoveryDropsStaleNotifications(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, ref := range []string{"hook:other", "hook:agent"} {
-		if _, err := st.SetBatchNotifier(ctx, "moved", ref, nil); err != nil {
+		if _, err := st.EditBatch(ctx, "moved", store.BatchEdit{BatchFields: store.BatchFields{NotifierRef: new(ref)}}); err != nil {
 			t.Fatal(err)
 		}
 	}

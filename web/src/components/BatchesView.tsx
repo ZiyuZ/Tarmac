@@ -8,7 +8,7 @@ import {
   ChevronRight,
   Copy,
   FolderGit2,
-  Info,
+  Settings2,
   Plus,
   RotateCcw,
   Search,
@@ -20,10 +20,10 @@ import { batchQueueActions, queueWarnings } from './analytics/queue';
 import { api } from '../api';
 import { interpolate, useI18n } from '../i18n';
 import { CancelJobButton } from './CancelJobButton';
-import { StorageReadout } from './resources/StorageReadout';
+import { BatchConfigDialog } from './BatchConfigDialog';
 import { QueueMenu } from './QueueMenu';
 import { JobActivity } from './JobActivity';
-import type { Batch, Job, Node } from '../types';
+import type { Batch, Job, Node, Notifier } from '../types';
 import {
   canCancelJob,
   formatProgressLabel,
@@ -48,6 +48,7 @@ interface BatchesViewProps {
   batches: Batch[];
   jobs: Job[];
   nodes: Node[];
+  notifiers: Notifier[];
   connected: boolean;
   selectedJobId: string | null;
   onSelectJob: (jobId: string) => void;
@@ -61,6 +62,7 @@ export function BatchesView({
   batches,
   jobs,
   nodes,
+  notifiers,
   connected,
   selectedJobId,
   onSelectJob,
@@ -90,7 +92,8 @@ export function BatchesView({
   const [archiving, setArchiving] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [compareBatchId, setCompareBatchId] = useState<string | null>(null);
-  const [infoOpenBatches, setInfoOpenBatches] = useState<Record<string, boolean>>({});
+  const [configId, setConfigId] = useState<string | null>(null);
+  const configBatch = batches.find((batch) => batch.id === configId);
   const [filteredCollapsed, setFilteredCollapsed] = useState<Record<string, boolean>>({});
   const toggleBatch = (id: string) => {
     const update = filtering ? setFilteredCollapsed : setCollapsedBatches;
@@ -289,30 +292,13 @@ export function BatchesView({
                       )}
                     </div>
                     <div className="flex items-center gap-0.5 @min-[460px]:gap-1 @min-[820px]:order-last">
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <Button
-                            size="icon-sm"
-                            aria-label={t.batches.infoTooltip}
-                            aria-expanded={!!infoOpenBatches[batch.id]}
-                            variant="ghost"
-                            onClick={() =>
-                              setInfoOpenBatches((prev) => ({
-                                ...prev,
-                                [batch.id]: !prev[batch.id],
-                              }))
-                            }
-                            className={
-                              infoOpenBatches[batch.id]
-                                ? 'bg-[var(--bg-hover)] text-[var(--text-primary)]'
-                                : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                            }
-                          >
-                            <Info className="h-3.5 w-3.5" />
-                          </Button>
-                        </TooltipTrigger>
-                        <TooltipContent>{t.batches.infoTooltip}</TooltipContent>
-                      </Tooltip>
+                      <Hint text={t.batches.configTitle}>
+                        <Button size="icon-sm" variant="ghost" aria-label={t.batches.configTitle}
+                          aria-haspopup="dialog" onClick={() => setConfigId(batch.id)}
+                          className="text-[var(--text-muted)] hover:text-[var(--text-primary)]">
+                          <Settings2 className="h-3.5 w-3.5" />
+                        </Button>
+                      </Hint>
                       <Tooltip>
                         <TooltipTrigger asChild>
                           <Button
@@ -410,50 +396,6 @@ export function BatchesView({
                       </div>
                     </div>
                   </div>
-
-                  {/* Collapsible Batch Configuration Strip */}
-                  {infoOpenBatches[batch.id] && (
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 py-2 text-[11px] text-[var(--text-muted)] [overflow-wrap:anywhere]">
-                      <StorageReadout scope="batch" id={batch.id} />
-                      {batch.purge_error && (
-                        <span className="text-[var(--warning-text)]">{batch.purge_error}</span>
-                      )}
-                      <span>
-                        {t.batches.configOnFailure}:{' '}
-                        <span className="font-mono text-[var(--text-primary)]">
-                          {batch.on_failure || 'continue'}
-                        </span>
-                      </span>
-                      <span>
-                        {t.batches.configNotifyOn}:{' '}
-                        <span className="font-mono text-[var(--text-primary)]">
-                          {batch.notify_on || 'smart'}
-                        </span>
-                      </span>
-                      {batch.notifier_ref && (
-                        <span>
-                          {t.batches.configNotifier}:{' '}
-                          <span className="font-mono text-[var(--text-primary)]">
-                            {batch.notifier_ref}
-                          </span>
-                        </span>
-                      )}
-                      <span>
-                        {t.batches.configDebounce}:{' '}
-                        <span className="font-mono text-[var(--text-primary)]">
-                          {batch.notify_debounce_sec}s
-                        </span>
-                      </span>
-                      {batch.project_dir && (
-                        <span className="min-w-0">
-                          {t.batches.configProjectDir}:{' '}
-                          <span className="font-mono text-[var(--text-primary)]">
-                            {batch.project_dir}
-                          </span>
-                        </span>
-                      )}
-                    </div>
-                  )}
 
                   {/* Jobs List */}
                   {!collapsed && (
@@ -588,6 +530,10 @@ export function BatchesView({
         )}
       </div>
 
+      {configBatch && (
+        <BatchConfigDialog key={configBatch.id} batch={configBatch} notifiers={notifiers}
+          onClose={() => setConfigId(null)} onRefresh={onRefresh} />
+      )}
       {purgeTargets && (
         <BatchPurgeDialog batches={purgeTargets} jobs={jobs} onClose={() => setPurgeTargets(null)} onRefresh={onRefresh} />
       )}

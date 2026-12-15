@@ -216,3 +216,89 @@ func TestAppendUsesOriginalNotifierRoute(t *testing.T) {
 		t.Fatalf("unexpected jobs after rejected appends: %+v %v", jobs, err)
 	}
 }
+
+func TestBatchConfigEditsAffectOnlyFutureSubmissions(t *testing.T) {
+	env := setupTestController(t)
+	ctx := t.Context()
+	before, after := t.TempDir(), t.TempDir()
+	if err := env.store.UpsertNotifier(ctx, &model.Notifier{Name: "orca", Enabled: true, Kind: model.NotifierKindCommand, Config: model.NotifierConfig{RequireTarget: true}}); err != nil {
+		t.Fatal(err)
+	}
+	batch := &model.Batch{ID: "policies", ProjectDir: before, NotifyOn: model.NotifyEveryJob, NotifierRef: "orca:chat:a", UpdatedAt: 7, Paused: true}
+	j := &model.Job{ID: "original", BatchID: batch.ID, Name: "old", Command: []string{"true"}}
+	if _, err := env.store.SubmitJobs(ctx, batch, []store.JobSubmission{{Job: j}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.store.InsertNotificationLog(ctx, &model.NotificationLog{BatchID: batch.ID, EventType: "job_done", Status: "pending", Payload: "{}"}); err != nil {
+		t.Fatal(err)
+	}
+	checkReceipt := func(want string) {
+		t.Helper()
+		rows, err := env.store.ListNotificationLogs(ctx, store.NotificationFilter{BatchID: batch.ID})
+		if err != nil || len(rows) != 1 || rows[0].Status != want {
+			t.Fatal(rows, err)
+		}
+	}
+	patch := func(want int, fields map[string]any) {
+		t.Helper()
+		if code, body := doJSONReq(t, "PATCH", env.baseURL+"/api/batches/"+batch.ID, fields); code != want {
+			t.Fatalf("patch: %d %s", code, body)
+		}
+	}
+	for k, v := range map[string]any{"on_failure": "ignore", "notify_debounce_sec": 601, "project_dir": "relative", "notify_on": "bad", "notify_unknown": true, "notifier_ref": nil, "expected": map[string]string{}} {
+		patch(400, map[string]any{k: v})
+	}
+	patch(400, map[string]any{"notify_debounce_sec": -1})
+	patch(400, map[string]any{"project_dir": after, "notifier_ref": "orca"})
+	patch(200, map[string]any{"expected": map[string]any{"project_dir": before}, "project_dir": after, "on_failure": "stop_batch", "notify_debounce_sec": 42})
+	checkReceipt("pending")
+	patch(409, map[string]any{"expected": map[string]any{"project_dir": before}, "notify_on": "none"})
+	patch(200, map[string]any{"notify_on": "batch_only"})
+	checkReceipt("skipped")
+	got, err := env.store.GetBatch(ctx, batch.ID)
+	if err != nil || got.UpdatedAt != 7 || !got.Paused || got.ProjectDir != after || got.OnFailure != model.OnFailureStopBatch ||
+		got.NotifyOn != model.NotifyBatchOnly || got.NotifyDebounceSec != 42 || got.NotifierRef != "orca:chat:a" {
+		t.Fatalf("batch: %+v %v", got, err)
+	}
+	next := &model.Job{ID: "next", BatchID: batch.ID, Name: "next", Command: []string{"true"}}
+	if _, err := env.store.SubmitJobs(ctx, batch, []store.JobSubmission{{Job: next}}); err != nil {
+		t.Fatal(err)
+	}
+	old, err := env.store.GetJob(ctx, j.ID)
+	if err != nil || old.WorkDir != before || old.Status != model.JobStatusQueued || old.ConfigRevision != 1 || next.WorkDir != after {
+		t.Fatalf("old: %+v new: %+v %v", old, next, err)
+	}
+	patch(200, map[string]any{"notifier_ref": "", "project_dir": "", "notify_debounce_sec": 0})
+	got, err = env.store.GetBatch(ctx, batch.ID)
+	if err != nil || got.ProjectDir != "" || got.NotifierRef != "" || got.NotifyDebounceSec != 30 {
+		t.Fatal(got, err)
+	}
+}
+
+func TestEditArchivedBatchDoesNotRestoreOrChangeRetention(t *testing.T) {
+	env := setupTestController(t)
+	ctx := t.Context()
+	seedArchiveBatch(t, env.store, "x", model.Job{Status: model.JobStatusSucceeded})
+	if _, err := env.store.ArchiveCompletedBatches(ctx, []string{"x"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	before, err := env.store.GetBatch(ctx, "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	url := env.baseURL + "/api/batches/x"
+	if code, body := doJSONReq(t, "PATCH", url, map[string]string{"notify_on": "none"}); code != 200 {
+		t.Fatalf("%d %s", code, body)
+	}
+	got, err := env.store.GetBatch(ctx, "x")
+	before.NotifyOn = model.NotifyNone
+	if err != nil || *got != *before {
+		t.Fatal(got, err)
+	}
+	if err := env.store.ClaimPurge(ctx, "x", got.ArchiveToken); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := doJSONReq(t, "PATCH", url, map[string]string{"notify_on": "smart"}); code != 409 {
+		t.Fatalf("%d %s", code, body)
+	}
+}

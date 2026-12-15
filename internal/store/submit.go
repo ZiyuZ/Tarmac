@@ -145,47 +145,6 @@ func validateDestination(ctx context.Context, tx *sql.Tx, name, target string) e
 	return notifier.ValidateTarget(target)
 }
 
-// SetBatchNotifier changes only the delivery route and any explicitly supplied
-// policy. Retention uses updated_at as the restore time. Leave it and all
-// completed receipts untouched.
-func (s *Store) SetBatchNotifier(ctx context.Context, id, ref string, policy *model.NotifyPolicy) (*model.Batch, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	batch, err := getBatch(ctx, tx, id)
-	if err != nil {
-		return nil, err
-	}
-	if batch.PurgePending {
-		return nil, fmt.Errorf("%w: batch is pending deletion", model.ErrConflict)
-	}
-	name, target := model.ParseNotifierRef(ref)
-	if err := validateDestination(ctx, tx, name, target); err != nil {
-		return nil, err
-	}
-	oldRef, oldPolicy := batch.NotifierRef, batch.NotifyOn
-	batch.NotifierRef = name
-	if target != "" {
-		batch.NotifierRef += ":" + target
-	}
-	if policy != nil {
-		batch.NotifyOn = *policy
-	}
-	if oldRef != batch.NotifierRef || oldPolicy != batch.NotifyOn {
-		// A route change must not forward the old backlog, even after switching back.
-		if _, err := tx.ExecContext(ctx, `UPDATE notification_logs SET status='skipped' WHERE batch_id=? AND status='pending'`, id); err != nil {
-			return nil, err
-		}
-	}
-	if _, err := tx.ExecContext(ctx, "UPDATE batches SET notifier_ref = ?, notify_on = ? WHERE id = ?",
-		batch.NotifierRef, batch.NotifyOn, id); err != nil {
-		return nil, err
-	}
-	return batch, tx.Commit()
-}
-
 // RetryJob resets a terminal job and restores its batch in a single transaction.
 // As with SubmitJobs, a nil batch means it was already active.
 func (s *Store) RetryJob(ctx context.Context, id string) (*model.Job, *model.Batch, error) {

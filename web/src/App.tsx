@@ -565,6 +565,7 @@ export function App() {
                       >
                         <BatchesView
                           batches={batches}
+                          notifiers={notifiers}
                           jobs={jobs}
                           nodes={nodes}
                           connected={connected}

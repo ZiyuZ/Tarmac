@@ -19,7 +19,7 @@ import (
 
 func cmdEdit(args []string, stdout, stderr io.Writer) error {
 	const usage = `tarmac edit [flags] JOB_ID [-- command ...]
-       tarmac edit --batch (--notify-self | --notify name:target) [--notify-on POLICY] BATCH_ID`
+       tarmac edit --batch [--notify-self | --notify name:target] [--notify-on POLICY] BATCH_ID`
 	fs := flag.NewFlagSet("edit", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
@@ -27,7 +27,7 @@ func cmdEdit(args []string, stdout, stderr io.Writer) error {
 		fmt.Fprintln(stderr, "Edit a failed job or a job awaiting dispatch. Only specified fields change. Use --node '' or --require '' to clear a constraint.")
 		fmt.Fprintln(stderr, "Use --after to replace dependencies or --after '' to clear them. Use --clean=false or --inject-python=false to disable.")
 		fmt.Fprintln(stderr, "Environment edits apply in order. Run tarmac retry JOB_ID to restart a failed job after editing.")
-		fmt.Fprintln(stderr, "Batch edits affect future notifications only. The existing policy (including none) is kept unless --notify-on is supplied.")
+		fmt.Fprintln(stderr, "Use --notify-on alone to change the batch policy. Omit it to keep the current policy when changing recipients.")
 		fs.PrintDefaults()
 	}
 	var address string
@@ -66,7 +66,10 @@ func cmdEdit(args []string, stdout, stderr io.Writer) error {
 		if !opts.Empty() || len(flags.env) != 0 {
 			return errors.New("job changes cannot be combined with --batch")
 		}
-		return newAPIClient(address).editBatchNotifier(id, callback, policySet, text, stdout)
+		if !notificationEdit && !policySet {
+			return errors.New("specify --notify-on, --notify-self or --notify for the batch")
+		}
+		return newAPIClient(address).editBatchNotifier(id, callback, notificationEdit, policySet, text, stdout)
 	}
 	if notificationEdit || policySet {
 		return errors.New("notification flags require --batch and a batch ID")
@@ -100,15 +103,18 @@ func cmdEdit(args []string, stdout, stderr io.Writer) error {
 	})
 }
 
-func (c *apiClient) editBatchNotifier(id string, flags *callbackFlags, policySet, text bool, stdout io.Writer) error {
-	ref, err := flags.destination()
-	if err != nil {
-		return err
+func (c *apiClient) editBatchNotifier(id string, flags *callbackFlags, changeRef, policySet, text bool, stdout io.Writer) error {
+	payload := map[string]string{}
+	if changeRef {
+		ref, err := flags.destination()
+		if err != nil {
+			return err
+		}
+		if ref == "" {
+			return errors.New("specify --notify-self or --notify name:target for the batch")
+		}
+		payload["notifier_ref"] = ref
 	}
-	if ref == "" {
-		return errors.New("specify --notify-self or --notify name:target for the batch")
-	}
-	payload := map[string]string{"notifier_ref": ref}
 	if policySet {
 		payload["notify_on"] = strings.TrimSpace(flags.policy)
 	}
