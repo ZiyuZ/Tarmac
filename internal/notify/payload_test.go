@@ -59,6 +59,9 @@ func TestFailureNotificationContainsOnlyJobSummary(t *testing.T) {
 				wantJob["assigned_node"], wantJob["exit_code"] = "local", float64(42)
 				wantMsg += " (exit code 42)"
 			}
+			if err := st.CreateJob(ctx, job); err != nil {
+				t.Fatal(err)
+			}
 			e := NewEngine(st, nil)
 			defer e.Close()
 			e.OnJobTerminal(ctx, job)

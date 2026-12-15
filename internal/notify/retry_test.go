@@ -66,6 +66,8 @@ func TestPendingDeliveryGroupsByRecipientAcrossRestart(t *testing.T) {
 	e.Close()
 	next := NewEngine(st, srv.Client())
 	defer next.Close()
+	// A replayed completion cannot create a second pending receipt.
+	next.OnJobTerminal(ctx, j)
 	online.Store(true)
 	for range 2 {
 		if err := next.retryPending(ctx); err != nil {
@@ -93,7 +95,7 @@ func TestPendingDeliveryGroupsByRecipientAcrossRestart(t *testing.T) {
 		t.Fatal("missing digest")
 	}
 	logs, err := st.ListNotificationLogs(ctx, store.NotificationFilter{})
-	if err != nil || len(logs) != 5 {
+	if err != nil || len(logs) != 4 {
 		t.Fatalf("receipts %+v %v", logs, err)
 	}
 	for _, l := range logs {

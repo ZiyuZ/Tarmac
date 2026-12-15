@@ -61,7 +61,7 @@ printf '%s\0' "$@" >> "$0.args"
 		}
 		data, err := os.ReadFile(path + ".args")
 		want := strings.Join([]string{"agent", "send", "--environment", "local", "--id", "orca_session_id:" + id, "--text",
-			"Tarmac notification: Batch " + batch + " summary: 1 job(s) finished (1 succeeded, 0 failed/blocked)", ""}, "\x00")
+			"Tarmac notification: Batch " + batch + " complete. New results: 1 succeeded, 0 failed/blocked, 0 cancelled.", ""}, "\x00")
 		if err != nil || string(data) != want {
 			t.Fatalf("unexpected Orca arguments: %q (%v)", data, err)
 		}

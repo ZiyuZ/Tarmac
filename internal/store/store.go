@@ -1380,34 +1380,6 @@ func scanNotifier(row scanner) (*model.Notifier, error) {
 
 // --- Notification Logs CRUD ---
 
-// SummarizedJobs returns attempts already covered by a summary. Pending
-// receipts own their retries. Never replay expired or failed notifications
-// when a later job is appended or the recipient changes.
-func (s *Store) SummarizedJobs(ctx context.Context, batchID string) (map[string]bool, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT j.id
-		FROM notification_logs AS l
-		CROSS JOIN json_each(l.payload, '$.jobs') AS item
-		JOIN jobs AS j ON j.id = (item.value ->> 'id') AND j.batch_id = l.batch_id
-		WHERE l.batch_id = ? AND l.event_type = 'batch_summary'
-			AND j.attempt = (item.value ->> 'attempt')
-			AND j.execution_id = COALESCE(item.value ->> 'execution_id', '')
-			AND j.status = (item.value ->> 'status')`, batchID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	sent := make(map[string]bool)
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		sent[id] = true
-	}
-	return sent, rows.Err()
-}
-
 // InsertNotificationLog records a notification delivery attempt.
 func (s *Store) InsertNotificationLog(ctx context.Context, l *model.NotificationLog) error {
 	if l == nil || l.EventType == "" || l.Status == "" {
@@ -1509,7 +1481,7 @@ func (s *Store) ListNotificationLogs(ctx context.Context, filter NotificationFil
 }
 
 // SetNotificationsArchived only changes visibility. A receipt remains
-// available to SummarizedJobs for deduplication, including while archived.
+// still covers the same execution after archival.
 func (s *Store) SetNotificationsArchived(ctx context.Context, ids []int64, archived bool) (int64, error) {
 	if len(ids) == 0 {
 		return 0, fmt.Errorf("%w: ids must not be empty", model.ErrInvalidInput)

@@ -106,5 +106,8 @@ Each entry in `jobs` contains `id`, `name`, `status`, `attempt`, `execution_id` 
 ## Delivery policies
 
 - `batch_only` sends a summary after the batch finishes. Prefer it for one job or one callback per batch.
-- `every_job` sends a job event **and** a final batch summary.
-- `smart` groups early failures and sends a summary. `failure_only` sends final failures. `none` disables delivery.
+- `every_job` sends one `job_done` per final result. The last one includes `batch_complete: true`. Do not wait for a separate summary.
+- `smart` groups early failures. Its final summary covers only results that have not already triggered an alert.
+- `failure_only` sends final failures. `none` disables delivery.
+
+Automatic retries stay silent until the retry budget is exhausted or the job succeeds. A manual restart can produce a new result under the same job ID. Check `attempt` and `execution_id` to distinguish runs. Pausing, resuming or editing a job does not itself generate a notification.

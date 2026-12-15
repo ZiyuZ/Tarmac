@@ -45,9 +45,9 @@ func TestNotificationArchiveUpgradePreservesReceipts(t *testing.T) {
 		if err != nil || len(rows) != 1 || *rows[0] != receipt {
 			t.Fatalf("receipt changed or missing (archived=%v): %+v, %v", archived, rows, err)
 		}
-		sent, err := s.SummarizedJobs(ctx, "b")
-		if err != nil || !sent["j"] {
-			t.Fatalf("receipt missing from deduplication: %v, %v", sent, err)
+		unreported, err := s.UnreportedJobs(ctx, "b")
+		if err != nil || len(unreported) != 0 {
+			t.Fatalf("receipt missing from deduplication: %v, %v", unreported, err)
 		}
 		if changed, err := s.SetNotificationsArchived(ctx, []int64{receipt.ID}, !archived); err != nil || changed != 1 {
 			t.Fatalf("archive: changed=%d error=%v", changed, err)

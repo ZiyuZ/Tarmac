@@ -7,6 +7,39 @@ import (
 	"github.com/ZiyuZ/Tarmac/internal/model"
 )
 
+// UnreportedJobs reads the current attempts and their receipts in one snapshot.
+// All policies share the same identity. Pending receipts own their retries and
+// terminal receipts (including expired and archived ones) must never be replayed.
+// Only fetch the job fields needed by the notification engine.
+func (s *Store) UnreportedJobs(ctx context.Context, batchID string) ([]*model.Job, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		WITH covered AS MATERIALIZED (
+			SELECT item.value ->> 'id' AS id, item.value ->> 'attempt' AS attempt,
+				COALESCE(item.value ->> 'execution_id', '') AS execution_id, item.value ->> 'status' AS status
+			FROM notification_logs l CROSS JOIN json_each(l.payload, '$.jobs') item
+			WHERE l.batch_id = ? AND l.event_type IN ('job_done', 'failure_batch', 'batch_summary')
+		)
+		SELECT j.id, j.name, j.status, j.attempt, j.execution_id, j.assigned_node, j.exit_code, j.finished_at, j.silent_cancel
+		FROM jobs j LEFT JOIN covered c USING (id, attempt, execution_id, status)
+		WHERE j.batch_id = ? AND c.id IS NULL
+		ORDER BY j.created_at, j.id`, batchID, batchID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var jobs []*model.Job
+	for rows.Next() {
+		j := &model.Job{BatchID: batchID}
+		if err := rows.Scan(&j.ID, &j.Name, &j.Status, &j.Attempt, &j.ExecutionID, &j.AssignedNode, &j.ExitCode, &j.FinishedAt, &j.SilentCancel); err != nil {
+			return nil, err
+		}
+		if !j.CancelAcknowledged() {
+			jobs = append(jobs, j)
+		}
+	}
+	return jobs, rows.Err()
+}
+
 // HasPendingTarget keeps new events behind an unavailable recipient, so an
 // outage costs one delivery attempt per retry interval instead of one per job.
 func (s *Store) HasPendingTarget(ctx context.Context, name, target string) (bool, error) {

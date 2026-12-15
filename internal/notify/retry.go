@@ -207,12 +207,14 @@ func digest(events []Payload) Payload {
 				batches[p.BatchID] = &Payload{}
 			}
 			b := batches[p.BatchID]
+			b.BatchComplete = b.BatchComplete || p.BatchComplete
 			b.Jobs = append(b.Jobs, j)
 		}
 	}
 	d.countJobs()
 	if len(order) == 1 {
 		d.BatchID = order[0]
+		d.BatchComplete = batches[d.BatchID].BatchComplete
 	}
 	var msg strings.Builder
 	fmt.Fprintf(&msg, "Completed jobs: %d", len(d.Jobs))
@@ -222,6 +224,9 @@ func digest(events []Payload) Payload {
 		fmt.Fprintf(&msg, "\n%s: %d succeeded, %d failed/blocked", id, b.SucceededCount, b.FailedCount)
 		if cancelled := len(b.Jobs) - b.SucceededCount - b.FailedCount; cancelled > 0 {
 			fmt.Fprintf(&msg, ", %d cancelled", cancelled)
+		}
+		if b.BatchComplete {
+			msg.WriteString(" (batch complete)")
 		}
 	}
 	d.Message = msg.String()

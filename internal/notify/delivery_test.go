@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/ZiyuZ/Tarmac/internal/model"
@@ -85,21 +86,25 @@ func TestRecipientChangesDuringJobDelivery(t *testing.T) {
 			t.Error(err)
 			return
 		}
-		switch p.EventType {
-		case "job_done":
-			if r.URL.Path != "/paseo" || p.Target != "old" {
-				t.Errorf("unexpected job receiver: %s %s", r.URL.Path, p.Target)
+		if p.EventType != "job_done" || len(p.Jobs) != 1 {
+			t.Errorf("unexpected notification %+v", p)
+			return
+		}
+		switch p.Jobs[0].ID {
+		case "j":
+			if r.URL.Path != "/paseo" || p.Target != "old" || p.BatchComplete {
+				t.Errorf("unexpected first delivery: %+v", p)
 			}
-			// Change the route before the first delivery returns.
+			// Only future executions should reach the new recipient.
 			if _, err := st.SetBatchNotifier(ctx, p.BatchID, "orca:new", nil); err != nil {
 				t.Error(err)
 			}
-		case "batch_summary":
-			if r.URL.Path != "/orca" || p.Target != "new" {
-				t.Errorf("unexpected summary receiver: %s %s", r.URL.Path, p.Target)
+		case "other":
+			if r.URL.Path != "/orca" || p.Target != "new" || !p.BatchComplete {
+				t.Errorf("unexpected last delivery: %+v", p)
 			}
 		default:
-			t.Errorf("unexpected notification %s", p.EventType)
+			t.Errorf("unexpected job %s", p.Jobs[0].ID)
 		}
 	}))
 	defer srv.Close()
@@ -111,12 +116,19 @@ func TestRecipientChangesDuringJobDelivery(t *testing.T) {
 	}
 	batch := &model.Batch{ID: "exp", NotifyOn: model.NotifyEveryJob, NotifierRef: "paseo:old"}
 	job := &model.Job{ID: "j", BatchID: batch.ID, Name: "train", Command: []string{"true"}, Status: model.JobStatusSucceeded}
-	if _, err := st.SubmitJobs(ctx, batch, []*model.Job{job}); err != nil {
+	other := &model.Job{ID: "other", Name: "other", BatchID: batch.ID, Command: []string{"true"}, Status: model.JobStatusRunning}
+	if _, err := st.SubmitJobs(ctx, batch, []*model.Job{job, other}); err != nil {
 		t.Fatal(err)
 	}
 	e := NewEngine(st, srv.Client())
 	defer e.Close()
 	e.OnJobTerminal(ctx, job)
+	e.OnJobTerminal(ctx, job)
+	other.Status = model.JobStatusSucceeded
+	if err := st.UpdateJob(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	e.OnJobTerminal(ctx, other)
 	logs, err := st.ListNotificationLogs(ctx, store.NotificationFilter{BatchID: batch.ID})
 	if err != nil || len(logs) != 2 || logs[0].NotifierName != "orca" || logs[1].NotifierName != "paseo" ||
 		logs[0].Status != "sent" || logs[1].Status != "sent" {
@@ -153,5 +165,68 @@ func TestSendTestCanProbeWithoutTargetAndLogsBothOutcomes(t *testing.T) {
 	}
 	if logs[0].Status != "failed" || logs[0].Error == "" || logs[1].Status != "sent" || logs[1].EventType != "test" || logs[1].JobID != "" {
 		t.Fatalf("unexpected notification logs: %+v, %+v", logs[0], logs[1])
+	}
+}
+
+func TestEveryJobConcurrentCallbacksAndManualRetry(t *testing.T) {
+	ctx, st := t.Context(), openNotifyTestStore(t)
+	var mu sync.Mutex
+	var received []Payload
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var p Payload
+		if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
+			t.Error(err)
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		received = append(received, p)
+	}))
+	defer srv.Close()
+	if err := st.UpsertNotifier(ctx, &model.Notifier{Name: "hook", Kind: model.NotifierKindWebhook, Enabled: true, Config: model.NotifierConfig{URL: srv.URL}}); err != nil {
+		t.Fatal(err)
+	}
+	batch := &model.Batch{ID: "parallel", NotifyOn: model.NotifyEveryJob, NotifierRef: "hook"}
+	first := &model.Job{ID: "first", Name: "first", BatchID: batch.ID, Command: []string{"false"}, Attempt: 1, ExecutionID: "initial", Status: model.JobStatusFailed}
+	other := &model.Job{ID: "other", Name: "other", BatchID: batch.ID, Command: []string{"true"}, Attempt: 1, ExecutionID: "second", Status: model.JobStatusSucceeded}
+	if _, err := st.SubmitJobs(ctx, batch, []*model.Job{first, other}); err != nil {
+		t.Fatal(err)
+	}
+	engine := NewEngine(st, srv.Client())
+	var wg sync.WaitGroup
+	for range 6 {
+		wg.Go(func() { engine.OnJobTerminal(ctx, first) })
+		wg.Go(func() { engine.OnJobTerminal(ctx, other) })
+	}
+	wg.Wait()
+	engine.Close()
+
+	next := NewEngine(st, srv.Client())
+	defer next.Close()
+	next.OnJobTerminal(ctx, first)
+	next.OnJobTerminal(ctx, other)
+	retried, _, err := st.RetryJob(ctx, first.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	retried.Status, retried.Attempt, retried.ExecutionID = model.JobStatusSucceeded, 2, "repaired"
+	if err := st.UpdateJob(ctx, retried); err != nil {
+		t.Fatal(err)
+	}
+	next.OnJobTerminal(ctx, first) // Late callback for the previous execution.
+	next.OnJobTerminal(ctx, retried)
+	next.OnJobTerminal(ctx, retried)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(received) != 3 {
+		t.Fatalf("expected two job events plus a retry: %+v", received)
+	}
+	for i, p := range received {
+		if p.EventType != "job_done" || len(p.Jobs) != 1 || p.BatchComplete != (i > 0) || strings.Contains(p.Message, "Batch parallel complete") != p.BatchComplete {
+			t.Fatalf("unexpected delivery %d: %+v", i, p)
+		}
+	}
+	if received[0].Jobs[0].ID == received[1].Jobs[0].ID || received[2].Jobs[0].ExecutionID != "repaired" || !strings.Contains(received[2].Message, "attempt 2") {
+		t.Fatalf("wrong executions: %+v", received)
 	}
 }

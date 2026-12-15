@@ -118,6 +118,22 @@ func TestSmartFailureCoalescing(t *testing.T) {
 			t.Fatalf("queued failure changed: %+v", j)
 		}
 	}
+
+	// Finishing the remaining work must not repeat the early failure alert.
+	for _, j := range []*model.Job{j3, retried} {
+		j.Status = model.JobStatusSucceeded
+		j.Attempt++
+		j.ExecutionID = "new-" + j.ID
+		if err := st.UpdateJob(ctx, j); err != nil {
+			t.Fatal(err)
+		}
+		eng.OnJobTerminal(ctx, j)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(received) != 2 || received[1].EventType != "batch_summary" || received[1].FailedCount != 0 || received[1].SucceededCount != 2 || len(received[1].Jobs) != 2 {
+		t.Fatalf("unexpected final summary: %+v", received)
+	}
 }
 
 func TestSummaryFollowsAttemptsAcrossConcurrentCallbacksAndRestart(t *testing.T) {

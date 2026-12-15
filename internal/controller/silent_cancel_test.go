@@ -174,14 +174,12 @@ func TestWebCancelSettingChangesBetweenRequests(t *testing.T) {
 	setWebCancelNotifications(t, env, true)
 	cancel("other")
 	logs := cancelReceipts(t, env)
-	if len(logs) != 2 {
-		t.Fatalf("expected job notification and batch summary, got %d", len(logs))
+	if len(logs) != 1 || logs[0].EventType != "job_done" {
+		t.Fatalf("expected one final job notification, got %v", logs)
 	}
-	for _, log := range logs {
-		var p notify.Payload
-		if json.Unmarshal([]byte(log.Payload), &p) != nil || len(p.Jobs) != 1 || p.Jobs[0].ID != ids["other"] {
-			t.Fatalf("unexpected payload: %s", log.Payload)
-		}
+	var p notify.Payload
+	if json.Unmarshal([]byte(logs[0].Payload), &p) != nil || !p.BatchComplete || len(p.Jobs) != 1 || p.Jobs[0].ID != ids["other"] {
+		t.Fatalf("unexpected payload: %s", logs[0].Payload)
 	}
 }
 

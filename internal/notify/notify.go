@@ -47,6 +47,7 @@ func summarize(job *model.Job) JobSummary {
 type Payload struct {
 	EventType      string       `json:"event_type"` // "failure_batch" | "batch_summary" | "job_done" | "digest" | "test"
 	BatchID        string       `json:"batch_id"`
+	BatchComplete  bool         `json:"batch_complete,omitempty"`
 	Target         string       `json:"target,omitempty"`
 	Message        string       `json:"message"`
 	Jobs           []JobSummary `json:"jobs"`
@@ -68,7 +69,7 @@ type Engine struct {
 	ttlSeconds atomic.Int64
 	mu         sync.Mutex
 	pending    map[string]*batchPending
-	summaries  map[string]chan struct{}
+	deliveries map[string]chan struct{}
 }
 
 // NewEngine creates a new notification Engine.
@@ -80,7 +81,7 @@ func NewEngine(st *store.Store, httpClient *http.Client) *Engine {
 		store:      st,
 		httpClient: httpClient,
 		pending:    make(map[string]*batchPending),
-		summaries:  make(map[string]chan struct{}),
+		deliveries: make(map[string]chan struct{}),
 	}
 	e.SetTTLMinutes(DefaultTTLMinutes)
 	return e
@@ -98,37 +99,103 @@ func (e *Engine) Close() {
 	e.pending = make(map[string]*batchPending)
 }
 
-// OnJobTerminal should be called by the Controller whenever a job transitions to a terminal state.
+// Serialize receipt checks and delivery for one batch, including smart timers.
+// Other batches can still deliver while a slow receiver is in flight.
+func (e *Engine) lockBatch(ctx context.Context, id string) func() {
+	for {
+		e.mu.Lock()
+		done := e.deliveries[id]
+		if done == nil {
+			e.deliveries[id] = make(chan struct{})
+			e.mu.Unlock()
+			return func() {
+				e.mu.Lock()
+				close(e.deliveries[id])
+				delete(e.deliveries, id)
+				e.mu.Unlock()
+			}
+		}
+		e.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-done:
+		}
+	}
+}
+
+// OnJobTerminal evaluates a final attempt after automatic retries are exhausted.
 func (e *Engine) OnJobTerminal(ctx context.Context, job *model.Job) {
 	if job == nil || !job.Status.IsTerminal() {
 		return
 	}
-	batch, err := e.store.GetBatch(ctx, job.BatchID)
-	if err != nil {
+	release := e.lockBatch(ctx, job.BatchID)
+	if release == nil {
 		return
 	}
-	if batch.PurgePending || batch.NotifierRef == "" {
+	defer release()
+	batch, err := e.store.GetBatch(ctx, job.BatchID)
+	if err != nil || batch.PurgePending || batch.NotifierRef == "" || batch.NotifyOn == model.NotifyNone {
 		return
+	}
+	jobs, err := e.store.UnreportedJobs(ctx, batch.ID)
+	if err != nil || len(jobs) == 0 {
+		return
+	}
+	var current *model.Job
+	complete := true
+	for _, j := range jobs {
+		if !j.Status.IsTerminal() {
+			complete = false
+		}
+		if j.ID == job.ID && j.Attempt == job.Attempt && j.ExecutionID == job.ExecutionID && j.Status == job.Status {
+			current = j
+		}
 	}
 	switch batch.NotifyOn {
-	case model.NotifyFailureOnly:
-		if job.Status == model.JobStatusFailed {
-			msg := fmt.Sprintf("Job %s (%s) failed", job.Name, job.ID)
-			if job.ExitCode != nil {
-				msg += fmt.Sprintf(" (exit code %d)", *job.ExitCode)
-			}
-			e.send(ctx, batch, job.FinishedAt, "job_done", []JobSummary{summarize(job)}, msg)
+	case model.NotifyEveryJob, model.NotifyFailureOnly:
+		if current == nil || (batch.NotifyOn == model.NotifyFailureOnly && current.Status != model.JobStatusFailed) {
+			return
 		}
-		return
-	case model.NotifyEveryJob:
-		if !job.CancelAcknowledged() {
-			e.send(ctx, batch, job.FinishedAt, "job_done", []JobSummary{summarize(job)}, fmt.Sprintf("Job %s (%s) finished: %s", job.Name, job.ID, job.Status))
-		}
+		// Concurrent last completions may all be terminal in SQLite. Only the
+		// last callback without a receipt carries the batch completion marker.
+		last := batch.NotifyOn == model.NotifyEveryJob && complete && len(jobs) == 1
+		e.sendJob(ctx, batch, current, last)
 	case model.NotifySmart, model.NotifyBatchOnly:
-	default:
-		return
+		if !complete {
+			if batch.NotifyOn == model.NotifySmart && current != nil && current.Status == model.JobStatusFailed {
+				e.scheduleSmartFailure(batch, current)
+			}
+			return
+		}
+		e.cancelPending(batch.ID)
+		e.sendBatch(ctx, batch, "batch_summary", jobs)
 	}
-	e.checkBatch(ctx, batch, job)
+}
+
+func (e *Engine) sendJob(ctx context.Context, batch *model.Batch, job *model.Job, last bool) {
+	msg := fmt.Sprintf("Job %s (%s)", job.Name, job.ID)
+	if job.Attempt > 1 {
+		msg += fmt.Sprintf(" attempt %d", job.Attempt)
+	}
+	if job.Status == model.JobStatusFailed {
+		msg += " failed"
+		if job.ExitCode != nil {
+			msg += fmt.Sprintf(" (exit code %d)", *job.ExitCode)
+		}
+	} else {
+		msg += fmt.Sprintf(" finished: %s", job.Status)
+	}
+	if last {
+		msg += fmt.Sprintf(". Batch %s complete.", batch.ID)
+	}
+	e.send(ctx, batch, Payload{
+		EventType:     "job_done",
+		Jobs:          []JobSummary{summarize(job)},
+		Timestamp:     job.FinishedAt,
+		Message:       msg,
+		BatchComplete: last,
+	})
 }
 
 func (e *Engine) cancelPending(batchID string) {
@@ -179,109 +246,56 @@ func (e *Engine) flushSmartFailure(batchID string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	var latest int64
-	failed := make([]JobSummary, 0, len(p.failedJobs))
-	for _, j := range p.failedJobs {
-		// Manual retries can supersede a failure during the debounce window.
-		current, err := e.store.GetJob(ctx, j.ID)
-		if err == nil && current.Status == model.JobStatusFailed && current.Attempt == j.Attempt && current.ExecutionID == j.ExecutionID {
-			latest = max(latest, current.FinishedAt)
-			failed = append(failed, j)
-		}
-	}
-	if len(failed) == 0 {
+	release := e.lockBatch(ctx, batchID)
+	if release == nil {
 		return
 	}
+	defer release()
 	batch, err := e.store.GetBatch(ctx, batchID)
 	if err != nil || batch.PurgePending || batch.NotifyOn != model.NotifySmart || batch.NotifierRef == "" {
 		return
 	}
-	msg := fmt.Sprintf("Batch %s: %d job(s) failed", batchID, len(failed))
-	e.send(ctx, batch, latest, "failure_batch", failed, msg)
-}
-
-// Serialize delivery for this batch only. Concurrent terminal events recheck
-// the stored receipts once the in-flight notification has finished.
-func (e *Engine) checkBatch(ctx context.Context, batch *model.Batch, job *model.Job) {
-	for {
-		e.mu.Lock()
-		done := e.summaries[batch.ID]
-		if done == nil {
-			e.summaries[batch.ID] = make(chan struct{})
-			e.mu.Unlock()
-			break
-		}
-		e.mu.Unlock()
-		select {
-		case <-ctx.Done():
-			return
-		case <-done:
-		}
-	}
-	defer func() {
-		e.mu.Lock()
-		close(e.summaries[batch.ID])
-		delete(e.summaries, batch.ID)
-		e.mu.Unlock()
-	}()
-
-	jobs, err := e.store.ListJobs(ctx, store.JobFilter{BatchID: batch.ID})
+	jobs, err := e.store.UnreportedJobs(ctx, batchID)
 	if err != nil {
 		return
 	}
+	var failed []*model.Job
 	for _, j := range jobs {
-		if !j.Status.IsTerminal() {
-			if batch.NotifyOn == model.NotifySmart && job.Status == model.JobStatusFailed {
-				e.scheduleSmartFailure(batch, job)
-			}
-			return
+		pending, ok := p.failedJobs[j.ID]
+		if ok && j.Status == model.JobStatusFailed && j.Attempt == pending.Attempt && j.ExecutionID == pending.ExecutionID {
+			failed = append(failed, j)
 		}
 	}
-	e.cancelPending(batch.ID)
-	sent, err := e.store.SummarizedJobs(ctx, batch.ID)
-	if err != nil {
-		return
-	}
-	var delta []JobSummary
-	var latest int64
-	for _, j := range jobs {
-		if !sent[j.ID] && !j.CancelAcknowledged() {
-			latest = max(latest, j.FinishedAt)
-			delta = append(delta, summarize(j))
-		}
-	}
-	if len(delta) > 0 {
-		// A job callback or another summary may have been in flight while the
-		// recipient changed. Resolve the new delivery independently.
-		current, err := e.store.GetBatch(ctx, batch.ID)
-		if err != nil || current.PurgePending || current.NotifierRef == "" {
-			return
-		}
-		switch current.NotifyOn {
-		case model.NotifySmart, model.NotifyBatchOnly, model.NotifyEveryJob:
-			e.send(ctx, current, latest, "batch_summary", delta, "")
-		}
+	if len(failed) > 0 {
+		e.sendBatch(ctx, batch, "failure_batch", failed)
 	}
 }
 
-func (e *Engine) send(ctx context.Context, batch *model.Batch, finishedAt int64, eventType string, jobs []JobSummary, msg string) {
-	notifierName, target := model.ParseNotifierRef(batch.NotifierRef)
-	payload := Payload{
-		EventType: eventType,
-		BatchID:   batch.ID,
-		Target:    target,
-		Message:   msg,
-		Jobs:      jobs,
-		Timestamp: model.NowUnix(),
+func (e *Engine) sendBatch(ctx context.Context, batch *model.Batch, event string, jobs []*model.Job) {
+	p := Payload{EventType: event, BatchComplete: event == "batch_summary"}
+	for _, j := range jobs {
+		p.Jobs = append(p.Jobs, summarize(j))
+		p.Timestamp = max(p.Timestamp, j.FinishedAt)
 	}
-	if finishedAt > 0 && finishedAt < payload.Timestamp {
-		payload.Timestamp = finishedAt
+	e.send(ctx, batch, p)
+}
+
+func (e *Engine) send(ctx context.Context, batch *model.Batch, p Payload) {
+	name, target := model.ParseNotifierRef(batch.NotifierRef)
+	p.Target, p.BatchID = target, batch.ID
+	if now := model.NowUnix(); p.Timestamp <= 0 || p.Timestamp > now {
+		p.Timestamp = now
 	}
-	payload.countJobs()
-	if eventType == "batch_summary" {
-		payload.Message = fmt.Sprintf("Batch %s summary: %d job(s) finished (%d succeeded, %d failed/blocked)", batch.ID, len(jobs), payload.SucceededCount, payload.FailedCount)
+	p.countJobs()
+	if p.EventType == "batch_summary" {
+		p.Message = fmt.Sprintf("Batch %s complete. New results: %d succeeded, %d failed/blocked, %d cancelled.", batch.ID, p.SucceededCount, p.FailedCount, len(p.Jobs)-p.SucceededCount-p.FailedCount)
+		if len(p.Jobs) == 1 && p.Jobs[0].Attempt > 1 {
+			p.Message += fmt.Sprintf(" Job %s attempt %d.", p.Jobs[0].ID, p.Jobs[0].Attempt)
+		}
+	} else if p.EventType == "failure_batch" {
+		p.Message = fmt.Sprintf("Batch %s: %d job(s) failed", batch.ID, len(p.Jobs))
 	}
-	_ = e.deliverAndLog(ctx, notifierName, payload)
+	_ = e.deliverAndLog(ctx, name, p)
 }
 
 func (payload *Payload) countJobs() {

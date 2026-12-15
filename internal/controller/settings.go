@@ -21,7 +21,7 @@ func defaultSettings() model.Settings {
 		DefaultMaxRetries:        1,
 		DefaultOnFailure:         string(model.OnFailureContinue),
 		DefaultNotifyOn:          string(model.NotifySmart),
-		NotifyOnWebCancel:        true,
+		NotifyOnWebCancel:        false,
 		NotifyTTLMinutes:         notify.DefaultTTLMinutes,
 		DefaultNotifyDebounceSec: 30,
 		CancelGraceSeconds:       5,
