@@ -971,6 +971,7 @@ func (c *Controller) handleCancelJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var request struct {
+		Source         string `json:"source"`
 		AcknowledgedBy string `json:"acknowledged_by"`
 	}
 	if r.ContentLength != 0 {
@@ -979,7 +980,14 @@ func (c *Controller) handleCancelJob(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	silent := false
+	if request.Source != "" && (request.Source != "web" || request.AcknowledgedBy != "") {
+		writeJSONError(w, http.StatusBadRequest, "source must be web and cannot be combined with acknowledged_by")
+		return
+	}
+	settings := c.getSettings()
+	// Only record a new suppression so a failed duplicate request cannot
+	// roll back a cancellation already accepted by the worker.
+	silent := !job.SilentCancel && request.Source == "web" && !settings.NotifyOnWebCancel
 	if name, target := model.ParseNotifierRef(request.AcknowledgedBy); name != "" && target != "" && !job.SilentCancel {
 		batch, err := c.store.GetBatch(r.Context(), job.BatchID)
 		if err != nil {
@@ -1014,7 +1022,7 @@ func (c *Controller) handleCancelJob(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := client.Cancel(r.Context(), job.ExecutionID, c.getSettings().CancelGraceSeconds); err != nil {
+	if err := client.Cancel(r.Context(), job.ExecutionID, settings.CancelGraceSeconds); err != nil {
 		if silent {
 			_ = c.store.SetSilentCancel(context.WithoutCancel(r.Context()), job, false)
 		}

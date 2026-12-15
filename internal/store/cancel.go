@@ -6,7 +6,7 @@ import (
 	"github.com/ZiyuZ/Tarmac/internal/model"
 )
 
-// SetSilentCancel records the CLI acknowledgement before requesting worker
+// SetSilentCancel records notification suppression before requesting worker
 // cancellation. Never apply it to a later execution or a completed job.
 func (s *Store) SetSilentCancel(ctx context.Context, j *model.Job, silent bool) error {
 	result, err := s.db.ExecContext(ctx, `UPDATE jobs SET silent_cancel = ?

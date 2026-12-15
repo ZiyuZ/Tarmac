@@ -15,7 +15,6 @@ import { Alert } from './ui/alert';
 import { Button } from './ui/button';
 import { Card } from './ui/card';
 import { ConfirmQuestion } from './ui/ConfirmQuestion';
-import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog';
 import { errMessage, useFeedback } from './ui/feedback';
 import { InfoTip } from './settings/shared';
 import { Input } from './ui/input';
@@ -56,7 +55,6 @@ function ResourceBrowser({ node, nodes, select }: {
   const [create, setCreate] = useState(false);
   const [dialog, setDialog] = useState<{ entry?: ExternalResource }>();
   const [search, setSearch] = useState('');
-  const [manualCopy, setManualCopy] = useState('');
   const fileInput = useRef<HTMLInputElement>(null);
   const referenceActions = useReferenceActions(node, mutate, setBusy);
   const rows = resourceRows(location, current?.entries ?? [], references?.entries ?? []);
@@ -76,14 +74,7 @@ function ResourceBrowser({ node, nodes, select }: {
     });
   }
 
-  async function copy(expression: string) {
-    try {
-      await navigator.clipboard.writeText(expression);
-      feedback.success(t.jobDetail.copied);
-    } catch {
-      setManualCopy(expression);
-    }
-  }
+  const copy = (expression: string) => feedback.copy(expression, r.copyPath);
 
   async function mutate(operation: () => Promise<void>, message = t.app.loading) {
     setBusy(message);
@@ -279,19 +270,6 @@ function ResourceBrowser({ node, nodes, select }: {
         onClose={() => setCreate(false)} onSubmit={makeFolder} />}
       {dialog && <ExternalDialog entry={dialog.entry} entries={references?.entries ?? []} files={current?.entries ?? []}
         project={scope === 'project' ? parts[0] : ''} saving={!!busy} onSave={save} onClose={() => setDialog(undefined)} />}
-      <Dialog open={!!manualCopy} onOpenChange={open => { if (!open) setManualCopy(''); }}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>{r.copyPath}</DialogTitle>
-            <DialogDescription>{r.manualCopy}</DialogDescription>
-          </DialogHeader>
-          <DialogBody>
-            <code tabIndex={0} className="block select-all rounded bg-[var(--code-bg)] p-2 text-xs [overflow-wrap:anywhere]">
-              {manualCopy}
-            </code>
-          </DialogBody>
-        </DialogContent>
-      </Dialog>
     </>
   );
 }

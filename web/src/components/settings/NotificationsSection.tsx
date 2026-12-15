@@ -4,6 +4,7 @@ import type { NotifyPolicy, SystemSettings } from '../../types';
 import type { SectionKey, UpdateSetting } from '../../hooks/useSystemSettings';
 import { Card } from '../ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
+import { Switch } from '../ui/switch';
 import { UnitNumberInput } from './inputs';
 import { SavedPill, SectionHeader, SettingRow } from './shared';
 
@@ -61,6 +62,19 @@ export function NotificationsSection({ settings, disabled, saved, update }: Prop
             ))}
           </SelectContent>
         </Select>
+      </SettingRow>
+
+      <SettingRow
+        label={t.settings.notifyOnWebCancel}
+        desc={t.settings.notifyOnWebCancelDesc}
+        tip={t.settings.notifyOnWebCancelTip}
+      >
+        <Switch
+          aria-label={t.settings.notifyOnWebCancel}
+          checked={settings.notify_on_web_cancel}
+          disabled={disabled}
+          onCheckedChange={(value) => update('notifications', 'notify_on_web_cancel', value)}
+        />
       </SettingRow>
 
       <SettingRow label={t.settings.debounceLabel} tip={t.settings.debounceTip}>

@@ -268,6 +268,18 @@ export function BatchesView({
                           {batch.id}
                         </span>
                       </button>
+                      <Hint text={t.batches.copyName}>
+                        <Button
+                          type="button"
+                          size="icon-sm"
+                          variant="ghost"
+                          aria-label={t.batches.copyName}
+                          className="-ml-1 shrink-0 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                          onClick={() => feedback.copy(batch.id, t.batches.copyName)}
+                        >
+                          <Copy className="size-3.5" />
+                        </Button>
+                      </Hint>
                       {batch.paused && !batch.archived && (
                         <Badge variant="muted" className="shrink-0 px-1.5 py-0 text-[10px]">
                           {t.status.paused}

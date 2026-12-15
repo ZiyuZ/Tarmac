@@ -199,7 +199,7 @@ export const api = {
   cancelJob: (id: string) =>
     request<Job | { status: string; job_id: string }>(
       `/api/jobs/${encodeURIComponent(id)}/cancel`,
-      { method: 'POST' },
+      { method: 'POST', body: JSON.stringify({ source: 'web' }) },
     ),
   retryJob: (id: string) =>
     request<Job>(`/api/jobs/${encodeURIComponent(id)}/retry`, { method: 'POST' }),

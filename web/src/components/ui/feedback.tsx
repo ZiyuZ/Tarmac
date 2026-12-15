@@ -37,6 +37,7 @@ export interface ConfirmOptions {
 }
 
 interface FeedbackApi {
+  copy: (text: string, title: string) => Promise<void>;
   success: (message: string) => void;
   error: (message: string) => void;
   confirm: (opts: ConfirmOptions) => Promise<boolean>;
@@ -57,6 +58,7 @@ export function errMessage(err: unknown): string {
 export function FeedbackProvider({ children }: { children: ReactNode }) {
   const { t } = useI18n();
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [manualCopy, setManualCopy] = useState<{ text: string; title: string }>();
   const nextId = useRef(1);
   const [confirmState, setConfirmState] = useState<
     (ConfirmOptions & { resolve: (v: boolean) => void }) | null
@@ -78,12 +80,20 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
 
   const api = useMemo<FeedbackApi>(
     () => ({
+      copy: async (text, title) => {
+        try {
+          await navigator.clipboard.writeText(text);
+          push('success', t.common.copied);
+        } catch {
+          setManualCopy({ text, title });
+        }
+      },
       success: (m) => push('success', m),
       error: (m) => push('error', m),
       confirm: (opts) =>
         new Promise<boolean>((resolve) => setConfirmState({ ...opts, resolve })),
     }),
-    [push],
+    [push, t.common.copied],
   );
 
   const settle = (value: boolean) => {
@@ -127,6 +137,20 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
           </div>
         ))}
       </div>
+
+      <Dialog open={!!manualCopy} onOpenChange={(open) => !open && setManualCopy(undefined)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>{manualCopy?.title}</DialogTitle>
+            <DialogDescription>{t.common.manualCopy}</DialogDescription>
+          </DialogHeader>
+          <DialogBody>
+            <code tabIndex={0} className="block select-all whitespace-pre-wrap rounded bg-[var(--code-bg)] p-2 text-xs [overflow-wrap:anywhere]">
+              {manualCopy?.text}
+            </code>
+          </DialogBody>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={confirmState !== null} onOpenChange={(open) => !open && settle(false)}>
         <DialogContent className="max-w-sm">

@@ -20,6 +20,7 @@ func defaultSettings() model.Settings {
 		DefaultMaxRetries:        1,
 		DefaultOnFailure:         string(model.OnFailureContinue),
 		DefaultNotifyOn:          string(model.NotifySmart),
+		NotifyOnWebCancel:        true,
 		DefaultNotifyDebounceSec: 30,
 		CancelGraceSeconds:       5,
 		ExternalGPUBusyPercent:   gpu.DefaultExternalBusyPercent,
@@ -68,6 +69,9 @@ func loadSettings(st *store.Store) model.Settings {
 	}
 	if raw, ok := kv["default_notify_on"]; ok && isValidNotifyOn(raw) {
 		cfg.DefaultNotifyOn = raw
+	}
+	if v, err := strconv.ParseBool(kv["notify_on_web_cancel"]); err == nil {
+		cfg.NotifyOnWebCancel = v
 	}
 	if raw, ok := kv["default_notify_debounce_sec"]; ok {
 		if v, err := strconv.Atoi(raw); err == nil && v >= 0 && v <= 600 {
@@ -131,6 +135,7 @@ func (c *Controller) handleUpdateSettings(w http.ResponseWriter, r *http.Request
 		DefaultMaxRetries        *int    `json:"default_max_retries"`
 		DefaultOnFailure         *string `json:"default_on_failure"`
 		DefaultNotifyOn          *string `json:"default_notify_on"`
+		NotifyOnWebCancel        *bool   `json:"notify_on_web_cancel"`
 		DefaultNotifyDebounceSec *int    `json:"default_notify_debounce_sec"`
 		CancelGraceSeconds       *int    `json:"cancel_grace_seconds"`
 		ExternalGPUBusyPercent   *int    `json:"external_gpu_busy_percent"`
@@ -212,6 +217,10 @@ func (c *Controller) handleUpdateSettings(w http.ResponseWriter, r *http.Request
 		}
 		cur.DefaultNotifyOn = *req.DefaultNotifyOn
 		changes["default_notify_on"] = cur.DefaultNotifyOn
+	}
+	if req.NotifyOnWebCancel != nil {
+		cur.NotifyOnWebCancel = *req.NotifyOnWebCancel
+		changes["notify_on_web_cancel"] = strconv.FormatBool(cur.NotifyOnWebCancel)
 	}
 	if req.DefaultNotifyDebounceSec != nil {
 		if *req.DefaultNotifyDebounceSec < 0 || *req.DefaultNotifyDebounceSec > 600 {

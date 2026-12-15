@@ -187,6 +187,7 @@ type Settings struct {
 	DefaultMaxRetries        int    `json:"default_max_retries"`
 	DefaultOnFailure         string `json:"default_on_failure"`
 	DefaultNotifyOn          string `json:"default_notify_on"`
+	NotifyOnWebCancel        bool   `json:"notify_on_web_cancel"`
 	DefaultNotifyDebounceSec int    `json:"default_notify_debounce_sec"`
 	CancelGraceSeconds       int    `json:"cancel_grace_seconds"`
 	ExternalGPUBusyPercent   int    `json:"external_gpu_busy_percent"`

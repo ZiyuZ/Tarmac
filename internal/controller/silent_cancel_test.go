@@ -114,6 +114,77 @@ func TestCancelAcknowledgementScope(t *testing.T) {
 	}
 }
 
+func setWebCancelNotifications(t *testing.T, env *testEnv, enabled bool) {
+	t.Helper()
+	code, data := doJSONReq(t, "PUT", env.baseURL+"/api/settings", map[string]bool{"notify_on_web_cancel": enabled})
+	if code != 200 {
+		t.Fatalf("update notification settings: %d %s", code, data)
+	}
+}
+
+func TestWebCancelNotificationScope(t *testing.T) {
+	web := map[string]string{"source": "web"}
+	for _, tc := range []struct {
+		name    string
+		enabled bool
+		body    any
+		silent  bool
+	}{
+		{"web enabled", true, web, false},
+		{"web disabled", false, web, true},
+		{"ordinary API", false, nil, false},
+		{"another agent", false, map[string]string{"acknowledged_by": "hook:agent-b"}, false},
+		{"same agent", true, map[string]string{"acknowledged_by": cancelRoute}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env, ids := setupCancelTest(t, model.NotifyBatchOnly, map[string]any{"name": "train", "command": []string{"true"}})
+			setWebCancelNotifications(t, env, tc.enabled)
+			id := ids["train"]
+			if code, data := doJSONReq(t, "POST", env.baseURL+"/api/jobs/"+id+"/cancel", tc.body); code != 200 {
+				t.Fatalf("cancel: %d %s", code, data)
+			}
+			logs := cancelReceipts(t, env)
+			if !tc.silent {
+				checkCancelSummary(t, logs, id, model.JobStatusCancelled)
+			} else if len(logs) != 0 {
+				t.Fatalf("unexpected cancellation notification: %v", logs)
+			}
+		})
+	}
+}
+
+func TestWebCancelSettingChangesBetweenRequests(t *testing.T) {
+	env, ids := setupCancelTest(t, model.NotifyEveryJob,
+		map[string]any{"name": "first", "command": []string{"true"}},
+		map[string]any{"name": "next", "command": []string{"true"}, "depends_on": []string{"first"}},
+		map[string]any{"name": "other", "command": []string{"true"}},
+	)
+	cancel := func(name string) {
+		t.Helper()
+		code, data := doJSONReq(t, "POST", env.baseURL+"/api/jobs/"+ids[name]+"/cancel", map[string]string{"source": "web"})
+		if code != 200 {
+			t.Fatalf("cancel: %d %s", code, data)
+		}
+	}
+	setWebCancelNotifications(t, env, false)
+	cancel("first")
+	if logs := cancelReceipts(t, env); len(logs) != 0 {
+		t.Fatalf("unexpected cancellation or blocked notification: %v", logs)
+	}
+	setWebCancelNotifications(t, env, true)
+	cancel("other")
+	logs := cancelReceipts(t, env)
+	if len(logs) != 2 {
+		t.Fatalf("expected job notification and batch summary, got %d", len(logs))
+	}
+	for _, log := range logs {
+		var p notify.Payload
+		if json.Unmarshal([]byte(log.Payload), &p) != nil || len(p.Jobs) != 1 || p.Jobs[0].ID != ids["other"] {
+			t.Fatalf("unexpected payload: %s", log.Payload)
+		}
+	}
+}
+
 func TestAcknowledgedCancelBlocksDependentsQuietly(t *testing.T) {
 	env, ids := setupCancelTest(t, model.NotifyEveryJob,
 		map[string]any{"name": "first", "command": []string{"true"}},

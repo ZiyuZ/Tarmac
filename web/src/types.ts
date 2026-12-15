@@ -416,6 +416,7 @@ export interface SystemSettings {
   cancel_grace_seconds: number;
   external_gpu_busy_percent: number;
   default_notify_on: NotifyPolicy;
+  notify_on_web_cancel: boolean;
   default_notify_debounce_sec: number;
   artifact_max_mb: number;
 }
