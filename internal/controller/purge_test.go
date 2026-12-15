@@ -396,3 +396,35 @@ func TestPurgeCancelledBatchRequiresUnchangedWholeBatch(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestPurgePreviewIdentifiesIncompleteHistory(t *testing.T) {
+	env := setupTestController(t)
+	ctx := t.Context()
+	if err := env.store.CreateBatch(ctx, &model.Batch{ID: "old", Archived: true}); err != nil {
+		t.Fatal(err)
+	}
+	for id, attempts := range map[string]int{"train": 3, "eval": 2, "complete": 1, "blocked": 0} {
+		j := &model.Job{ID: id, Name: id, BatchID: "old", Command: []string{"train"}, Status: model.JobStatusFailed, Attempt: attempts, ExecutionID: id + "-last"}
+		if attempts == 0 {
+			j.Status = model.JobStatusBlocked
+			j.ExecutionID = ""
+		}
+		if err := env.store.CreateJob(ctx, j); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, body := doJSONReq(t, "POST", env.baseURL+"/api/batches/purge", model.PurgeRequest{IDs: []string{"old"}, DryRun: true})
+	var out model.PurgeResponse
+	if code != 200 || json.Unmarshal(body, &out) != nil || len(out.Batches) != 1 {
+		t.Fatalf("%d %s", code, body)
+	}
+	r := out.Batches[0]
+	if r.Status != "blocked" || r.Token != "" || len(r.HistoryGaps) != 2 || r.HistoryGaps[0].Name != "eval" || r.HistoryGaps[0].Recorded != 1 || r.HistoryGaps[0].Attempts != 2 ||
+		r.HistoryGaps[1].JobID != "train" || !strings.Contains(r.Error, "1/3") {
+		t.Fatalf("%s", body)
+	}
+	b, err := env.store.GetBatch(ctx, "old")
+	if err != nil || b.PurgePending || !errors.Is(env.store.ClaimPurge(ctx, "old", b.ArchiveToken), model.ErrConflict) {
+		t.Fatal(b, err)
+	}
+}

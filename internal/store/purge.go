@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 
 	"github.com/ZiyuZ/Tarmac/internal/model"
 )
@@ -25,6 +26,9 @@ func checkNotPurging(ctx context.Context, tx *sql.Tx, batchID string) error {
 }
 
 // Even a pinned node can move between storage roots across retries.
+const recordedAttempts = `(SELECT count(*) FROM job_attempts a WHERE a.job_id = j.id)`
+const historyMismatch = `j.attempt <> ` + recordedAttempts
+
 const purgeEligible = `
     EXISTS (SELECT 1 FROM jobs WHERE batch_id = batches.id)
     AND (archived = 1 OR NOT EXISTS (
@@ -33,7 +37,7 @@ const purgeEligible = `
     AND NOT EXISTS (
         SELECT 1 FROM jobs j WHERE j.batch_id = batches.id AND (
             j.status NOT IN ('succeeded','failed','cancelled','blocked')
-            OR j.attempt <> (SELECT count(*) FROM job_attempts a WHERE a.job_id = j.id)
+            OR ` + historyMismatch + `
         )
     )
     AND NOT EXISTS (
@@ -43,10 +47,48 @@ const purgeEligible = `
           AND child.status NOT IN ('succeeded','failed','cancelled','blocked')
     )`
 
+// Missing attempts may have left outputs on a different worker. Report all
+// affected jobs without guessing a storage location from their latest run.
+type PurgeHistoryError []model.PurgeHistoryGap
+
+func (gaps PurgeHistoryError) Unwrap() error { return model.ErrConflict }
+
+func (gaps PurgeHistoryError) Error() string {
+	parts := make([]string, 0, len(gaps))
+	for _, gap := range gaps {
+		parts = append(parts, fmt.Sprintf("%s (%s) %d/%d", gap.Name, gap.JobID, gap.Recorded, gap.Attempts))
+	}
+	return "incomplete execution history prevents verifying all output locations: " + strings.Join(parts, ", ")
+}
+
+func (s *Store) purgeConflict(ctx context.Context, id string) error {
+	rows, err := s.db.QueryContext(ctx, `SELECT j.id, j.name, j.attempt, `+recordedAttempts+
+		` FROM jobs j WHERE j.batch_id=? AND `+historyMismatch+` ORDER BY j.name`, id)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var gaps PurgeHistoryError
+	for rows.Next() {
+		var gap model.PurgeHistoryGap
+		if err := rows.Scan(&gap.JobID, &gap.Name, &gap.Attempts, &gap.Recorded); err != nil {
+			return err
+		}
+		gaps = append(gaps, gap)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(gaps) > 0 {
+		return gaps
+	}
+	return fmt.Errorf("%w: batch must be archived or entirely cancelled, have only finished jobs and no active dependents", model.ErrConflict)
+}
+
 func (s *Store) PurgeCandidate(ctx context.Context, id string) (*model.Batch, error) {
 	b, err := scanBatch(s.db.QueryRowContext(ctx, `SELECT `+batchSelectCols+` FROM batches WHERE id = ? AND `+purgeEligible, id))
 	if err == sql.ErrNoRows {
-		return nil, fmt.Errorf("%w: batch must be archived or entirely cancelled, have complete worker history and no active dependents", model.ErrConflict)
+		return nil, s.purgeConflict(ctx, id)
 	}
 	return b, err
 }

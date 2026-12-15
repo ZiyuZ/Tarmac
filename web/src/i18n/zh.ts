@@ -18,6 +18,8 @@ export const zh: TranslationKeys = {
     scanning: '正在统计控制器和节点上的文件…',
     estimate: '预计释放空间',
     known: '已统计的文件大小',
+    historyIncomplete: '执行记录不完整，无法核实所有输出目录。为避免遗漏文件，已阻止删除。',
+    historyCount: '已记录 {recorded} / {total} 次',
     skipped: '已跳过',
     done: '已删除',
     deleted: '已删除 {count} 个批次。',

@@ -173,7 +173,17 @@ export function BatchPurgeDialog({ batches, jobs, onClose, onRefresh }: Props) {
                         : row.status === 'pending' ? p.pending : row.status === 'deleted' ? p.done : p.skipped}
                     </span>
                   </div>
-                  {row.error && <p className="break-words text-[var(--warning-text)]">{row.error}</p>}
+                  {row.history_gaps?.length ? (
+                    <div className="space-y-1.5 text-[var(--warning-text)]">
+                      <p>{p.historyIncomplete}</p>
+                      {row.history_gaps.map(gap => (
+                        <div key={gap.job_id} className="flex items-baseline justify-between gap-2">
+                          <span className="break-all font-mono text-[var(--text-secondary)]">{gap.name}</span>
+                          <span className="shrink-0 tabular-nums">{interpolate(p.historyCount, { recorded: gap.recorded, total: gap.attempts })}</span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : row.error && <p className="break-words text-[var(--warning-text)]">{row.error}</p>}
                 </li>
               ))}
             </ul>

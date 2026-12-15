@@ -16,6 +16,8 @@ export const en = {
     scanning: 'Checking files on the controller and workers…',
     estimate: 'Estimated space to free',
     known: 'Known file size only',
+    historyIncomplete: 'Missing execution records prevent Tarmac from verifying all output locations. Deletion is blocked to avoid leaving files behind.',
+    historyCount: '{recorded} of {total} recorded',
     skipped: 'Skipped',
     done: 'Deleted',
     deleted: 'Batches deleted · {count}',

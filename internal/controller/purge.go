@@ -70,6 +70,10 @@ func (c *Controller) purgeBatch(ctx context.Context, id, token string, dry bool,
 	defer c.purgeMu.Unlock()
 	b, err := c.store.PurgeCandidate(ctx, id)
 	if err != nil {
+		var gaps store.PurgeHistoryError
+		if errors.As(err, &gaps) {
+			result.HistoryGaps = gaps
+		}
 		result.Error = err.Error()
 		return result
 	}

@@ -12,12 +12,20 @@ type PurgeRequest struct {
 	Tokens        map[string]string `json:"tokens,omitempty"`
 }
 
+type PurgeHistoryGap struct {
+	JobID    string `json:"job_id"`
+	Name     string `json:"name"`
+	Attempts int    `json:"attempts"`
+	Recorded int    `json:"recorded"`
+}
+
 type PurgeResult struct {
-	ID     string `json:"id"`
-	Status string `json:"status"`
-	Bytes  int64  `json:"bytes"`
-	Token  string `json:"token,omitempty"`
-	Error  string `json:"error,omitempty"`
+	HistoryGaps []PurgeHistoryGap `json:"history_gaps,omitempty"`
+	ID          string            `json:"id"`
+	Status      string            `json:"status"`
+	Bytes       int64             `json:"bytes"`
+	Token       string            `json:"token,omitempty"`
+	Error       string            `json:"error,omitempty"`
 }
 
 type PurgeResponse struct {
