@@ -734,6 +734,10 @@ func (c *Controller) handleGetBatch(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	if r.URL.Query().Get("compact") == "1" {
+		writeJSON(w, http.StatusOK, map[string]any{"batch": batch})
+		return
+	}
 	jobs, err := c.store.ListJobs(r.Context(), store.JobFilter{BatchID: id})
 	if err != nil {
 		writeErr(w, err)
@@ -1203,6 +1207,19 @@ func (c *Controller) readLocalJobLogs(ctx context.Context, job *model.Job, query
 
 func (c *Controller) handleJobMetrics(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if q := r.URL.Query(); q.Get("count") == "1" {
+		if len(q) != 1 {
+			writeJSONError(w, http.StatusBadRequest, "count requires an unfiltered current execution")
+			return
+		}
+		n, err := c.store.CountCurrentJobMetrics(r.Context(), id)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]int{"count": n})
+		return
+	}
 	afterID, _ := strconv.ParseInt(r.URL.Query().Get("after_id"), 10, 64)
 	list := c.store.ListCurrentJobReports
 	switch r.URL.Query().Get("attempt") {

@@ -39,6 +39,13 @@ func TestExecutionResultsAPI(t *testing.T) {
 			t.Fatalf("%s: %d %s", path, code, data)
 		}
 	}
+	var count struct {
+		Count int `json:"count"`
+	}
+	get("jobs/a/metrics?count=1", &count)
+	if count.Count != 1 {
+		t.Fatalf("current metric count: %d", count.Count)
+	}
 	var row results.Row
 	get("results/a?objective=val/AP", &row)
 	if row.Selected == nil || row.Selected.Value != 0.8 || row.Conclusion != "ready" || !bytes.Contains(row.Config, []byte("9007199254740993")) {
@@ -53,6 +60,21 @@ func TestExecutionResultsAPI(t *testing.T) {
 	get("compare?id=b&id=a&baseline=a", &cmp)
 	if cmp.Baseline != "a" || cmp.Differences[0].JobID != "b" {
 		t.Fatalf("%+v", cmp)
+	}
+	var summary results.Batch
+	get("results/experiment?compact=1", &summary)
+	if len(summary.Rows) != 2 || summary.Rows[0].Config != nil || summary.Rows[0].PhaseMetrics["val"]["AP"].Value != 0.8 || summary.Rows[0].Conclusion != "ready" {
+		t.Fatalf("summary: %+v", summary)
+	}
+	var ranked results.Comparison
+	get("compare?id=experiment&compact=1&objective=val/AP", &ranked)
+	if ranked.Objective == nil || len(ranked.Objective.Jobs) != 2 || len(ranked.Winners) != 0 || ranked.Differences != nil || ranked.Rows[0].Selected == nil || ranked.Rows[0].Config != nil || ranked.Rows[0].PhaseMetrics != nil || ranked.Rows[0].Best != nil {
+		t.Fatalf("objective: %+v", ranked)
+	}
+	var relative results.Comparison
+	get("compare?id=experiment&compact=1&baseline=a", &relative)
+	if relative.Baseline != "a" || len(relative.Differences) != 1 || relative.Differences[0].Metrics["val"]["AP"].Value == nil || relative.Winners["val"]["AP"].Value != 0.8 {
+		t.Fatalf("baseline: %+v", relative)
 	}
 	var d diagnosis
 	get("jobs/a/diagnose", &d)

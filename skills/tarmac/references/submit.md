@@ -7,6 +7,8 @@ tarmac run -b <batch_id> -n <name> --node <node_id|auto> -- <cmd...>
 tarmac run -b <batch_id> -n <step2> --after <upstream_job_id> -- <cmd...>
 ```
 
+Save `id` and `batch_id` from the submission receipt. For a batch, use `jobs[].id` and `jobs[].name`. Use `tarmac show --full <job_id>` only if you need the command or environment.
+
 Key flags:
 - `-b, --batch <id>`: batch ID (auto-generated if omitted).
 - `-n, --name <name>`: unique name in batch; reuses a stable `TARMAC_OUTPUT_DIR`.
@@ -37,7 +39,7 @@ tarmac history -t <job_id>
 - Omitted settings stay unchanged. After `--`, multiple arguments preserve their boundaries and a single string runs through the shell. Omit `--` and the command to keep the original.
 - Clear a node preference with `--node ''` or all required tags with `--require ''`. Repeat `--require` or separate tags with commas. Use `-g`/`--gpus`, `--min-vram` (MB per GPU) and `--min-disk` (GB) as for `run`.
 - Repeat `--env KEY=VALUE` or `--unset-env KEY` as needed. The last operation for each key wins. `--env KEY=` sets an empty value.
-- `history -t` summarizes revisions newest first. Match an execution's `config_revision` to the revision it used. Full `tarmac history <job_id>` JSON includes commands and job environment values. Keep secrets out of shared output.
+- `history -t` summarizes revisions newest first. Match an execution's `config_revision` to the revision it used. Full `tarmac history --full <job_id>` JSON includes commands and job environment values. Keep secrets out of shared output.
 
 For `PATCH /api/jobs/{id}`, set `expected_revision` to the job's current `config_revision`, `expected_attempt` to its `attempt`, and `expected_status` to its `status`. Use the job fields listed below except `name` and `priority`. Maps and lists replace the whole value. Recheck the job on conflict. `GET /api/jobs/{id}/revisions` returns full history.
 

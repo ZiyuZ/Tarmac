@@ -4,7 +4,7 @@
 
 `tarmac status -t` shows nodes, unarchived batch counts and jobs currently syncing, running or collecting results. Use `tarmac status -t --batch <batch_id>` to find queued or finished jobs, including those in an archived batch. Use `--all` to list all unarchived jobs.
 
-For a quick check, `tarmac status <job_id>` returns a single entry in `jobs`. Use `tarmac show <job_id>` for the configuration and execution details.
+For a quick check, `tarmac status <job_id>` returns a single entry in `jobs`. Use `tarmac show <job_id>` for execution details and `tarmac show --batch <batch_id>` for batch settings. Add `--full` to `show` or `history` only when you need commands and environment values. These can contain secrets.
 
 ## A job stays queued
 

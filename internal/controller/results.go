@@ -72,6 +72,9 @@ func (c *Controller) writeResults(w http.ResponseWriter, r *http.Request, batchO
 				writeErr(w, err)
 				return
 			}
+			if q.Get("compact") == "1" {
+				row.Compact(objective, false)
+			}
 			writeJSON(w, http.StatusOK, row)
 			return
 		}
@@ -88,6 +91,11 @@ func (c *Controller) writeResults(w http.ResponseWriter, r *http.Request, batchO
 	if err := objective.ValidateSelection(batch.Rows); err != nil {
 		writeErr(w, err)
 		return
+	}
+	if !batchOnly && q.Get("compact") == "1" {
+		for i := range batch.Rows {
+			batch.Rows[i].Compact(objective, true)
+		}
 	}
 	writeJSON(w, http.StatusOK, batch)
 }
@@ -142,6 +150,9 @@ func (c *Controller) handleCompare(w http.ResponseWriter, r *http.Request) {
 	if err := objective.ValidateSelection(rows); err != nil {
 		writeErr(w, err)
 		return
+	}
+	if q.Get("compact") == "1" {
+		out.Compact(objective, q.Get("baseline") != "")
 	}
 	writeJSON(w, http.StatusOK, out)
 }

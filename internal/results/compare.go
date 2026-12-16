@@ -31,9 +31,9 @@ type Winner struct {
 }
 
 type Comparison struct {
-	Baseline    string                       `json:"baseline"`
+	Baseline    string                       `json:"baseline,omitempty"`
 	Rows        []Row                        `json:"rows"`
-	Differences []Difference                 `json:"differences"`
+	Differences []Difference                 `json:"differences,omitzero"`
 	Winners     map[string]map[string]Winner `json:"winners,omitempty"`
 	Objective   *Winner                      `json:"objective_winner,omitempty"`
 }
@@ -153,4 +153,28 @@ func Compare(rows []Row, baseline string) (Comparison, error) {
 		result.Differences = append(result.Differences, d)
 	}
 	return result, nil
+}
+
+// Compact keeps the values used for ranking. A baseline explicitly requests
+// numeric deltas. Configuration differences are available in the full report.
+func (c *Comparison) Compact(objective *Objective, explicitBaseline bool) {
+	for i := range c.Rows {
+		c.Rows[i].Compact(objective, true)
+		c.Rows[i].Best = nil
+	}
+	if objective != nil {
+		c.Winners = nil
+	}
+	if !explicitBaseline {
+		c.Differences = nil
+		c.Baseline = ""
+		return
+	}
+	for i := range c.Differences {
+		d := &c.Differences[i]
+		d.Changed = nil
+		if objective != nil {
+			d.Metrics = nil
+		}
+	}
 }

@@ -76,7 +76,7 @@ type Row struct {
 	JobName      string               `json:"job_name"`
 	Status       model.JobStatus      `json:"status"`
 	Node         string               `json:"node,omitempty"`
-	PhaseMetrics Samples              `json:"phase_metrics"`
+	PhaseMetrics Samples              `json:"phase_metrics,omitzero"`
 	BatchID      string               `json:"batch_id"`
 	Attempt      int                  `json:"attempt"`
 	ExecutionID  string               `json:"execution_id,omitempty"`
@@ -211,4 +211,20 @@ func (o *Objective) ValidateSelection(rows []Row) error {
 		}
 	}
 	return fmt.Errorf("%w: no observations for %s/%s in the current executions", model.ErrInvalidInput, o.Phase, o.Key)
+}
+
+// Compact keeps a single job's artifacts available for retrieval. With an
+// objective, report the selected observation without mixing in other steps.
+func (r *Row) Compact(objective *Objective, bulk bool) {
+	r.Config = nil
+	if bulk {
+		r.Artifacts = nil
+		r.ExecutionID = ""
+	}
+	if len(r.PhaseMetrics) == 0 || objective != nil {
+		r.PhaseMetrics = nil
+	}
+	if objective != nil {
+		r.Best = nil
+	}
 }

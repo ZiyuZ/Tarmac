@@ -142,7 +142,10 @@ func TestJobHistory(t *testing.T) {
 		fmt.Fprintln(w, history)
 	}))
 	defer server.Close()
-	if got := runCLI(t, "history", "-a", server.URL, "j"); strings.TrimSpace(got) != history {
+	if got := runCLI(t, "history", "-a", server.URL, "j"); strings.Contains(got, "secret") || !strings.Contains(got, `"attempts":[1,2]`) {
+		t.Fatalf("unexpected history summary %s", got)
+	}
+	if got := runCLI(t, "history", "--full", "-a", server.URL, "j"); strings.TrimSpace(got) != history {
 		t.Fatalf("unexpected history %s", got)
 	}
 	if got := runCLI(t, "-a", server.URL, "history", "-t", "j"); strings.Contains(got, "secret") || !strings.Contains(got, "1, 2") {

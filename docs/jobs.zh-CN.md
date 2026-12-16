@@ -112,6 +112,8 @@ tarmac history -t <job_id>
 
 `tarmac result <job_id>` 返回本次执行的指标、结论和产物。对于[上报了指标](reporting.zh-CN.md)的任务，可以用 `tarmac compare --objective val/loss --goal min <batch_id>` 对比同批实验。
 
+为 `compare` 加上 `--baseline <job_id>` 查看数值差异。需要上报的配置和全部指标汇总时，为 `result` 或 `compare` 加上 `--full`。
+
 重试后，先用 `tarmac logs --list-attempts <job_id>` 查看执行历史，再用 `tarmac logs --attempt 1 --tail 40 <job_id>` 查看第一次执行的最后 40 行日志。运行 `tarmac pull -o ./out <job_id>` 拉取文件。多次执行会共用输出目录，请确认文件来自哪次执行。
 
 比较时至少需要两个任务。上面的示例只打印文本。对比验证损失时，请选择上报了 `val/loss` 的实验批次。指定目标可以查看该指标最优时的整组观测，各列单独的最优值可能来自不同轮次。

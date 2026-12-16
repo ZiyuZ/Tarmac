@@ -1241,6 +1241,15 @@ func (s *Store) ListCurrentJobReports(ctx context.Context, jobID string, afterID
 	return s.listJobReports(ctx, jobID, afterID, includeMessages, true)
 }
 
+// CountCurrentJobMetrics uses the same scope as the default metrics endpoint.
+func (s *Store) CountCurrentJobMetrics(ctx context.Context, jobID string) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM job_metrics m JOIN jobs j ON j.id=m.job_id
+		WHERE m.job_id=? AND j.execution_id<>'' AND m.execution_id=j.execution_id
+		AND m.metrics_json NOT IN ('', 'null', '{}')`, jobID).Scan(&n)
+	return n, err
+}
+
 func (s *Store) listJobReports(ctx context.Context, jobID string, afterID int64, includeMessages, current bool) ([]*model.JobMetric, error) {
 	query := `SELECT m.id, m.job_id, COALESCE(m.execution_id, ''), COALESCE(m.report_index, 0),
 		COALESCE(m.phase, ''), m.step, m.percent, COALESCE(m.message, ''), m.metrics_json, m.config_json, m.conclusion, m.created_at

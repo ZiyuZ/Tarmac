@@ -58,7 +58,7 @@ func TestCLISettingsAndJobRetryOverride(t *testing.T) {
 		}
 		var job model.Job
 		raw := runCLI(t, "-a", addr, "run", "--node", "not-registered", "--work-dir", t.TempDir(), "--", "true")
-		if err := json.Unmarshal([]byte(raw), &job); err != nil || job.MaxRetries != n {
+		if err := json.Unmarshal([]byte(raw), &job); err != nil || readSubmittedJob(t, addr, job.ID).MaxRetries != n {
 			t.Fatal(raw, err)
 		}
 		runCLI(t, "-a", addr, "edit", "--retries", strconv.Itoa(2-n), job.ID)

@@ -15,7 +15,7 @@ func cmdResults(command string, args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet(command, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var address, objective, goal, baseline string
-	var text bool
+	var text, full bool
 	fs.StringVar(&address, "address", "", "Controller URL")
 	fs.StringVar(&address, "a", "", "Controller URL")
 	fs.BoolVar(&text, "text", false, "Print a human-readable report")
@@ -24,6 +24,7 @@ func cmdResults(command string, args []string, stdout, stderr io.Writer) error {
 	if command == "diagnose" {
 		target = "<job_id>"
 	} else {
+		fs.BoolVar(&full, "full", false, "Include reported configuration, all metric summaries and comparison details")
 		fs.StringVar(&objective, "objective", "", "Select an observed row by phase/metric, e.g. val/loss")
 		fs.StringVar(&goal, "goal", "", "min or max (required for an unfamiliar objective)")
 	}
@@ -40,6 +41,9 @@ func cmdResults(command string, args []string, stdout, stderr io.Writer) error {
 	}
 	path := "/api/results/" + url.PathEscape(fs.Arg(0))
 	q := url.Values{}
+	if command != "diagnose" && !full {
+		q.Set("compact", "1")
+	}
 	if objective != "" {
 		q.Set("objective", objective)
 	}

@@ -13,9 +13,9 @@ func TestResultCommands(t *testing.T) {
 		args []string
 		uri  string
 	}{
-		{[]string{"result", "--objective", "eval/quality", "--goal", "max", "a"}, "/api/results/a?goal=max&objective=eval%2Fquality"},
-		{[]string{"compare", "--baseline", "b", "a", "b"}, "/api/compare?baseline=b&id=a&id=b"},
-		{[]string{"compare", "batch"}, "/api/compare?id=batch"},
+		{[]string{"result", "--full", "--objective", "eval/quality", "--goal", "max", "a"}, "/api/results/a?goal=max&objective=eval%2Fquality"},
+		{[]string{"compare", "--full", "--baseline", "b", "a", "b"}, "/api/compare?baseline=b&id=a&id=b"},
+		{[]string{"compare", "--full", "batch"}, "/api/compare?id=batch"},
 		{[]string{"diagnose", "a"}, "/api/jobs/a/diagnose"},
 	} {
 		t.Run(tc.uri, func(t *testing.T) {

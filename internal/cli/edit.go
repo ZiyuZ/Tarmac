@@ -152,19 +152,20 @@ func cmdHistory(args []string, stdout, stderr io.Writer) error {
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "Usage:", usage)
-		fmt.Fprintln(stderr, "Newest first. JSON includes commands and environment values. Use -t to omit them.")
+		fmt.Fprintln(stderr, "Newest first. Use --full only when you need the configuration.")
 		fs.PrintDefaults()
 	}
 	var address string
 	var text bool
 	fs.StringVar(&address, "address", "", "Controller URL")
 	fs.StringVar(&address, "a", "", "Shorthand for --address")
+	full := fs.Bool("full", false, "Include commands and environment values (JSON only)")
 	fs.BoolVar(&text, "text", false, "Show revision numbers, creation times and attempts only")
 	fs.BoolVar(&text, "t", false, "Shorthand for --text")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if fs.NArg() != 1 || strings.TrimSpace(fs.Arg(0)) == "" {
+	if fs.NArg() != 1 || strings.TrimSpace(fs.Arg(0)) == "" || (text && *full) {
 		return fmt.Errorf("usage: %s", usage)
 	}
 	var rows []struct {
@@ -176,9 +177,12 @@ func cmdHistory(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if !text {
+	if *full {
 		_, err = stdout.Write(raw)
 		return err
+	}
+	if !text {
+		return json.NewEncoder(stdout).Encode(rows)
 	}
 	tw := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "REVISION\tCREATED\tATTEMPTS")

@@ -34,6 +34,9 @@ func TestRunEnvironmentOutput(t *testing.T) {
 	if out := runCLI(t, append(args, "-t", "--", "true")...); !strings.Contains(out, "Submitted job j") || strings.Contains(out, "secret") {
 		t.Fatalf("unexpected summary: %q", out)
 	}
+	if got := runCLI(t, append(args, "--", "true")...); strings.Contains(got, "secret") || !strings.Contains(got, `"id":"j"`) {
+		t.Fatalf("unexpected receipt %s", got)
+	}
 	var out, stderr bytes.Buffer
 	if Run(append(args, "-n", "conflict", "--", "true"), &out, &stderr) == 0 || out.Len() > 0 || !strings.Contains(stderr.String(), "duplicate name") || strings.Contains(stderr.String(), "secret") {
 		t.Fatalf("unexpected failure output: %q %q", out.String(), stderr.String())
@@ -76,6 +79,15 @@ func TestRunDirectoryDefaults(t *testing.T) {
 	}
 }
 
+func readSubmittedJob(t *testing.T, addr, id string) model.Job {
+	t.Helper()
+	var got model.Job
+	if _, _, err := newAPIClient(addr).doJSON(t.Context(), http.MethodGet, "/api/jobs/"+id, nil, &got); err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
 func TestJobOptionsRoundTrip(t *testing.T) {
 	addr := startCLIEnv(t)
 	project := t.TempDir()
@@ -83,7 +95,7 @@ func TestJobOptionsRoundTrip(t *testing.T) {
 		"--clean", "--inject-python", "--collect", "*.json", "--env", "KEY=a", "--env", "KEY=b=c", "--", "true")
 	raw := runCLI(t, "-a", addr, "run", "--node", "absent", "-b", "workspace", "-n", "second", "--", "true")
 	var second model.Job
-	if err := json.Unmarshal([]byte(raw), &second); err != nil || second.WorkDir != project {
+	if err := json.Unmarshal([]byte(raw), &second); err != nil || readSubmittedJob(t, addr, second.ID).WorkDir != project {
 		t.Fatalf("expected append to inherit %q: %s %v", project, raw, err)
 	}
 	runCLI(t, "-a", addr, "edit", "--after", "first", "-w", "", second.ID)
@@ -95,12 +107,12 @@ func TestJobOptionsRoundTrip(t *testing.T) {
 		}
 		var replay struct{ Jobs []model.Job }
 		raw := runCLI(t, "-a", addr, "submit", path)
-		if err := json.Unmarshal([]byte(raw), &replay); err != nil || len(replay.Jobs) != 2 {
+		if err := json.Unmarshal([]byte(raw), &replay); err != nil || len(replay.Jobs) != 2 || strings.Contains(raw, `"env"`) || strings.Contains(raw, `"command"`) {
 			t.Fatalf("%s round trip: %s %v", format, raw, err)
 		}
 		jobs := make(map[string]model.Job)
 		for _, j := range replay.Jobs {
-			jobs[j.Name] = j
+			jobs[j.Name] = readSubmittedJob(t, addr, j.ID)
 		}
 		first, second := jobs["first"], jobs["second"]
 		if first.WorkDir != project || !first.CleanWorkspace || !first.InjectPython || first.Env["KEY"] != "b=c" || first.CollectGlob != "*.json" {
@@ -118,8 +130,18 @@ func TestClearJobOptions(t *testing.T) {
 	raw := runCLI(t, "-a", addr, "run", "--node", "absent", "-b", "clear", "--work-dir", "",
 		"--after", "first", "--require", "local", "--env", "A=1", "--", "true")
 	var job model.Job
-	if err := json.Unmarshal([]byte(raw), &job); err != nil || job.WorkDir != "" || len(job.DependsOn) != 1 || len(job.RequireTags) != 1 || job.Env["A"] != "1" {
-		t.Fatalf("expected explicit empty work_dir and initial options: %s %v", raw, err)
+	if err := json.Unmarshal([]byte(raw), &job); err != nil {
+		t.Fatal(err)
+	}
+	if summary := runCLI(t, "-a", addr, "show", job.ID); strings.Contains(summary, `"env"`) || strings.Contains(summary, `"command"`) || !strings.Contains(summary, `"work_dir":""`) {
+		t.Fatalf("unexpected job summary %s", summary)
+	}
+	if full := runCLI(t, "-a", addr, "show", "--full", job.ID); !strings.Contains(full, `"env":{"A":"1"}`) || !strings.Contains(full, `"metrics_count":0`) {
+		t.Fatalf("unexpected full config %s", full)
+	}
+	job = readSubmittedJob(t, addr, job.ID)
+	if job.WorkDir != "" || len(job.DependsOn) != 1 || len(job.RequireTags) != 1 || job.Env["A"] != "1" {
+		t.Fatalf("expected explicit empty work_dir and initial options: %s", raw)
 	}
 	runCLI(t, "-a", addr, "edit", "--after=", "--require=", "--unset-env", "A", job.ID)
 	var got model.Job
@@ -148,6 +170,9 @@ func TestSubmitRelativeDirectories(t *testing.T) {
 		var resp struct{ Jobs []model.Job }
 		if err := json.Unmarshal([]byte(runCLI(t, "-a", addr, "submit", file)), &resp); err != nil {
 			t.Fatal(err)
+		}
+		for i, j := range resp.Jobs {
+			resp.Jobs[i] = readSubmittedJob(t, addr, j.ID)
 		}
 		return resp.Jobs
 	}

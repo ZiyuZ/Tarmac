@@ -415,7 +415,7 @@ func TestCLIShorthandFlags(t *testing.T) {
 	if err := json.Unmarshal([]byte(runOut), &job); err != nil {
 		t.Fatalf("unmarshal run output: %v (%s)", err, runOut)
 	}
-	if job.BatchID != "short-b1" || job.Name != "short-job" || job.GPUs != 0 {
+	if job.BatchID != "short-b1" || job.Name != "short-job" || readSubmittedJob(t, serverURL, job.ID).GPUs != 0 {
 		t.Fatalf("unexpected job fields from short flags: %+v", job)
 	}
 
@@ -490,7 +490,7 @@ func TestCLIDirectWorkerEnrollAndReorder(t *testing.T) {
 	j2OK := false
 	for time.Now().Before(deadline) {
 		showOut := runCLI(t, "show", "-a", serverURL, j2.ID)
-		if strings.Contains(showOut, `"status": "succeeded"`) {
+		if strings.Contains(showOut, `"status":"succeeded"`) {
 			j2OK = true
 			break
 		}

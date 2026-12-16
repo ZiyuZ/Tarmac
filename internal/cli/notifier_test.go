@@ -124,6 +124,10 @@ func TestEditBatchRecipientAndShow(t *testing.T) {
 			Jobs  []model.Job
 		}
 		out = runCLI(t, "-a", addr, "show", "--batch", "exp")
+		if err := json.Unmarshal([]byte(out), &shown); err != nil || shown.Batch != updated || shown.Jobs != nil {
+			t.Fatalf("batch settings: %s, %v", out, err)
+		}
+		out = runCLI(t, "-a", addr, "show", "--batch", "--full", "exp")
 		if err := json.Unmarshal([]byte(out), &shown); err != nil || shown.Batch != updated || len(shown.Jobs) != 1 ||
 			shown.Jobs[0].ID != job.ID || shown.Jobs[0].Status != model.JobStatusQueued {
 			t.Fatalf("show after edit: %s, %v", out, err)

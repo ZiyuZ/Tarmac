@@ -40,10 +40,19 @@ func TestCancelAcknowledgement(t *testing.T) {
 						t.Errorf("expected acknowledgment by %q, got %s (%v)", tc.want, body, err)
 					}
 				}
-				_, _ = w.Write([]byte("{}"))
+				if tc.action == "retry" {
+					_, _ = w.Write([]byte(`{"id":"job1","status":"queued","command":["secret"],"env":{"TOKEN":"secret"}}`))
+					return
+				}
+				w.WriteHeader(http.StatusAccepted)
+				_, _ = w.Write([]byte(`{"job_id":"job1","status":"cancelling"}`))
 			}))
 			defer server.Close()
-			if got := runCLI(t, "-a", server.URL, tc.action, "job1"); got != "{}\n" {
+			want := `{"id":"job1","status":"cancelling"}`
+			if tc.action == "retry" {
+				want = `{"id":"job1","status":"queued"}`
+			}
+			if got := runCLI(t, "-a", server.URL, tc.action, "job1"); got != want+"\n" {
 				t.Fatalf("expected controller response, got %q", got)
 			}
 		})

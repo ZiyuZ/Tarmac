@@ -112,6 +112,8 @@ Omit `--` and the command to keep the current command. Each execution records th
 
 `tarmac result <job_id>` returns the current attempt’s measurements, conclusion and artifacts. For jobs that [report metrics](reporting.md), compare runs with `tarmac compare --objective val/loss --goal min <batch_id>`.
 
+Add `--baseline <job_id>` to `compare` for numeric differences. Use `--full` with `result` or `compare` for reported configuration and all metric summaries.
+
 After a retry, use `tarmac logs --list-attempts <job_id>` and `tarmac logs --attempt 1 --tail 40 <job_id>` to inspect the first execution. Retrieve files with `tarmac pull -o ./out <job_id>`. Retries share the output directory, so check which attempt wrote the files.
 
 Comparison requires at least two jobs. The example above only prints text. For validation loss, choose a batch that reported `val/loss`. An objective selects a whole observation at its best value. Individual column extrema may come from different epochs.

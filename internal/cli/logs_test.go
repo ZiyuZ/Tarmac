@@ -33,7 +33,7 @@ func TestCLILogFiltersEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	for deadline := time.Now().Add(5 * time.Second); ; {
-		if strings.Contains(runCLI(t, "show", "-a", controller, job.ID), `"status": "succeeded"`) {
+		if strings.Contains(runCLI(t, "show", "-a", controller, job.ID), `"status":"succeeded"`) {
 			break
 		}
 		if time.Now().After(deadline) {

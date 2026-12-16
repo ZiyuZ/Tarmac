@@ -4,7 +4,7 @@
 
 用 `tarmac status -t` 查看节点、未归档批次的状态统计，以及正在同步、运行或收集结果的任务。用 `tarmac status -t --batch <batch_id>` 查找排队中或已结束的任务，已归档批次也可查询。加 `--all` 可列出所有未归档任务。
 
-查询单个任务用 `tarmac status <job_id>`，结果在 `jobs[0]`。需要配置和执行详情时再用 `tarmac show <job_id>`。
+查询单个任务用 `tarmac status <job_id>`，结果在 `jobs[0]`。用 `tarmac show <job_id>` 查看执行详情，用 `tarmac show --batch <batch_id>` 核对批次配置。需要查看命令和环境变量时，再为 `show` 或 `history` 加上 `--full`。这些内容可能包含密钥。
 
 ## 任务一直在排队
 

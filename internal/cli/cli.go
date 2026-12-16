@@ -366,6 +366,16 @@ func (s *stringSliceFlag) Set(v string) error {
 	return nil
 }
 
+// Job receipts intentionally exclude the command, environment and run payload.
+type jobReceipt struct {
+	ID             string          `json:"id,omitempty"`
+	BatchID        string          `json:"batch_id,omitempty"`
+	Name           string          `json:"name,omitempty"`
+	Status         model.JobStatus `json:"status"`
+	Attempt        int             `json:"attempt,omitempty"`
+	ConfigRevision int             `json:"config_revision,omitempty"`
+}
+
 func cmdRun(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -378,7 +388,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 	flags := addJobFlags(fs, false)
 	callback := addSubmissionCallbacks(fs, "tarmac run [flags] -- command ...", "tarmac run --notify-self -- uv run python train.py")
 	onFailure := fs.String("on-failure", "", "Batch failure policy (continue|stop_batch, default from controller)")
-	textOut := fs.Bool("text", false, "Show only a summary (default JSON includes command and environment)")
+	textOut := fs.Bool("text", false, "Human-readable submission receipt (default: JSON)")
 	fs.BoolVar(textOut, "t", false, "Shorthand for --text")
 
 	if err := fs.Parse(args); err != nil {
@@ -425,8 +435,8 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 		}
 	}
 	client := newAPIClient(*address)
-	var job model.Job
-	_, raw, err := client.doJSON(context.Background(), http.MethodPost, "/api/jobs", payload, &job)
+	var job jobReceipt
+	_, _, err = client.doJSON(context.Background(), http.MethodPost, "/api/jobs", payload, &job)
 	if err != nil {
 		return err
 	}
@@ -434,8 +444,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 		fmt.Fprintf(stdout, "Submitted job %s (name=%s, batch=%s, status=%s)\n", job.ID, job.Name, job.BatchID, job.Status)
 		return nil
 	}
-	fmt.Fprintln(stdout, string(raw))
-	return nil
+	return json.NewEncoder(stdout).Encode(job)
 }
 
 type batchSubmitJobDoc struct {
@@ -498,7 +507,7 @@ the file's project_dir, then the stored batch directory. Appending keeps the bat
 Set work_dir: "" to skip project sync for a job.`, "tarmac submit --notify-self batch.yaml")
 	address := fs.String("address", "", "Controller URL")
 	fs.StringVar(address, "a", "", "Shorthand for --address")
-	textOut := fs.Bool("text", false, "Show only a summary (default JSON includes command and environment)")
+	textOut := fs.Bool("text", false, "Human-readable submission receipt (default: JSON)")
 	fs.BoolVar(textOut, "t", false, "Shorthand for --text")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -531,9 +540,9 @@ Set work_dir: "" to skip project sync for a job.`, "tarmac submit --notify-self 
 	client := newAPIClient(*address)
 	var resp struct {
 		BatchID string       `json:"batch_id"`
-		Jobs    []*model.Job `json:"jobs"`
+		Jobs    []jobReceipt `json:"jobs"`
 	}
-	_, raw, err := client.doJSON(context.Background(), http.MethodPost, "/api/batches/submit", doc, &resp)
+	_, _, err = client.doJSON(context.Background(), http.MethodPost, "/api/batches/submit", doc, &resp)
 	if err != nil {
 		return err
 	}
@@ -541,8 +550,7 @@ Set work_dir: "" to skip project sync for a job.`, "tarmac submit --notify-self 
 		fmt.Fprintf(stdout, "Submitted batch %s (%d jobs)\n", resp.BatchID, len(resp.Jobs))
 		return nil
 	}
-	fmt.Fprintln(stdout, string(raw))
-	return nil
+	return json.NewEncoder(stdout).Encode(resp)
 }
 
 func cmdExport(args []string, stdout, stderr io.Writer) error {
@@ -644,6 +652,7 @@ func cmdExport(args []string, stdout, stderr io.Writer) error {
 func cmdShow(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("show", flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	full := fs.Bool("full", false, "Include complete job records with commands and environment values (JSON only)")
 	batch := fs.Bool("batch", false, "Look up a batch directly, including its notifier_ref and notify_on")
 	address := fs.String("address", "", "Controller URL")
 	fs.StringVar(address, "a", "", "Shorthand for --address")
@@ -652,35 +661,37 @@ func cmdShow(args []string, stdout, stderr io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if fs.NArg() != 1 {
-		return fmt.Errorf("usage: tarmac show [--batch] [--text] <id>")
+	if fs.NArg() != 1 || *textOut && *full {
+		return fmt.Errorf("usage: tarmac show [--batch] [--text | --full] <id>")
 	}
 	id := fs.Arg(0)
 
 	client := newAPIClient(*address)
 	ctx := context.Background()
 	if *batch {
-		return showBatch(ctx, client, id, *textOut, stdout)
+		return showBatch(ctx, client, id, *textOut, *full, stdout)
 	}
 
 	var job model.Job
 	code, _, err := client.doJSON(ctx, http.MethodGet, "/api/jobs/"+url.PathEscape(id), nil, &job)
 	if err == nil {
-		var metrics []*model.JobMetric
-		if _, _, err := client.doJSON(ctx, http.MethodGet, "/api/jobs/"+url.PathEscape(id)+"/metrics", nil, &metrics); err != nil {
-			return fmt.Errorf("load job metrics: %w", err)
-		}
 		if !*textOut {
-			b, _ := json.MarshalIndent(map[string]any{
-				"job":           job,
-				"metrics_count": len(metrics),
-			}, "", "  ")
-			fmt.Fprintln(stdout, string(b))
-			return nil
+			if *full {
+				var count struct {
+					Count int `json:"count"`
+				}
+				if _, _, err := client.doJSON(ctx, http.MethodGet, "/api/jobs/"+url.PathEscape(id)+"/metrics?count=1", nil, &count); err != nil {
+					return fmt.Errorf("load job metrics: %w", err)
+				}
+				return json.NewEncoder(stdout).Encode(map[string]any{"job": job, "metrics_count": count.Count})
+			}
+			return writeJobSummary(stdout, &job)
 		}
-		fmt.Fprintf(stdout, "Job: %s (%s)\nBatch: %s\nStatus: %s\nNode: %s GPUs: %v\nGit: %s (dirty=%v)\nMetrics: %d\nArtifacts: %d\n",
-			job.ID, job.Name, job.BatchID, job.Status, job.AssignedNode, job.AssignedGPUs,
-			job.GitCommit, job.GitDirty, len(metrics), len(job.Artifacts))
+		fmt.Fprintf(stdout, "Job: %s (%s)\nBatch: %s\nStatus: %s\nNode: %s GPUs: %v\nArtifacts: %d\n",
+			job.ID, job.Name, job.BatchID, job.Status, job.AssignedNode, job.AssignedGPUs, len(job.Artifacts))
+		if job.GitCommit != "" {
+			fmt.Fprintf(stdout, "Git: %s (dirty=%v)\n", job.GitCommit, job.GitDirty)
+		}
 		for _, reason := range job.QueueReasons {
 			fmt.Fprintf(stdout, "Waiting: %s %s %s\n", reason.Node, reason.Code, reason.Detail)
 		}
@@ -692,11 +703,15 @@ func cmdShow(args []string, stdout, stderr io.Writer) error {
 	if code != http.StatusNotFound {
 		return err
 	}
-	return showBatch(ctx, client, id, *textOut, stdout)
+	return showBatch(ctx, client, id, *textOut, *full, stdout)
 }
 
-func showBatch(ctx context.Context, client *apiClient, id string, textOut bool, stdout io.Writer) error {
-	_, raw, err := client.doJSON(ctx, http.MethodGet, "/api/batches/"+url.PathEscape(id), nil, nil)
+func showBatch(ctx context.Context, client *apiClient, id string, textOut, full bool, stdout io.Writer) error {
+	path := "/api/batches/" + url.PathEscape(id)
+	if !full {
+		path += "?compact=1"
+	}
+	_, raw, err := client.doJSON(ctx, http.MethodGet, path, nil, nil)
 	if err != nil {
 		return err
 	}
@@ -709,6 +724,48 @@ func showBatch(ctx context.Context, client *apiClient, id string, textOut bool, 
 	}
 	_, err = fmt.Fprintln(stdout, strings.TrimSpace(string(raw)))
 	return err
+}
+
+func writeJobSummary(stdout io.Writer, j *model.Job) error {
+	job := map[string]any{
+		"id": j.ID, "name": j.Name, "batch_id": j.BatchID, "status": j.Status, "attempt": j.Attempt,
+		"config_revision": j.ConfigRevision, "max_retries": j.MaxRetries, "work_dir": j.WorkDir, "node_req": j.NodeReq, "gpus": j.GPUs,
+	}
+	if j.OutputDir != "" {
+		job["output_dir"] = j.OutputDir
+	}
+	if j.AssignedNode != "" {
+		job["assigned_node"] = j.AssignedNode
+	}
+	if j.ExecutionID != "" {
+		job["execution_id"] = j.ExecutionID
+	}
+	if j.ExitCode != nil {
+		job["exit_code"] = j.ExitCode
+	}
+	if j.FailureReason != "" {
+		job["failure_reason"] = j.FailureReason
+	}
+	if len(j.QueueReasons) > 0 {
+		job["queue_reasons"] = j.QueueReasons
+	}
+	if len(j.DependsOn) > 0 {
+		job["depends_on"] = j.DependsOn
+	}
+	if j.GitCommit != "" {
+		job["git_commit"], job["git_dirty"] = j.GitCommit, j.GitDirty
+	}
+	if j.SyncSummary != nil {
+		summary := *j.SyncSummary
+		summary.Uploaded, summary.Deleted = nil, nil
+		job["sync_summary"] = summary
+	}
+	if j.Progress != nil {
+		progress := *j.Progress
+		progress.Metrics = nil
+		job["progress"] = progress
+	}
+	return json.NewEncoder(stdout).Encode(map[string]any{"job": job})
 }
 
 func cmdLogs(args []string, stdout, stderr io.Writer) error {
@@ -858,7 +915,7 @@ func cmdSimpleJobAction(action string, args []string, stdout, stderr io.Writer) 
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if fs.NArg() < 1 {
+	if fs.NArg() != 1 {
 		return fmt.Errorf("usage: tarmac %s <job_id>", action)
 	}
 	id := fs.Arg(0)
@@ -869,12 +926,19 @@ func cmdSimpleJobAction(action string, args []string, stdout, stderr io.Writer) 
 			body = map[string]string{"acknowledged_by": ref}
 		}
 	}
-	_, raw, err := client.doJSON(context.Background(), http.MethodPost, fmt.Sprintf("/api/jobs/%s/%s", url.PathEscape(id), action), body, nil)
+	var receipt jobReceipt
+	_, _, err := client.doJSON(context.Background(), http.MethodPost, fmt.Sprintf("/api/jobs/%s/%s", url.PathEscape(id), action), body, &receipt)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintln(stdout, string(raw))
-	return nil
+	// An accepted asynchronous cancellation only carries job_id and status.
+	if receipt.ID == "" && receipt.Status == "cancelling" {
+		receipt.ID = id
+	}
+	if receipt.ID != id || receipt.Status == "" {
+		return fmt.Errorf("unexpected %s receipt, check tarmac status %s", action, id)
+	}
+	return json.NewEncoder(stdout).Encode(receipt)
 }
 
 func cmdReorder(args []string, stdout, stderr io.Writer) error {
