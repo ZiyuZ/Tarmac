@@ -852,14 +852,14 @@ func insertJob(ctx context.Context, db executor, j *model.Job) error {
 			id, batch_id, name, command_json, work_dir, clean_workspace, inject_python, node_req, require_tags_json,
 			gpus, min_vram_mb, min_disk_gb, collect_glob, env_json, priority, status,
 			assigned_node, assigned_gpus_json, execution_id, attempt, max_retries,
-			exit_code, failure_reason, git_commit, git_dirty, git_diff, sync_summary_json,
+			exit_code, failure_reason, git_commit, git_dirty, sync_summary_json,
 			storage_id, output_dir, artifacts_json, progress_json,
 			started_at, finished_at, created_at, updated_at, config_revision, retry_base, workspace_cleaned
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		j.ID, j.BatchID, j.Name, cmdJSON, j.WorkDir, boolToInt(j.CleanWorkspace), j.InjectPython, j.NodeReq, reqTagsJSON,
 		j.GPUs, j.MinVRAMMB, j.MinDiskGB, j.CollectGlob, envJSON, j.Priority, string(j.Status),
 		j.AssignedNode, assignedGPUsJSON, j.ExecutionID, j.Attempt, j.MaxRetries,
-		exitCode, j.FailureReason, j.GitCommit, boolToInt(j.GitDirty), j.GitDiff, syncSummaryJSON,
+		exitCode, j.FailureReason, j.GitCommit, boolToInt(j.GitDirty), syncSummaryJSON,
 		j.StorageID, j.OutputDir, artifactsJSON, progressJSON,
 		j.StartedAt, j.FinishedAt, j.CreatedAt, j.UpdatedAt, j.ConfigRevision, j.RetryBase, j.WorkspaceCleaned,
 	)
@@ -876,7 +876,7 @@ const jobSelectCols = `
 	id, batch_id, name, command_json, work_dir, clean_workspace, inject_python, node_req, require_tags_json,
 	gpus, min_vram_mb, min_disk_gb, collect_glob, env_json, priority, status,
 	assigned_node, assigned_gpus_json, execution_id, attempt, max_retries,
-	exit_code, failure_reason, git_commit, git_dirty, git_diff, sync_summary_json,
+	exit_code, failure_reason, git_commit, git_dirty, sync_summary_json,
 	storage_id, output_dir, artifacts_json, progress_json,
 	started_at, finished_at, created_at, updated_at, silent_cancel, config_revision, retry_base, workspace_cleaned,
 	CASE WHEN status IN ('queued','syncing') THEN (SELECT paused FROM batches WHERE id = jobs.batch_id) ELSE 0 END`
@@ -1003,13 +1003,13 @@ func updateJob(ctx context.Context, db executor, j *model.Job) error {
 		UPDATE jobs SET
 			workspace_cleaned = ?, status = ?, assigned_node = ?, assigned_gpus_json = ?,
 			execution_id = ?, attempt = ?, retry_base = ?, exit_code = ?, failure_reason = ?,
-			git_commit = ?, git_dirty = ?, git_diff = ?, sync_summary_json = ?, storage_id = ?, output_dir = ?, artifacts_json = ?,
+			git_commit = ?, git_dirty = ?, sync_summary_json = ?, storage_id = ?, output_dir = ?, artifacts_json = ?,
 			progress_json = ?, started_at = ?, finished_at = ?, updated_at = ?,
 			silent_cancel = CASE WHEN ? THEN 0 WHEN ? THEN 1 ELSE silent_cancel END
 		WHERE id = ? AND config_revision = ?`,
 		j.WorkspaceCleaned, string(j.Status), j.AssignedNode, assignedGPUsJSON,
 		j.ExecutionID, j.Attempt, j.RetryBase, exitCode, j.FailureReason,
-		j.GitCommit, boolToInt(j.GitDirty), j.GitDiff, syncSummaryJSON, j.StorageID, j.OutputDir, artifactsJSON,
+		j.GitCommit, boolToInt(j.GitDirty), syncSummaryJSON, j.StorageID, j.OutputDir, artifactsJSON,
 		progressJSON, j.StartedAt, j.FinishedAt, j.UpdatedAt,
 		j.Status == model.JobStatusQueued && j.ExecutionID == "", j.CancelAcknowledged(), j.ID, j.ConfigRevision,
 	)
@@ -1037,7 +1037,7 @@ func scanJob(row scanner) (*model.Job, error) {
 		&j.ID, &j.BatchID, &j.Name, &cmdJSON, &j.WorkDir, &cleanWorkspace, &j.InjectPython, &j.NodeReq, &reqTagsJSON,
 		&j.GPUs, &j.MinVRAMMB, &j.MinDiskGB, &j.CollectGlob, &envJSON, &j.Priority, &status,
 		&j.AssignedNode, &assignedGPUsJSON, &j.ExecutionID, &j.Attempt, &j.MaxRetries,
-		&exitCode, &j.FailureReason, &j.GitCommit, &gitDirty, &j.GitDiff, &syncSummaryJSON,
+		&exitCode, &j.FailureReason, &j.GitCommit, &gitDirty, &syncSummaryJSON,
 		&j.StorageID, &j.OutputDir, &artifactsJSON, &progressJSON,
 		&j.StartedAt, &j.FinishedAt, &j.CreatedAt, &j.UpdatedAt, &j.SilentCancel, &j.ConfigRevision, &j.RetryBase, &j.WorkspaceCleaned, &j.BatchPaused,
 	)

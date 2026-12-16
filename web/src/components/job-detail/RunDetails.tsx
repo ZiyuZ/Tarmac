@@ -4,7 +4,7 @@ import { CommandBlock } from './CommandBlock';
 import { EditJobDialog } from './EditJobDialog';
 import { JobHistoryDialog } from './JobHistoryDialog';
 import { Hint } from '../ui/tooltip';
-import { History, GitCommit, Pencil, Terminal } from 'lucide-react';
+import { History, Pencil, Terminal } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import type { Job, Node } from '../../types';
 import { formatTimestamp } from '../../utils';
@@ -64,6 +64,17 @@ export function RunDetails({ job, nodes, selectedRevision, onRefresh, purgePendi
                 <dd>{formatTimestamp(job.started_at)}</dd>
               </>
             )}
+            {job.git_commit && (
+              <>
+                <dt>{t.jobDetail.commit}</dt>
+                <dd className="flex flex-wrap items-center justify-end gap-2">
+                  {job.git_dirty && <Badge variant="warning">{t.jobDetail.uncommitted}</Badge>}
+                  <Hint text={job.git_commit}>
+                    <code tabIndex={0}>{job.git_commit.slice(0, 10)}</code>
+                  </Hint>
+                </dd>
+              </>
+            )}
           </dl>
           <CommandBlock command={job.command} />
           <div className="flex flex-wrap items-center justify-end gap-2">
@@ -76,29 +87,6 @@ export function RunDetails({ job, nodes, selectedRevision, onRefresh, purgePendi
               </Button>
             )}
           </div>
-          {job.git_commit && (
-            <details>
-              <summary className="cursor-pointer text-[var(--text-secondary)]">
-                <GitCommit className="mx-1 inline-block size-3.5" />
-                <span className="font-mono">{job.git_commit.slice(0, 10)}</span>
-                {job.git_dirty && (
-                  <Badge variant="warning" className="ml-2 rounded px-1.5 py-0 text-[10px]">
-                    {t.jobDetail.dirtyDiff}
-                  </Badge>
-                )}
-              </summary>
-              <div className="my-2 break-all font-mono text-[11px] text-[var(--text-muted)]">
-                {t.jobDetail.commit} · {job.git_commit}
-              </div>
-              {job.git_diff ? (
-                <pre className="max-h-48 overflow-auto font-mono text-[11px] leading-relaxed">
-                  {job.git_diff}
-                </pre>
-              ) : (
-                <div className="text-[11px] text-[var(--text-muted)]">{t.jobDetail.cleanTree}</div>
-              )}
-            </details>
-          )}
         </PopoverContent>
       </Popover>
       {dialog === 'edit' && <EditJobDialog job={job} nodes={nodes} onClose={() => setDialog(undefined)} onRefresh={onRefresh} />}

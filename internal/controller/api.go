@@ -30,6 +30,7 @@ func (c *Controller) routes() http.Handler {
 		writeJSON(w, http.StatusOK, map[string]string{"version": c.cfg.Version})
 	})
 
+	mux.HandleFunc("GET /api/status", c.handleStatus)
 	mux.HandleFunc("GET /api/storage", c.handleStorageSnapshots)
 	mux.HandleFunc("POST /api/storage", c.handleStorageScan)
 
@@ -118,6 +119,22 @@ func (c *Controller) handleListSSHHosts(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"hosts": transport.ListSSHConfigHosts(),
 	})
+}
+
+func (c *Controller) handleStatus(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	batch, job, all := q.Get("batch_id"), q.Get("job_id"), q.Get("all")
+	if (q.Has("batch_id") && batch == "") || (q.Has("job_id") && job == "") || (q.Has("all") && all != "1") ||
+		(batch != "" && job != "") || (all != "" && (batch != "" || job != "")) {
+		writeJSONError(w, http.StatusBadRequest, "specify at most one of batch_id, job_id or all=1")
+		return
+	}
+	status, err := c.store.Status(r.Context(), batch, job, all == "1")
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, status)
 }
 
 func (c *Controller) handleListNodes(w http.ResponseWriter, r *http.Request) {

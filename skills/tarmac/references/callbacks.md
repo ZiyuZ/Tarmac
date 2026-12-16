@@ -101,7 +101,7 @@ A sent record means the command succeeded or the webhook returned HTTP 2xx. It d
 
 Set `--notify name:target` for a trusted command or webhook that routes to the relevant session. Webhooks receive JSON via POST. Commands run under `bash -lc` with the same JSON on stdin. Use quoted shell variables `"$TARMAC_NOTIFY_TARGET"`, `"$TARMAC_NOTIFY_MESSAGE"`, `"$TARMAC_NOTIFY_BATCH_ID"` and `"$TARMAC_NOTIFY_EVENT"`. Never interpolate job data directly into shell source.
 
-Each entry in `jobs` contains `id`, `name`, `status`, `attempt`, `execution_id` and, when available, `assigned_node` and `exit_code`. Keep secrets out of names. Callbacks omit job commands, environment variables, diffs, sync manifests and raw errors.
+Each entry in `jobs` contains `id`, `name`, `status`, `attempt`, `execution_id` and, when available, `assigned_node` and `exit_code`. Keep secrets out of names. Callbacks omit job commands, environment variables, sync manifests and raw errors.
 
 ## Delivery policies
 

@@ -2,7 +2,9 @@
 
 [Documentation](README.md) · [Jobs and batches](jobs.md) · [简体中文](operations.zh-CN.md)
 
-Find the job ID with `tarmac status -t`. Use a job ID to investigate a run and a batch ID to archive or delete data. Replace angle brackets with actual values.
+`tarmac status -t` shows nodes, unarchived batch counts and jobs currently syncing, running or collecting results. Use `tarmac status -t --batch <batch_id>` to find queued or finished jobs, including those in an archived batch. Use `--all` to list all unarchived jobs.
+
+For a quick check, `tarmac status <job_id>` returns a single entry in `jobs`. Use `tarmac show <job_id>` for the configuration and execution details.
 
 ## A job stays queued
 

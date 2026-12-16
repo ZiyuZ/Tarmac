@@ -221,7 +221,6 @@ export interface Job extends Omit<JobConfig, 'node'> {
   failure_reason?: string;
   git_commit?: string;
   git_dirty: boolean;
-  git_diff?: string;
   output_dir?: string;
   artifacts: ArtifactInfo[];
   sync_summary?: SyncSummary;

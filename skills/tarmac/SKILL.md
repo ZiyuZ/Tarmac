@@ -19,7 +19,7 @@ For datasets and caches, run `tarmac resource ls --node <node_id>` from the proj
 
 To resume in the submitting Orca chat or Paseo agent, verify the channel and recipient in [callbacks](references/callbacks.md) and add `--notify-self` to run or submit. To take over an existing batch when requested, use `tarmac edit --batch --notify-self <batch_id>` and verify `batch.notifier_ref` and `batch.notify_on` with `tarmac show --batch <batch_id>`. Each batch shares one route. Keep session IDs out of shared configuration.
 
-Save the returned IDs. If submission times out, check whether the batch exists before resubmitting.
+Save the returned IDs. Prefer a completion callback. For a quick check, use `tarmac status <job_id>` and read `jobs[0].status`. If submission times out, check `tarmac status --batch <batch_id>` before resubmitting.
 
 ## Read a result
 

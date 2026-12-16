@@ -1,8 +1,11 @@
 # Cluster capacity and upgrades
 
 ```bash
-tarmac status
-tarmac node ls
+tarmac status                    # nodes, batch counts, syncing/running/collecting jobs
+tarmac status <job_id>           # one compact row, including queued and terminal states
+tarmac status --batch <batch_id> # counts and all job IDs for this batch, even if archived
+tarmac status --all              # all unarchived jobs in queue order
+tarmac node ls                   # detailed node capacity
 ```
 
 Check that the node is enabled, online, unpaused and has enough free disk. For a queued job read `queue_reasons` from `tarmac diagnose <job_id>`.
@@ -19,13 +22,13 @@ After a CLI upgrade, refresh the agent guide with `tarmac skill install`. Projec
 
 Check the local CLI with `tarmac version` and the connected controller with `GET /api/version`. For an explicit request to archive all finished batches, use `tarmac archive --completed`. This immediately archives every nonempty batch with only terminal jobs (including failures, cancellations and blocked jobs). Use `tarmac archive <batch_id>` for a specific batch.
 
-For an authorized cancellation, read the result of `tarmac cancel <job_id>` directly. If it returns `cancelling`, check `tarmac show <job_id>` until terminal before retrying. The CLI uses the same identity as `--notify-self` (Orca, Paseo or an explicit `TARMAC_NOTIFY_REF`). An exact match with the batch destination suppresses callbacks for this cancellation and its blocked dependents in the same batch. Other results still follow the batch policy. If you supplied a custom self-target when submitting, use the same `TARMAC_NOTIFY_REF=name:target` for the cancel command. Never set this to another agent's identity.
+For an authorized cancellation, read the result of `tarmac cancel <job_id>` directly. If it returns `cancelling`, check `tarmac status <job_id>` until terminal before retrying. The CLI uses the same identity as `--notify-self` (Orca, Paseo or an explicit `TARMAC_NOTIFY_REF`). An exact match with the batch destination suppresses callbacks for this cancellation and its blocked dependents in the same batch. Other results still follow the batch policy. If you supplied a custom self-target when submitting, use the same `TARMAC_NOTIFY_REF=name:target` for the cancel command. Never set this to another agent's identity.
 
 Web cancellations are silent by default, including blocked dependents in the same batch. Enable `notify_on_web_cancel` to apply the batch notification policy to manual web cancellations. CLI cancellation behavior is independent of this switch.
 
 Use `tarmac pause <batch_id>` to hold future dispatches for a batch. Jobs already sent to a worker (including its local queue) continue. Appends and retries wait with `batch_paused`. The pause survives restarts. You can reorder pending jobs during a pause. Use `tarmac resume <batch_id>` to resume in the current order. Verify `batch.paused` with `tarmac show <batch_id>`.
 
-For a queue change, verify the IDs with `tarmac status` and choose the requested scope. A batch move affects only jobs currently awaiting dispatch (`queued` with no `execution_id`). It preserves dependencies and running work. Use `--back` for the end of the queue. Single jobs also support `--up`, `--down` and `--pos N` (zero-based within the chosen scope). If a queued job already has an execution ID, an unscoped single-job move acts on that worker's local queue.
+For a queue change, verify the IDs with `tarmac status --batch <batch_id>` or `tarmac status --all` and choose the requested scope. A batch move affects only jobs currently awaiting dispatch (`queued` with no `execution_id`). It preserves dependencies and running work. Use `--back` for the end of the queue. Single jobs also support `--up`, `--down` and `--pos N` (zero-based within the chosen scope). If a queued job already has an execution ID, an unscoped single-job move acts on that worker's local queue.
 
 Use `tarmac settings` to inspect `default_max_retries`. Only on request, set it with `tarmac settings --default-max-retries N` (0–10). It affects new submissions. For an individual job use `tarmac edit --retries N <job_id>`.
 

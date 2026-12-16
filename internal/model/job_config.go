@@ -100,7 +100,6 @@ func (job *Job) NeedsWorkspaceReset() bool {
 func (job *Job) ResetForQueue() {
 	job.GitCommit = ""
 	job.GitDirty = false
-	job.GitDiff = ""
 	job.SyncSummary = nil
 	job.OutputDir = ""
 	job.Status = JobStatusQueued

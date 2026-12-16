@@ -24,7 +24,6 @@ import (
 )
 
 const (
-	maxGitDiffBytes        = 64 * 1024
 	maxSyncSummaryPaths    = 500
 	syncDeleteManifestName = "__tarmac_delete__.json"
 )
@@ -41,7 +40,6 @@ type TarmacConfig struct {
 type GitSnapshot struct {
 	Commit string
 	Dirty  bool
-	Diff   string
 }
 
 // SyncResult holds the outcome of a Sync-on-Dispatch operation.
@@ -127,7 +125,7 @@ func sanitizeProjectName(raw string) string {
 	return out
 }
 
-// CaptureGitSnapshot collects git HEAD commit, dirty status, and diff (capped at 64KB).
+// CaptureGitSnapshot records only HEAD and whether the working tree has changes.
 // If dir is not a git repository, it returns an empty GitSnapshot without error.
 func CaptureGitSnapshot(ctx context.Context, dir string) GitSnapshot {
 	if dir == "" {
@@ -141,18 +139,8 @@ func CaptureGitSnapshot(ctx context.Context, dir string) GitSnapshot {
 		Commit: strings.TrimSpace(commitOut),
 	}
 
-	statusOut, err := runGit(ctx, dir, "status", "--short")
-	if err == nil && strings.TrimSpace(statusOut) != "" {
-		snap.Dirty = true
-		diffOut, dErr := runGit(ctx, dir, "diff", "HEAD")
-		if dErr != nil {
-			diffOut, _ = runGit(ctx, dir, "diff")
-		}
-		if len(diffOut) > maxGitDiffBytes {
-			diffOut = diffOut[:maxGitDiffBytes] + "\n... [truncated]"
-		}
-		snap.Diff = diffOut
-	}
+	statusOut, err := runGit(ctx, dir, "--no-optional-locks", "status", "--porcelain")
+	snap.Dirty = err == nil && statusOut != ""
 	return snap
 }
 

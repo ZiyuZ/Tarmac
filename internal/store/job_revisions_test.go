@@ -211,13 +211,13 @@ func TestWorkspaceResetConsumedOnce(t *testing.T) {
 	}
 	job.WorkspaceCleaned = true
 	job.Status, job.Attempt, job.ExecutionID = model.JobStatusFailed, 1, "exec"
-	job.GitCommit, job.GitDirty, job.GitDiff, job.OutputDir = "abc", true, "diff", "/out"
+	job.GitCommit, job.GitDirty, job.OutputDir = "abc", true, "/out"
 	job.SyncSummary = &model.SyncSummary{Mode: model.SyncTransferred, SourceDir: job.WorkDir}
 	if err := s.RequeueFailedJob(ctx, job); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.GetJob(ctx, "j")
-	if err != nil || !got.CleanWorkspace || got.NeedsWorkspaceReset() || got.GitCommit != "" || got.GitDirty || got.GitDiff != "" || got.SyncSummary != nil || got.OutputDir != "" {
+	if err != nil || !got.CleanWorkspace || got.NeedsWorkspaceReset() || got.GitCommit != "" || got.GitDirty || got.SyncSummary != nil || got.OutputDir != "" {
 		t.Fatalf("stale execution: %+v %v", got, err)
 	}
 	attempts, err := s.ListJobAttempts(ctx, "j")

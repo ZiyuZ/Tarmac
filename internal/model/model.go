@@ -309,7 +309,6 @@ type Job struct {
 	FailureReason    string            `json:"failure_reason,omitempty"`
 	GitCommit        string            `json:"git_commit,omitempty"`
 	GitDirty         bool              `json:"git_dirty"`
-	GitDiff          string            `json:"git_diff,omitempty"`
 	SyncSummary      *SyncSummary      `json:"sync_summary,omitempty"`
 	OutputDir        string            `json:"output_dir,omitempty"`
 	Artifacts        []ArtifactInfo    `json:"artifacts"`

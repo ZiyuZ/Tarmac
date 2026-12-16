@@ -180,7 +180,7 @@ Commands:
   run        Submit a single job
   submit     Submit a batch of jobs from JSON/YAML
   export     Export a batch manifest as YAML or JSON
-  status     Show nodes, batches, and jobs
+  status     Summarize the cluster or check one job or batch
   show       Show details for a job or batch
   edit       Edit a pending or failed job, or change a batch recipient (--batch)
   settings   Show controller settings or change the default retry limit
@@ -639,66 +639,6 @@ func cmdExport(args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("unsupported format %q (expected yaml or json)", *format)
 	}
 	return nil
-}
-
-func cmdStatus(args []string, stdout, stderr io.Writer) error {
-	fs := flag.NewFlagSet("status", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	address := fs.String("address", "", "Controller URL")
-	fs.StringVar(address, "a", "", "Shorthand for --address")
-	textOut := fs.Bool("text", false, "Human-readable text output (default: JSON)")
-	fs.BoolVar(textOut, "t", false, "Shorthand for --text")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-
-	client := newAPIClient(*address)
-	ctx := context.Background()
-
-	var nodes []*model.Node
-	if _, _, err := client.doJSON(ctx, http.MethodGet, "/api/nodes", nil, &nodes); err != nil {
-		return err
-	}
-	var batches []*model.Batch
-	if _, _, err := client.doJSON(ctx, http.MethodGet, "/api/batches?archived=0", nil, &batches); err != nil {
-		return err
-	}
-	var jobs []*model.Job
-	if _, _, err := client.doJSON(ctx, http.MethodGet, "/api/jobs", nil, &jobs); err != nil {
-		return err
-	}
-
-	if !*textOut {
-		b, _ := json.MarshalIndent(map[string]any{
-			"nodes":   nodes,
-			"batches": batches,
-			"jobs":    jobs,
-		}, "", "  ")
-		fmt.Fprintln(stdout, string(b))
-		return nil
-	}
-
-	tw := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "NODES:")
-	fmt.Fprintln(tw, "ID\tKIND\tSTATUS\tPAUSED\tGPUS")
-	for _, n := range nodes {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%v\t%d\n", n.ID, n.Kind, n.Status, n.Paused, len(n.GPUSnapshot))
-	}
-	var paused []string
-	for _, b := range batches {
-		if b.Paused {
-			paused = append(paused, b.ID)
-		}
-	}
-	if len(paused) > 0 {
-		fmt.Fprintln(tw, "\nPAUSED BATCHES:", strings.Join(paused, ", "))
-	}
-	fmt.Fprintln(tw, "\nJOBS:")
-	fmt.Fprintln(tw, "ID\tBATCH\tNAME\tSTATUS\tNODE\tATTEMPT")
-	for _, j := range jobs {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%d\n", j.ID, j.BatchID, j.Name, j.Status, j.AssignedNode, j.Attempt)
-	}
-	return tw.Flush()
 }
 
 func cmdShow(args []string, stdout, stderr io.Writer) error {

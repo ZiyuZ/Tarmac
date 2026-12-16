@@ -144,7 +144,7 @@ func TestCLIEndToEndWorkflow(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	var succeeded bool
 	for time.Now().Before(deadline) {
-		stOut := runCLI(t, "status", "--address", serverURL)
+		stOut := runCLI(t, "status", "--address", serverURL, job.ID)
 		var st struct {
 			Jobs []*model.Job `json:"jobs"`
 		}

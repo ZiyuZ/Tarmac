@@ -49,7 +49,7 @@ func TestFailureNotificationContainsOnlyJobSummary(t *testing.T) {
 			job := &model.Job{
 				ID: "j", BatchID: batch.ID, Name: "train", Status: model.JobStatusFailed,
 				Env: map[string]string{"TOKEN": "private-token"}, Command: []string{"private-command"},
-				GitDiff: strings.Repeat("private-diff", 1024), FailureReason: strings.Repeat("private-error", 1024),
+				GitCommit: "private-commit", GitDirty: true, FailureReason: strings.Repeat("private-error", 1024),
 				SyncSummary: &model.SyncSummary{Uploaded: []string{"private-file"}},
 			}
 			wantJob := map[string]any{"id": "j", "name": "train", "status": "failed", "attempt": float64(0), "execution_id": ""}

@@ -75,7 +75,7 @@ func TestCaptureGitSnapshot(t *testing.T) {
 	run("commit", "-m", "init")
 
 	snapClean := CaptureGitSnapshot(context.Background(), dir)
-	if snapClean.Commit == "" || snapClean.Dirty || snapClean.Diff != "" {
+	if snapClean.Commit == "" || snapClean.Dirty {
 		t.Fatalf("unexpected clean snapshot: %+v", snapClean)
 	}
 
@@ -83,7 +83,7 @@ func TestCaptureGitSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	snapDirty := CaptureGitSnapshot(context.Background(), dir)
-	if !snapDirty.Dirty || !strings.Contains(snapDirty.Diff, "print('v2')") {
+	if !snapDirty.Dirty || snapDirty.Commit != snapClean.Commit {
 		t.Fatalf("unexpected dirty snapshot: %+v", snapDirty)
 	}
 }

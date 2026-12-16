@@ -905,7 +905,6 @@ func (c *Controller) dispatchJob(ctx context.Context, candidate *model.Job, plan
 	job.WorkspaceCleaned = job.CleanWorkspace
 	job.GitCommit = syncRes.Git.Commit
 	job.GitDirty = syncRes.Git.Dirty
-	job.GitDiff = syncRes.Git.Diff
 	job.SyncSummary = &model.SyncSummary{
 		TargetDir: syncRes.TargetDir,
 		Uploaded:  syncRes.Uploaded,

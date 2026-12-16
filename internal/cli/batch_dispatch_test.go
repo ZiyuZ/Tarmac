@@ -33,7 +33,7 @@ func TestBatchDispatch(t *testing.T) {
 			t.Errorf("unexpected %s -t: %s", tc.action, got)
 		}
 		status := runCLI(t, "-a", addr, "status", "-t")
-		if strings.Contains(status, "PAUSED BATCHES: "+id) != tc.paused || !strings.Contains(status, "queued") {
+		if strings.Contains(status, id+" (paused)") != tc.paused || !strings.Contains(status, "queued") {
 			t.Errorf("unexpected status after %s: %s", tc.action, status)
 		}
 	}
