@@ -2,9 +2,7 @@
 <h1 align="center">Tarmac</h1>
 <p align="center"><a href="README.md">English</a> · <strong>简体中文</strong></p>
 
-Tarmac 是面向开发者和编程 Agent 的自托管 GPU 任务队列。在项目目录提交命令，交给本机或远端节点执行，打开浏览器即可查看实时日志和实验指标。
-
-它会在远端执行前自动同步项目改动，按任务依赖和可用 GPU 调度，复用执行节点上的数据集和缓存，并在任务完成后通知你或对应的 Agent。命令行、控制器、Worker 和网页控制台都打包在同一个可执行文件里。
+Tarmac 是面向个人开发者和编程 Agent 的自托管 GPU 任务队列，适用于管理本机工作站和通过 SSH 访问的远端服务器。无需在 `tmux` 中手动维护实验进程，也不需要部署 Slurm 等重型集群调度系统，直接在本地项目目录提交命令即可。Tarmac 会自动同步代码改动，按可用显卡和任务依赖安排执行，在网页控制台展示实时日志与实验指标，并在任务结束后发送回调通知。
 
 ![Tarmac 控制台中的任务队列、训练进度和实时日志](docs/assets/screenshot.zh-CN.webp)
 
@@ -13,6 +11,14 @@ Tarmac 是面向开发者和编程 Agent 的自托管 GPU 任务队列。在项�
 | ![实验结论、最终摘要与指标曲线](docs/assets/screenshot-metrics.zh-CN.webp) | ![集群 GPU 显存、利用率与资源趋势](docs/assets/screenshot-nodes.zh-CN.webp) |
 | **资源与缓存** | **通知与回调** |
 | ![项目缓存目录与已登记数据集路径](docs/assets/screenshot-resources.zh-CN.webp) | ![Agent 回调通道与发送历史记录](docs/assets/screenshot-notifications.zh-CN.webp) |
+
+## 主要特性
+
+- **单文件部署，基于 SSH 接入**：命令行、控制端、Worker 和网页控制台打包在同一个可执行文件中，远端 Linux GPU 服务器通过标准 SSH 即可接入，无需 Kubernetes 或 Slurm。
+- **适配编程 Agent 工作流**：支持非阻塞提交和结构化 JSON 输出，批次完成后通过回调通知提交任务的 Agent 或 Webhook，避免终端长时间阻塞等待。
+- **结合真实显卡状态的调度**：派发前检查实时显存和外部进程占用，支持任务依赖编排和同工作目录互斥，避免资源冲突。
+- **增量代码同步与节点数据复用**：远端执行前仅同步项目改动，大型数据集与缓存直接存放在执行节点上按名称复用。
+- **统一的日志与指标视图**：在网页控制台内直接查看结构化日志、阶段进度、多阶段指标曲线以及同批实验的横向对比。
 
 ## 安装
 

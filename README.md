@@ -2,9 +2,7 @@
 <h1 align="center">Tarmac</h1>
 <p align="center"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
 
-Tarmac is a self-hosted GPU job queue for developers and coding agents. Submit commands from your project directory, run them locally or on remote workers, and follow logs and metrics in the browser.
-
-It syncs project changes before remote runs, schedules jobs by dependencies and GPU availability, reuses datasets on execution nodes, and notifies you or your agent when runs finish. The CLI, controller, worker, and dashboard ship in a single binary.
+Tarmac is a self-hosted GPU job queue for individual developers and coding agents managing local workstations and SSH servers. Instead of running experiments manually in `tmux` or maintaining a full cluster scheduler like Slurm, you submit commands from your local project directory; Tarmac syncs code changes, schedules jobs onto available GPUs, streams logs and metrics to a web dashboard, and sends completion callbacks when runs finish.
 
 ![Tarmac dashboard with the job queue, training progress and live logs](docs/assets/screenshot.webp)
 
@@ -13,6 +11,14 @@ It syncs project changes before remote runs, schedules jobs by dependencies and 
 | ![Experiment summary and metric curves](docs/assets/screenshot-metrics.webp) | ![Cluster GPU telemetry and usage history](docs/assets/screenshot-nodes.webp) |
 | **Resources & caches** | **Notifications & callbacks** |
 | ![Managed project caches and registered dataset paths](docs/assets/screenshot-resources.webp) | ![Agent callback channels and delivery history](docs/assets/screenshot-notifications.webp) |
+
+## Features
+
+- **Single binary, SSH setup**: The CLI, controller, worker, and web dashboard ship in one executable. Remote Linux GPU hosts connect over standard SSH without Kubernetes or Slurm.
+- **Coding agent integration**: Jobs submit asynchronously with structured JSON output, and completion callbacks notify the submitting agent or webhook once a batch finishes.
+- **GPU-aware scheduling**: Inspects live VRAM usage and external GPU processes before dispatch, enforces job dependencies, and prevents concurrent runs from conflicting in the same workspace.
+- **Incremental sync and local datasets**: Transfers only changed project files before remote execution while referencing large datasets and caches stored on each node.
+- **Integrated logs and metrics**: Provides live structured logs, stage progress, multi-phase metric curves, and side-by-side batch comparison in the dashboard.
 
 ## Install
 
