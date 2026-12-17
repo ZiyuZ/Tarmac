@@ -2,9 +2,9 @@
 <h1 align="center">Tarmac</h1>
 <p align="center"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
 
-Tarmac is a self-hosted job queue for developers and coding agents. Submit a command from your project directory, run it locally or on a remote GPU worker, and follow live logs, stage progress and metrics in the browser.
+Tarmac is a self-hosted GPU job queue for developers and coding agents. Submit commands from your project directory, run them locally or on remote workers, and follow logs and metrics in the browser.
 
-Tarmac syncs project changes before remote runs, schedules jobs by dependencies and GPU availability, reuses node datasets and caches, supports disposable `--ephemeral` runs, and can notify the submitting agent when a batch finishes. The CLI, controller, worker and dashboard ship in one binary, alongside a zero-dependency Python SDK (`from tarmac import job`).
+It syncs project changes before remote runs, schedules jobs by dependencies and GPU availability, reuses datasets on execution nodes, and notifies you or your agent when runs finish. The CLI, controller, worker, and dashboard ship in a single binary.
 
 ![Tarmac dashboard with the job queue, training progress and live logs](docs/assets/screenshot.webp)
 

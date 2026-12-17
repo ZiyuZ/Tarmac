@@ -2,9 +2,9 @@
 <h1 align="center">Tarmac</h1>
 <p align="center"><a href="README.md">English</a> · <strong>简体中文</strong></p>
 
-Tarmac 是面向开发者和编程 Agent 的自托管任务队列。在项目目录提交命令，交给本机或远端 GPU 节点执行，打开浏览器即可实时查看日志、阶段进度和实验指标。
+Tarmac 是面向开发者和编程 Agent 的自托管 GPU 任务队列。在项目目录提交命令，交给本机或远端节点执行，打开浏览器即可查看实时日志和实验指标。
 
-Tarmac 会在远端执行前同步项目改动，按任务依赖和可用 GPU 安排调度，支持复用节点数据集与缓存、提交自动清理的 `--ephemeral` 临时任务，并在批次结束后通知提交任务的 Agent。命令行、控制器、Worker 和网页控制台打包在同一个可执行文件里，并附带零依赖 Python SDK（`from tarmac import job`）。
+它会在远端执行前自动同步项目改动，按任务依赖和可用 GPU 调度，复用执行节点上的数据集和缓存，并在任务完成后通知你或对应的 Agent。命令行、控制器、Worker 和网页控制台都打包在同一个可执行文件里。
 
 ![Tarmac 控制台中的任务队列、训练进度和实时日志](docs/assets/screenshot.zh-CN.webp)
 
