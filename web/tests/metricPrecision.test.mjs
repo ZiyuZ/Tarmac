@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { csvRow } from '../src/components/analytics/csv.ts';
 import { curvePoints } from '../src/components/analytics/curves.ts';
-import { stageView } from '../src/stageProgress.ts';
+import { formatEtaDuration, formatFinishTime, stageEta, stageView } from '../src/stageProgress.ts';
 import { formatEpoch, formatMetric } from '../src/utils.ts';
 
 test('fractional epochs use whole percentages and carry at epoch boundaries', () => {
@@ -28,6 +28,30 @@ test('stage names display verbatim and only the stage counter determines progres
   assert.equal(stageView({ stage: 'extract', current: 5 }).description, 'extract 5');
   assert.equal(stageView({ stage: 'extract', current: 5 }).percent, undefined);
   assert.equal(stageView({ updated_at: 123 }), undefined);
+});
+
+test('stage ETA counts down live, formats finish times, and hides when stalled or overdue', () => {
+  assert.equal(formatEtaDuration(42), '42s');
+  assert.equal(formatEtaDuration(125), '2m 5s');
+  assert.equal(formatEtaDuration(180), '3m');
+  assert.equal(formatEtaDuration(750), '13m');
+  assert.equal(formatEtaDuration(5400), '1h 30m');
+  assert.equal(formatEtaDuration(93600), '1d 2h');
+
+  const wallNow = new Date(2026, 11, 18, 23, 50, 0).getTime();
+  assert.equal(formatFinishTime(wallNow + 5 * 60 * 1000, wallNow), '23:55');
+  assert.equal(formatFinishTime(wallNow + 30 * 60 * 1000, wallNow), '12/19 00:20');
+
+  const sample = { stage: 'Epoch 4/10', current: 4, total: 10, stage_eta_sec: 120, advanced_at: 1000 };
+  const live = stageEta(sample, 1020, true, wallNow);
+  assert.equal(live?.remainingSec, 100);
+  assert.equal(live?.duration, '1m 40s');
+  assert.equal(live?.finishAt, '23:51');
+
+  assert.equal(stageEta(sample, 1120, true, wallNow), undefined); // overdue
+  assert.equal(stageEta(sample, 1300, true, wallNow), undefined); // stalled (>= 300s)
+  assert.equal(stageEta(sample, 1020, false, wallNow), undefined); // disconnected
+  assert.equal(stageEta({ ...sample, current: 10 }, 1020, true, wallNow), undefined); // complete
 });
 
 test('integer metrics have no decimal suffix at any precision', () => {

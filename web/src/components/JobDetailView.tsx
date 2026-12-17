@@ -185,7 +185,7 @@ export function JobDetailView({ job, nodes, batch, connected, onClose, onCopyJob
           </p>
         )}
         {job.status === 'running' && job.progress && (
-          <ProgressBar key={job.execution_id} progress={job.progress} />
+          <ProgressBar key={job.execution_id} progress={job.progress} connected={connected} />
         )}
       </div>
 

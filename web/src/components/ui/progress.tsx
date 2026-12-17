@@ -1,6 +1,8 @@
+import { useEffect, useState } from 'react';
+import { controllerNow } from '../../clock';
 import { usePreviewPopover } from '../../hooks/usePreviewPopover';
 import { useI18n } from '../../i18n';
-import { stageView } from '../../stageProgress';
+import { stageEta, stageView, type StageEta } from '../../stageProgress';
 import type { JobProgress } from '../../types';
 import { Popover, PopoverContent, PopoverTrigger } from './popover';
 import { Hint } from './tooltip';
@@ -17,7 +19,7 @@ export function StageBadge({ stage }: { stage: Stage }) {
   );
 }
 
-export function StageValue({ stage }: { stage: Stage }) {
+export function StageValue({ stage, eta }: { stage: Stage; eta?: StageEta }) {
   const panel = usePreviewPopover();
   const { t } = useI18n();
   if (stage.percent === undefined) {
@@ -38,18 +40,49 @@ export function StageValue({ stage }: { stage: Stage }) {
         {...panel.panel}
         side="top"
         aria-label={stage.title}
-        className="flex w-auto items-center gap-2 rounded-md px-2.5 py-1.5 text-xs shadow-md"
+        className="w-auto min-w-44 rounded-md px-2.5 py-2 text-xs shadow-md"
       >
-        <span className="text-[var(--text-secondary)]">{t.activity.stageCompleted}</span>
-        <span className="font-medium tabular-nums">{stage.count}</span>
+        <dl className="space-y-1">
+          <div className="flex items-center justify-between gap-4">
+            <dt className="text-[var(--text-secondary)]">{t.activity.stageCompleted}</dt>
+            <dd className="font-medium tabular-nums">{stage.count}</dd>
+          </div>
+          {eta && (
+            <>
+              <div className="flex items-center justify-between gap-4">
+                <dt className="text-[var(--text-secondary)]">{t.activity.stageRemaining}</dt>
+                <dd className="font-medium tabular-nums">~{eta.duration}</dd>
+              </div>
+              <div className="flex items-center justify-between gap-4">
+                <dt className="text-[var(--text-secondary)]">{t.activity.stageFinishAt}</dt>
+                <dd className="font-mono font-medium tabular-nums">{eta.finishAt}</dd>
+              </div>
+            </>
+          )}
+        </dl>
       </PopoverContent>
     </Popover>
   );
 }
 
-export function ProgressBar({ progress }: { progress: JobProgress }) {
+export function ProgressBar({ progress, connected = true }: { progress: JobProgress; connected?: boolean }) {
   const stage = stageView(progress);
+  const trackingEta =
+    connected &&
+    Boolean(progress.stage_eta_sec && progress.stage_eta_sec > 0) &&
+    progress.total != null &&
+    progress.current != null &&
+    progress.current < progress.total;
+  const [now, setNow] = useState(controllerNow);
+  useEffect(() => {
+    if (!trackingEta) return;
+    setNow(controllerNow());
+    const timer = window.setInterval(() => setNow(controllerNow()), 1000);
+    return () => window.clearInterval(timer);
+  }, [trackingEta]);
+
   if (!stage) return null;
+  const eta = stageEta(progress, now, connected);
   return (
     <div className="flex min-w-0 items-center gap-2 text-[11px] tabular-nums text-[var(--text-secondary)]">
       <div className="flex min-w-0 max-w-[65%]">
@@ -70,7 +103,13 @@ export function ProgressBar({ progress }: { progress: JobProgress }) {
           />
         </div>
       )}
-      <StageValue stage={stage} />
+      <StageValue stage={stage} eta={eta} />
+      {eta && (
+        <span className="shrink-0 whitespace-nowrap font-mono text-[11px] text-[var(--text-muted)]">
+          ~{eta.duration}
+          <span className="@max-[420px]:hidden"> · {eta.finishAt}</span>
+        </span>
+      )}
     </div>
   );
 }

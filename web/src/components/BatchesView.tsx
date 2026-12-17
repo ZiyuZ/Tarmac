@@ -16,7 +16,8 @@ import {
 import { statuses, useBatchFilter } from '../hooks/useBatchFilter';
 import { batchQueueActions, queueWarnings } from './analytics/queue';
 import { api } from '../api';
-import { stageView } from '../stageProgress';
+import { controllerNow } from '../clock';
+import { stageEta, stageView } from '../stageProgress';
 import { StageBadge, StageValue } from './ui/progress';
 import { interpolate, useI18n } from '../i18n';
 import { CancelJobButton } from './CancelJobButton';
@@ -102,6 +103,18 @@ export function BatchesView({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [compareBatchId, setCompareBatchId] = useState<string | null>(null);
   const [configId, setConfigId] = useState<string | null>(null);
+  const hasRunningEta = useMemo(
+    () => connected && jobs.some((j) => j.status === 'running' && (j.progress?.stage_eta_sec ?? 0) > 0),
+    [connected, jobs],
+  );
+  const [etaNow, setEtaNow] = useState(controllerNow);
+  useEffect(() => {
+    if (!hasRunningEta) return;
+    setEtaNow(controllerNow());
+    const timer = window.setInterval(() => setEtaNow(controllerNow()), 1000);
+    return () => window.clearInterval(timer);
+  }, [hasRunningEta]);
+
   const configBatch = batches.find((batch) => batch.id === configId);
   const [filteredCollapsed, setFilteredCollapsed] = useState<Record<string, boolean>>({});
   const toggleBatch = (id: string) => {
@@ -408,6 +421,7 @@ export function BatchesView({
                           const position = positions.get(job.id);
                           const running = job.status === 'running';
                           const stage = running ? stageView(job.progress) : undefined;
+                          const eta = running ? stageEta(job.progress, etaNow, connected) : undefined;
                           const [queueWarning] = queueWarnings(job, t.waiting);
                           return (
                             <div
@@ -464,7 +478,12 @@ export function BatchesView({
                                     {stage && (
                                       <div className="ml-auto flex min-w-0 items-center gap-1.5 whitespace-nowrap tabular-nums text-[var(--text-secondary)]">
                                         <StageBadge stage={stage} />
-                                        <StageValue stage={stage} />
+                                        <StageValue stage={stage} eta={eta} />
+                                        {eta && (
+                                          <span className="hidden font-mono text-[11px] text-[var(--text-muted)] @min-[520px]/runtime:inline">
+                                            ~{eta.duration}
+                                          </span>
+                                        )}
                                       </div>
                                     )}
                                   </div>

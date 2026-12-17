@@ -296,6 +296,8 @@ export const en = {
     lastReport: 'Job reported',
     stageCompleted: 'Completed',
     stageEta: 'Estimated time left in stage',
+    stageRemaining: 'Remaining',
+    stageFinishAt: 'Est. finish',
     lastProgress: 'Last progress change',
     progressUnknown: 'No progress reported',
     interval: 'Typical interval',
