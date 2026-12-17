@@ -297,8 +297,6 @@ export const zh: TranslationKeys = {
     lastLog: '日志写入',
     lastReport: '任务上报',
     stageCompleted: '已完成',
-    stageEta: '当前阶段预计剩余',
-    stageRemaining: '预计剩余',
     stageFinishAt: '预计完成',
     lastProgress: '最近进度变化',
     progressUnknown: '未上报进度',

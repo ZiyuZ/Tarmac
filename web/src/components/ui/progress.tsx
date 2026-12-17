@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { controllerNow } from '../../clock';
 import { usePreviewPopover } from '../../hooks/usePreviewPopover';
 import { useI18n } from '../../i18n';
-import { stageEta, stageView, type StageEta } from '../../stageProgress';
+import { stageEta, stageView } from '../../stageProgress';
 import type { JobProgress } from '../../types';
 import { Popover, PopoverContent, PopoverTrigger } from './popover';
 import { Hint } from './tooltip';
@@ -19,7 +19,7 @@ export function StageBadge({ stage }: { stage: Stage }) {
   );
 }
 
-export function StageValue({ stage, eta }: { stage: Stage; eta?: StageEta }) {
+export function StageValue({ stage }: { stage: Stage }) {
   const panel = usePreviewPopover();
   const { t } = useI18n();
   if (stage.percent === undefined) {
@@ -40,26 +40,10 @@ export function StageValue({ stage, eta }: { stage: Stage; eta?: StageEta }) {
         {...panel.panel}
         side="top"
         aria-label={stage.title}
-        className="w-auto min-w-44 rounded-md px-2.5 py-2 text-xs shadow-md"
+        className="flex w-auto items-center gap-2 rounded-md px-2.5 py-1.5 text-xs shadow-md"
       >
-        <dl className="space-y-1">
-          <div className="flex items-center justify-between gap-4">
-            <dt className="text-[var(--text-secondary)]">{t.activity.stageCompleted}</dt>
-            <dd className="font-medium tabular-nums">{stage.count}</dd>
-          </div>
-          {eta && (
-            <>
-              <div className="flex items-center justify-between gap-4">
-                <dt className="text-[var(--text-secondary)]">{t.activity.stageRemaining}</dt>
-                <dd className="font-medium tabular-nums">~{eta.duration}</dd>
-              </div>
-              <div className="flex items-center justify-between gap-4">
-                <dt className="text-[var(--text-secondary)]">{t.activity.stageFinishAt}</dt>
-                <dd className="font-mono font-medium tabular-nums">{eta.finishAt}</dd>
-              </div>
-            </>
-          )}
-        </dl>
+        <span className="text-[var(--text-secondary)]">{t.activity.stageCompleted}</span>
+        <span className="font-medium tabular-nums">{stage.count}</span>
       </PopoverContent>
     </Popover>
   );
@@ -103,7 +87,7 @@ export function ProgressBar({ progress, connected = true }: { progress: JobProgr
           />
         </div>
       )}
-      <StageValue stage={stage} eta={eta} />
+      <StageValue stage={stage} />
       {eta && (
         <span className="shrink-0 whitespace-nowrap font-mono text-[11px] text-[var(--text-muted)]">
           ~{eta.duration}

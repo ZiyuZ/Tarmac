@@ -5,7 +5,6 @@ import { interpolate, useI18n } from '../i18n';
 import type { Job, Node } from '../types';
 import { formatAge, formatDuration } from '../utils';
 import { controllerNow } from '../clock';
-import { stageEta, type StageEta } from '../stageProgress';
 import { assignedGpuLabel } from './analytics/assignedGpus';
 import { jobActivity } from './analytics/activity';
 import { targetNode } from './analytics/queue';
@@ -50,7 +49,6 @@ export function JobActivity({ job, node, connected }: Props) {
       {running && (
         <ActivityPopover
           activity={jobActivity(job, node, connected, now)}
-          eta={stageEta(job.progress, now, connected)}
           gpu={job.gpus > 0}
         />
       )}
@@ -66,11 +64,9 @@ export function JobActivity({ job, node, connected }: Props) {
 
 function ActivityPopover({
   activity: a,
-  eta,
   gpu,
 }: {
   activity: ReturnType<typeof jobActivity>;
-  eta?: StageEta;
   gpu: boolean;
 }) {
   const {
@@ -100,7 +96,6 @@ function ActivityPopover({
   const showLoad = active && a.gpu !== undefined;
   const details = [
     ...(a.gpu !== undefined && !showLoad ? [[t.gpu, `${a.gpu}%`]] : []),
-    ...(eta ? [[t.stageEta, `~${eta.duration} (${eta.finishAt})`]] : []),
     [t.lastProgress, a.progress === undefined ? t.progressUnknown : ago(a.progress)],
     ...(a.interval ? [[t.interval, duration(a.interval)]] : []),
     [t.heartbeat, ago(a.heartbeat)],

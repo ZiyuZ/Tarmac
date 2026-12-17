@@ -136,15 +136,12 @@ test('failure labels use the actual exit code and exclude manual cancellations',
   assert.equal(isOOMOrSigkill({ status: 'failed', exit_code: 1, failure_reason: 'room 137' }), false);
 });
 
-test('stage completion removes ETA and counter warnings while job remains running', () => {
+test('stage completion removes counter warnings while job remains running', () => {
   const live = { ...job, status: 'running', progress: {
     stage: 'val', current: 2, total: 10, stage_eta_sec: 64, advanced_at: 500, updated_at: 500,
   } };
-  assert.equal(jobActivity(live, online, true, 502).stageEta, 64);
   const fresh = { ...online, last_seen_at: 801 };
   assert.equal(jobActivity(live, fresh, true, 801).state, 'unchanged');
-  assert.equal(jobActivity(live, fresh, true, 801).stageEta, undefined);
   live.progress.current = 10;
-  assert.equal(jobActivity(live, online, true, 502).stageEta, undefined);
   assert.notEqual(jobActivity(live, fresh, true, 801).state, 'unchanged');
 });

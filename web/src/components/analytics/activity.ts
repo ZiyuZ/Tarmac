@@ -59,9 +59,6 @@ export function jobActivity(job: Job, node: Node | undefined, connected: boolean
   }
   return {
     state: signal(),
-    stageEta: !complete && progress !== undefined && progress < warnAfter && connected &&
-      node?.status === 'online' && heartbeat !== undefined && heartbeat < staleSeconds
-      ? job.progress?.stage_eta_sec : undefined,
     heartbeat,
     cpu,
     log,

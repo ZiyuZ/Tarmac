@@ -478,11 +478,13 @@ export function BatchesView({
                                     {stage && (
                                       <div className="ml-auto flex min-w-0 items-center gap-1.5 whitespace-nowrap tabular-nums text-[var(--text-secondary)]">
                                         <StageBadge stage={stage} />
-                                        <StageValue stage={stage} eta={eta} />
+                                        <StageValue stage={stage} />
                                         {eta && (
-                                          <span className="hidden font-mono text-[11px] text-[var(--text-muted)] @min-[520px]/runtime:inline">
-                                            ~{eta.duration}
-                                          </span>
+                                          <Hint text={`${t.activity.stageFinishAt} ${eta.finishAt}`}>
+                                            <span className="hidden font-mono text-[11px] text-[var(--text-muted)] @min-[520px]/runtime:inline">
+                                              ~{eta.duration}
+                                            </span>
+                                          </Hint>
                                         )}
                                       </div>
                                     )}
