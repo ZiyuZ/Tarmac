@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"mime"
 	"net/http"
 	"os"
 	"os/exec"
@@ -1283,6 +1284,22 @@ func (c *Controller) handleJobMetrics(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, metrics)
 }
 
+type lazyDownloadWriter struct {
+	w           http.ResponseWriter
+	disposition string
+	wrote       bool
+}
+
+func (l *lazyDownloadWriter) Write(p []byte) (int, error) {
+	if !l.wrote {
+		l.wrote = true
+		if l.disposition != "" {
+			l.w.Header().Set("Content-Disposition", l.disposition)
+		}
+	}
+	return l.w.Write(p)
+}
+
 func (c *Controller) handleJobFiles(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	job, err := c.store.GetJob(r.Context(), id)
@@ -1295,11 +1312,17 @@ func (c *Controller) handleJobFiles(w http.ResponseWriter, r *http.Request) {
 
 	if client, ok := c.transport.Client(job.AssignedNode); ok && job.ExecutionID != "" {
 		if download {
-			w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filepath.Base(strings.TrimSpace(relPath))))
-			if _, err := client.DownloadFile(r.Context(), job.ExecutionID, relPath, w); err == nil {
+			disp := mime.FormatMediaType("attachment", map[string]string{"filename": filepath.Base(strings.TrimSpace(relPath))})
+			dw := &lazyDownloadWriter{w: w, disposition: disp}
+			if _, err := client.DownloadFile(r.Context(), job.ExecutionID, relPath, dw); err == nil {
+				if !dw.wrote && disp != "" {
+					w.Header().Set("Content-Disposition", disp)
+				}
 				return
 			}
-			w.Header().Del("Content-Disposition")
+			if dw.wrote {
+				return
+			}
 		} else {
 			if list, err := client.FilesList(r.Context(), job.ExecutionID, relPath); err == nil {
 				writeJSON(w, http.StatusOK, list)

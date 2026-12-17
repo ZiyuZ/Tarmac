@@ -50,7 +50,7 @@ Hover or tap **Temporary** for the retention window or deadline. Use batch setti
 
 `tarmac archive <batch_id>` moves a finished batch out of the active list and preserves its files and records. Restore it with `tarmac unarchive <batch_id>`. Archiving alone frees no job storage.
 
-When every job in an active batch is cancelled, the trash button next to **Archive** opens a deletion preview. The CLI requires archiving first.
+When every job in an active batch is cancelled, the batch **…** menu includes a direct delete action with preview and confirmation. The CLI requires archiving first.
 
 1. Copy results you need outside the job directory. Preview IDs and known sizes with `tarmac purge --dry-run -t <batch_id>`. Offline workers can leave estimates incomplete.
 2. For permanent deletion, run `tarmac purge <batch_id>` and type `yes` in the terminal. You can list several IDs. The `--archived` option selects every batch archived at execution time.
@@ -58,4 +58,4 @@ When every job in an active batch is cancelled, the trash button next to **Archi
 
 If a node moves, reconnect its original storage to verify deletion. Reusing the node name cannot establish that the original files are gone.
 
-Settings has separate policies for automatic archiving and deletion. Automatic deletion defaults to off. Choose 7, 30 or 90 days after archival. Enabling it can delete eligible batches immediately. For batches archived before this feature, the clock starts at upgrade. Turning the policy off leaves pending cleanup in progress.
+**Settings → Data, Artifacts & Retention** and **Danger zone** (or `tarmac settings --auto-archive-hours` / `--auto-purge-days`) configure automatic archiving and deletion separately. Automatic deletion defaults to off. Choose 7, 30 or 90 days after archival. Enabling it can delete eligible batches immediately. Turning the policy off leaves pending cleanup in progress. Inspect managed disk usage under **Resources → Storage**.

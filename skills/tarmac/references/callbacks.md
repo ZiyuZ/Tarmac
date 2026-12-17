@@ -4,13 +4,7 @@ One controller channel per service can serve many chats. Store the receiving ses
 
 ## For each submission
 
-Check the channel on the selected controller. Reuse an enabled preset with a dynamic target. If absent, see one-time setup below.
-
-```bash
-base=${TARMAC_ADDRESS:-http://127.0.0.1:7700}
-case "$base" in http://*|https://*) ;; *) base="http://$base" ;; esac
-curl -fsS "$base/api/notifiers"
-```
+Check enabled channels on the controller with `tarmac notifier ls` (or `tarmac notifier ls -t`). Reuse an enabled preset with a dynamic target. If absent, see one-time setup below.
 
 Use `--notify-self` on **one** submission. It defaults to `batch_only` unless the file or `--notify-on` specifies a policy. Environment variables alone never enable callbacks.
 
@@ -69,6 +63,8 @@ The preset uses `agent send` for chat sessions. Busy chats queue the summary beh
 The controller user needs the `paseo` CLI connected to the daemon hosting the receiving sessions. Reuse an enabled matching preset. If absent and authorized, register this command once on an updated controller. POST is an upsert, so choose a different name if `paseo` is already used for another purpose. Use the absolute CLI path if the service has a limited PATH.
 
 ```bash
+base=${TARMAC_ADDRESS:-http://127.0.0.1:7700}
+case "$base" in http://*|https://*) ;; *) base="http://$base" ;; esac
 curl -fsS "$base/api/notifiers" -H 'Content-Type: application/json' -d @- <<'JSON'
 {
   "name": "paseo", "kind": "command", "enabled": true,
@@ -78,7 +74,7 @@ curl -fsS "$base/api/notifiers" -H 'Content-Type: application/json' -d @- <<'JSO
   }
 }
 JSON
-curl -fsS -X POST "$base/api/notifiers/paseo/test"
+tarmac notifier test paseo
 ```
 
 This preset's test should return `ok: true`. The test checks CLI discovery only and sends no message. Verify that the controller can access the intended Paseo daemon. There is no per-agent channel registration step.

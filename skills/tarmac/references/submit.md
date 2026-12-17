@@ -47,6 +47,17 @@ tarmac history -t <job_id>
 - Repeat `--env KEY=VALUE` or `--unset-env KEY` as needed. The last operation for each key wins. `--env KEY=` sets an empty value.
 - `history -t` summarizes revisions newest first. Match an execution's `config_revision` to the revision it used. Full `tarmac history --full <job_id>` JSON includes commands and job environment values. Keep secrets out of shared output.
 
+## Edit a batch in place
+
+```bash
+tarmac edit --batch --on-failure stop_batch --notify-debounce 15 <batch_id>
+tarmac edit --batch --notify-self --notify-on batch_only <batch_id>
+tarmac edit --batch --project-dir /path/to/project <batch_id>
+tarmac edit --batch --ttl 0 <batch_id>
+```
+
+Supports `--on-failure`, `--notify-self` / `--notify name:target`, `--notify-on`, `--notify-debounce` (0–600s), `--project-dir` (for future appends), and `--ttl 0` (return a temporary batch to global retention).
+
 For `PATCH /api/jobs/{id}`, set `expected_revision` to the job's current `config_revision`, `expected_attempt` to its `attempt`, and `expected_status` to its `status`. Use the job fields listed below except `name` and `priority`. Maps and lists replace the whole value. Recheck the job on conflict. `GET /api/jobs/{id}/revisions` returns full history.
 
 ## Multi-job batch (`tarmac submit`)

@@ -8,7 +8,7 @@ tarmac pull -o ./out <job_id> [subpath]  # download artifacts or output files
 
 ## Read and compare results
 
-Put flags before positional IDs. These commands return JSON by default.
+Flags may appear before or after positional IDs. These commands return JSON by default (pass `-t` for text).
 
 ```bash
 tarmac result <job_id>                    # current execution, latest values and per-metric best
@@ -23,7 +23,7 @@ tarmac logs --tail 40 --level ERROR <job_id>
 tarmac logs --logger train --tail 10 -f <job_id>
 ```
 
-- After a retry, inspect `tarmac logs --list-attempts` for each execution's node, status, exit code, failure reason and `log_available`. Older archives may have a log without metadata. Missing fields are unknown. Use `--attempt N` (starting at 1) to read that execution. Combine it with `--tail`, `--level` or `--logger`. Only the current stream supports `-f`. The HTTP routes are `GET /api/jobs/{id}/attempts` and `GET /api/jobs/{id}/logs?attempt=N`.
+- After a retry, inspect `tarmac logs --list-attempts <job_id>` for each execution's node, status, exit code, failure reason and `log_available`. Older archives may have a log without metadata. Missing fields are unknown. Use `--attempt N` (starting at 1) to read that execution. Combine it with `--tail`, `--level` or `--logger`. Only the current stream supports `-f`. The HTTP routes are `GET /api/jobs/{id}/attempts`, `GET /api/jobs/{id}/logs?attempt=N`, and `GET /api/jobs/{id}/metrics?attempt=current|all|N`.
 - Read the status, conclusion and any failure first. Single-job results list artifacts. Use `result --full` or `compare --full` for reported configuration, batch artifact lists and all metric summaries. Failed runs may contain partial results. Measurements, configuration and conclusion cover the current execution only. The output directory persists across retries. A collected artifact may already exist from a previous attempt, so use distinct filenames or overwrite it deliberately.
 - `phase_metrics` holds the last value per key and phase. `best` holds individual extrema for metrics with known directions, excluding final test and summary values unless explicitly selected. Use `--objective phase/key` with `result` or `compare` to get all measurements from one `best_observation`. Supply `--goal min|max` for custom keys or to override the direction. Dashboard preferences are shared by the controller and do not affect CLI results. No matching observations across all selected jobs returns an error.
 - `winners` ranks the latest values. `objective_winner` ranks each run's best observation. Both rank successful jobs only and preserve ties. Request numeric differences with `--baseline <job_id>`. With `--objective`, the compact output focuses on the selected observation. Use `--full` for all differences, including configuration keys. The full comparison defaults to the first row as baseline. Percent changes divide by the absolute baseline and are omitted for zero. Check `changed_config_keys` before attributing an improvement.

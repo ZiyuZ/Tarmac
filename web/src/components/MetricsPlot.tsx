@@ -225,7 +225,34 @@ export function MetricsPlot({
         )}
       </div>
       {!chart ? (
-        <MetricTable rows={rows} columns={visibleColumns} {...chartProps} />
+        (() => {
+          const phases = activeGroup === null ? [...new Set(visibleColumns.map((c) => c.phase))] : [];
+          if (phases.length > 1) {
+            return (
+              <div className="space-y-3">
+                {phases.map((phase) => {
+                  const phaseCols = visibleColumns.filter((c) => c.phase === phase);
+                  const phaseRows = rows.filter((row) => phaseCols.some((c) => row.values.has(c.id)));
+                  if (!phaseRows.length) return null;
+                  return (
+                    <div key={phase} className="space-y-1.5">
+                      <div className="flex items-center gap-2 text-[11px] font-medium text-[var(--text-secondary)]">
+                        <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono">
+                          {phase || t.metrics.other}
+                        </span>
+                        <span className="tabular-nums text-[var(--text-muted)]">
+                          {phaseRows.length} × {phaseCols.length}
+                        </span>
+                      </div>
+                      <MetricTable rows={phaseRows} columns={phaseCols} {...chartProps} />
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          }
+          return <MetricTable rows={rows} columns={visibleColumns} {...chartProps} />;
+        })()
       ) : enlarged.length ? (
         <Card className="min-w-0 overflow-hidden p-2.5">
           <button

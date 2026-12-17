@@ -40,7 +40,7 @@ Look for validation loss `0.12`, the conclusion and the file `out/score.txt`. Us
 
 Read [datasets and caches](resources.md) by name with `job.resource("imagenet")`. It returns a `pathlib.Path` on the execution node.
 
-Python reports use a background queue. Check the return value of `job.flush(timeout=5)` when delivery matters before exit. In distributed jobs, report from rank zero only.
+Python reports use a non-blocking background queue with HTTP keep-alive and automatic batching. Non-finite floats (`NaN`/`Inf`) in `metrics()` or `result()` are skipped with a stderr warning so numerical spikes never crash training. Attach `job.LogHandler()` to Python's `logging` module to emit structured logs automatically. Check `job.flush(timeout=5)` when delivery matters before exit. In distributed jobs, report from rank zero only.
 
 For a package, place the file inside it with `tarmac python vendor src/myapp` and use `from myapp import tarmac as job`. To refresh the SDK, `tarmac python vendor --update <dir>` only updates an unmodified generated file.
 
@@ -67,7 +67,7 @@ Metric series use `phase` (default `train`) independently of the displayed stage
 
 Only explicit messages such as `job.message("Training started")` appear in Messages. The epoch in `metrics` is a chart coordinate. `result` accepts final numbers, a written conclusion or both.
 
-In **Settings → Metrics & charts**, choose the significant digits for new dispatches (default 6, range 3–12, or **Keep original**). The SDK and HTTP endpoint round fractional metrics, results and steps. For example, `1.23456789` becomes `1.23457`. Ranking and CSV use the saved values. Displayed decimal places only affect the dashboard.
+In **Settings → Data, Artifacts & Retention** (or via `tarmac settings --report-digits N`), choose the significant digits for new dispatches (default 6, range 3–12, or **Keep original** / `0`). The SDK and HTTP endpoint round fractional metrics, results and steps. For example, `1.23456789` becomes `1.23457`. Ranking and CSV use the saved values. Displayed decimal places in **Metrics & charts** only affect the dashboard.
 
 ## One-off commands
 

@@ -40,7 +40,7 @@ tarmac pull -o ./out <job_id>
 
 用 `job.resource("imagenet")` 按名称读取[数据集和缓存](resources.zh-CN.md)，返回执行节点上的 `pathlib.Path`。
 
-Python 上报使用后台队列。需要在退出前确认发送结果时，检查 `job.flush(timeout=5)` 的返回值。分布式任务只在主进程上报。
+Python 上报使用非阻塞后台队列，并自动复用 HTTP 长连接和合并发送。`metrics()` / `result()` 遇到 `NaN`/`Inf` 会跳过该键并输出 stderr 告警，不会打断训练。可以将 `job.LogHandler()` 挂载到 Python 标准 `logging` 自动输出结构化日志。需要在退出前确认发送结果时，检查 `job.flush(timeout=5)` 的返回值。分布式任务只在主进程上报。
 
 也可以用 `tarmac python vendor src/myapp` 将 SDK 放进项目包内，通过 `from myapp import tarmac as job` 导入。升级时，`tarmac python vendor --update <dir>` 只更新未经修改的生成文件。
 
@@ -67,7 +67,7 @@ job.progress("Epoch 4/10", 80, 100)
 
 只有 `job.message("训练开始")` 这样的显式消息会写入“状态消息”。`metrics` 中的轮次用于绘图，`result` 可以提交最终数值、文字结论或两者。
 
-在**设置 → 指标与图表**中选择「上报有效数字」，默认 6 位，可选 3–12 位或「保留原值」。设置对之后派发的任务生效。SDK 和 HTTP 上报中的非整数指标、结果和步数会按此精度保存，例如 `1.23456789` 保存为 `1.23457`。排名和 CSV 使用保存值。「显示小数位数」只影响网页展示。
+在**设置 → 数据、产物与保留**（或运行 `tarmac settings --report-digits N`）中选择「上报有效数字」，默认 6 位，可选 3–12 位或「保留原值」（`0`）。设置对之后派发的任务生效。SDK 和 HTTP 上报中的非整数指标、结果和步数会按此精度保存，例如 `1.23456789` 保存为 `1.23457`。排名和 CSV 使用保存值。「指标与图表」中的「显示小数位数」只影响网页展示。
 
 ## 临时命令
 
