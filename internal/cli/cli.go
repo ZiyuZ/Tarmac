@@ -805,10 +805,11 @@ func cmdLogs(args []string, stdout, stderr io.Writer) error {
 	tail := fs.Int64("tail", 0, "Last N matching lines (0 skips existing output)")
 	fs.StringVar(&query.Level, "level", "", "Match log level, e.g. ERROR or WARNING")
 	fs.StringVar(&query.Logger, "logger", "", "Match structured logger name, e.g. train")
-	if err := fs.Parse(args); err != nil {
+	pos, err := parseFlagsInterleaved(fs, args)
+	if err != nil {
 		return err
 	}
-	if fs.NArg() != 1 {
+	if len(pos) != 1 {
 		return fmt.Errorf("usage: tarmac logs [--list-attempts|--attempt N|-f|--follow] [--offset N] [--tail N] [--level ERROR] [--logger train] <job_id>")
 	}
 	if query.Offset < 0 || *tail < 0 {
@@ -819,7 +820,7 @@ func cmdLogs(args []string, stdout, stderr io.Writer) error {
 			query.Tail = tail
 		}
 	})
-	jobID := fs.Arg(0)
+	jobID := pos[0]
 	client := newAPIClient(*address)
 	ctx := context.Background()
 
@@ -927,13 +928,14 @@ func cmdSimpleJobAction(action string, args []string, stdout, stderr io.Writer) 
 	fs.SetOutput(stderr)
 	address := fs.String("address", "", "Controller URL")
 	fs.StringVar(address, "a", "", "Shorthand for --address")
-	if err := fs.Parse(args); err != nil {
+	pos, err := parseFlagsInterleaved(fs, args)
+	if err != nil {
 		return err
 	}
-	if fs.NArg() != 1 {
+	if len(pos) != 1 {
 		return fmt.Errorf("usage: tarmac %s <job_id>", action)
 	}
-	id := fs.Arg(0)
+	id := pos[0]
 	client := newAPIClient(*address)
 	var body any
 	if action == "cancel" {
@@ -942,7 +944,7 @@ func cmdSimpleJobAction(action string, args []string, stdout, stderr io.Writer) 
 		}
 	}
 	var receipt jobReceipt
-	_, _, err := client.doJSON(context.Background(), http.MethodPost, fmt.Sprintf("/api/jobs/%s/%s", url.PathEscape(id), action), body, &receipt)
+	_, _, err = client.doJSON(context.Background(), http.MethodPost, fmt.Sprintf("/api/jobs/%s/%s", url.PathEscape(id), action), body, &receipt)
 	if err != nil {
 		return err
 	}
@@ -1092,7 +1094,7 @@ func cmdBatchAction(action string, args []string, stdout, stderr io.Writer) erro
 
 func cmdNode(args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: tarmac node <list|add|start|stop|pause|resume> [flags]")
+		return fmt.Errorf("usage: tarmac node <list|add|start|stop|pause|resume|default|rm> [flags]")
 	}
 	sub := args[0]
 	rest := args[1:]
@@ -1108,7 +1110,9 @@ Subcommands:
   start      Start a node worker
   stop       Stop a node worker
   pause      Pause job dispatch on a node
-  resume     Resume job dispatch on a node`)
+  resume     Resume job dispatch on a node
+  default    Set a node as the default node
+  rm         Delete a node`)
 		return nil
 	case "list", "ls":
 		fs := flag.NewFlagSet("node list", flag.ContinueOnError)
@@ -1212,20 +1216,42 @@ Subcommands:
 		fmt.Fprintln(stdout, string(raw))
 		return nil
 
-	case "start", "stop", "pause", "resume":
+	case "start", "stop", "pause", "resume", "default":
 		fs := flag.NewFlagSet("node "+sub, flag.ContinueOnError)
 		fs.SetOutput(stderr)
 		address := fs.String("address", "", "Controller URL")
 		fs.StringVar(address, "a", "", "Shorthand for --address")
-		if err := fs.Parse(rest); err != nil {
+		pos, err := parseFlagsInterleaved(fs, rest)
+		if err != nil {
 			return err
 		}
-		if fs.NArg() < 1 {
+		if len(pos) < 1 {
 			return fmt.Errorf("usage: tarmac node %s <id>", sub)
 		}
-		id := fs.Arg(0)
+		id := pos[0]
 		client := newAPIClient(*address)
 		_, raw, err := client.doJSON(context.Background(), http.MethodPost, fmt.Sprintf("/api/nodes/%s/%s", url.PathEscape(id), sub), nil, nil)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(stdout, string(raw))
+		return nil
+
+	case "rm", "delete":
+		fs := flag.NewFlagSet("node rm", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		address := fs.String("address", "", "Controller URL")
+		fs.StringVar(address, "a", "", "Shorthand for --address")
+		pos, err := parseFlagsInterleaved(fs, rest)
+		if err != nil {
+			return err
+		}
+		if len(pos) != 1 {
+			return fmt.Errorf("usage: tarmac node rm <id>")
+		}
+		id := pos[0]
+		client := newAPIClient(*address)
+		_, raw, err := client.doJSON(context.Background(), http.MethodDelete, fmt.Sprintf("/api/nodes/%s", url.PathEscape(id)), nil, nil)
 		if err != nil {
 			return err
 		}

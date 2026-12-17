@@ -33,13 +33,14 @@ func cmdResults(command string, args []string, stdout, stderr io.Writer) error {
 		fs.StringVar(&baseline, "baseline", "", "Reference job ID (default first row)")
 	}
 	fs.Usage = func() { fmt.Fprintf(stderr, "Usage: tarmac %s [flags] %s\n", command, target); fs.PrintDefaults() }
-	if err := fs.Parse(args); err != nil {
+	pos, err := parseFlagsInterleaved(fs, args)
+	if err != nil {
 		return err
 	}
-	if fs.NArg() == 0 || (command != "compare" && fs.NArg() != 1) {
+	if len(pos) == 0 || (command != "compare" && len(pos) != 1) {
 		return fmt.Errorf("usage: tarmac %s [flags] %s", command, target)
 	}
-	path := "/api/results/" + url.PathEscape(fs.Arg(0))
+	path := "/api/results/" + url.PathEscape(pos[0])
 	q := url.Values{}
 	if command != "diagnose" && !full {
 		q.Set("compact", "1")
@@ -53,7 +54,7 @@ func cmdResults(command string, args []string, stdout, stderr io.Writer) error {
 	switch command {
 	case "compare":
 		path = "/api/compare"
-		for _, id := range fs.Args() {
+		for _, id := range pos {
 			q.Add("id", id)
 		}
 		if baseline != "" {

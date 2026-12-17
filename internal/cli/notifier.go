@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"text/tabwriter"
 
 	"github.com/ZiyuZ/Tarmac/internal/model"
 )
@@ -36,29 +38,110 @@ exec "$cli" agent send --environment local --id "orca_session_id:${id:?missing O
 }
 
 func cmdNotifier(args []string, stdout, stderr io.Writer) error {
-	const usage = "tarmac notifier install [--cli /absolute/path/to/orca] orca"
-	if len(args) == 0 || args[0] != "install" {
-		if len(args) == 1 && (args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
-			fmt.Fprintln(stdout, usage)
-			return nil
-		}
+	const usage = `tarmac notifier <list|test|rm|install> [flags]
+  tarmac notifier list [-t]
+  tarmac notifier test <name>
+  tarmac notifier rm <name>
+  tarmac notifier install [--cli /absolute/path/to/orca] orca`
+	if len(args) == 0 {
 		return fmt.Errorf("usage: %s", usage)
 	}
+	sub := args[0]
+	rest := args[1:]
+	switch sub {
+	case "-h", "--help", "help":
+		fmt.Fprintln(stdout, "Usage:", usage)
+		return nil
+	case "list", "ls":
+		fs := flag.NewFlagSet("notifier list", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		address := fs.String("address", "", "Controller URL")
+		fs.StringVar(address, "a", "", "Shorthand for --address")
+		textOut := fs.Bool("text", false, "Human-readable text output (default: JSON)")
+		fs.BoolVar(textOut, "t", false, "Shorthand for --text")
+		if _, err := parseFlagsInterleaved(fs, rest); err != nil {
+			return err
+		}
+		var notifiers []*model.Notifier
+		_, raw, err := newAPIClient(*address).doJSON(context.Background(), http.MethodGet, "/api/notifiers", nil, &notifiers)
+		if err != nil {
+			return err
+		}
+		if !*textOut {
+			_, err = stdout.Write(raw)
+			return err
+		}
+		tw := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(tw, "NAME\tKIND\tENABLED\tREQUIRE_TARGET")
+		for _, n := range notifiers {
+			fmt.Fprintf(tw, "%s\t%s\t%v\t%v\n", n.Name, n.Kind, n.Enabled, n.Config.RequireTarget)
+		}
+		return tw.Flush()
+	case "test":
+		fs := flag.NewFlagSet("notifier test", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		address := fs.String("address", "", "Controller URL")
+		fs.StringVar(address, "a", "", "Shorthand for --address")
+		pos, err := parseFlagsInterleaved(fs, rest)
+		if err != nil {
+			return err
+		}
+		if len(pos) != 1 || strings.TrimSpace(pos[0]) == "" {
+			return fmt.Errorf("usage: tarmac notifier test <name>")
+		}
+		var res struct {
+			OK    bool   `json:"ok"`
+			Error string `json:"error"`
+		}
+		_, raw, err := newAPIClient(*address).doJSON(context.Background(), http.MethodPost, "/api/notifiers/"+url.PathEscape(pos[0])+"/test", nil, &res)
+		if err != nil {
+			return err
+		}
+		if !res.OK {
+			return fmt.Errorf("notifier %q test failed: %s", pos[0], res.Error)
+		}
+		_, err = stdout.Write(raw)
+		return err
+	case "rm", "delete":
+		fs := flag.NewFlagSet("notifier rm", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		address := fs.String("address", "", "Controller URL")
+		fs.StringVar(address, "a", "", "Shorthand for --address")
+		pos, err := parseFlagsInterleaved(fs, rest)
+		if err != nil {
+			return err
+		}
+		if len(pos) != 1 || strings.TrimSpace(pos[0]) == "" {
+			return fmt.Errorf("usage: tarmac notifier rm <name>")
+		}
+		_, raw, err := newAPIClient(*address).doJSON(context.Background(), http.MethodDelete, "/api/notifiers/"+url.PathEscape(pos[0]), nil, nil)
+		if err != nil {
+			return err
+		}
+		_, err = stdout.Write(raw)
+		return err
+	case "install":
+		// handled below
+	default:
+		return fmt.Errorf("usage: %s", usage)
+	}
+	const installUsage = "tarmac notifier install [--cli /absolute/path/to/orca] orca"
 	fs := flag.NewFlagSet("notifier install", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, usage)
+		fmt.Fprintln(stderr, installUsage)
 		fmt.Fprintln(stderr, "Register a shared Orca chat channel and check connectivity without sending a message.")
 		fs.PrintDefaults()
 	}
 	address := fs.String("address", "", "Controller URL")
 	fs.StringVar(address, "a", "", "Shorthand for --address")
 	path := fs.String("cli", "", "Orca CLI path on the controller (defaults to ORCA_CLI_COMMAND)")
-	if err := fs.Parse(args[1:]); err != nil {
+	pos, err := parseFlagsInterleaved(fs, rest)
+	if err != nil {
 		return err
 	}
-	if fs.NArg() != 1 || fs.Arg(0) != "orca" {
-		return fmt.Errorf("usage: %s", usage)
+	if len(pos) != 1 || pos[0] != "orca" {
+		return fmt.Errorf("usage: %s", installUsage)
 	}
 	if *path == "" {
 		*path = os.Getenv("ORCA_CLI_COMMAND")

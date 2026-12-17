@@ -19,7 +19,7 @@ import (
 
 func cmdEdit(args []string, stdout, stderr io.Writer) error {
 	const usage = `tarmac edit [flags] JOB_ID [-- command ...]
-       tarmac edit --batch [--notify-self | --notify name:target] [--notify-on POLICY] [--ttl 0] BATCH_ID`
+       tarmac edit --batch [--notify-self | --notify name:target] [--notify-on POLICY] [--on-failure POLICY] [--project-dir DIR] [--notify-debounce SEC] [--ttl 0] BATCH_ID`
 	fs := flag.NewFlagSet("edit", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
@@ -37,6 +37,9 @@ func cmdEdit(args []string, stdout, stderr io.Writer) error {
 	fs.BoolVar(&text, "text", false, "Human-readable summary (default: JSON)")
 	fs.BoolVar(&text, "t", false, "Shorthand for --text")
 	batch := fs.Bool("batch", false, "Edit batch settings")
+	onFailure := fs.String("on-failure", "", "Batch failure policy (continue|stop_batch, requires --batch)")
+	projectDir := fs.String("project-dir", "", "Batch project directory (requires --batch)")
+	notifyDebounce := fs.Int("notify-debounce", 0, "Batch failure notification debounce seconds (requires --batch)")
 	var clearTTL bool
 	fs.Func("ttl", "Use --batch --ttl 0 to return a temporary batch to global retention", func(raw string) error {
 		if raw != "0" {
@@ -58,13 +61,19 @@ func cmdEdit(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	var notificationEdit, policySet bool
+	var notificationEdit, policySet, onFailureSet, projectDirSet, debounceSet bool
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "notify", "notify-self":
 			notificationEdit = true
 		case "notify-on":
 			policySet = true
+		case "on-failure":
+			onFailureSet = true
+		case "project-dir":
+			projectDirSet = true
+		case "notify-debounce":
+			debounceSet = true
 		}
 	})
 	if fs.NArg() > 1 {
@@ -74,13 +83,26 @@ func cmdEdit(args []string, stdout, stderr io.Writer) error {
 		if !opts.Empty() || len(flags.env) != 0 {
 			return errors.New("job changes cannot be combined with --batch")
 		}
-		if !notificationEdit && !policySet && !clearTTL {
-			return errors.New("specify --notify-on, --notify-self, --notify or --ttl 0 for the batch")
+		if !notificationEdit && !policySet && !clearTTL && !onFailureSet && !projectDirSet && !debounceSet {
+			return errors.New("specify at least one batch field (--notify-on, --notify-self, --notify, --on-failure, --project-dir, --notify-debounce or --ttl 0)")
 		}
-		return newAPIClient(address).editBatch(id, callback, notificationEdit, policySet, clearTTL, text, stdout)
+		extra := map[string]any{}
+		if onFailureSet {
+			extra["on_failure"] = strings.TrimSpace(*onFailure)
+		}
+		if projectDirSet {
+			extra["project_dir"] = strings.TrimSpace(*projectDir)
+		}
+		if debounceSet {
+			extra["notify_debounce_sec"] = *notifyDebounce
+		}
+		return newAPIClient(address).editBatch(id, callback, notificationEdit, policySet, clearTTL, extra, text, stdout)
 	}
 	if clearTTL {
 		return errors.New("--ttl requires --batch")
+	}
+	if onFailureSet || projectDirSet || debounceSet {
+		return errors.New("--on-failure, --project-dir and --notify-debounce require --batch")
 	}
 	if notificationEdit || policySet {
 		return errors.New("notification flags require --batch and a batch ID")
@@ -114,8 +136,11 @@ func cmdEdit(args []string, stdout, stderr io.Writer) error {
 	})
 }
 
-func (c *apiClient) editBatch(id string, flags *callbackFlags, changeRef, policySet, clearTTL, text bool, stdout io.Writer) error {
+func (c *apiClient) editBatch(id string, flags *callbackFlags, changeRef, policySet, clearTTL bool, extra map[string]any, text bool, stdout io.Writer) error {
 	payload := map[string]any{}
+	for k, v := range extra {
+		payload[k] = v
+	}
 	if clearTTL {
 		payload["ttl_sec"] = 0
 	}

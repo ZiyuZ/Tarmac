@@ -39,29 +39,29 @@ func cmdStatus(args []string, stdout, stderr io.Writer) error {
 		fmt.Fprintln(stderr, "Default output includes nodes, unarchived batch counts and syncing, running or collecting jobs.")
 		fs.PrintDefaults()
 	}
-	if err := fs.Parse(args); err != nil {
+	if pos, err := parseFlagsInterleaved(fs, args); err != nil {
 		return err
-	}
-	if fs.NArg() > 1 || (fs.NArg() == 1 && (batch != "" || *all || fs.Arg(0) == "")) || (*all && batch != "") {
+	} else if len(pos) > 1 || (len(pos) == 1 && (batch != "" || *all || pos[0] == "")) || (*all && batch != "") {
 		return fmt.Errorf("usage: %s", usage)
+	} else {
+		path := "/api/status"
+		switch {
+		case *all:
+			path += "?all=1"
+		case batch != "":
+			path += "?batch_id=" + url.QueryEscape(batch)
+		case len(pos) == 1:
+			path += "?job_id=" + url.QueryEscape(pos[0])
+		}
+		var snapshot model.StatusSnapshot
+		if _, _, err := newAPIClient(*address).doJSON(context.Background(), http.MethodGet, path, nil, &snapshot); err != nil {
+			return err
+		}
+		if !*textOut {
+			return json.NewEncoder(stdout).Encode(snapshot)
+		}
+		return printStatus(stdout, snapshot)
 	}
-	path := "/api/status"
-	switch {
-	case *all:
-		path += "?all=1"
-	case batch != "":
-		path += "?batch_id=" + url.QueryEscape(batch)
-	case fs.NArg() == 1:
-		path += "?job_id=" + url.QueryEscape(fs.Arg(0))
-	}
-	var snapshot model.StatusSnapshot
-	if _, _, err := newAPIClient(*address).doJSON(context.Background(), http.MethodGet, path, nil, &snapshot); err != nil {
-		return err
-	}
-	if !*textOut {
-		return json.NewEncoder(stdout).Encode(snapshot)
-	}
-	return printStatus(stdout, snapshot)
 }
 
 func printStatus(stdout io.Writer, s model.StatusSnapshot) error {
