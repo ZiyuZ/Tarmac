@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { canEditJob } from '../../jobConfig';
+import { targetNode } from '../analytics/queue';
 import { CommandBlock } from './CommandBlock';
 import { EditJobDialog } from './EditJobDialog';
 import { JobHistoryDialog } from './JobHistoryDialog';
@@ -52,7 +53,7 @@ export function RunDetails({ job, nodes, selectedRevision, onRefresh, purgePendi
           <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-[var(--text-secondary)] [&>dd]:text-right">
             <dt>{t.jobDetail.nodeAndGpus}</dt>
             <dd className="font-mono [overflow-wrap:anywhere]">
-              {job.assigned_node || t.jobDetail.unassigned}
+              {job.assigned_node || targetNode(job) || t.jobDetail.unassigned}
             </dd>
             <dt>{t.jobDetail.attempt}</dt>
             <dd className="tabular-nums">{job.attempt || '—'}</dd>

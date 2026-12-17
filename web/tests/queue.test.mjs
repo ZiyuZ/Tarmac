@@ -31,6 +31,7 @@ test('avoid duplicate node names and stale warnings while preserving capacity de
   const reasons = [{ node: 'gpu', code: 'vram_limit', detail: '2 × 8192 MiB' }];
   assert.deepEqual(warnings(reasons), [zh.waiting.vram_limit + ' · gpu · 2 × 8192 MiB']);
   assert.deepEqual(warnings(reasons, zh, { assigned_node: 'gpu' }), [zh.waiting.vram_limit + ' · 2 × 8192 MiB']);
+  assert.deepEqual(warnings(reasons, zh, { node_req: 'gpu' }), [zh.waiting.vram_limit + ' · 2 × 8192 MiB']);
   assert.deepEqual(warnings(reasons, zh, { status: 'running' }), []);
   assert.deepEqual(warnings([{ code: 'no_node', detail: 'auto' }]), [zh.waiting.no_node]);
   assert.deepEqual(warnings([{ code: 'no_node', detail: 'gpu' }]), [zh.waiting.no_node + ' · gpu']);
@@ -85,11 +86,40 @@ test('batch pause and resume are independent of reordering and do not prevent ar
   }
 });
 
-test('paused batch keeps global queue positions without repeating a warning for every job', () => {
+test('queue positions isolate distinct pinned nodes while counting auto competitors ahead', () => {
+  const jobs = [
+    { id: 'c1', batch_id: 'B1', status: 'queued', priority: 0, created_at: 1, node_req: 'carlaw' },
+    { id: 'c2', batch_id: 'B1', status: 'queued', priority: 0, created_at: 2, node_req: 'carlaw' },
+    { id: 'l1', batch_id: 'B2', status: 'queued', priority: 0, created_at: 3, node_req: 'local' },
+    { id: 'c3', batch_id: 'B1', status: 'queued', priority: 0, created_at: 4, node_req: 'carlaw' },
+    { id: 'l2', batch_id: 'B2', status: 'queued', priority: 0, created_at: 5, node_req: 'local' },
+  ];
+  assert.deepEqual(
+    [...queueOrder(jobs).positions],
+    [['c1', 1], ['c2', 2], ['l1', 1], ['c3', 3], ['l2', 2]],
+  );
+
+  const mixed = [
+    { id: 'a1', batch_id: 'B0', status: 'queued', priority: 0, created_at: 1, node_req: 'auto' },
+    { id: 'c1', batch_id: 'B1', status: 'queued', priority: 0, created_at: 2, node_req: 'carlaw' },
+    { id: 'l1', batch_id: 'B2', status: 'queued', priority: 0, created_at: 3, node_req: 'local' },
+    { id: 'c2', batch_id: 'B1', status: 'queued', priority: 0, created_at: 4, node_req: 'carlaw' },
+    { id: 'a2', batch_id: 'B0', status: 'queued', priority: 0, created_at: 5, node_req: 'auto' },
+  ];
+  assert.deepEqual(
+    [...queueOrder(mixed).positions],
+    [['a1', 1], ['c1', 2], ['l1', 2], ['c2', 3], ['a2', 5]],
+  );
+});
+
+test('paused batches keep global ordering for moves without inflating active wait positions', () => {
   const jobs = ['A1', 'B1', 'A2'].map((id, i) => ({
     id, batch_id: id[0], status: 'queued', priority: 0, created_at: i,
+    node_req: 'carlaw',
     queue_reasons: id[0] === 'A' ? [{ code: 'batch_paused' }] : [],
   }));
-  assert.deepEqual([...queueOrder(jobs).positions], [['A1', 1], ['B1', 2], ['A2', 3]]);
+  const ordered = queueOrder(jobs, [{ id: 'A', paused: true }, { id: 'B', paused: false }]);
+  assert.deepEqual([...ordered.positions], [['B1', 1]]);
+  assert.deepEqual([...ordered.firstByBatch], [['A', 1], ['B', 2]]);
   assert.deepEqual(warnings([...jobs[0].queue_reasons, { code: 'offline' }]), []);
 });

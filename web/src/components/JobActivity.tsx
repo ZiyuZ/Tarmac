@@ -7,6 +7,7 @@ import { formatAge, formatDuration } from '../utils';
 import { controllerNow } from '../clock';
 import { assignedGpuLabel } from './analytics/assignedGpus';
 import { jobActivity } from './analytics/activity';
+import { targetNode } from './analytics/queue';
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
 
 interface Props {
@@ -18,6 +19,7 @@ interface Props {
 export function JobActivity({ job, node, connected }: Props) {
   const { t } = useI18n();
   const running = job.status === 'running';
+  const displayNode = job.assigned_node || targetNode(job);
   const gpuLabel = assignedGpuLabel(job, node);
   const timerClass = !running
     ? ''
@@ -33,10 +35,10 @@ export function JobActivity({ job, node, connected }: Props) {
 
   return (
     <>
-      {job.assigned_node && (
+      {displayNode && (
         <span className="inline-flex min-w-15 max-w-full shrink-[3] items-center gap-1 font-mono @max-[540px]/runtime:max-w-32">
           <Cpu className="size-3 shrink-0" aria-label={t.jobDetail.nodeAndGpus} />
-          <span className="truncate">{job.assigned_node}</span>
+          <span className="truncate">{displayNode}</span>
         </span>
       )}
       {gpuLabel && (

@@ -2,9 +2,9 @@
 <h1 align="center">Tarmac</h1>
 <p align="center"><a href="README.md">English</a> · <strong>简体中文</strong></p>
 
-Tarmac 是面向开发者和编程 Agent 的自托管任务队列。在项目目录提交命令，交给本机或远端节点执行，打开浏览器就能查看日志和结果。
+Tarmac 是面向开发者和编程 Agent 的自托管任务队列。在项目目录提交命令，交给本机或远端 GPU 节点执行，打开浏览器即可实时查看日志、阶段进度和实验指标。
 
-Tarmac 会在远端执行前同步项目改动，按任务依赖和可用 GPU 安排执行，还可以在批次结束后通知提交任务的 Agent。命令行、控制器、Worker 和网页控制台都打包在同一个可执行文件里。
+Tarmac 会在远端执行前同步项目改动，按任务依赖和可用 GPU 安排调度，支持复用节点数据集与缓存、提交自动清理的 `--ephemeral` 临时任务，并在批次结束后通知提交任务的 Agent。命令行、控制器、Worker 和网页控制台打包在同一个可执行文件里，并附带零依赖 Python SDK（`from tarmac import job`）。
 
 ![Tarmac 控制台中的任务队列、训练进度和实时日志](docs/assets/screenshot.zh-CN.webp)
 
@@ -47,7 +47,8 @@ tarmac status -t
 
 - [部署节点、源码构建与升级](docs/setup.zh-CN.md)
 - [提交批次与获取结果](docs/jobs.zh-CN.md)
-- [用 Python 或 HTTP 上报指标](docs/reporting.zh-CN.md)
+- [复用执行节点上的数据集和缓存](docs/resources.zh-CN.md)
+- [用 Python 或 HTTP 上报进度与指标](docs/reporting.zh-CN.md)
 - [排查队列与失败、重试和清理数据](docs/operations.zh-CN.md)
 - [Agent 操作指南与完成回调](skills/tarmac/SKILL.md)，运行 `tarmac skill install` 安装。
 

@@ -2,9 +2,9 @@
 <h1 align="center">Tarmac</h1>
 <p align="center"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
 
-Tarmac is a self-hosted job queue for developers and coding agents. Submit a command from your project directory, run it locally or on a remote worker, and follow logs and results in the browser.
+Tarmac is a self-hosted job queue for developers and coding agents. Submit a command from your project directory, run it locally or on a remote GPU worker, and follow live logs, stage progress and metrics in the browser.
 
-Tarmac syncs project changes before remote runs, schedules jobs by dependencies and GPU availability, and can notify the submitting agent when a batch finishes. The CLI, controller, worker and dashboard ship in one binary.
+Tarmac syncs project changes before remote runs, schedules jobs by dependencies and GPU availability, reuses node datasets and caches, supports disposable `--ephemeral` runs, and can notify the submitting agent when a batch finishes. The CLI, controller, worker and dashboard ship in one binary, alongside a zero-dependency Python SDK (`from tarmac import job`).
 
 ![Tarmac dashboard with the job queue, training progress and live logs](docs/assets/screenshot.webp)
 
@@ -47,7 +47,8 @@ Open [the dashboard](http://127.0.0.1:7700) and select the job to see `hello-tar
 
 - [Set up a worker, build from source or upgrade](docs/setup.md)
 - [Submit batches and retrieve results](docs/jobs.md)
-- [Report metrics from Python or over HTTP](docs/reporting.md)
+- [Reuse datasets and caches on execution nodes](docs/resources.md)
+- [Report progress and metrics from Python or HTTP](docs/reporting.md)
 - [Troubleshoot jobs, retry and manage retention](docs/operations.md)
 - [Coding agent guide and completion callbacks](skills/tarmac/SKILL.md) · Install with `tarmac skill install`.
 

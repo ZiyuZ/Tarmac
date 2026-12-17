@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { isTerminalStatus } from '../utils';
-import { queueOrder } from '../components/analytics/queue';
+import { queueOrder, targetNode } from '../components/analytics/queue';
 import type { Batch, Job, JobStatus } from '../types';
 
 export const statuses = [
@@ -38,7 +38,10 @@ export function useBatchFilter(batches: Batch[], jobs: Job[], labels: Record<Job
   const [status, setStatus] = useState<StatusFilter>('all');
   const query = search.trim().toLowerCase();
 
-  const { positions, firstByBatch, jobsByBatch, batchRank } = useMemo(() => queueOrder(jobs), [jobs]);
+  const { positions, firstByBatch, jobsByBatch, batchRank } = useMemo(
+    () => queueOrder(jobs, batches),
+    [jobs, batches],
+  );
 
   // The global archive action always considers all jobs, including hidden rows.
   const completedIds = useMemo(() => batches.filter((batch) => {
@@ -64,6 +67,7 @@ export function useBatchFilter(batches: Batch[], jobs: Job[], labels: Record<Job
                   j.id,
                   j.command.join(' '),
                   j.assigned_node,
+                  targetNode(j),
                   j.status,
                   labels[j.status],
                   j.failure_reason,
