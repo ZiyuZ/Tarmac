@@ -91,6 +91,7 @@ function ActivityPopover({
   const showLoad = active && a.gpu !== undefined;
   const details = [
     ...(a.gpu !== undefined && !showLoad ? [[t.gpu, `${a.gpu}%`]] : []),
+    ...(a.stageEta ? [[t.stageEta, `≈ ${duration(a.stageEta)}`]] : []),
     [t.lastProgress, a.progress === undefined ? t.progressUnknown : ago(a.progress)],
     ...(a.interval ? [[t.interval, duration(a.interval)]] : []),
     [t.heartbeat, ago(a.heartbeat)],

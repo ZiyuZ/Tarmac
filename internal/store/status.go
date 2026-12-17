@@ -55,7 +55,7 @@ func (s *Store) Status(ctx context.Context, batchID, jobID string, all bool) (*m
 		where += " AND status IN ('syncing','running','collecting')"
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT id,batch_id,name,status,assigned_node,execution_id,attempt,
-		CASE WHEN json_valid(progress_json) THEN json_extract(progress_json,'$.percent') END
+		coalesce(progress_json,'')
 		FROM jobs WHERE `+where+jobOrder, args...)
 	if err != nil {
 		return nil, err
@@ -63,8 +63,13 @@ func (s *Store) Status(ctx context.Context, batchID, jobID string, all bool) (*m
 	defer rows.Close()
 	for rows.Next() {
 		var j model.StatusJob
-		if err := rows.Scan(&j.ID, &j.BatchID, &j.Name, &j.Status, &j.AssignedNode, &j.ExecutionID, &j.Attempt, &j.Percent); err != nil {
+		var raw string
+		if err := rows.Scan(&j.ID, &j.BatchID, &j.Name, &j.Status, &j.AssignedNode, &j.ExecutionID, &j.Attempt, &raw); err != nil {
 			return nil, err
+		}
+		if p := readProgress(raw, j.Status); p != nil {
+			j.StageProgress, j.StageIndex, j.Percent = p.StageProgress, p.StageIndex, p.Percent
+			j.StageETASeconds = p.StageETASeconds
 		}
 		out.Jobs = append(out.Jobs, j)
 	}

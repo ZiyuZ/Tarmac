@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"net/http"
 	"net/url"
 	"slices"
@@ -100,14 +101,31 @@ func printStatus(stdout io.Writer, s model.StatusSnapshot) error {
 			fmt.Fprintln(tw)
 		}
 		fmt.Fprintln(tw, "JOBS:")
-		fmt.Fprintln(tw, "ID\tBATCH\tNAME\tSTATUS\tNODE\tATTEMPT\tPROGRESS")
+		fmt.Fprintln(tw, "ID\tBATCH\tNAME\tSTATUS\tNODE\tATTEMPT\tSTAGE")
 		for _, j := range s.Jobs {
-			progress := ""
-			if j.Percent != nil {
-				progress = fmt.Sprintf("%.1f%%", *j.Percent)
-			}
+			progress := stageText(j.StageProgress, j.Percent, j.StageETASeconds)
 			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%d\t%s\n", j.ID, j.BatchID, j.Name, j.Status, j.AssignedNode, j.Attempt, progress)
 		}
 	}
 	return tw.Flush()
+}
+
+func stageText(s model.StageProgress, percent *float64, eta int64) string {
+	if s.Stage == "" || s.Current == nil {
+		return ""
+	}
+	text := s.Stage
+	if s.Total != nil && percent != nil {
+		value := math.Round(*percent*10) / 10
+		if *s.Current < *s.Total {
+			value = min(value, 99.9)
+		}
+		text += fmt.Sprintf("  %g%% (%d/%d)", value, *s.Current, *s.Total)
+	} else {
+		text += fmt.Sprintf("  %d", *s.Current)
+	}
+	if eta > 0 {
+		text += fmt.Sprintf("  ETA %ds", eta)
+	}
+	return text
 }

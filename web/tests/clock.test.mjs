@@ -11,7 +11,7 @@ test('job activity uses elapsed time since the controller clock sample', () => {
   const now = clock.now(1110);
   assert.equal(now, server + 1);
   const state = jobActivity(
-    { execution_id: 'e', progress: { advanced_at: server - 350 } },
+    { execution_id: 'e', progress: { stage: 'train', current: 2, advanced_at: server - 350 } },
     { status: 'online', last_seen_at: server - 1 },
     true,
     now,

@@ -148,9 +148,12 @@ export type BatchConfig = Required<Pick<Batch,
 export type BatchPatch = Partial<BatchConfig> & { expected: BatchConfig };
 
 export interface JobProgress {
-  label?: string;
+  stage?: string;
+  stage_index?: number;
+  current?: number;
+  total?: number;
   percent?: number;
-  metrics?: Record<string, number>;
+  stage_eta_sec?: number;
   updated_at?: number;
   advanced_at?: number;
   interval_sec?: number;
@@ -273,7 +276,6 @@ export interface JobMetric extends ReportMetadata {
   job_id: string;
   phase: string;
   step?: number;
-  percent?: number;
   message?: string;
   metrics: Record<string, number>;
   created_at: number;

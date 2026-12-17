@@ -1,46 +1,76 @@
-import { cn } from '../../lib/utils';
+import { usePreviewPopover } from '../../hooks/usePreviewPopover';
+import { useI18n } from '../../i18n';
+import { stageView } from '../../stageProgress';
+import type { JobProgress } from '../../types';
+import { Popover, PopoverContent, PopoverTrigger } from './popover';
 import { Hint } from './tooltip';
 
-interface ProgressBarProps {
-  jobName: string;
-  label?: string;
-  percent?: number;
+type Stage = NonNullable<ReturnType<typeof stageView>>;
+
+export function StageBadge({ stage }: { stage: Stage }) {
+  return (
+    <Hint text={stage.title}>
+      <span className="min-w-0 truncate rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[11px] font-semibold leading-3.5 text-[var(--text-primary)] tabular-nums">
+        {stage.title}
+      </span>
+    </Hint>
+  );
 }
 
-export function ProgressBar({ jobName, label, percent }: ProgressBarProps) {
-  const value =
-    typeof percent === 'number' && Number.isFinite(percent)
-      ? Math.min(100, Math.max(0, percent))
-      : undefined;
-  if (value === undefined && !label) return null;
+export function StageValue({ stage }: { stage: Stage }) {
+  const panel = usePreviewPopover();
+  const { t } = useI18n();
+  if (stage.percent === undefined) {
+    return <span className="max-w-[45%] truncate">{stage.count}</span>;
+  }
+  return (
+    <Popover {...panel.root}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          {...panel.trigger}
+          className="relative -my-1 -mr-1 min-w-[5ch] shrink-0 cursor-pointer rounded px-1 py-1 text-right text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] data-[state=open]:bg-[var(--bg-hover)]"
+        >
+          {stage.percent}%
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        {...panel.panel}
+        side="top"
+        aria-label={stage.title}
+        className="flex w-auto items-center gap-2 rounded-md px-2.5 py-1.5 text-xs shadow-md"
+      >
+        <span className="text-[var(--text-secondary)]">{t.activity.stageCompleted}</span>
+        <span className="font-medium tabular-nums">{stage.count}</span>
+      </PopoverContent>
+    </Popover>
+  );
+}
 
+export function ProgressBar({ progress }: { progress: JobProgress }) {
+  const stage = stageView(progress);
+  if (!stage) return null;
   return (
     <div className="flex min-w-0 items-center gap-2 text-[11px] tabular-nums text-[var(--text-secondary)]">
-      {label && (
-        <Hint text={label}>
-          <span className={cn('truncate font-medium', value !== undefined && 'max-w-[38%]')}>
-            {label}
-          </span>
-        </Hint>
-      )}
-      {value !== undefined && (
-        <>
+      <div className="flex min-w-0 max-w-[65%]">
+        <StageBadge stage={stage} />
+      </div>
+      {stage.percent !== undefined && (
+        <div
+          key={progress.stage_index}
+          role="progressbar"
+          aria-label={stage.title}
+          aria-valuetext={stage.description}
+          aria-valuenow={stage.percent}
+          className="h-1.5 min-w-8 flex-1 overflow-hidden rounded-full bg-[var(--bg-subtle)] ring-1 ring-inset ring-[var(--border-hairline)]"
+        >
           <div
-            role="progressbar"
-            aria-label={jobName}
-            aria-valuenow={value}
-            className="h-1.5 flex-1 overflow-hidden rounded-full bg-[var(--bg-subtle)] ring-1 ring-inset ring-[var(--border-hairline)]"
-          >
-            <div
-              className="h-full rounded-full bg-[var(--progress)] motion-safe:transition-[width] motion-safe:duration-300"
-              style={{ width: `${value}%` }}
-            />
-          </div>
-          <span className="shrink-0 font-medium text-[var(--text-primary)]">
-            {Number(value.toFixed(1))}%
-          </span>
-        </>
+            className="h-full rounded-full bg-[var(--progress)] motion-safe:transition-[width] motion-safe:duration-300"
+            style={{ width: `${stage.percent}%` }}
+          />
+        </div>
       )}
+      <StageValue stage={stage} />
     </div>
   );
 }

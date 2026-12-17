@@ -21,9 +21,11 @@ Run `tarmac python --help` for SDK signatures and examples. Workers leave `PYTHO
 import tarmac as job
 
 job.message("Training started")
-for epoch in job.track(range(1, 11), unit="Epoch"):
-    job.metrics({"epoch": epoch, "loss": 1 / epoch})
-    job.metrics({"epoch": epoch, "loss": 1.2 / epoch}, phase="val")
+for epoch in range(1, 11):
+    for phase, scale in (("train", 1.0), ("val", 1.2)):
+        stage = f"Epoch {epoch}/10" if phase == "train" else "Validation"
+        losses = [scale / epoch for _ in job.track(range(4), stage=stage)]
+        job.metrics({"epoch": epoch, "loss": sum(losses) / len(losses)}, phase=phase)
 job.result({"best_epoch": 10}, conclusion="Validation loss reached 0.12.")
 ```
 
@@ -34,7 +36,7 @@ uv run python train.py
 tarmac run -n train -- uv run python train.py
 ```
 
-Add `-g 1` before `--` for one GPU. For completion notifications, see [callbacks](callbacks.md). Use `tarmac show <job_id>` to check `job.progress.label` and `job.progress.percent`. A progress update alone adds no metric or message. Read final values and conclusions with `tarmac result <job_id>`.
+Add `-g 1` before `--` for one GPU. For completion notifications, see [callbacks](callbacks.md). Check `status`, `stage`, `current`, `total` and derived `percent` with `tarmac status <job_id>`. Use `tarmac show <job_id>` for the full snapshot. A progress update alone adds no metric or message. Read final values and conclusions with `tarmac result <job_id>`.
 
 **One-off command.** To use the worker's SDK without adding a file to the project, opt in for this job. For a batch, set `inject_python: true` on the individual job.
 
@@ -47,15 +49,29 @@ tarmac run --inject-python -- uv run python -c 'import tarmac as job; job.metric
 Use only the calls needed by the job. For one measurement, `job.metrics({"loss": loss})` is sufficient. Pass application data as dictionaries. Use keyword arguments for controls such as `step` and `phase`.
 
 - Call `job.config(mapping)` with a JSON object. The project chooses all fields and nesting. Include settings that help reproduce this run. Exclude secrets, tokens, private URLs and environment dumps. Each new object replaces the entire current configuration, including `{}` to clear it. Earlier objects remain in history.
-- The queue and job details show one progress label and a percentage. Use `job.progress(50, label="Validating")`, `job.progress(label="Saving")` or `job.progress(75)`. Supply at least one field. A new label replaces the previous one. Percent ranges from 0 to 100. Omitted fields stay unchanged.
-- Only explicit messages such as `job.message("Saved checkpoint")` appear in Messages. Reserve these for milestones worth keeping. Use the progress label for frequent updates.
-- `job.track(items)` reports the percentage of completed iterations. Supply any nonempty `unit` to generate a label too. With `unit="Epoch"`, completing 3 of 10 iterations gives `Epoch 3/10` and 30%. For an iterable without a length, supply `total=n` or use a unit alone for a label such as `Epoch 3`. Each loop starts counting at one. On resume, use manual progress if the label should reflect an existing counter.
-- For nested loops, track overall progress in the outer loop. The first and last updates bypass the default one-second interval. Use `min_interval=0` to report every iteration. Only normal exhaustion can produce 100%.
+- Prefer `job.track(items, stage="Export")` for the active loop. For a checkpoint, pass only remaining items to `job.track(remaining, stage="Export", initial=60, total=100)`. Tarmac infers the total from initial plus length when possible. Unsized streams show the count until normal exhaustion. The default interval is one second. Use `min_interval=0` for every iteration. Breaking the loop does not report completion.
+- Use `job.message("Saved checkpoint")` for milestones worth keeping. Send filenames and per-item details to logs.
+- Group metrics by a stable `phase` (default `train`) regardless of the displayed stage. Supply chart coordinates independently, e.g. distinct `step` values or fractional `metrics["epoch"]` for repeated validation.
 - `job.result({"score": score}, conclusion=text)` records final numbers, a conclusion or both. The latest conclusion for this execution wins. The process exit code determines success.
+
+### Switching stages
+
+Use `job.progress(stage, current, total=None)` with the completed count for the active loop. A percentage decrease across stages is expected. Never reserve the last 1% for validation or testing.
+
+```python
+job.progress("Epoch 4/10", 80, 100)  # 80% of the training batches
+job.progress("Validation", 0, 20)    # 0% of this validation pass
+job.progress("Validation", 20, 20)   # 100% of this pass, job still running
+job.progress("Epoch 4/10", 80, 100)  # resume at 80% of training
+```
+
+Keep `stage` stable while counting. In `job.progress("Epoch 4/10", 5, 20)`, the name is displayed verbatim and the bar shows 25%. Putting the changing item number in the name would restart ETA and stall timing on every item. Omit `total` if unknown.
+
+Changing the name or resetting a positive count to zero starts a new stage. A repeated zero is a heartbeat. Other decreases within the same stage are ignored.
 
 ## Choose metric coordinates
 
-Report from rank zero. Pass numeric values directly. At dispatch the controller sets `TARMAC_REPORT_DIGITS` from `report_significant_digits` (default 6, range 3–12, 0 keeps original values). The Python SDK and worker round fractional metrics, results, steps and percentages to this many significant digits. Integer counters, configuration and text stay unchanged. A change applies to future dispatches, including retries.
+Report from rank zero. Pass numeric values directly. At dispatch the controller sets `TARMAC_REPORT_DIGITS` from `report_significant_digits` (default 6, range 3–12, 0 keeps original values). The Python SDK and worker round fractional metrics, results and steps to this many significant digits. Integer counters, configuration and text stay unchanged. A change applies to future dispatches, including retries.
 
 Use distinct integer steps for closely spaced measurements. Fractional coordinates that round to the same point can merge in charts and comparisons. Keep a full-precision artifact if needed.
 
@@ -66,7 +82,7 @@ Use distinct integer steps for closely spaced measurements. Fractional coordinat
 | Updates within each epoch | `job.metrics({"epoch": epoch, "loss": loss}, step=batch)` |
 | No explicit counter | `job.metrics({"loss": loss})` |
 
-Charts use the first coordinate that increases within each phase (epoch, then step), otherwise observation order. Only increasing epoch, step or percent counts as forward movement. See [results](results.md) for progress diagnostics. Changing the label or posting messages alone leaves the last advance time unchanged.
+Charts use the first coordinate that increases within each phase (epoch, then step), otherwise observation order. Only stage entry and increases in `current` reset the [progress timer](results.md).
 
 ## Interpret metrics and outputs
 
@@ -80,7 +96,7 @@ Charts use the first coordinate that increases within each phase (epoch, then st
 
 ## Confirm Python delivery
 
-- Module-level reporting uses one background thread and a queue of 64 reports per process. `True` means accepted into the queue. Adjacent progress-only updates with matching fields can coalesce. Metrics, messages, configuration, conclusions and 100% updates remain separate. A full queue waits up to two seconds for space and then returns `False`.
+- Module-level reporting uses one background thread and a queue of 64 reports per process. `True` means accepted into the queue. Adjacent intermediate counts within one visit can coalesce. Stage changes, resets, completion and non-progress reports remain separate. A full queue waits up to two seconds for space and then returns `False`.
 - Check `job.flush(timeout=5)` before an important handoff. It returns `False` on timeout or any enqueue or transport failure since the previous completed flush. Timing out leaves pending reports queued. Normal exit attempts to flush for up to five seconds. A forced exit can lose pending reports. Forked children start with an empty queue. In distributed jobs, report only from rank zero.
 - Without `TARMAC_REPORT_URL`, module reports and `flush` return `False` and start no thread. Iteration, logging and local artifacts work offline.
 
@@ -109,13 +125,17 @@ The Logs tab wraps long records, including plain stdout and stderr. Hover or tap
 
 For non-Python jobs, POST one JSON object per request to `$TARMAC_REPORT_URL` using `Content-Type: application/json`. Bypass proxies for this local endpoint. Set a timeout, check for a 2xx response and keep optional telemetry failures visible in logs.
 
-The accepted top-level fields are `config` (arbitrary JSON object without secrets), `label`, `message` and `conclusion` (text), `step` and `percent` (numbers, percent from 0 to 100), `phase` (defaults to `train`) and `metrics` (finite numeric values). Use `label` for the progress bar and `message` for a history entry. Put `epoch` inside `metrics`. Omit unused fields. Send at least one value besides `phase`. Each configuration is a full replacement. Use the worker's artifacts directory for files.
+Combine any of these in one report. Omit unused fields.
+
+- Progress requires `stage` and `current` (completed units, at least 0). Optional `total` must be positive and at least `current`. Counters are integers up to 2⁵³−1. Tarmac derives `percent` when total is known.
+- `metrics` maps names to finite numbers. Optional `step` sets the coordinate and `phase` groups the measurement independently of progress.
+- `config` replaces the configuration object. `message` adds a history entry. `conclusion` records final text.
 
 ```bash
 curl -fsS --max-time 3 --noproxy '*' "$TARMAC_REPORT_URL" -H 'Content-Type: application/json' \
   -d '{"config":{"epochs":10,"lr":0.0001},"message":"Training started"}'
 curl -fsS --max-time 3 --noproxy '*' "$TARMAC_REPORT_URL" -H 'Content-Type: application/json' \
-  -d '{"phase":"val","label":"Validating","percent":70,"metrics":{"epoch":7,"loss":0.62,"AP":0.83}}'
+  -d '{"stage":"Validation","current":7,"total":10,"phase":"val","metrics":{"epoch":7,"loss":0.62,"AP":0.83}}'
 curl -fsS --max-time 3 --noproxy '*' "$TARMAC_REPORT_URL" -H 'Content-Type: application/json' \
   -d '{"phase":"test","metrics":{"AP":0.87},"conclusion":"Held-out AP reached 0.87."}'
 ```

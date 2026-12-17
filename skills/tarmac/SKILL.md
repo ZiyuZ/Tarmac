@@ -31,7 +31,9 @@ On a job callback, use `tarmac result <job_id>`. For a batch summary, use `tarma
 
 ## Report from a job
 
-Use `job.progress(60, label="Validating")` for live updates and `job.message("Saved checkpoint")` for milestones worth keeping. For loops, `job.track(items, unit="File")` generates the label and percentage. Send chart measurements separately with `job.metrics({"loss": loss})`.
+Track the **active loop** with `job.track(files, stage="Export")` or `job.progress(stage, current, total=None)`. Report completed units, e.g. `job.progress("Export", 5, 20)` shows 25%. Omit unknown totals. Keep `stage` fixed within a loop. Changing it resets ETA and stall timing. Send measurements to `job.metrics()` and per-item details to logs.
+
+The bar can go **80% → 0% → 100% → 80%** when training pauses for validation and resumes. Never clamp to 99% or enforce a global percentage. Check job status for completion.
 
 Run `tarmac python --help` for the installed SDK. See [reporting](references/reporting.md) for uv setup, HTTP, structured logs and artifacts. Keep the execution's `TARMAC_REPORT_URL` out of logs.
 

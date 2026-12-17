@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"hash/crc32"
-	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -67,7 +66,7 @@ type Controller struct {
 	listenAddr      string
 	queueReasons    map[string][]model.QueueReason
 	nodeStatuses    map[string]*model.WorkerStatusResponse
-	metricCursors   map[string]metricCursor // execution_id -> reports and progress per phase
+	metricCursors   map[string]metricCursor // execution_id -> reports and active stage
 	lastUsageAt     map[string]int64        // node_id -> unix timestamp of last node_usage sample
 	lastNodeEventAt map[string]int64        // node_id -> unix timestamp of last node_updated SSE event
 	lastNodeState   map[string]string       // node_id -> state key for throttling idle SSE events
@@ -425,15 +424,14 @@ func (c *Controller) mergeReports(ctx context.Context, client transport.WorkerCl
 		return nil
 	}
 
-	// Rebuild from worker history on restart. Do not advance the saved
-	// phase counters if persisting this batch fails.
-	cursor.phases = maps.Clone(cursor.phases)
+	// Replay the ordered execution log on restart. Commit the cursor only after persistence.
 	prog := &model.JobProgress{}
 	if cursor.count > 0 && job.Progress != nil {
 		*prog = *job.Progress
 	}
 	for i, entry := range entries[cursor.count:] {
 		entry.Timestamp = offset.at(entry.Timestamp)
+		cursor.mergeProgress(prog, entry)
 		if len(entry.Metrics) > 0 || entry.Message != "" || entry.Config != nil || entry.Conclusion != "" {
 			if err := c.store.InsertJobMetric(ctx, &model.JobMetric{
 				ExecutionID: execID,
@@ -443,7 +441,6 @@ func (c *Controller) mergeReports(ctx context.Context, client transport.WorkerCl
 				JobID:       job.ID,
 				Phase:       entry.Phase,
 				Step:        entry.Step,
-				Percent:     entry.Percent,
 				Message:     entry.Message,
 				Metrics:     entry.Metrics,
 				CreatedAt:   entry.Timestamp,
@@ -452,7 +449,9 @@ func (c *Controller) mergeReports(ctx context.Context, client transport.WorkerCl
 				return err
 			}
 		}
-		cursor.mergeProgress(prog, entry)
+	}
+	if job.Status != model.JobStatusRunning {
+		prog.StageETASeconds = 0
 	}
 	job.Progress = prog
 	if err := c.store.UpdateJob(ctx, job); err != nil {

@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { csvRow } from '../src/components/analytics/csv.ts';
 import { curvePoints } from '../src/components/analytics/curves.ts';
-import { formatEpoch, formatMetric, formatProgressLabel } from '../src/utils.ts';
+import { stageView } from '../src/stageProgress.ts';
+import { formatEpoch, formatMetric } from '../src/utils.ts';
 
 test('fractional epochs use whole percentages and carry at epoch boundaries', () => {
   assert.deepEqual(
@@ -13,12 +14,20 @@ test('fractional epochs use whole percentages and carry at epoch boundaries', ()
   assert.equal(formatMetric(1.250073, 6, 'loss'), '1.250073');
 });
 
-test('progress labels change only explicit decimal epoch counters', () => {
-  assert.equal(formatProgressLabel('Epoch 0.25/4 · Validation'), 'Epoch 0+25%/4 · Validation');
-  assert.equal(formatProgressLabel('Train epoch 1.501 · loss=0.25'), 'Train epoch 1+50% · loss=0.25');
-  for (const text of [undefined, 'Epoch 1+25%', 'Step 0.25', 'epoch 0.25%', 'epoch 1.2.3']) {
-    assert.equal(formatProgressLabel(text), text);
-  }
+test('stage names display verbatim and only the stage counter determines progress', () => {
+  const sample = { stage: 'Epoch 4/10', current: 1, total: 4, percent: 25 };
+  assert.equal(stageView(sample).title, 'Epoch 4/10');
+  assert.equal(stageView(sample).percent, 25);
+  assert.equal(stageView({ ...sample, current: 0, percent: 0 }).percent, 0);
+  assert.equal(stageView({ ...sample, percent: 99.9999 }).percent, 99.9);
+  assert.equal(stageView({ ...sample, current: 4, percent: 100 }).percent, 100);
+  const task = stageView({ stage: 'extract', current: 5, total: 20, percent: 25 });
+  assert.equal(task.title, 'extract');
+  assert.equal(task.percent, 25);
+  assert.equal(task.count, '5/20');
+  assert.equal(stageView({ stage: 'extract', current: 5 }).description, 'extract 5');
+  assert.equal(stageView({ stage: 'extract', current: 5 }).percent, undefined);
+  assert.equal(stageView({ updated_at: 123 }), undefined);
 });
 
 test('integer metrics have no decimal suffix at any precision', () => {

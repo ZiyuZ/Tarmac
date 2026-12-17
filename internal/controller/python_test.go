@@ -49,10 +49,12 @@ assert job.resource("sample").read_text() == "owner=vision"
 assert job.resource("corpus").read_text() == "shared data"
 assert job.enabled and job.batch_id == "sdk" and job.job_id and job.job_name == "example"
 assert job.message("started" + "x" * 70000)
-assert job.progress(25, label="Epoch 1/4")
-assert job.progress(50, label="Epoch 2/4")
-assert job.progress(label="Validating")
-assert job.metrics({"loss": 0.25}, step=1)
+assert job.progress("Epoch 2/4", 3, 10)
+for _ in job.track(range(2), stage="验证"):
+    pass
+assert job.progress("Epoch 2/4", 6, 10)
+assert job.progress("验证", 1, 2)
+assert job.metrics({"loss": 0.25}, step=1, phase="val")
 assert job.message("evaluating")
 assert job.result({"test/acc": 0.9123456789}, conclusion="Ready")
 assert job.config({"build": ["test", 42]})
@@ -75,7 +77,7 @@ job.artifact("results/score.txt").write_text("0.9", encoding="utf-8")
 		if !j.Status.IsTerminal() {
 			continue
 		}
-		if j.Status != model.JobStatusSucceeded || j.Progress == nil || j.Progress.Label != "Validating" || j.Progress.Percent == nil || *j.Progress.Percent != 50 {
+		if j.Status != model.JobStatusSucceeded || j.Progress == nil || j.Progress.Stage != "验证" || j.Progress.StageIndex != 4 || j.Progress.Percent == nil || *j.Progress.Percent != 50 {
 			_, logs := doJSONReq(t, "GET", url+"/logs", nil)
 			t.Fatalf("job: %+v logs: %s", j, logs)
 		}
@@ -88,7 +90,7 @@ job.artifact("results/score.txt").write_text("0.9", encoding="utf-8")
 		}
 		code, data = doJSONReq(t, "GET", env.baseURL+"/api/results/"+j.ID, nil)
 		var result results.Row
-		if code != 200 || json.Unmarshal(data, &result) != nil || result.Conclusion != "Ready" || string(result.Config) != `{"build":["test",42]}` || result.PhaseMetrics["summary"]["test/acc"].Value != 0.91234568 || len(result.Artifacts) != 1 {
+		if code != 200 || json.Unmarshal(data, &result) != nil || result.Conclusion != "Ready" || string(result.Config) != `{"build":["test",42]}` || result.PhaseMetrics["val"]["loss"].Value != 0.25 || result.PhaseMetrics["summary"]["test/acc"].Value != 0.91234568 || len(result.Artifacts) != 1 {
 			t.Fatalf("result: %s", data)
 		}
 		for _, tc := range []struct {

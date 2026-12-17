@@ -1026,6 +1026,27 @@ func updateJob(ctx context.Context, db executor, j *model.Job) error {
 	return nil
 }
 
+func readProgress(raw string, status model.JobStatus) *model.JobProgress {
+	if raw == "" || raw == "{}" || raw == "null" {
+		return nil
+	}
+	var p model.JobProgress
+	if json.Unmarshal([]byte(raw), &p) != nil {
+		return nil
+	}
+	// Reports without a stage provide activity evidence only.
+	if p.Current == nil || p.Stage == "" {
+		if p.UpdatedAt == 0 {
+			return nil
+		}
+		return &model.JobProgress{UpdatedAt: p.UpdatedAt}
+	}
+	if status != model.JobStatusRunning || p.Stalled(model.NowUnix()) {
+		p.StageETASeconds = 0
+	}
+	return &p
+}
+
 func scanJob(row scanner) (*model.Job, error) {
 	var j model.Job
 	var cmdJSON, reqTagsJSON, envJSON, assignedGPUsJSON, artifactsJSON, progressJSON, syncSummaryJSON string
@@ -1066,12 +1087,7 @@ func scanJob(row scanner) (*model.Job, error) {
 	if err := json.Unmarshal([]byte(artifactsJSON), &j.Artifacts); err != nil {
 		j.Artifacts = []model.ArtifactInfo{}
 	}
-	if progressJSON != "" && progressJSON != "{}" && progressJSON != "null" {
-		var p model.JobProgress
-		if err := json.Unmarshal([]byte(progressJSON), &p); err == nil {
-			j.Progress = &p
-		}
-	}
+	j.Progress = readProgress(progressJSON, j.Status)
 	if syncSummaryJSON != "" && syncSummaryJSON != "null" {
 		var ss model.SyncSummary
 		if err := json.Unmarshal([]byte(syncSummaryJSON), &ss); err == nil {
@@ -1198,19 +1214,16 @@ func (s *Store) InsertJobMetric(ctx context.Context, m *model.JobMetric) error {
 		return err
 	}
 
-	var step, percent sql.NullFloat64
+	var step sql.NullFloat64
 	if m.Step != nil {
 		step = sql.NullFloat64{Float64: *m.Step, Valid: true}
 	}
-	if m.Percent != nil {
-		percent = sql.NullFloat64{Float64: *m.Percent, Valid: true}
-	}
 
 	res, err := s.db.ExecContext(ctx, `
-		INSERT INTO job_metrics (job_id, execution_id, report_index, phase, step, percent, message, metrics_json, config_json, conclusion, created_at)
-		VALUES (?, NULLIF(?, ''), NULLIF(?, 0), ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO job_metrics (job_id, execution_id, report_index, phase, step, message, metrics_json, config_json, conclusion, created_at)
+		VALUES (?, NULLIF(?, ''), NULLIF(?, 0), ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(job_id, execution_id, report_index) DO NOTHING`,
-		m.JobID, m.ExecutionID, m.ReportIndex, m.Phase, step, percent, m.Message, metricsJSON, string(m.Config), m.Conclusion, m.CreatedAt,
+		m.JobID, m.ExecutionID, m.ReportIndex, m.Phase, step, m.Message, metricsJSON, string(m.Config), m.Conclusion, m.CreatedAt,
 	)
 	if err != nil {
 		return err
@@ -1252,7 +1265,7 @@ func (s *Store) CountCurrentJobMetrics(ctx context.Context, jobID string) (int, 
 
 func (s *Store) listJobReports(ctx context.Context, jobID string, afterID int64, includeMessages, current bool) ([]*model.JobMetric, error) {
 	query := `SELECT m.id, m.job_id, COALESCE(m.execution_id, ''), COALESCE(m.report_index, 0),
-		COALESCE(m.phase, ''), m.step, m.percent, COALESCE(m.message, ''), m.metrics_json, m.config_json, m.conclusion, m.created_at
+		COALESCE(m.phase, ''), m.step, COALESCE(m.message, ''), m.metrics_json, m.config_json, m.conclusion, m.created_at
 		FROM job_metrics m JOIN jobs j ON j.id = m.job_id
 		WHERE m.job_id = ? AND m.id > ?
 		AND (m.metrics_json NOT IN ('', 'null', '{}') OR (? AND (m.message <> '' OR m.config_json <> '' OR m.conclusion <> '')))`
@@ -1268,9 +1281,9 @@ func (s *Store) listJobReports(ctx context.Context, jobID string, afterID int64,
 	var out []*model.JobMetric
 	for rows.Next() {
 		var m model.JobMetric
-		var step, percent sql.NullFloat64
+		var step sql.NullFloat64
 		var metricsJSON, configJSON string
-		if err := rows.Scan(&m.ID, &m.JobID, &m.ExecutionID, &m.ReportIndex, &m.Phase, &step, &percent, &m.Message, &metricsJSON, &configJSON, &m.Conclusion, &m.CreatedAt); err != nil {
+		if err := rows.Scan(&m.ID, &m.JobID, &m.ExecutionID, &m.ReportIndex, &m.Phase, &step, &m.Message, &metricsJSON, &configJSON, &m.Conclusion, &m.CreatedAt); err != nil {
 			return nil, err
 		}
 		if configJSON != "" {
@@ -1280,10 +1293,6 @@ func (s *Store) listJobReports(ctx context.Context, jobID string, afterID int64,
 		if step.Valid {
 			v := step.Float64
 			m.Step = &v
-		}
-		if percent.Valid {
-			v := percent.Float64
-			m.Percent = &v
 		}
 		if err := json.Unmarshal([]byte(metricsJSON), &m.Metrics); err != nil || m.Metrics == nil {
 			m.Metrics = map[string]float64{}

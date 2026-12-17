@@ -15,7 +15,8 @@ export function jobActivity(job: Job, node: Node | undefined, connected: boolean
   const cpu = age(now, sample?.cpu_at);
   const log = age(now, sample?.log_at);
   const report = age(now, Math.max(sample?.report_at ?? 0, job.progress?.updated_at ?? 0));
-  const progress = age(now, job.progress?.advanced_at);
+  const complete = job.progress?.total != null && job.progress.current === job.progress.total;
+  const progress = job.progress?.current == null ? undefined : age(now, job.progress.advanced_at);
   const interval = job.progress?.interval_sec;
   // Allow three normal reporting intervals. Never warn based on job age alone.
   const warnAfter = Math.min(3600, Math.max(300, 3 * (interval ?? 0)));
@@ -45,7 +46,7 @@ export function jobActivity(job: Job, node: Node | undefined, connected: boolean
     if (sampled !== undefined && sampled >= staleSeconds) return 'staleSample';
     if (sample?.stopped) return 'stopped';
     if (blocked !== undefined && blocked >= 30) return 'blocked';
-    if (progress !== undefined && progress >= warnAfter) return 'unchanged';
+    if (!complete && progress !== undefined && progress >= warnAfter) return 'unchanged';
     // Prefer the job's own report to incidental CPU/log samples between updates.
     if (report !== undefined && report < recentReportSeconds) return 'report';
     if (latest < staleSeconds) {
@@ -53,11 +54,14 @@ export function jobActivity(job: Job, node: Node | undefined, connected: boolean
       return 'cpu';
     }
     if (sampled === undefined) return 'unknown';
-    if (progress === undefined && quietFor !== undefined && quietFor >= quietSeconds) return 'quiet';
+    if ((complete || progress === undefined) && quietFor !== undefined && quietFor >= quietSeconds) return 'quiet';
     return 'idle';
   }
   return {
     state: signal(),
+    stageEta: !complete && progress !== undefined && progress < warnAfter && connected &&
+      node?.status === 'online' && heartbeat !== undefined && heartbeat < staleSeconds
+      ? job.progress?.stage_eta_sec : undefined,
     heartbeat,
     cpu,
     log,

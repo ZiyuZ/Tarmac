@@ -12,19 +12,15 @@ Tarmac 自动收集标准输出和错误日志。要用 Python 上报进度和�
 import tarmac as job
 
 job.message("Training started")
-for epoch in job.track(range(1, 11), unit="Epoch"):
-    job.metrics({"epoch": epoch, "loss": 1 / epoch})
-    job.metrics({"epoch": epoch, "loss": 1.2 / epoch}, phase="val")
+for epoch in range(1, 11):
+    for phase, scale in (("train", 1.0), ("val", 1.2)):
+        stage = f"Epoch {epoch}/10" if phase == "train" else "Validation"
+        losses = [scale / epoch for _ in job.track(range(4), stage=stage)]
+        job.metrics({"epoch": epoch, "loss": sum(losses) / len(losses)}, phase=phase)
 
 job.artifact("score.txt").write_text("0.12", encoding="utf-8")
 job.result({"best_epoch": 10}, conclusion="Validation loss reached 0.12.")
 ```
-
-任务列表和详情显示同一组进度标签与百分比。比如 `track` 可以上报 `Epoch 3/10` 和 30%。手动上报时可用 `job.progress(30, label="正在处理")`。也可只更新标签或百分比，另一项保持不变。
-
-只有 `job.message("训练开始")` 这样的显式消息会写入“状态消息”。`metrics` 中的轮次用于绘图，`result` 可以提交最终数值、文字结论或两者。
-
-在**设置 → 指标与图表**中选择「上报有效数字」，默认 6 位，可选 3–12 位或「保留原值」。设置对之后派发的任务生效。SDK 和 HTTP 上报中的非整数指标、结果、步数和进度百分比会按此精度保存，例如 `1.23456789` 保存为 `1.23457`。排名和 CSV 使用保存值。「显示小数位数」只影响网页展示。
 
 示例需要 Python 3.9+ 和 uv。先直接运行脚本，再通过本机节点提交同一条命令。直接运行时不会上报，日志和本地产物仍然可用。改用远端节点时，请确保节点也装有 uv 和 Python，并同步 `tarmac.py` 和 `train.py`。
 
@@ -48,6 +44,31 @@ Python 上报使用后台队列。需要在退出前确认发送结果时，检�
 
 也可以用 `tarmac python vendor src/myapp` 将 SDK 放进项目包内，通过 `from myapp import tarmac as job` 导入。升级时，`tarmac python vendor --update <dir>` 只更新未经修改的生成文件。
 
+## 上报当前阶段
+
+循环可用 `job.track(files, stage="导出")`，手动上报用 `job.progress(stage, current, total=None)`。`current` 表示已完成的数量。提供 `total` 后，Tarmac 自动计算百分比，悬停或点按百分比可查看计数。总量未知时省略 `total`，界面只显示计数。
+
+例如，训练到 80% 时开始验证，验证结束后继续训练。进度条会依次显示 80%、0%、100%、80%。
+
+```python
+job.progress("Epoch 4/10", 80, 100)
+job.progress("验证", 0, 20)
+job.progress("验证", 20, 20)
+job.progress("Epoch 4/10", 80, 100)
+```
+
+同一轮可以多次验证，每次都能到达 100%。任务是否完成看 `tarmac status <job_id>` 返回的 `jobs[0].status`。
+
+阶段名按原文显示，同一循环内保持名称稳定。更换名称或将正计数归零时，Tarmac 会重新计时并估算阶段剩余时间。断点续跑时只传剩余项，例如 `job.track(remaining, stage="导出", initial=60, total=100)` 表示总共 100 项，已完成 60 项。
+
+## 记录指标与结果
+
+指标用 `phase` 分组，默认值为 `train`。阶段名称变化不会拆分曲线。同一轮多次验证时，用 `phase="val"` 和不同的 `step` 或带小数的 `metrics["epoch"]` 区分观测点。
+
+只有 `job.message("训练开始")` 这样的显式消息会写入“状态消息”。`metrics` 中的轮次用于绘图，`result` 可以提交最终数值、文字结论或两者。
+
+在**设置 → 指标与图表**中选择「上报有效数字」，默认 6 位，可选 3–12 位或「保留原值」。设置对之后派发的任务生效。SDK 和 HTTP 上报中的非整数指标、结果和步数会按此精度保存，例如 `1.23456789` 保存为 `1.23457`。排名和 CSV 使用保存值。「显示小数位数」只影响网页展示。
+
 ## 临时命令
 
 Worker 默认不修改 `PYTHONPATH`。临时命令可以用 `--inject-python` 启用 Worker 内置的 SDK，批次中则在对应任务上设置 `inject_python: true`。
@@ -58,12 +79,12 @@ tarmac run --inject-python -- uv run python -c 'import tarmac as job; job.metric
 
 ## 其他语言
 
-在任务中向 Worker 提供的地址提交 JSON 对象。用 `label` 更新进度标签，用 `message` 记录需要保留的消息。
+在任务中向 Worker 提供的地址提交 JSON 对象。上报进度时同时填写 `stage` 和 `current`，有 `total` 时由 Tarmac 计算百分比。
 
 ```sh
 curl -fsS --noproxy '*' --max-time 3 "$TARMAC_REPORT_URL" \
   -H 'Content-Type: application/json' \
-  -d '{"phase":"val","label":"Validating","percent":50,"metrics":{"epoch":5,"loss":0.24}}'
+  -d '{"stage":"Validation","current":5,"total":10,"phase":"val","metrics":{"epoch":4.5,"loss":0.24}}'
 ```
 
 环境变量、结构化日志和投递确认详见[上报协议](../skills/tarmac/references/reporting.md)。

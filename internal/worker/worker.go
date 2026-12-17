@@ -1111,14 +1111,20 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "config must be a JSON object")
 		return
 	}
-	if report.Percent != nil && (*report.Percent < 0 || *report.Percent > 100) {
-		writeJSONError(w, http.StatusBadRequest, "percent must be between 0 and 100")
-		return
+	if report.StageProgress != nil {
+		if err := report.StageProgress.Normalize(); err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 	}
 	report.Conclusion = strings.TrimSpace(report.Conclusion)
-	report.Label = strings.TrimSpace(report.Label)
+	report.Phase = model.MetricPhase(report.Phase)
+	if report.Step != nil && len(report.Metrics) == 0 {
+		writeJSONError(w, http.StatusBadRequest, "step requires metrics")
+		return
+	}
 	if report.Config == nil && report.Conclusion == "" && strings.TrimSpace(report.Message) == "" &&
-		report.Label == "" && report.Percent == nil && report.Step == nil && len(report.Metrics) == 0 {
+		report.StageProgress == nil && len(report.Metrics) == 0 {
 		writeJSONError(w, http.StatusBadRequest, "empty report")
 		return
 	}
@@ -1131,21 +1137,16 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 		if report.Step != nil {
 			*report.Step = reportNumber(*report.Step, digits)
 		}
-		if report.Percent != nil && *report.Percent < 100 {
-			// Only an explicit 100 can indicate completion.
-			*report.Percent = min(reportNumber(*report.Percent, digits), 100-math.Pow10(2-digits))
-		}
 	}
 	record := model.WorkerMetricEntry{
-		Config:     report.Config,
-		Conclusion: report.Conclusion,
-		Timestamp:  model.NowUnix(),
-		Phase:      model.MetricPhase(report.Phase),
-		Step:       report.Step,
-		Label:      report.Label,
-		Percent:    report.Percent,
-		Message:    report.Message,
-		Metrics:    report.Metrics,
+		Config:        report.Config,
+		Conclusion:    report.Conclusion,
+		Timestamp:     model.NowUnix(),
+		Phase:         report.Phase,
+		Step:          report.Step,
+		StageProgress: report.StageProgress,
+		Message:       report.Message,
+		Metrics:       report.Metrics,
 	}
 	line, err := json.Marshal(record)
 	if err != nil {

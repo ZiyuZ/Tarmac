@@ -63,7 +63,7 @@ test('silence and whole-device utilization are not evidence of a stopped or comp
 test('fresh reports, logs and CPU cannot hide a lack of forward movement', () => {
   const running = {
     ...job,
-    progress: { updated_at: 501, advanced_at: 202, label: 'Epoch 4', percent: 30 },
+    progress: { updated_at: 501, stage: 'train', current: 3, total: 10, advanced_at: 202, percent: 30 },
   };
   const node = {
     ...online,
@@ -89,10 +89,10 @@ test('progress warnings adapt to reporting cadence without guessing progress for
     jobActivity({ ...job, progress: { updated_at: 5000, ...progress } }, node, true, 5000);
   assert.equal(activity({ label: 'Loading data' }).state, 'report');
   assert.equal(activity({ label: 'Loading data' }).progress, undefined);
-  assert.equal(activity({ advanced_at: 4500, interval_sec: 180 }).state, 'report');
-  assert.equal(activity({ advanced_at: 4460, interval_sec: 180 }).state, 'unchanged');
-  assert.equal(activity({ advanced_at: 4900, interval_sec: 2 }).warnAfter, 300);
-  assert.equal(activity({ advanced_at: 4900, interval_sec: 1800 }).warnAfter, 3600);
+  assert.equal(activity({ stage: 'train', current: 2, advanced_at: 4500, interval_sec: 180 }).state, 'report');
+  assert.equal(activity({ stage: 'train', current: 2, advanced_at: 4460, interval_sec: 180 }).state, 'unchanged');
+  assert.equal(activity({ stage: 'train', current: 2, advanced_at: 4900, interval_sec: 2 }).warnAfter, 300);
+  assert.equal(activity({ stage: 'train', current: 2, advanced_at: 4900, interval_sec: 1800 }).warnAfter, 3600);
 });
 
 test('a measured slow cadence replaces the generic quiet warning until progress is overdue', () => {
@@ -100,7 +100,7 @@ test('a measured slow cadence replaces the generic quiet warning until progress 
     ...online,
     execution_activity: { e1: { sampled_at: 500, report_at: 260 } },
   };
-  const progress = { advanced_at: 260, interval_sec: 180, updated_at: 260 };
+  const progress = { stage: 'train', current: 2, advanced_at: 260, interval_sec: 180, updated_at: 260 };
   const a = jobActivity({ ...job, progress }, node, true, 502);
   assert.equal(a.state, 'idle');
   assert.equal(a.progress, 242);
@@ -134,4 +134,17 @@ test('failure labels use the actual exit code and exclude manual cancellations',
   assert.equal(isOOMOrSigkill({ status: 'failed', exit_code: 137 }), true);
   assert.equal(isOOMOrSigkill({ status: 'cancelled', exit_code: 137 }), false);
   assert.equal(isOOMOrSigkill({ status: 'failed', exit_code: 1, failure_reason: 'room 137' }), false);
+});
+
+test('stage completion removes ETA and counter warnings while job remains running', () => {
+  const live = { ...job, status: 'running', progress: {
+    stage: 'val', current: 2, total: 10, stage_eta_sec: 64, advanced_at: 500, updated_at: 500,
+  } };
+  assert.equal(jobActivity(live, online, true, 502).stageEta, 64);
+  const fresh = { ...online, last_seen_at: 801 };
+  assert.equal(jobActivity(live, fresh, true, 801).state, 'unchanged');
+  assert.equal(jobActivity(live, fresh, true, 801).stageEta, undefined);
+  live.progress.current = 10;
+  assert.equal(jobActivity(live, online, true, 502).stageEta, undefined);
+  assert.notEqual(jobActivity(live, fresh, true, 801).state, 'unchanged');
 });

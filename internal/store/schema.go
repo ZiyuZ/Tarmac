@@ -170,7 +170,6 @@ CREATE TABLE IF NOT EXISTS job_metrics (
 	report_index INTEGER,
 	phase TEXT DEFAULT 'train',
 	step REAL,
-	percent REAL,
 	message TEXT DEFAULT '',
 	metrics_json TEXT NOT NULL,
 	config_json TEXT NOT NULL DEFAULT '',

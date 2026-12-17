@@ -23,20 +23,29 @@ project sync. Your editor, local Python and remote workers use the same file.
 
   import tarmac as job
 
-  job.progress(30, label="File 3/10")
+  job.progress("download", 3, 10)
   job.message("Input validated")
   job.metrics({"loss": 0.24}, step=3)
   job.result({"score": 0.92}, conclusion="Evaluation finished")
 
 Progress and measurements
-  job.progress(percent=None, *, label=None)
+  job.progress(stage, current, total=None)
   job.message(text)
-  job.track(iterable, *, total=None, unit=None, min_interval=1.0)
-  job.metrics(values, *, step=None, phase="train")
+  job.track(iterable, *, stage, total=None, initial=0, min_interval=1.0)
+  job.metrics(values, *, step=None, phase=None)
 
-Use job.track(items, unit="File") for automatic labels and percentages.
-For manual updates, pass a percentage (0–100), a label, or both. Only
-job.message(text) adds a status message. Pass metrics as a dictionary.
+Track the active loop. Validation can start at 0% when training is at 80%.
+
+  job.progress("Epoch 4/10", 80, 100)
+  job.progress("Validation", 0, 20)
+  job.progress("Validation", 20, 20)
+  job.progress("Epoch 4/10", 80, 100)
+
+Keep stage fixed within a loop. Changing it resets ETA and stall timing.
+Keep item counts in current and total. Omit total if unknown.
+Each stage can reach 100%. Check job status for completion.
+job.track(remaining, stage="export", initial=30, total=100) resumes at 30.
+Metric series use phase (default train), independent of the stage name.
 
 Configuration and final results
   job.config(values)
@@ -61,7 +70,7 @@ Reports use the worker environment automatically. Outside Tarmac, job.enabled
 is False. Iteration, logs and local artifact files still work.
 
 One-off command without a project copy (explicit opt-in for this job only)
-  tarmac run --inject-python -- uv run python -c 'import tarmac as job; job.progress(100)'
+  tarmac run --inject-python -- uv run python -c 'import tarmac as job; job.progress("check", 1, 1)'
 `
 
 func cmdPython(args []string, stdout io.Writer) error {

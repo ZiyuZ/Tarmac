@@ -121,20 +121,35 @@ def config(values: Mapping[str, object]) -> bool:
     return _send({"config": dict(values)})
 
 
-def progress(percent: float | None = None, *, label: str | None = None) -> bool:
-    """Update the progress bar's percentage (0–100), label, or both."""
-    payload = {}
-    if percent is not None:
-        percent = _number(percent)
-        if not 0 <= percent <= 100:
-            raise ValueError("percent must be between 0 and 100")
-        payload["percent"] = _report_number(percent)
-        if percent < 100 and payload["percent"] == 100:
-            payload["percent"] = 100 - 10 ** (2 - _report_digits)
-    if label is not None:
-        payload["label"] = _text(label, "label").strip()
-    # Only adjacent updates to the same fields can replace one another.
-    key = None if payload.get("percent") == 100 else tuple(payload)
+_MAX_COUNT = (1 << 53) - 1
+
+
+def _count(value: int, name: str, minimum: int = 0) -> int:
+    if type(value) is not int or not minimum <= value <= _MAX_COUNT:
+        raise ValueError(
+            f"{name} must be an integer between {minimum} and {_MAX_COUNT}"
+        )
+    return value
+
+
+_position = threading.local()
+
+
+def progress(stage: str, current: int, total: int | None = None) -> bool:
+    """Report completed units in a named stage, e.g. progress("Epoch 4/10", 5, 20).
+
+    Keep stage fixed within a loop. Changing it resets ETA and stall timing.
+    Report each loop's actual count, even when the percentage drops. A stage
+    can reach 100% while the job runs. Omit total for an open-ended counter.
+    """
+    stage = _text(stage, "stage").strip()
+    payload = {"stage": stage, "current": _count(current, "current")}
+    if total is not None:
+        payload["total"] = _count(total, "total", max(1, current))
+    # Preserve the first sample (possibly a checkpoint), resets and completion.
+    entering = getattr(_position, "stage", None) != stage
+    _position.stage = stage
+    key = None if entering or current == 0 or current == total else (stage, total)
     return _send(payload, key)
 
 
@@ -146,58 +161,59 @@ def message(text: str) -> bool:
 def track(
     iterable: Iterable[_T],
     *,
+    stage: str,
     total: int | None = None,
-    unit: str | None = None,
+    initial: int = 0,
     min_interval: float = 1.0,
 ) -> Iterator[_T]:
-    """Report progress after completed iterations.
+    """Track a stage from initial completed units, yielding only the supplied items.
 
-    Use unit="File" for a label like "File 3/10" or "File 3" without a total.
-    Omit unit to send only a percentage. The first and last updates bypass
-    the interval in seconds.
+    Use one stable name per loop. Nested loops can each start at zero.
+    On resume, pass the remaining items. An explicit total includes initial.
+    For unsized streams the count alone is shown until exhaustion.
     """
-    if unit is not None:
-        unit = _text(unit, "unit").strip()
+    stage = _text(stage, "stage").strip()
+    completed = _count(initial, "initial")
     min_interval = _number(min_interval)
     if min_interval < 0:
         raise ValueError("min_interval cannot be negative")
     if total is None and isinstance(iterable, Sized):
-        total = len(iterable)
-    if total is not None and (type(total) is not int or total < 0):
-        raise ValueError("total must be a non-negative integer")
-    if total is None and unit is None:
-        raise ValueError("supply total or unit for unsized iterables")
+        total = initial + len(iterable)
+    if total is not None:
+        _count(total, "total", initial)
 
-    def update(count: int) -> None:
-        size = max(count, total) if total else None
-        label = None
-        if unit:
-            label = f"{unit} {count}/{size}" if size else f"{unit} {count}"
-        progress(count / size * 100 if size else None, label=label)
+    def update(size: int | None) -> None:
+        progress(stage, completed, size)
 
-    completed = last_reported = 0
+    # Show this stage even while waiting for the first item (e.g. a data loader).
+    if total != initial:
+        update(total)
+    first = True
     last_time = 0.0
     for item in iterable:
-        if total == 0:
-            raise ValueError("total must be positive for non-empty iterables")
+        if total == initial:
+            raise ValueError("total must exceed initial for non-empty iterables")
         yield item
         completed += 1
-        # Only normal exhaustion can produce 100%, even if total was too low.
+        # Do not signal completion before the iterator ends normally.
         if total is not None and completed >= total:
             continue
         now = time.monotonic()
-        if not last_reported or now - last_time >= min_interval:
-            update(completed)
-            last_time, last_reported = now, completed
-    if completed > last_reported:
-        update(completed)
+        # A nested loop may have temporarily taken over the bar.
+        if first or _position.stage != stage or now - last_time >= min_interval:
+            update(total)
+            last_time, first = now, False
+    if completed > initial:
+        update(max(total or 0, completed))
 
 
 def metrics(
-    values: Mapping[str, float], *, step: float | None = None, phase: str = "train"
+    values: Mapping[str, float], *, step: float | None = None, phase: str | None = None
 ) -> bool:
     """Record one measurement, e.g. metrics({"epoch": 2, "loss": 0.4})."""
-    payload = {"metrics": _measurements(values), "phase": _text(phase, "phase").strip()}
+    payload = {"metrics": _measurements(values)}
+    if phase is not None:
+        payload["phase"] = _text(phase, "phase").strip()
     if step is not None:
         payload["step"] = _report_number(_number(step))
     return _send(payload)
@@ -306,7 +322,7 @@ class _Outbox:
                     return False
                 self.started = True
 
-            # Never move a progress report past a measurement or a phase change.
+            # Never move a progress report past a measurement or a stage change.
             if key is not None and self.pending and self.pending[-1][0] == key:
                 self.pending[-1] = (key, body)
                 return True

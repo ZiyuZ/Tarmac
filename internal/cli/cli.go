@@ -689,6 +689,10 @@ func cmdShow(args []string, stdout, stderr io.Writer) error {
 		}
 		fmt.Fprintf(stdout, "Job: %s (%s)\nBatch: %s\nStatus: %s\nNode: %s GPUs: %v\nArtifacts: %d\n",
 			job.ID, job.Name, job.BatchID, job.Status, job.AssignedNode, job.AssignedGPUs, len(job.Artifacts))
+		if job.Progress != nil && job.Progress.Stage != "" {
+			p := job.Progress
+			fmt.Fprintln(stdout, "Stage:", stageText(p.StageProgress, p.Percent, p.StageETASeconds))
+		}
 		if job.GitCommit != "" {
 			fmt.Fprintf(stdout, "Git: %s (dirty=%v)\n", job.GitCommit, job.GitDirty)
 		}
@@ -761,9 +765,7 @@ func writeJobSummary(stdout io.Writer, j *model.Job) error {
 		job["sync_summary"] = summary
 	}
 	if j.Progress != nil {
-		progress := *j.Progress
-		progress.Metrics = nil
-		job["progress"] = progress
+		job["progress"] = j.Progress
 	}
 	return json.NewEncoder(stdout).Encode(map[string]any{"job": job})
 }

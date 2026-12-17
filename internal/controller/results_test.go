@@ -91,7 +91,7 @@ func TestExecutionResultsAPI(t *testing.T) {
 func TestDiagnosisUsesCurrentEvidence(t *testing.T) {
 	node := &model.Node{Status: model.NodeStatusOnline, LastSeenAt: 999, ExecutionActivity: map[string]model.ExecutionActivity{"now": {SampledAt: 998, Stopped: true, ReportAt: 990}}}
 	job := &model.Job{Status: model.JobStatusRunning, ExecutionID: "now"}
-	d := diagnosis{At: 1000, Progress: &model.JobProgress{}, ProgressAge: ageSec(1000, 500)}
+	d := diagnosis{At: 1000, Progress: &model.JobProgress{StageProgress: model.StageProgress{Stage: "build", Current: new(int64(2))}, AdvancedAt: 500}, ProgressAge: ageSec(1000, 500)}
 	d.inspect(node, job)
 	if !slices.Equal(d.Observations, []string{"process_stopped", "progress_unchanged"}) || *d.ReportAge != 10 {
 		t.Fatalf("%+v", d)

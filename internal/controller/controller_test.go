@@ -198,7 +198,7 @@ echo "hello-artifact" > "$TARMAC_ARTIFACTS_DIR/out.txt"
 `
 	_, pythonErr := exec.LookPath("python3")
 	if pythonErr == nil {
-		step1Cmd += `python3 -c 'import os, urllib.request; req = urllib.request.Request(os.environ["TARMAC_REPORT_URL"], data=b"{\"step\": 1, \"percent\": 100, \"metrics\": {\"acc\": 0.95}}", headers={"Content-Type": "application/json"}); urllib.request.urlopen(req).read()'` + "\n"
+		step1Cmd += `python3 -c 'import os, urllib.request; req = urllib.request.Request(os.environ["TARMAC_REPORT_URL"], data=b"{\"step\": 1, \"stage\":\"train\",\"current\":1,\"total\":1, \"metrics\": {\"acc\": 0.95}}", headers={"Content-Type": "application/json"}); urllib.request.urlopen(req).read()'` + "\n"
 	}
 
 	code, body := doJSONReq(t, "POST", env.baseURL+"/api/batches/submit", map[string]any{
@@ -827,10 +827,10 @@ func TestReconcileRunningExecSeparatesProgressAndMetrics(t *testing.T) {
 	// Report 2: progress only (no metrics)
 	// Report 3: metrics only (step + metrics)
 	step7 := 7.0
-	pct45 := 45.0
+
 	entries := []model.WorkerMetricEntry{
 		{Timestamp: 100, Phase: "train", Message: "evaluating"},
-		{Timestamp: 101, Phase: "train", Label: "Pass 7", Percent: &pct45},
+		{Timestamp: 101, Phase: "train", StageProgress: &model.StageProgress{Stage: "train", Current: new(int64(45)), Total: new(int64(100))}},
 		{Timestamp: 102, Phase: "train", Step: &step7, Metrics: map[string]float64{"loss": 0.62}},
 	}
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -856,9 +856,9 @@ func TestReconcileRunningExecSeparatesProgressAndMetrics(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if gotJob.Progress == nil || gotJob.Progress.Label != "Pass 7" ||
+	if gotJob.Progress == nil || gotJob.Progress.Stage != "train" ||
 		gotJob.Progress.Percent == nil || *gotJob.Progress.Percent != 45.0 {
-		t.Fatalf("expected label and percentage independent of messages and metrics, got %+v", gotJob.Progress)
+		t.Fatalf("expected stage and percentage independent of messages and metrics, got %+v", gotJob.Progress)
 	}
 }
 

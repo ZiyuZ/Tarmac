@@ -148,9 +148,9 @@ echo "artifact-data" > "$TARMAC_ARTIFACTS_DIR/result.txt"
 	_, pythonErr := exec.LookPath("python3")
 	_, curlErr := exec.LookPath("curl")
 	if pythonErr == nil {
-		reportCmd += `python3 -c 'import os, urllib.request; req = urllib.request.Request(os.environ["TARMAC_REPORT_URL"], data=b"{\"step\": 5, \"percent\": 50, \"metrics\": {\"loss\": 0.12}}", headers={"Content-Type": "application/json"}); urllib.request.urlopen(req).read()'` + "\n"
+		reportCmd += `python3 -c 'import os, urllib.request; req = urllib.request.Request(os.environ["TARMAC_REPORT_URL"], data=b"{\"step\": 5, \"stage\":\"train\",\"current\":5,\"total\":10, \"metrics\": {\"loss\": 0.12}}", headers={"Content-Type": "application/json"}); urllib.request.urlopen(req).read()'` + "\n"
 	} else if curlErr == nil {
-		reportCmd += `curl -sS -X POST -H "Content-Type: application/json" -d '{"step":5,"percent":50,"metrics":{"loss":0.12}}' "$TARMAC_REPORT_URL" >/dev/null` + "\n"
+		reportCmd += `curl -sS -X POST -H "Content-Type: application/json" -d '{"step":5,"stage":"train","current":5,"total":10,"metrics":{"loss":0.12}}' "$TARMAC_REPORT_URL" >/dev/null` + "\n"
 	}
 
 	execReq := model.WorkerExecRequest{
@@ -232,7 +232,7 @@ echo "artifact-data" > "$TARMAC_ARTIFACTS_DIR/result.txt"
 		err := json.NewDecoder(mResp.Body).Decode(&metrics)
 		mResp.Body.Close()
 		if err != nil || len(metrics) != 1 || metrics[0].Metrics["loss"] != 0.12 ||
-			metrics[0].Step == nil || *metrics[0].Step != 5 || metrics[0].Percent == nil || *metrics[0].Percent != 50 {
+			metrics[0].Step == nil || *metrics[0].Step != 5 || metrics[0].StageProgress == nil || *metrics[0].Current != 5 || *metrics[0].Total != 10 {
 			t.Fatalf("unexpected report: %+v (%v)", metrics, err)
 		}
 	}

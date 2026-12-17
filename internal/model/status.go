@@ -30,5 +30,8 @@ type StatusJob struct {
 	AssignedNode string    `json:"assigned_node,omitempty"`
 	ExecutionID  string    `json:"execution_id,omitempty"`
 	Attempt      int       `json:"attempt,omitempty"`
-	Percent      *float64  `json:"percent,omitempty"`
+	StageProgress
+	StageIndex      int      `json:"stage_index,omitempty"`
+	StageETASeconds int64    `json:"stage_eta_sec,omitempty"`
+	Percent         *float64 `json:"percent,omitempty"`
 }

@@ -129,14 +129,6 @@ export function formatEpoch(value: number): string {
   return percent ? `${whole}+${percent}%` : String(whole);
 }
 
-// Progress labels are free text. Only rewrite explicit decimal epoch counters.
-export function formatProgressLabel(label?: string): string | undefined {
-  return label?.replace(
-    /\b(epoch\s+)(\d+\.\d+)(?=$|[\s/·,;)])/gi,
-    (_, prefix, value) => prefix + formatEpoch(Number(value)),
-  );
-}
-
 /** Format for display only. Keep small nonzero learning rates visible. */
 export function formatMetric(v: number, decimals = 4, key?: string): string {
   if (key === 'best_epoch' || key === 'epoch') return formatEpoch(v);

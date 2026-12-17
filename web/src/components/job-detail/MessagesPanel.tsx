@@ -9,7 +9,6 @@ export function MessagesPanel({ messageEntries }: { messageEntries: JobMetric[] 
       {/* Latest message card */}
       {(() => {
         const latest = messageEntries[0];
-        const hasPercent = typeof latest.percent === 'number' && Number.isFinite(latest.percent);
         return (
           <div className="rounded-lg border border-[var(--border-hairline)] border-l-2 border-l-[var(--accent)] bg-[var(--bg-subtle)]/40 px-4 py-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -20,11 +19,6 @@ export function MessagesPanel({ messageEntries }: { messageEntries: JobMetric[] 
                 {latest.step !== undefined && (
                   <span className="text-[var(--text-secondary)]">
                     {t.batches.step} {latest.step}
-                  </span>
-                )}
-                {hasPercent && (
-                  <span className="text-[var(--text-secondary)]">
-                    {Number(Math.min(100, Math.max(0, latest.percent!)).toFixed(1))}%
                   </span>
                 )}
                 <span>{formatTimestamp(latest.created_at)}</span>

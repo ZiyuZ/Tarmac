@@ -75,7 +75,7 @@ func (d *diagnosis) inspect(n *model.Node, j *model.Job) {
 	case sample.BlockedSince > 0 && d.At-sample.BlockedSince >= 30:
 		d.Observations = append(d.Observations, "kernel_wait")
 	}
-	if d.ProgressAge != nil && *d.ProgressAge >= min(3600, max(300, d.Progress.IntervalSec*3)) {
+	if d.Progress.Stalled(d.At) {
 		d.Observations = append(d.Observations, "progress_unchanged")
 	}
 }

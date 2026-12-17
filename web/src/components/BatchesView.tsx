@@ -18,6 +18,8 @@ import {
 import { statuses, useBatchFilter } from '../hooks/useBatchFilter';
 import { batchQueueActions, queueWarnings } from './analytics/queue';
 import { api } from '../api';
+import { stageView } from '../stageProgress';
+import { StageBadge, StageValue } from './ui/progress';
 import { interpolate, useI18n } from '../i18n';
 import { CancelJobButton } from './CancelJobButton';
 import { BatchConfigDialog } from './BatchConfigDialog';
@@ -26,7 +28,6 @@ import { JobActivity } from './JobActivity';
 import type { Batch, Job, Node, Notifier } from '../types';
 import {
   canCancelJob,
-  formatProgressLabel,
   formatRelativeTime,
   isOOMOrSigkill,
   isTerminalStatus,
@@ -411,8 +412,7 @@ export function BatchesView({
                           const node = job.assigned_node ? nodesById.get(job.assigned_node) : undefined;
                           const position = positions.get(job.id);
                           const running = job.status === 'running';
-                          const label = formatProgressLabel(job.progress?.label);
-                          const percent = job.progress?.percent;
+                          const stage = running ? stageView(job.progress) : undefined;
                           const [queueWarning] = queueWarnings(job, t.waiting);
                           return (
                             <div
@@ -465,18 +465,10 @@ export function BatchesView({
                                         {oom ? `${t.jobDetail.exitCode} ${job.exit_code}` : job.failure_reason}
                                       </span>
                                     ) : null}
-                                    {running && (label || percent !== undefined) && (
+                                    {stage && (
                                       <div className="ml-auto flex min-w-0 items-center gap-1.5 whitespace-nowrap tabular-nums text-[var(--text-secondary)]">
-                                        {label && (
-                                          <Hint text={label}>
-                                            <span className="truncate">{label}</span>
-                                          </Hint>
-                                        )}
-                                        {percent !== undefined && (
-                                          <span className="min-w-[4ch] shrink-0 text-right text-xs font-semibold text-[var(--text-primary)]">
-                                            {Number(percent.toFixed(1))}%
-                                          </span>
-                                        )}
+                                        <StageBadge stage={stage} />
+                                        <StageValue stage={stage} />
                                       </div>
                                     )}
                                   </div>

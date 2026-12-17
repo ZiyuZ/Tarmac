@@ -26,7 +26,7 @@ func TestCompactStatus(t *testing.T) {
 		if id == "running" {
 			j.AssignedNode = "w"
 			j.ExecutionID = "exec"
-			j.Progress = &model.JobProgress{Percent: new(0.0), Label: "secret", Metrics: map[string]float64{"secret": 42}}
+			j.Progress = &model.JobProgress{StageProgress: model.StageProgress{Stage: "train", Current: new(int64(0)), Total: new(int64(8))}, StageIndex: 2, Percent: new(0.0)}
 		}
 		if id == "queued" {
 			j.Priority = 99
@@ -48,7 +48,7 @@ func TestCompactStatus(t *testing.T) {
 		}
 	}
 	raw, err := json.Marshal(snap)
-	if err != nil || strings.Contains(string(raw), "secret") || !strings.Contains(string(raw), `"percent":0`) {
+	if err != nil || strings.Contains(string(raw), "secret") || !strings.Contains(string(raw), `"percent":0`) || !strings.Contains(string(raw), `"stage_index":2`) || !strings.Contains(string(raw), `"current":0`) {
 		t.Fatalf("%s %v", raw, err)
 	}
 	all, err := s.Status(ctx, "", "", true)
@@ -67,5 +67,12 @@ func TestCompactStatus(t *testing.T) {
 		if _, err := s.Status(ctx, ids[0], ids[1], false); !errors.Is(err, model.ErrNotFound) {
 			t.Fatalf("%v: %v", ids, err)
 		}
+	}
+}
+
+func TestReadProgressWithoutStagePreservesOnlyActivity(t *testing.T) {
+	p := readProgress(`{"label":"old","percent":99,"advanced_at":10,"updated_at":20}`, model.JobStatusSucceeded)
+	if p == nil || *p != (model.JobProgress{UpdatedAt: 20}) {
+		t.Fatalf("unexpected historical stage: %+v", p)
 	}
 }

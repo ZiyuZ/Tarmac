@@ -216,17 +216,6 @@ type Batch struct {
 	UpdatedAt         int64              `json:"updated_at"`
 }
 
-// JobProgress is a live snapshot. Messages and metric coordinates belong to report history.
-type JobProgress struct {
-	Label     string             `json:"label,omitempty"`
-	Percent   *float64           `json:"percent,omitempty"`
-	Metrics   map[string]float64 `json:"metrics,omitempty"`
-	UpdatedAt int64              `json:"updated_at,omitempty"`
-	// Worker time of the first progress sample or the latest forward movement.
-	AdvancedAt  int64 `json:"advanced_at,omitempty"`
-	IntervalSec int64 `json:"interval_sec,omitempty"` // Typical interval in the advancing phase.
-}
-
 // ArtifactInfo describes a collected artifact file.
 type ArtifactInfo struct {
 	Path      string `json:"path"`
@@ -336,13 +325,12 @@ func MetricPhase(phase string) string {
 
 // WorkerMetricEntry represents a metric point returned by GET /metrics/{exec_id}.
 type WorkerMetricEntry struct {
+	*StageProgress
 	Config     json.RawMessage    `json:"config,omitempty"`
 	Conclusion string             `json:"conclusion,omitempty"`
 	Timestamp  int64              `json:"timestamp"`
-	Phase      string             `json:"phase"`
+	Phase      string             `json:"phase,omitempty"`
 	Step       *float64           `json:"step,omitempty"`
-	Label      string             `json:"label,omitempty"`
-	Percent    *float64           `json:"percent,omitempty"`
 	Message    string             `json:"message,omitempty"`
 	Metrics    map[string]float64 `json:"metrics,omitempty"`
 }
@@ -357,7 +345,6 @@ type JobMetric struct {
 	JobID       string             `json:"job_id"`
 	Phase       string             `json:"phase"`
 	Step        *float64           `json:"step,omitempty"`
-	Percent     *float64           `json:"percent,omitempty"`
 	Message     string             `json:"message,omitempty"`
 	Metrics     map[string]float64 `json:"metrics"`
 	CreatedAt   int64              `json:"created_at"`
@@ -410,7 +397,7 @@ type NotificationLog struct {
 
 // WorkerProtocolVersion changes only when the controller and worker can no
 // longer exchange requests safely. Zero denotes an undeclared protocol.
-const WorkerProtocolVersion = 2
+const WorkerProtocolVersion = 3
 
 // WorkerHealthResponse is returned by GET /health.
 type WorkerHealthResponse struct {
@@ -576,12 +563,11 @@ type WorkerFilesListResponse struct {
 
 // WorkerReportRequest is posted by job subprocesses to POST /report/{exec_id}.
 type WorkerReportRequest struct {
+	*StageProgress
 	Config     json.RawMessage    `json:"config,omitempty"`
 	Conclusion string             `json:"conclusion,omitempty"`
 	Phase      string             `json:"phase,omitempty"`
 	Step       *float64           `json:"step,omitempty"`
-	Label      string             `json:"label,omitempty"`
-	Percent    *float64           `json:"percent,omitempty"`
 	Message    string             `json:"message,omitempty"`
 	Metrics    map[string]float64 `json:"metrics,omitempty"`
 }
