@@ -582,7 +582,7 @@ export function App() {
                           <JobDetailView
                             key={selectedJob.id}
                             job={selectedJob}
-                            purgePending={batches.find((b) => b.id === selectedJob.batch_id)?.purge_pending}
+                            batch={batches.find((b) => b.id === selectedJob.batch_id)}
                             nodes={nodes}
                             connected={connected}
                             onClose={() => setSelectedJobId(null)}
@@ -628,6 +628,7 @@ export function App() {
         }}
         nodes={nodes}
         notifiers={notifiers}
+        batches={batches}
         defaultBatchId={newJobBatchId}
         onCreated={(job) => {
           setNav('batches');

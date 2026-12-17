@@ -22,6 +22,12 @@ Key flags:
 
 Omit retry, failure and notification options to inherit controller defaults. Existing batches retain their own policies. One retry means up to two attempts, including the initial run. Use `--retries 0` to prevent automatic retries. For different projects with the same directory name, give each a distinct `project = "name"` in `.tarmac.toml`. The scheduler reserves the resolved workspace on each node, including during sync.
 
+## Temporary batches
+
+Use either `--ephemeral` (1h) or `--ttl 30m` on `run` or `submit`. In YAML, JSON or HTTP set the top-level `ttl_sec` to a positive whole number of seconds. The clock starts once every job has succeeded or been cancelled. A failed or blocked job keeps the whole batch for investigation. Notifications still follow the batch policy.
+
+Use a fresh batch ID for disposable work. Appends inherit the batch policy. A retry or append clears the old deadline. Inspect `batch.ttl_sec` and `batch.expires_at` (Unix seconds when scheduled) with `tarmac show --batch <batch_id>`. Before cleanup starts, `tarmac edit --batch --ttl 0 <batch_id>` or an explicit unarchive returns the batch to global retention. Pull any needed outputs before expiry.
+
 ## Edit a queued or failed job in place
 
 Check `tarmac show <job_id>`. Edit a `failed` job before retrying it, or edit a `queued` job with no `assigned_node` or `execution_id`. A failed job stays failed until you run `tarmac retry <job_id>`. Editing preserves its ID, batch, queue position, notification route and execution history.
@@ -55,7 +61,7 @@ A job inherits the file’s `project_dir`, then the stored batch directory. A jo
 Batch submission is atomic. A validation or write failure leaves no new jobs. Forward references within the batch are allowed. A network timeout can leave delivery uncertain, so check the batch before resubmitting. All requested node tags must match.
 
 `tarmac submit` rejects unknown fields.
-- Top-level fields: `batch_id`, `project_dir`, `on_failure`, `notify_on`, `notifier_ref`, `notify_debounce_sec`, `jobs`
+- Top-level fields: `batch_id`, `project_dir`, `on_failure`, `notify_on`, `notifier_ref`, `notify_debounce_sec`, `ttl_sec`, `jobs`
 - Job fields: `name`, `command` (string array), `work_dir`, `clean_workspace` (bool), `inject_python` (bool), `node`, `require_tags`, `gpus` (default `0`), `min_vram_mb`, `min_disk_gb`, `collect_glob`, `env`, `priority`, `max_retries`, `depends_on` (job name in batch or job ID)
 
 ```yaml

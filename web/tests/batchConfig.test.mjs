@@ -32,3 +32,11 @@ test('recipient parsing keeps nested session IDs intact and detects missing chan
   assert.equal(notifierParts('paseo:agent', channels).unavailable, true);
   assert.equal(notifierParts('', channels).unavailable, false);
 });
+
+test('temporary retention is preserved on unrelated edits and can be explicitly cleared', () => {
+  const original = batchConfig({ ...batch, ttl_sec: 3600 });
+  assert.equal(original.ttl_sec, 3600);
+  const archived = batchConfig({ ...batch, ttl_sec: 3600, archived: true, expires_at: 2000 });
+  assert.equal(batchPatch(original, archived), undefined);
+  assert.deepEqual(batchPatch(original, batchConfig(batch)), { expected: original, ttl_sec: 0 });
+});

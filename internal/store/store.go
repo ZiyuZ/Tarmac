@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/ZiyuZ/Tarmac/internal/model"
 	_ "modernc.org/sqlite"
@@ -66,12 +68,12 @@ func Open(dbPath string) (*Store, error) {
 	return &Store{db: db}, nil
 }
 
-const currentSchemaVersion = 16
+const currentSchemaVersion = 17
 
 var requiredSchemaColumns = map[string][]string{
 	"external_resources": {"node_id", "project", "name", "path", "token"},
 	"nodes":              {"id", "kind", "auto_connect", "resource_root", "worker_url", "cpu_percent", "mem_used_mb", "disk_free_gb", "os_info", "hostname"},
-	"batches":            {"id", "on_failure", "notify_on", "summary_cursor_at", "archived_at", "archive_token", "purge_pending", "purge_error", "paused"},
+	"batches":            {"id", "on_failure", "notify_on", "summary_cursor_at", "archived_at", "archive_token", "purge_pending", "purge_error", "paused", "ttl_sec", "expires_at"},
 	"jobs":               {"storage_id", "id", "batch_id", "name", "sync_summary_json", "status", "clean_workspace", "workspace_cleaned", "inject_python", "attempt", "execution_id", "silent_cancel", "config_revision", "retry_base", "max_retries"},
 	"job_attempts":       {"storage_id", "job_id", "output_dir", "output_removed", "attempt", "execution_id", "status", "assigned_node", "exit_code", "failure_reason", "started_at", "finished_at", "config_revision"},
 	"job_revisions":      {"job_id", "revision", "changed_at", "config_json"},
@@ -104,7 +106,7 @@ func initOrValidateSchema(db *sql.DB, dsn string) error {
 		if tables != 0 {
 			return fmt.Errorf("incompatible database schema at %s (unversioned): please remove or rename this file and restart tarmac server", dbLoc)
 		}
-		if _, err := tx.Exec(schemaSQL + purgeSchema + storageSchema + nodeConnectionSchema + batchPauseSchema + resourceSchema + externalResourceSchema + jobRevisionSchema + retrySchema + workspaceSchema); err != nil {
+		if _, err := tx.Exec(schemaSQL + purgeSchema + storageSchema + nodeConnectionSchema + batchPauseSchema + resourceSchema + externalResourceSchema + jobRevisionSchema + retrySchema + workspaceSchema + batchRetentionSchema); err != nil {
 			return fmt.Errorf("init schema: %w", err)
 		}
 	case 1:
@@ -197,6 +199,11 @@ func initOrValidateSchema(db *sql.DB, dsn string) error {
 	case 15:
 		if _, err := tx.Exec(workspaceSchema); err != nil {
 			return fmt.Errorf("upgrade job workspaces in %s: %w", dbLoc, err)
+		}
+		fallthrough
+	case 16:
+		if _, err := tx.Exec(batchRetentionSchema); err != nil {
+			return fmt.Errorf("upgrade batch retention in %s: %w", dbLoc, err)
 		}
 	case currentSchemaVersion:
 	default:
@@ -610,6 +617,9 @@ func insertBatch(ctx context.Context, db executor, b *model.Batch, ifMissing boo
 	if b == nil || b.ID == "" {
 		return fmt.Errorf("%w: batch id is required", model.ErrInvalidInput)
 	}
+	if b.TTLSec < 0 || b.TTLSec > math.MaxInt64/int64(time.Second) {
+		return fmt.Errorf("%w: ttl_sec must be a non-negative duration in whole seconds", model.ErrInvalidInput)
+	}
 	now := model.NowUnix()
 	if b.CreatedAt == 0 {
 		b.CreatedAt = now
@@ -630,15 +640,15 @@ func insertBatch(ctx context.Context, db executor, b *model.Batch, ifMissing boo
 	query := `
 		INSERT INTO batches (
 			id, project_dir, on_failure, notify_on, notifier_ref,
-			notify_debounce_sec, summary_cursor_at, archived, created_at, updated_at, paused, archived_at, archive_token
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? THEN ? ELSE 0 END,
+			notify_debounce_sec, summary_cursor_at, archived, created_at, updated_at, paused, ttl_sec, archived_at, archive_token
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? THEN ? ELSE 0 END,
 			hex(randomblob(16)))`
 	if ifMissing {
 		query += " ON CONFLICT(id) DO NOTHING"
 	}
 	_, err := db.ExecContext(ctx, query,
 		b.ID, b.ProjectDir, string(b.OnFailure), string(b.NotifyOn), b.NotifierRef,
-		b.NotifyDebounceSec, b.SummaryCursorAt, boolToInt(b.Archived), b.CreatedAt, b.UpdatedAt, b.Paused, b.Archived, now,
+		b.NotifyDebounceSec, b.SummaryCursorAt, boolToInt(b.Archived), b.CreatedAt, b.UpdatedAt, b.Paused, b.TTLSec, b.Archived, now,
 	)
 	if err != nil {
 		if isUniqueConstraintErr(err) {
@@ -650,7 +660,7 @@ func insertBatch(ctx context.Context, db executor, b *model.Batch, ifMissing boo
 }
 
 const batchSelectCols = `id, project_dir, on_failure, notify_on, notifier_ref,
-	notify_debounce_sec, summary_cursor_at, archived, created_at, updated_at, archived_at, archive_token, purge_pending, purge_error, paused`
+	notify_debounce_sec, summary_cursor_at, archived, created_at, updated_at, archived_at, archive_token, purge_pending, purge_error, paused, ttl_sec, expires_at`
 
 // GetBatch fetches a batch by ID.
 func (s *Store) GetBatch(ctx context.Context, id string) (*model.Batch, error) {
@@ -713,23 +723,40 @@ func (s *Store) ListBatches(ctx context.Context, archived *bool) ([]*model.Batch
 // also checks the cutoff against the last restore (batch updated_at) and
 // each job's finish time, or its final update if no finish time was recorded.
 func (s *Store) ArchiveCompletedBatches(ctx context.Context, ids []string, cutoff *int64) ([]string, error) {
+	return s.archiveCompleted(ctx, ids, cutoff, false)
+}
+
+// ArchiveEphemeral runs on the final transition and on recovery after a restart.
+// The deadline is anchored to completion, even if the controller was offline.
+func (s *Store) ArchiveEphemeral(ctx context.Context, ids []string) ([]string, error) {
+	return s.archiveCompleted(ctx, ids, nil, true)
+}
+
+func (s *Store) archiveCompleted(ctx context.Context, ids []string, cutoff *int64, ephemeral bool) ([]string, error) {
 	filter, err := json.Marshal(ids)
 	if err != nil {
 		return nil, err
 	}
 	now := model.NowUnix()
 	rows, err := s.db.QueryContext(ctx, `
-		UPDATE batches SET archived = 1, archived_at = ?, archive_token = hex(randomblob(16)), updated_at = ?
+		UPDATE batches SET archived = 1, archived_at = ?, archive_token = hex(randomblob(16)), updated_at = ?,
+		  expires_at = CASE WHEN ttl_sec > 0 THEN (
+		    SELECT CASE WHEN MIN(status IN ('succeeded','cancelled'))
+		      THEN MAX(CASE WHEN finished_at > 0 THEN finished_at ELSE updated_at END) + batches.ttl_sec
+		      ELSE 0 END FROM jobs WHERE batch_id = batches.id
+		  ) ELSE 0 END
 		WHERE archived = 0
 		  AND (? OR id IN (SELECT value FROM json_each(?)))
-		  AND (:cutoff IS NULL OR updated_at <= :cutoff)
+		  AND (NOT :ephemeral OR ttl_sec > 0)
+		  AND (:cutoff IS NULL OR (ttl_sec = 0 AND updated_at <= :cutoff))
 		  AND EXISTS (SELECT 1 FROM jobs WHERE batch_id = batches.id)
 		  AND NOT EXISTS (
 			SELECT 1 FROM jobs WHERE batch_id = batches.id
 			  AND (status NOT IN (?, ?, ?, ?)
+			    OR (:ephemeral AND status IN ('failed','blocked'))
 			    OR (:cutoff IS NOT NULL AND CASE WHEN finished_at > 0 THEN finished_at ELSE updated_at END > :cutoff))
 		  )
-		RETURNING id`, now, now, ids == nil, string(filter), sql.Named("cutoff", cutoff),
+		RETURNING id`, now, now, ids == nil, string(filter), sql.Named("ephemeral", ephemeral), sql.Named("cutoff", cutoff),
 		model.JobStatusSucceeded, model.JobStatusFailed, model.JobStatusCancelled, model.JobStatusBlocked)
 	if err != nil {
 		return nil, err
@@ -750,7 +777,7 @@ func (s *Store) ArchiveCompletedBatches(ctx context.Context, ids []string, cutof
 // starts the batch can no longer safely be restored.
 func (s *Store) RestoreBatch(ctx context.Context, id string) (*model.Batch, error) {
 	b, err := scanBatch(s.db.QueryRowContext(ctx, `
-		UPDATE batches SET archived = 0, archived_at = 0, archive_token = hex(randomblob(16)), updated_at = ?
+		UPDATE batches SET archived = 0, archived_at = 0, expires_at = 0, ttl_sec = 0, archive_token = hex(randomblob(16)), updated_at = ?
 		WHERE id = ? AND purge_pending = 0 RETURNING `+batchSelectCols, model.NowUnix(), id))
 	if errors.Is(err, sql.ErrNoRows) {
 		if _, err := s.GetBatch(ctx, id); err != nil {
@@ -767,7 +794,7 @@ func scanBatch(row scanner) (*model.Batch, error) {
 	var archived int
 	err := row.Scan(
 		&b.ID, &b.ProjectDir, &onFailure, &notifyOn, &b.NotifierRef,
-		&b.NotifyDebounceSec, &b.SummaryCursorAt, &archived, &b.CreatedAt, &b.UpdatedAt, &b.ArchivedAt, &b.ArchiveToken, &b.PurgePending, &b.PurgeError, &b.Paused,
+		&b.NotifyDebounceSec, &b.SummaryCursorAt, &archived, &b.CreatedAt, &b.UpdatedAt, &b.ArchivedAt, &b.ArchiveToken, &b.PurgePending, &b.PurgeError, &b.Paused, &b.TTLSec, &b.ExpiresAt,
 	)
 	if err != nil {
 		return nil, err

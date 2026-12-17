@@ -2,12 +2,13 @@ import type { BatchFailurePolicy, Notifier, NotifyPolicy } from '../../types';
 import { useI18n } from '../../i18n';
 import type { NewJobForm } from '../../hooks/useNewJobForm';
 import { notifierParts } from '../../batchConfig';
+import { retentionDuration } from '../TemporaryBadge';
 import { FieldLabel, Input } from '../ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 
 interface Props {
   form: Pick<NewJobForm, 'onFailure' | 'setOnFailure' | 'notifyOn' | 'setNotifyOn' | 'notifierRef' | 'setNotifierRef'>
-    & Partial<Pick<NewJobForm, 'defaults' | 'batchId'>>;
+    & Partial<Pick<NewJobForm, 'defaults' | 'ttl' | 'setTTL' | 'existingBatch'>>;
   notifiers: Notifier[];
   editing?: boolean;
 }
@@ -85,9 +86,25 @@ export function JobPolicies({ form, notifiers, editing = false }: Props) {
           <p className="mt-1.5 text-xs text-[var(--warning-text)]">{t.newJob.specifyRecipient}</p>
         )}
       </div>
-      {form.batchId?.trim() && (
+      {!editing && !form.existingBatch && (
+        <div className="col-span-full flex flex-wrap items-center justify-between gap-2">
+          <label htmlFor="job-retention" className="text-xs text-[var(--text-secondary)]">{t.retention.policy}</label>
+          <Select value={String(form.ttl)} onValueChange={v => form.setTTL?.(Number(v))}>
+            <SelectTrigger id="job-retention" className="w-auto min-w-36"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="0">{t.retention.global}</SelectItem>
+              {[900, 3600, 21600, 86400].map(seconds => (
+                <SelectItem key={seconds} value={String(seconds)}>{t.retention.temporary} · {retentionDuration(seconds)}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {!!form.ttl && <p className="basis-full text-[11px] text-[var(--text-muted)]">{t.retention.info}</p>}
+        </div>
+      )}
+      {form.existingBatch && (
         <p className="col-span-full text-xs text-[var(--text-muted)]">
           {t.newJob.existingPolicies}
+          {!!form.existingBatch.ttl_sec && <span className="ml-1 text-[var(--accent)]">{t.retention.temporary} · {retentionDuration(form.existingBatch.ttl_sec)}</span>}
         </p>
       )}
     </div>

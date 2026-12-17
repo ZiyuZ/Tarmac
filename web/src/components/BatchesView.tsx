@@ -24,6 +24,7 @@ import { interpolate, useI18n } from '../i18n';
 import { CancelJobButton } from './CancelJobButton';
 import { BatchConfigDialog } from './BatchConfigDialog';
 import { QueueMenu } from './QueueMenu';
+import { TemporaryBadge } from './TemporaryBadge';
 import { JobActivity } from './JobActivity';
 import type { Batch, Job, Node, Notifier } from '../types';
 import {
@@ -365,6 +366,7 @@ export function BatchesView({
                     </div>
 
                     <div className="col-span-2 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[11px] @min-[820px]:col-span-1">
+                      {!!batch.ttl_sec && (collapsed || !visibleJobs.some(job => job.status === 'running')) && <TemporaryBadge batch={batch} />}
                       {batch.purge_pending && (
                         <Hint text={batch.purge_error || t.purge.retryNotice}>
                           <Badge variant="warning" tabIndex={0}>{t.purge.pending}</Badge>
@@ -439,6 +441,7 @@ export function BatchesView({
                                       className="cursor-pointer truncate text-left text-xs font-semibold text-[var(--text-primary)] after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-[var(--accent)]">
                                       {job.name}
                                     </button>
+                                    {running && !!batch.ttl_sec && <TemporaryBadge batch={batch} />}
                                     {oom && (
                                       <Badge variant="destructive" className="shrink-0 rounded px-1.5 py-0 text-[10px] @max-[420px]:px-1">
                                         <AlertTriangle className="h-3 w-3" />

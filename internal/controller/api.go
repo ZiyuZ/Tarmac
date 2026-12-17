@@ -801,6 +801,7 @@ func (c *Controller) handleUnarchiveBatch(w http.ResponseWriter, r *http.Request
 }
 
 type batchOptions struct {
+	TTLSec            int64                    `json:"ttl_sec"`
 	BatchID           string                   `json:"batch_id"`
 	ProjectDir        string                   `json:"project_dir"`
 	OnFailure         model.BatchFailurePolicy `json:"on_failure"`
@@ -894,7 +895,7 @@ func (c *Controller) submitJobs(ctx context.Context, opts batchOptions, requests
 		return nil, err
 	}
 	batch := &model.Batch{
-		ID: opts.BatchID, ProjectDir: projectDir,
+		ID: opts.BatchID, ProjectDir: projectDir, TTLSec: opts.TTLSec,
 		OnFailure: opts.OnFailure, NotifyOn: opts.NotifyOn,
 		NotifierRef: opts.NotifierRef, NotifyDebounceSec: opts.NotifyDebounceSec,
 	}

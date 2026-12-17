@@ -1,6 +1,6 @@
 import { useNewJobForm } from '../hooks/useNewJobForm';
 import { useI18n } from '../i18n';
-import type { Job, Node, Notifier } from '../types';
+import type { Batch, Job, Node, Notifier } from '../types';
 import {
   Dialog,
   DialogBody,
@@ -18,6 +18,7 @@ interface NewJobModalProps {
   open: boolean;
   onClose: () => void;
   nodes: Node[];
+  batches: Batch[];
   notifiers: Notifier[];
   defaultBatchId?: string;
   source?: Job;
@@ -40,12 +41,13 @@ function NewJobContent({
   onClose,
   nodes,
   notifiers,
+  batches,
   defaultBatchId = '',
   source,
   onCreated,
 }: Omit<NewJobModalProps, 'open'>) {
   const { t } = useI18n();
-  const form = useNewJobForm({ source, onClose, defaultBatchId, onCreated });
+  const form = useNewJobForm({ source, onClose, batches, defaultBatchId, onCreated });
   const { mode, setMode, error } = form;
 
   return (

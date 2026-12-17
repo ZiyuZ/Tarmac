@@ -142,7 +142,11 @@ func (c *Controller) purgeBatch(ctx context.Context, id, token string, dry bool,
 				result.Error = "retention period has not elapsed"
 				return result
 			}
-			err = c.store.ClaimPurge(ctx, id, token, force)
+			if mode == purgeAutomatic {
+				err = c.store.ClaimAutomaticPurge(ctx, id, token)
+			} else {
+				err = c.store.ClaimPurge(ctx, id, token, force)
+			}
 			c.settingsWriteMu.Unlock()
 			if err != nil {
 				result.Error = err.Error()
@@ -380,7 +384,16 @@ func (c *Controller) cleanControllerFiles(ctx context.Context, jobs []*model.Job
 }
 
 func purgeDue(b *model.Batch, days int, now int64) bool {
-	return b.Archived && (b.PurgePending || days > 0 && b.ArchivedAt > 0 && b.ArchivedAt <= now-int64(days)*86400)
+	if !b.Archived {
+		return false
+	}
+	if b.PurgePending {
+		return true
+	}
+	if b.TTLSec > 0 {
+		return b.ExpiresAt > 0 && b.ExpiresAt <= now
+	}
+	return days > 0 && b.ArchivedAt > 0 && b.ArchivedAt <= now-int64(days)*86400
 }
 
 func (c *Controller) resumePurges(ctx context.Context) {

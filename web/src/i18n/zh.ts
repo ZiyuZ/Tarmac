@@ -1,6 +1,17 @@
 import type { TranslationKeys } from './en';
 
 export const zh: TranslationKeys = {
+  retention: {
+    temporary: '临时',
+    conflict: 'JSON 中的 ttl_sec 与所选保留时间不一致。',
+    policy: '批次保留策略',
+    global: '遵循全局设置',
+    keepTemporary: '临时保留',
+    info: '整批成功或取消后立即归档，到期永久删除记录和输出。失败或被阻塞时保留。',
+    after: '整批成功或取消后保留 {duration}，到期自动删除。失败或被阻塞时保留。',
+    held: '批次中有失败或被阻塞的任务，已保留供排查。',
+    expires: '{time} 到期后自动清理',
+  },
   purge: {
     manage: '清理归档',
     scope: '按完整批次删除。下方列出全部归档批次，包括被筛选条件隐藏的批次。',
@@ -222,7 +233,7 @@ export const zh: TranslationKeys = {
     minVram: '最小显存 (MB)',
     priority: '优先级',
     inherit: '默认',
-    existingPolicies: '加入已有批次时，沿用该批次的失败策略和通知设置。',
+    existingPolicies: '加入已有批次时，沿用其失败、通知和保留策略。',
     maxRetries: '最大重试次数',
     requireTags: '节点标签要求（逗号分隔）',
     collectGlob: '产物文件匹配规则',

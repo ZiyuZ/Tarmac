@@ -182,7 +182,7 @@ Commands:
   export     Export a batch manifest as YAML or JSON
   status     Summarize the cluster or check one job or batch
   show       Show details for a job or batch
-  edit       Edit a pending or failed job, or change a batch recipient (--batch)
+  edit       Edit a pending or failed job, or change batch settings (--batch)
   settings   Show controller settings or change the default retry limit
   history    Show job configuration revisions and their attempts
   result     Summarize a job or batch, including config, metrics and artifacts
@@ -386,6 +386,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 	name := fs.String("name", "", "Job name")
 	fs.StringVar(name, "n", "", "Shorthand for --name")
 	flags := addJobFlags(fs, false)
+	retention := addRetentionFlags(fs)
 	callback := addSubmissionCallbacks(fs, "tarmac run [flags] -- command ...", "tarmac run --notify-self -- uv run python train.py")
 	onFailure := fs.String("on-failure", "", "Batch failure policy (continue|stop_batch, default from controller)")
 	textOut := fs.Bool("text", false, "Human-readable submission receipt (default: JSON)")
@@ -410,10 +411,15 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	ttl, err := retention.resolve(0)
+	if err != nil {
+		return err
+	}
 	opts.Command = cmdArgs
 	opts.Env = flags.applyEnv(nil)
 	payload := struct {
 		model.JobOptions
+		TTLSec      int64  `json:"ttl_sec,omitempty"`
 		BatchID     string `json:"batch_id,omitempty"`
 		Name        string `json:"name,omitempty"`
 		ProjectDir  string `json:"project_dir"`
@@ -421,7 +427,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 		NotifierRef string `json:"notifier_ref,omitempty"`
 		NotifyOn    string `json:"notify_on,omitempty"`
 	}{
-		JobOptions: opts, BatchID: *batchID, Name: *name,
+		JobOptions: opts, TTLSec: ttl, BatchID: *batchID, Name: *name,
 		OnFailure: *onFailure, NotifierRef: notifyRef, NotifyOn: notifyOn,
 	}
 	// project_dir initializes a new batch. Only work_dir overrides its
@@ -454,6 +460,7 @@ type batchSubmitJobDoc struct {
 }
 
 type batchSubmitDoc struct {
+	TTLSec            int64               `json:"ttl_sec,omitempty" yaml:"ttl_sec,omitempty"`
 	BatchID           string              `json:"batch_id,omitempty" yaml:"batch_id,omitempty"`
 	ProjectDir        string              `json:"project_dir,omitempty" yaml:"project_dir,omitempty"`
 	OnFailure         string              `json:"on_failure,omitempty" yaml:"on_failure,omitempty"`
@@ -501,6 +508,7 @@ func parseBatchSubmitDoc(data []byte) (batchSubmitDoc, error) {
 func cmdSubmit(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("submit", flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	retention := addRetentionFlags(fs)
 	callback := addSubmissionCallbacks(fs, `tarmac submit [flags] <file|->
 Relative paths resolve from the CLI working directory. If work_dir is omitted, jobs inherit
 the file's project_dir, then the stored batch directory. Appending keeps the batch default.
@@ -529,6 +537,10 @@ Set work_dir: "" to skip project sync for a job.`, "tarmac submit --notify-self 
 	}
 
 	doc, err := parseBatchSubmitDoc(data)
+	if err != nil {
+		return err
+	}
+	doc.TTLSec, err = retention.resolve(doc.TTLSec)
 	if err != nil {
 		return err
 	}
@@ -588,6 +600,7 @@ func cmdExport(args []string, stdout, stderr io.Writer) error {
 	}
 
 	doc := batchSubmitDoc{
+		TTLSec:            resp.Batch.TTLSec,
 		BatchID:           resp.Batch.ID,
 		ProjectDir:        resp.Batch.ProjectDir,
 		OnFailure:         string(resp.Batch.OnFailure),

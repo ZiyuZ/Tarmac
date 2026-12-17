@@ -13,6 +13,8 @@ Use the controller CLI for scheduling and queries. The default address is `http:
 tarmac run -n train -g 1 -- uv run python train.py
 ```
 
+For disposable checks, smoke tests and one-off diagnostics, use a separate temporary batch, e.g. `tarmac run --ephemeral -n check -- uv run python check.py`. Successful or cancelled batches are archived immediately and deleted after 1h. Use `--ttl 2h` for a different window. Failures and blocked jobs are kept. Omit both flags for training, evaluations or anything the user may need later.
+
 GPU slots default to zero. For placement constraints, check `tarmac node ls`. `run` starts a batch in the current directory. Appends inherit its project directory. Use `-w DIR` to override it. See [submission](references/submit.md) for resource flags, retries, batch fields and editing queued or failed jobs with `tarmac edit`.
 
 For datasets and caches, run `tarmac resource ls --node <node_id>` from the project. See [the resource guide](references/resources.md) for uploads and path registration. Pin preparation and consumers to the same node. In Python, use `job.resource("imagenet")` to look up a resource by name.

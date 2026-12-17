@@ -7,7 +7,8 @@ import { interpolate, useI18n } from '../i18n';
 import { useChartPrefs } from '../hooks/useChartPrefs';
 import { CancelJobButton } from './CancelJobButton';
 import { JobActivity } from './JobActivity';
-import type { Job, JobAttempt, Node } from '../types';
+import { TemporaryBadge } from './TemporaryBadge';
+import type { Batch, Job, JobAttempt, Node } from '../types';
 import { canCancelJob, isOOMOrSigkill, isTerminalStatus } from '../utils';
 import { useJobLogs, useJobMetrics } from '../hooks/useJobData';
 import { FilesPanel } from './job-detail/FilesPanel';
@@ -27,7 +28,7 @@ import { errMessage, useFeedback } from './ui/feedback';
 interface JobDetailViewProps {
   job: Job;
   nodes: Node[];
-  purgePending?: boolean;
+  batch?: Batch;
   connected: boolean;
   onClose: () => void;
   onRefresh: () => void;
@@ -35,9 +36,10 @@ interface JobDetailViewProps {
 
 type DetailTab = 'logs' | 'messages' | 'metrics' | 'files';
 
-export function JobDetailView({ job, nodes, purgePending, connected, onClose, onRefresh }: JobDetailViewProps) {
+export function JobDetailView({ job, nodes, batch, connected, onClose, onRefresh }: JobDetailViewProps) {
   const { t } = useI18n();
   const feedback = useFeedback();
+  const purgePending = batch?.purge_pending;
   const node = nodes.find(n => n.id === job.assigned_node);
   const [tab, setTab] = useState<DetailTab>('logs');
   const [currentPath, setCurrentPath] = useState('');
@@ -107,6 +109,7 @@ export function JobDetailView({ job, nodes, purgePending, connected, onClose, on
               <h2 className="line-clamp-2 min-w-0 text-sm font-semibold [overflow-wrap:anywhere]">
                 {job.name}
               </h2>
+              {!!batch?.ttl_sec && <TemporaryBadge batch={batch} />}
             </div>
             <div className="col-span-2 row-start-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[var(--text-muted)] empty:hidden">
               <JobActivity job={job} node={node} connected={connected} />

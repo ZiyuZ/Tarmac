@@ -5,6 +5,7 @@ import { useState, type FormEvent } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import type {
+  Batch,
   BatchFailurePolicy,
   Job,
   JobSubmission,
@@ -27,12 +28,13 @@ function commandForEditing(argv: string[]) {
 
 interface Options {
   source?: Job;
+  batches: Batch[];
   onClose: () => void;
   defaultBatchId: string;
   onCreated: (job: Job) => void;
 }
 
-export function useNewJobForm({ source, onClose, defaultBatchId, onCreated }: Options) {
+export function useNewJobForm({ source, onClose, batches, defaultBatchId, onCreated }: Options) {
   const { t } = useI18n();
   const [mode, setMode] = useState<'single' | 'batch'>('single');
   const [advancedOpen, setAdvancedOpen] = useState(Boolean(source));
@@ -47,6 +49,9 @@ export function useNewJobForm({ source, onClose, defaultBatchId, onCreated }: Op
   const [priority, setPriority] = useState(0);
   const [maxRetries, setMaxRetries] = useState(source?.max_retries);
   const [onFailure, setOnFailure] = useState<BatchFailurePolicy>();
+  const [ttl, setTTL] = useState(0);
+  const existingBatch = batches.find(b => b.id === batchId.trim());
+  const ttlSec = existingBatch ? undefined : ttl || undefined;
   const [notifyOn, setNotifyOn] = useState<NotifyPolicy>();
   const { settings: defaults } = useSystemSettings();
   const [notifierRef, setNotifierRef] = useState('');
@@ -79,6 +84,7 @@ export function useNewJobForm({ source, onClose, defaultBatchId, onCreated }: Op
     setSubmitting(true);
     try {
       const created = await api.createJob({
+        ttl_sec: ttlSec,
         name: name.trim() || undefined,
         batch_id: batchId.trim() || undefined,
         command: source && commandText === commandForEditing(source.command)
@@ -112,8 +118,13 @@ export function useNewJobForm({ source, onClose, defaultBatchId, onCreated }: Op
           setError(t.newJob.jobsRequired);
           return;
         }
+        if (ttlSec && parsed.ttl_sec !== undefined && parsed.ttl_sec !== ttlSec) {
+          setError(t.retention.conflict);
+          return;
+        }
         payload = {
           ...parsed,
+          ttl_sec: parsed.ttl_sec ?? ttlSec,
           batch_id: parsed.batch_id ?? (batchId.trim() || undefined),
           project_dir: parsed.project_dir ?? (workDir.trim() || undefined),
           on_failure: parsed.on_failure ?? onFailure,
@@ -141,6 +152,7 @@ export function useNewJobForm({ source, onClose, defaultBatchId, onCreated }: Op
         };
       });
       payload = {
+        ttl_sec: ttlSec,
         batch_id: batchId.trim() || undefined,
         project_dir: workDir.trim() || undefined,
         on_failure: onFailure,
@@ -174,6 +186,7 @@ export function useNewJobForm({ source, onClose, defaultBatchId, onCreated }: Op
     priority, setPriority,
     defaults,
     maxRetries, setMaxRetries,
+    ttl, setTTL, existingBatch,
     onFailure, setOnFailure,
     notifyOn, setNotifyOn,
     notifierRef, setNotifierRef,

@@ -2,6 +2,7 @@ import type { Batch, BatchConfig, BatchPatch, Notifier } from './types';
 
 export function batchConfig(batch: Batch): BatchConfig {
   return {
+    ttl_sec: batch.ttl_sec ?? 0,
     project_dir: batch.project_dir ?? '',
     on_failure: batch.on_failure,
     notify_on: batch.notify_on,

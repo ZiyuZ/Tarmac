@@ -127,6 +127,8 @@ export interface PurgeResponse {
 }
 
 export interface Batch {
+  ttl_sec?: number;
+  expires_at?: number;
   paused?: boolean;
   archived_at?: number;
   purge_pending?: boolean;
@@ -144,7 +146,7 @@ export interface Batch {
 }
 
 export type BatchConfig = Required<Pick<Batch,
-  'project_dir' | 'on_failure' | 'notify_on' | 'notifier_ref' | 'notify_debounce_sec'
+  'project_dir' | 'on_failure' | 'notify_on' | 'notifier_ref' | 'notify_debounce_sec' | 'ttl_sec'
 >>;
 export type BatchPatch = Partial<BatchConfig> & { expected: BatchConfig };
 
@@ -246,6 +248,7 @@ export interface JobAttempt {
 }
 
 interface BatchOptions {
+  ttl_sec?: number;
   batch_id?: string;
   project_dir?: string;
   on_failure?: BatchFailurePolicy;

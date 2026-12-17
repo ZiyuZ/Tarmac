@@ -9,7 +9,9 @@ import (
 	"github.com/ZiyuZ/Tarmac/internal/model"
 )
 
-const dropWorkspace = `ALTER TABLE jobs DROP COLUMN workspace_cleaned;`
+const dropRetention = `ALTER TABLE batches DROP COLUMN ttl_sec;
+ALTER TABLE batches DROP COLUMN expires_at;`
+const dropWorkspace = dropRetention + `ALTER TABLE jobs DROP COLUMN workspace_cleaned;`
 const dropRetryBase = dropWorkspace + `ALTER TABLE jobs DROP COLUMN retry_base;`
 const dropJobRevisions = dropRetryBase + `DROP TABLE job_revisions;
 ALTER TABLE jobs DROP COLUMN config_revision;
@@ -193,5 +195,29 @@ func TestSilentCancelRetry(t *testing.T) {
 	stored, err = s.GetJob(ctx, job.ID)
 	if err != nil || stored.SilentCancel {
 		t.Fatalf("retry retained stored flag: %+v, %v", stored, err)
+	}
+}
+
+func TestUpgradePreservesOrdinaryBatchRetention(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "v16.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(dropRetention + `PRAGMA user_version=16;
+	INSERT INTO batches(id,archived,archived_at,created_at,updated_at) VALUES ('old',1,100,1,2);`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	b, err := s.GetBatch(t.Context(), "old")
+	if err != nil || !b.Archived || b.ArchivedAt != 100 || b.TTLSec != 0 || b.ExpiresAt != 0 {
+		t.Fatal(b, err)
 	}
 }

@@ -15,11 +15,25 @@ func (c *Controller) archiveCompletedBatches(ctx context.Context, ids []string, 
 	return archived, err
 }
 
+func (c *Controller) archiveEphemeral(ctx context.Context, ids []string) {
+	archived, err := c.store.ArchiveEphemeral(ctx, ids)
+	if err != nil && ctx.Err() == nil {
+		log.Printf("archive temporary batches: %v", err)
+	}
+	for _, id := range archived {
+		// Send the deadline along with the status so an open UI can display it.
+		if b, err := c.store.GetBatch(ctx, id); err == nil {
+			c.events.Publish("batch_updated", b)
+		}
+	}
+}
+
 // Apply persisted policies before serving the first request. Later checks
 // run independently of the scheduler so slow workspace syncs cannot delay them.
 func (c *Controller) startRetentionLoop(ctx context.Context) func() {
 	ctx, cancel := context.WithCancel(ctx)
 	check := func() {
+		c.archiveEphemeral(ctx, nil)
 		// Serialize the check with settings changes, including disabling it.
 		c.settingsWriteMu.Lock()
 		defer c.settingsWriteMu.Unlock()

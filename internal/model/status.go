@@ -16,10 +16,12 @@ type StatusNode struct {
 }
 
 type StatusBatch struct {
-	ID       string            `json:"id"`
-	Paused   bool              `json:"paused,omitempty"`
-	Archived bool              `json:"archived,omitempty"`
-	Counts   map[JobStatus]int `json:"counts"`
+	TTLSec    int64             `json:"ttl_sec,omitempty"`
+	ExpiresAt int64             `json:"expires_at,omitempty"`
+	ID        string            `json:"id"`
+	Paused    bool              `json:"paused,omitempty"`
+	Archived  bool              `json:"archived,omitempty"`
+	Counts    map[JobStatus]int `json:"counts"`
 }
 
 type StatusJob struct {

@@ -46,6 +46,9 @@ func (s *Store) SubmitJobs(ctx context.Context, batch *model.Batch, jobs []JobSu
 	if err != nil {
 		return nil, err
 	}
+	if batch.TTLSec != 0 && batch.TTLSec != stored.TTLSec {
+		return nil, fmt.Errorf("%w: appending cannot change batch retention. Omit ttl_sec to inherit it or create a separate batch", model.ErrConflict)
+	}
 	if err := validateBatchNotifier(ctx, tx, batch, stored); err != nil {
 		return nil, err
 	}
@@ -185,7 +188,7 @@ func commitQueuedJobs(ctx context.Context, tx *sql.Tx, batchID string) (*model.B
 		return nil, err
 	}
 	restored, err := scanBatch(tx.QueryRowContext(ctx, `
-		UPDATE batches SET archived = 0, archived_at=0, archive_token=hex(randomblob(16)), updated_at = ?
+		UPDATE batches SET archived = 0, archived_at=0, expires_at=0, archive_token=hex(randomblob(16)), updated_at = ?
 		WHERE id = ? AND archived = 1 RETURNING `+batchSelectCols, model.NowUnix(), batchID))
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err

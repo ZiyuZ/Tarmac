@@ -40,6 +40,12 @@ tarmac logs --attempt 1 --tail 40 <job_id>
 
 取消用 `tarmac cancel <job_id>`。若返回 `cancelling`，用 `show` 等待终态。确认没有自动重试在排队后，可用 `tarmac retry <job_id>` 重试已结束的任务。多次执行共用输出目录，重试前先保存要保留的文件。
 
+## 临时任务
+
+一次性检查可用 `tarmac run --ephemeral -- ./check.sh`，也可用 `tarmac submit --ttl 2h checks.yaml` 自定义保留时间。整批任务都成功或取消后立即归档，默认 1 小时后永久清理记录、日志和输出。只要有任务失败或被阻塞，就保留整批供排查。即使全局自动清理关闭，临时策略也会生效。
+
+悬停或点击「临时」可查看保留时间或过期时间。清理开始前，在批次配置中关闭临时策略，或运行 `tarmac edit --batch --ttl 0 <batch_id>` 即可恢复全局策略。手动取消归档也会清除临时策略。重试或追加任务会保留临时策略，等整批再次结束后重新计时。
+
 ## 归档与永久删除
 
 `tarmac archive <batch_id>` 将已结束的批次移出活动列表，保留文件和记录。用 `tarmac unarchive <batch_id>` 恢复。归档本身不会释放任务文件占用的空间。

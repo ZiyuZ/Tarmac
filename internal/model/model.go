@@ -199,6 +199,8 @@ type Settings struct {
 
 // Batch represents a group of related jobs.
 type Batch struct {
+	TTLSec            int64              `json:"ttl_sec,omitempty"`
+	ExpiresAt         int64              `json:"expires_at,omitempty"`
 	ID                string             `json:"id"`
 	ProjectDir        string             `json:"project_dir,omitempty"`
 	OnFailure         BatchFailurePolicy `json:"on_failure"`

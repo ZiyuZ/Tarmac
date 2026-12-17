@@ -52,6 +52,8 @@ tarmac service logs server|worker [-f] [-n 100]   # Linux (journalctl)
 
 `GET /api/settings` includes `ui`. Send only changed fields to `PUT /api/settings`. For example, `{"ui":{"metricsView":"table","sort":{"key":"","ascending":true}}}` sorts the coordinate column ascending. The controller shares theme, language, chart layout, precision, table orientation (`metricsTransposed` for a job and `comparisonTransposed` for a batch), sorting, project metrics and saved filters across browsers. Change these only when requested. Set `palette` to `default`, `tokyo` or `one`. Switching `theme` between `light` and `dark` keeps the selected palette family. Keep secrets out of saved filters.
 
+Temporary batches have their own deadline even when global auto-delete is off. The controller checks due archives every minute and on restart. Active dependents and pending notifications defer deletion. Cleanup still requires verification of worker storage.
+
 ### Permanently delete batches
 
 The web app also offers direct deletion for active batches whose jobs are all cancelled. The CLI purge command requires archived batches.

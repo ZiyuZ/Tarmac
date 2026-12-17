@@ -1,4 +1,15 @@
 export const en = {
+  retention: {
+    temporary: 'Temporary',
+    conflict: 'The JSON ttl_sec conflicts with the selected retention time.',
+    policy: 'Batch retention',
+    global: 'Use global settings',
+    keepTemporary: 'Temporary retention',
+    info: 'Archive after the whole batch succeeds or is cancelled. Permanently delete records and outputs after the selected time. Keep failed or blocked batches.',
+    after: 'Delete {duration} after all jobs succeed or are cancelled. Keep failed or blocked batches.',
+    held: 'Retained for investigation because a job failed or was blocked.',
+    expires: 'Cleanup due {time}',
+  },
   purge: {
     manage: 'Clean up archives',
     scope: 'Select whole batches for deletion. This list includes archives hidden by filters.',
@@ -220,7 +231,7 @@ export const en = {
     minVram: 'Min VRAM (MB)',
     priority: 'Priority',
     inherit: 'Default',
-    existingPolicies: 'Existing batches keep their failure and notification policies.',
+    existingPolicies: 'Appends inherit the batch’s failure, notification and retention policies.',
     maxRetries: 'Max Retries',
     requireTags: 'Require Tags (comma-separated)',
     collectGlob: 'Artifact file patterns',

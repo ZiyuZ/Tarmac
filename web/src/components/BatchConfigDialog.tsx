@@ -6,6 +6,8 @@ import type { Batch, BatchFailurePolicy, Notifier, NotifyPolicy } from '../types
 import { JobPolicies } from './new-job/JobPolicies';
 import { StorageReadout } from './resources/StorageReadout';
 import { Alert } from './ui/alert';
+import { Switch } from './ui/switch';
+import { RetentionDescription } from './TemporaryBadge';
 import { Button } from './ui/button';
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog';
 import { errMessage, useFeedback } from './ui/feedback';
@@ -27,6 +29,7 @@ export function BatchConfigDialog({ batch, notifiers, onClose, onRefresh }: Prop
   const [notifierRef, setNotifierRef] = useState(original.notifier_ref);
   const [directory, setDirectory] = useState(original.project_dir);
   const [seconds, setSeconds] = useState(String(original.notify_debounce_sec));
+  const [temporary, setTemporary] = useState(!!original.ttl_sec);
   const [saving, setSaving] = useState(false);
   const [conflict, setConflict] = useState(false);
   const [error, setError] = useState('');
@@ -35,6 +38,7 @@ export function BatchConfigDialog({ batch, notifiers, onClose, onRefresh }: Prop
   const smart = notifyOn === 'smart';
   const { channel, target, required } = notifierParts(notifierRef, notifiers);
   const patch = batchPatch(original, {
+    ttl_sec: temporary ? original.ttl_sec : 0,
     project_dir: directory === original.project_dir ? directory : directory.trim(),
     on_failure: onFailure ?? original.on_failure,
     notify_on: notifyOn ?? original.notify_on,
@@ -78,6 +82,17 @@ export function BatchConfigDialog({ batch, notifiers, onClose, onRefresh }: Prop
         <DialogBody>
           <form id="batch-config" onSubmit={save}>
             <fieldset disabled={locked} className="min-w-0 space-y-3">
+              {!!original.ttl_sec && (
+                <div className="flex items-center gap-2 border-b border-[var(--border-hairline)] pb-3 text-xs">
+                  <div className="flex-1">
+                    <label htmlFor="batch-retention" className="font-medium">{t.retention.keepTemporary}</label>
+                    <p id="retention-description" className="mt-1 text-[11px] text-[var(--text-muted)]">
+                      {temporary ? <RetentionDescription batch={batch} /> : t.retention.global}
+                    </p>
+                  </div>
+                  <Switch id="batch-retention" aria-describedby="retention-description" checked={temporary} onCheckedChange={setTemporary} />
+                </div>
+              )}
               <JobPolicies form={form} notifiers={notifiers} editing />
               {!channel && notifyOn !== 'none' && (
                 <p className="text-xs text-[var(--text-muted)]">{t.batches.noRoute}</p>

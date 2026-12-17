@@ -19,7 +19,7 @@ import (
 
 func cmdEdit(args []string, stdout, stderr io.Writer) error {
 	const usage = `tarmac edit [flags] JOB_ID [-- command ...]
-       tarmac edit --batch [--notify-self | --notify name:target] [--notify-on POLICY] BATCH_ID`
+       tarmac edit --batch [--notify-self | --notify name:target] [--notify-on POLICY] [--ttl 0] BATCH_ID`
 	fs := flag.NewFlagSet("edit", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
@@ -36,7 +36,15 @@ func cmdEdit(args []string, stdout, stderr io.Writer) error {
 	fs.StringVar(&address, "a", "", "Shorthand for --address")
 	fs.BoolVar(&text, "text", false, "Human-readable summary (default: JSON)")
 	fs.BoolVar(&text, "t", false, "Shorthand for --text")
-	batch := fs.Bool("batch", false, "Change the notification recipient for an existing batch")
+	batch := fs.Bool("batch", false, "Edit batch settings")
+	var clearTTL bool
+	fs.Func("ttl", "Use --batch --ttl 0 to return a temporary batch to global retention", func(raw string) error {
+		if raw != "0" {
+			return errors.New("only --ttl 0 can be used on an existing batch")
+		}
+		clearTTL = true
+		return nil
+	})
 	callback := addCallbackFlags(fs)
 	flags := addJobFlags(fs, true)
 	if err := fs.Parse(args); err != nil {
@@ -66,10 +74,13 @@ func cmdEdit(args []string, stdout, stderr io.Writer) error {
 		if !opts.Empty() || len(flags.env) != 0 {
 			return errors.New("job changes cannot be combined with --batch")
 		}
-		if !notificationEdit && !policySet {
-			return errors.New("specify --notify-on, --notify-self or --notify for the batch")
+		if !notificationEdit && !policySet && !clearTTL {
+			return errors.New("specify --notify-on, --notify-self, --notify or --ttl 0 for the batch")
 		}
-		return newAPIClient(address).editBatchNotifier(id, callback, notificationEdit, policySet, text, stdout)
+		return newAPIClient(address).editBatch(id, callback, notificationEdit, policySet, clearTTL, text, stdout)
+	}
+	if clearTTL {
+		return errors.New("--ttl requires --batch")
 	}
 	if notificationEdit || policySet {
 		return errors.New("notification flags require --batch and a batch ID")
@@ -103,8 +114,11 @@ func cmdEdit(args []string, stdout, stderr io.Writer) error {
 	})
 }
 
-func (c *apiClient) editBatchNotifier(id string, flags *callbackFlags, changeRef, policySet, text bool, stdout io.Writer) error {
-	payload := map[string]string{}
+func (c *apiClient) editBatch(id string, flags *callbackFlags, changeRef, policySet, clearTTL, text bool, stdout io.Writer) error {
+	payload := map[string]any{}
+	if clearTTL {
+		payload["ttl_sec"] = 0
+	}
 	if changeRef {
 		ref, err := flags.destination()
 		if err != nil {
@@ -124,7 +138,11 @@ func (c *apiClient) editBatchNotifier(id string, flags *callbackFlags, changeRef
 		return err
 	}
 	if text {
-		_, err = fmt.Fprintf(stdout, "Batch %s: %s (notify_on=%s)\n", updated.ID, updated.NotifierRef, updated.NotifyOn)
+		suffix := ""
+		if clearTTL {
+			suffix = " (global retention)"
+		}
+		_, err = fmt.Fprintf(stdout, "Batch %s: %s (notify_on=%s)%s\n", updated.ID, updated.NotifierRef, updated.NotifyOn, suffix)
 	} else {
 		_, err = stdout.Write(raw)
 	}

@@ -48,6 +48,11 @@ UPDATE nodes SET auto_connect=1 WHERE enabled=1 AND status IN ('online','startin
 CREATE INDEX IF NOT EXISTS idx_node_usage_time ON node_usage(created_at);
 `
 
+const batchRetentionSchema = `
+ALTER TABLE batches ADD COLUMN ttl_sec INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE batches ADD COLUMN expires_at INTEGER NOT NULL DEFAULT 0;
+`
+
 const batchPauseSchema = `ALTER TABLE batches ADD COLUMN paused INTEGER NOT NULL DEFAULT 0;`
 
 const resourceSchema = `ALTER TABLE nodes ADD COLUMN resource_root TEXT NOT NULL DEFAULT '';`

@@ -40,6 +40,12 @@ tarmac logs --attempt 1 --tail 40 <job_id>
 
 Cancel with `tarmac cancel <job_id>`. If it returns `cancelling`, check `show` until the job reaches a terminal state. After checking for automatic retries, use `tarmac retry <job_id>` to rerun a terminal job. Save any files you need first because attempts share the output directory.
 
+## Temporary jobs
+
+Use `tarmac run --ephemeral -- ./check.sh` for a disposable check, or `tarmac submit --ttl 2h checks.yaml` for a custom retention window. The whole batch is archived once every job succeeds or is cancelled. After one hour by default, cleanup permanently removes its records, logs and outputs. Failed or blocked batches are kept. This policy works even when global cleanup is disabled.
+
+Hover or tap **Temporary** for the retention window or deadline. Use batch settings or `tarmac edit --batch --ttl 0 <batch_id>` before cleanup starts to return to global retention. Restoring the batch also clears its temporary policy. Retries and appends keep the policy and reset the clock.
+
 ## Archive and permanent deletion
 
 `tarmac archive <batch_id>` moves a finished batch out of the active list and preserves its files and records. Restore it with `tarmac unarchive <batch_id>`. Archiving alone frees no job storage.

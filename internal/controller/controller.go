@@ -686,6 +686,7 @@ func (c *Controller) handleJobTerminal(ctx context.Context, job *model.Job) {
 	}
 
 	c.notify.OnJobTerminal(ctx, job)
+	c.archiveEphemeral(ctx, []string{job.BatchID})
 }
 
 // Both a scheduler tick and a terminal callback can observe the same failure.

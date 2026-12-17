@@ -101,12 +101,24 @@ func (s *Store) PurgeCandidate(ctx context.Context, id string, force bool) (*mod
 // Freeze the batch before the first filesystem operation. An explicitly
 // confirmed cancelled batch joins the same recovery loop as other archives.
 func (s *Store) ClaimPurge(ctx context.Context, id, token string, force bool) error {
+	return s.claimPurge(ctx, id, token, force, false)
+}
+
+// A pending callback owns its retry window. Do not erase the receipt or
+// experiment while the notification service is still trying to deliver it.
+func (s *Store) ClaimAutomaticPurge(ctx context.Context, id, token string) error {
+	return s.claimPurge(ctx, id, token, false, true)
+}
+
+func (s *Store) claimPurge(ctx context.Context, id, token string, force, automatic bool) error {
 	if token == "" {
 		return fmt.Errorf("%w: preview the batch before deletion", model.ErrConflict)
 	}
 	res, err := s.db.ExecContext(ctx, `UPDATE batches SET purge_pending = 1, archived = 1,
         archived_at = CASE WHEN archived = 1 THEN archived_at ELSE ? END
-        WHERE id = ? AND archive_token = ? AND `+purgeClaimable, model.NowUnix(), id, token, force)
+        WHERE id = ? AND archive_token = ?
+          AND (NOT ? OR NOT EXISTS (SELECT 1 FROM notification_logs WHERE batch_id=batches.id AND status='pending'))
+          AND `+purgeClaimable, model.NowUnix(), id, token, automatic, force)
 	if err != nil {
 		return err
 	}
