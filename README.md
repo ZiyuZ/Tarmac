@@ -8,6 +8,12 @@ Tarmac syncs project changes before remote runs, schedules jobs by dependencies 
 
 ![Tarmac dashboard with the job queue, training progress and live logs](docs/assets/screenshot.webp)
 
+| Metrics & results | Nodes & GPUs |
+| :---: | :---: |
+| ![Experiment summary and metric curves](docs/assets/screenshot-metrics.webp) | ![Cluster GPU telemetry and usage history](docs/assets/screenshot-nodes.webp) |
+| **Resources & caches** | **Notifications & callbacks** |
+| ![Managed project caches and registered dataset paths](docs/assets/screenshot-resources.webp) | ![Agent callback channels and delivery history](docs/assets/screenshot-notifications.webp) |
+
 ## Install
 
 **Linux or WSL2**

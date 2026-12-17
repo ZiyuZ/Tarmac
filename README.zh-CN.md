@@ -8,6 +8,12 @@ Tarmac 会在远端执行前同步项目改动，按任务依赖和可用 GPU �
 
 ![Tarmac 控制台中的任务队列、训练进度和实时日志](docs/assets/screenshot.zh-CN.webp)
 
+| 指标与结果 | 节点与 GPU 监控 |
+| :---: | :---: |
+| ![实验结论、最终摘要与指标曲线](docs/assets/screenshot-metrics.zh-CN.webp) | ![集群 GPU 显存、利用率与资源趋势](docs/assets/screenshot-nodes.zh-CN.webp) |
+| **资源与缓存** | **通知与回调** |
+| ![项目缓存目录与已登记数据集路径](docs/assets/screenshot-resources.zh-CN.webp) | ![Agent 回调通道与发送历史记录](docs/assets/screenshot-notifications.zh-CN.webp) |
+
 ## 安装
 
 **Linux 或 WSL2**
