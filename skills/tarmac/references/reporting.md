@@ -2,12 +2,13 @@
 
 The worker injects these environment variables into every job process:
 
-- `TARMAC_JOB_ID`, `TARMAC_JOB_NAME`, `TARMAC_BATCH_ID`: job and batch identifiers.
-- `TARMAC_RESOURCES`: JSON object mapping visible resource names to absolute node paths (see [resources](resources.md)). In Python, use `job.resource("imagenet") / "train"` (missing names raise `KeyError`).
-- `TARMAC_PROJECT_RESOURCES_DIR` and `TARMAC_RESOURCES_DIR`: writable roots for project-scoped and node-shared caches (`job.project_resources_dir`, `job.resources_dir`).
-- `TARMAC_OUTPUT_DIR`: persistent job output directory (retrievable via `tarmac pull`).
-- `TARMAC_ARTIFACTS_DIR`: lightweight deliverables auto-collected on completion (capped by `artifact_max_mb`, default 100 MB).
-- `TARMAC_REPORT_URL`: per-execution local worker endpoint (`http://127.0.0.1:<port>/report/<exec_id>?token=...`) injected into each job process. It is already bound to this exact attempt—no job ID field is needed in the payload—and must **never be printed to logs**.
+- `TARMAC_JOB_ID`, `TARMAC_JOB_NAME`, `TARMAC_BATCH_ID`, `TARMAC_EXECUTION_ID`, `TARMAC_ATTEMPT`: job and attempt identifiers (`job.job_id`, `job.job_name`, `job.batch_id`, `job.execution_id`, `job.attempt`).
+- `TARMAC_NODE_ID`, `TARMAC_PROJECT`, `TARMAC_GPUS`, `TARMAC_TMPDIR`: host runtime context (`runtime.node_id`, `runtime.project`, `runtime.gpus`, `runtime.tmp_dir`). `TARMAC_TMPDIR` is an isolated scratch directory under the worker data directory that is removed when the execution exits.
+- `TARMAC_RESOURCES`: JSON object mapping visible resource names to absolute node paths (see [resources](resources.md)). In Python, use `resources.path("imagenet") / "train"` or `resources["imagenet"]` (missing names raise `KeyError`; `resources.get("imagenet")` returns `None`).
+- `TARMAC_PROJECT_RESOURCES_DIR` and `TARMAC_RESOURCES_DIR`: writable roots for project-scoped and node-shared caches (`resources.project_dir`, `resources.shared_dir`).
+- `TARMAC_OUTPUT_DIR`: persistent job output directory (`job.output_dir`, `job.output(relpath)`; retrievable via `tarmac pull`, reused across retries).
+- `TARMAC_ARTIFACTS_DIR`: lightweight deliverables auto-collected on completion (`job.artifacts_dir`, `job.artifact(relpath)`; capped by `artifact_max_mb`, default 100 MB).
+- `TARMAC_REPORT_URL`: per-execution local worker endpoint (`http://127.0.0.1:<port>/report/<exec_id>?token=...`) injected into each job process. It is already bound to this exact attempt (no job ID field is needed in the payload) and must **never be printed to logs**.
 - `TARMAC_REPORT_DIGITS`: significant digits configured at dispatch (`0` = original, default `6`).
 - `TARMAC_REPORT_BATCH`: set to `1` when the worker accepts JSON array report batches.
 
@@ -15,20 +16,22 @@ The worker injects these environment variables into every job process:
 
 Run `tarmac python --help` for exact signatures. Workers leave `PYTHONPATH` unchanged by default.
 
-1. **Vendor into your project**: run `tarmac python vendor .` next to your entry script (or `tarmac python vendor src/myapp` and import `from myapp.tarmac import job`). Include `tarmac.py` in project sync. Upgrade unmodified copies with `tarmac python vendor --update <dir>`.
+1. **Vendor into your project**: run `tarmac python vendor .` next to your entry script (or `tarmac python vendor src/myapp` and import `from myapp.tarmac import job, resources, runtime`). Include `tarmac.py` in project sync. Upgrade unmodified copies with `tarmac python vendor --update <dir>`.
 2. **One-off commands**: pass `--inject-python` on `tarmac run` (or `inject_python: true` in batch YAML) to inject the worker's bundled SDK for that job only.
-3. **Offline behavior**: outside Tarmac (`TARMAC_REPORT_URL` unset), `job.enabled` is `False`, report calls and `flush()` return `False` without spawning threads, while `track()`, `log()`, `LogHandler`, and local `artifact()` still work.
+3. **Offline behavior**: outside Tarmac (`TARMAC_REPORT_URL` unset), `job.enabled` and `runtime.enabled` are `False`, report calls and `flush()` return `False` without spawning threads, while `track()`, `log()`, `LogHandler`, and local `output()` / `artifact()` still work.
 
 ```python
 import logging
 from pathlib import Path
-from tarmac import LogHandler, job
+from tarmac import LogHandler, job, resources, runtime
 
 logger = logging.getLogger("trainer")
 logger.setLevel(logging.INFO)
 logger.addHandler(LogHandler())
 
-job.config({"lr": 3e-4, "checkpoint_dir": Path("checkpoints")})
+out_dir = job.output_dir if runtime.enabled else Path(".local/results")
+resume = job.attempt > 1 and (out_dir / "checkpoints/latest.pt").exists()
+job.config({"lr": 3e-4, "node": runtime.node_id, "gpus": runtime.gpus, "resume": resume})
 job.message("Training started")
 
 for epoch in range(1, 11):
@@ -48,7 +51,10 @@ job.result({"best_epoch": 10}, conclusion="Validation loss reached 0.12.")
 - **`job.metrics(values, *, step=None, phase=None)`**: records numeric measurements grouped by `phase` (default `train`), independent of `stage`. **Non-finite floats (`NaN`/`Inf`) are skipped with a stderr warning** instead of raising, so transient gradient spikes never crash training.
 - **`job.result(values=None, *, conclusion=None)`**: records `phase="summary"` final metrics, a written conclusion, or both. Non-finite metric keys are skipped safely; the process exit code determines job success.
 - **`job.message(text)`**: records milestone text in the Messages timeline (keep per-item details in logs).
-- **`job.artifact(relpath)`**: returns a resolved `Path` under `TARMAC_ARTIFACTS_DIR`, creating parent folders. Put large checkpoints in `TARMAC_OUTPUT_DIR` instead.
+- **`job.output(relpath)`**: returns a resolved `Path` under `TARMAC_OUTPUT_DIR`, creating parent folders. Use for persistent checkpoints and large run outputs instead of hardcoding node paths in CLI flags.
+- **`job.artifact(relpath)`**: returns a resolved `Path` under `TARMAC_ARTIFACTS_DIR`, creating parent folders. Put large checkpoints in `job.output()` / `TARMAC_OUTPUT_DIR` instead.
+- **`runtime`** (`from tarmac import runtime`): read `runtime.enabled`, `runtime.node_id`, `runtime.project`, `runtime.gpus`, and `runtime.tmp_dir` (auto-cleaned scratch dir on the node data disk).
+- **`resources`** (`from tarmac import resources`): read `resources.path(name)` (or `resources[name]`), `resources.get(name, default=None)`, `resources.names()`, `resources.project_dir`, and `resources.shared_dir`.
 - **`job.log(msg, fields=None, *, level="INFO", logger="job")`** & **`LogHandler()`** (`from tarmac import LogHandler`): emit structured JSON logs to stdout (`LogHandler` bridges Python's stdlib `logging`, forwarding optional `extra={"tarmac_fields": {...}}`).
 
 ## Coordinates and precision

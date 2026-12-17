@@ -1,7 +1,12 @@
-"""Report a job's progress and results using the environment set by Tarmac.
+"""Tarmac Python SDK for runtime context, shared resources, and job reporting.
 
-Import the active job context with ``from tarmac import job`` (and optionally
-``from tarmac import LogHandler, job`` to bridge Python's ``logging`` module).
+Import the objects your script needs:
+
+- ``from tarmac import job`` for this job's identity, output paths, and reporting
+- ``from tarmac import runtime`` for host node, project, GPU count, and temp dir
+- ``from tarmac import resources`` for shared datasets and caches on the node
+- ``from tarmac import LogHandler`` to bridge Python's ``logging`` module
+
 Reports are queued in order. Use ``job.flush()`` when you need delivery
 confirmation.
 """
@@ -27,13 +32,17 @@ from pathlib import Path
 from typing import TypeVar
 from urllib.parse import urlsplit
 
-__version__ = "0.12.1"
+__version__ = "0.13.0"
 
 __all__ = [
     "Job",
     "LogHandler",
+    "Resources",
+    "Runtime",
     "__version__",
     "job",
+    "resources",
+    "runtime",
 ]
 
 _TIMEOUT = 2.0
@@ -42,10 +51,39 @@ _MAX_COUNT = (1 << 53) - 1
 _T = TypeVar("_T")
 
 
-def _resource_dir(name: str) -> Path | None:
-    # A missing resource root must never turn into the current directory.
+def _optional_dir(name: str) -> Path | None:
+    # A missing directory env var must never turn into the current directory.
     value = os.getenv(name)
     return Path(value) if value and value.strip() else None
+
+
+def _parse_nonneg_int(raw: str | None) -> int:
+    if raw is None or not raw.strip():
+        return 0
+    try:
+        value = int(raw.strip())
+    except ValueError:
+        return 0
+    return max(0, value)
+
+
+def _validate_resource_name(name: str) -> str:
+    name = _text(name, "resource name")
+    if name in (".", "..") or "/" in name or "\\" in name:
+        raise ValueError("expected a top-level resource name")
+    return name
+
+
+def _subpath(base: Path, name: str, label: str) -> Path:
+    path = (base / name).resolve()
+    if (
+        not name
+        or Path(name).is_absolute()
+        or base.resolve() not in path.parents
+    ):
+        raise ValueError(f"expected a relative {label} path inside {label}_dir")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
 
 
 def _resource_paths(raw: str) -> dict[str, Path]:
@@ -282,6 +320,60 @@ class _Outbox:
             return success
 
 
+class Runtime:
+    """Execution environment exposed by the Tarmac worker."""
+
+    def __init__(self) -> None:
+        self.node_id = os.getenv("TARMAC_NODE_ID", "").strip()
+        self.project = os.getenv("TARMAC_PROJECT", "").strip()
+        self.gpus = _parse_nonneg_int(os.getenv("TARMAC_GPUS"))
+        self.tmp_dir = _optional_dir("TARMAC_TMPDIR")
+        self.enabled = bool(
+            os.getenv("TARMAC_REPORT_URL", "").strip()
+            or os.getenv("TARMAC_JOB_ID", "").strip()
+        )
+
+
+class Resources:
+    """Datasets and shared caches visible on the current execution node."""
+
+    def __init__(self) -> None:
+        self.project_dir = _optional_dir("TARMAC_PROJECT_RESOURCES_DIR")
+        self.shared_dir = _optional_dir("TARMAC_RESOURCES_DIR")
+        self._paths = _resource_paths(os.getenv("TARMAC_RESOURCES", ""))
+
+    def path(self, name: str) -> Path:
+        """Look up an exact top-level resource name. Missing names raise KeyError."""
+        name = _validate_resource_name(name)
+        try:
+            return self._paths[name]
+        except KeyError:
+            raise KeyError(
+                f"resource {name!r} is missing from TARMAC_RESOURCES"
+            ) from None
+
+    def get(self, name: str, default: Path | None = None) -> Path | None:
+        """Look up a top-level resource name, returning default if absent."""
+        name = _validate_resource_name(name)
+        return self._paths.get(name, default)
+
+    def names(self) -> tuple[str, ...]:
+        """Return visible top-level resource names in sorted order."""
+        return tuple(sorted(self._paths))
+
+    def __getitem__(self, name: str) -> Path:
+        return self.path(name)
+
+    def __contains__(self, name: object) -> bool:
+        return isinstance(name, str) and name in self._paths
+
+    def __len__(self) -> int:
+        return len(self._paths)
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self.names())
+
+
 class Job:
     """Active Tarmac job context bound to this process's worker environment."""
 
@@ -289,13 +381,12 @@ class Job:
         self.job_id = os.getenv("TARMAC_JOB_ID", "")
         self.job_name = os.getenv("TARMAC_JOB_NAME", "")
         self.batch_id = os.getenv("TARMAC_BATCH_ID", "")
+        self.execution_id = os.getenv("TARMAC_EXECUTION_ID", "")
+        self.attempt = _parse_nonneg_int(os.getenv("TARMAC_ATTEMPT"))
         self.output_dir = Path(os.getenv("TARMAC_OUTPUT_DIR") or ".")
         self.artifacts_dir = Path(
             os.getenv("TARMAC_ARTIFACTS_DIR") or self.output_dir / "artifacts"
         )
-        self.project_resources_dir = _resource_dir("TARMAC_PROJECT_RESOURCES_DIR")
-        self.resources_dir = _resource_dir("TARMAC_RESOURCES_DIR")
-        self._resources = _resource_paths(os.getenv("TARMAC_RESOURCES", ""))
         self._url = os.getenv("TARMAC_REPORT_URL", "").strip()
         self.enabled = bool(self._url)
         self._report_digits = (
@@ -490,29 +581,13 @@ class Job:
             return False
         return self._send(payload)
 
-    def resource(self, name: str) -> Path:
-        """Look up an exact top-level resource name. Missing names raise KeyError."""
-        _text(name, "resource name")
-        if name in (".", "..") or "/" in name or "\\" in name:
-            raise ValueError("expected a top-level resource name")
-        try:
-            return self._resources[name]
-        except KeyError:
-            raise KeyError(
-                f"resource {name!r} is missing from TARMAC_RESOURCES"
-            ) from None
+    def output(self, name: str) -> Path:
+        """Return a path inside the job output directory, creating parent folders."""
+        return _subpath(self.output_dir, name, "output")
 
     def artifact(self, name: str) -> Path:
         """Return a path inside the artifact directory, creating parent folders."""
-        path = (self.artifacts_dir / name).resolve()
-        if (
-            not name
-            or Path(name).is_absolute()
-            or self.artifacts_dir.resolve() not in path.parents
-        ):
-            raise ValueError("expected a relative artifact path inside artifacts_dir")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        return path
+        return _subpath(self.artifacts_dir, name, "artifact")
 
     def log(
         self,
@@ -554,6 +629,8 @@ class Job:
         return self.enabled and self._outbox.flush(timeout)
 
 
+runtime = Runtime()
+resources = Resources()
 job = Job()
 
 

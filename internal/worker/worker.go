@@ -66,6 +66,7 @@ type execution struct {
 	req           model.WorkerExecRequest
 	artifactsDir  string
 	pythonDir     string
+	tmpDir        string
 	logPath       string
 	metricsPath   string
 	metricsStart  int64
@@ -572,21 +573,30 @@ func (s *Server) startExecutionLocked(ex *execution) (*os.File, error) {
 		cmd.Dir = req.WorkDir
 	}
 	configureProcessGroup(cmd)
+	tmpDir, err := s.prepareTmpDir(ex.owner)
+	if err != nil {
+		_ = logFile.Close()
+		releaseLockFile(lockFile)
+		return nil, fmt.Errorf("prepare tmp dir: %w", err)
+	}
+	ex.tmpDir = tmpDir
 	if req.InjectPython {
 		dir, err := preparePython()
 		if err != nil {
+			ex.cleanupTmp()
 			_ = logFile.Close()
 			releaseLockFile(lockFile)
 			return nil, fmt.Errorf("prepare Python SDK: %w", err)
 		}
 		ex.pythonDir = dir
 	}
-	cmd.Env = buildEnv(req, s.listenAddr, ex.pythonDir, ex.reportToken)
+	cmd.Env = buildEnv(req, s.listenAddr, ex.pythonDir, ex.tmpDir, ex.reportToken)
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 
 	if err := cmd.Start(); err != nil {
 		ex.cleanupPython()
+		ex.cleanupTmp()
 		_ = logFile.Close()
 		releaseLockFile(lockFile)
 		return nil, fmt.Errorf("start subprocess: %w", err)
@@ -676,6 +686,24 @@ func (ex *execution) cleanupPython() {
 	}
 }
 
+func (s *Server) prepareTmpDir(owner string) (string, error) {
+	base := s.cfg.DataDir
+	if owner != "" {
+		base = filepath.Join(base, "owners", owner)
+	}
+	root := filepath.Join(base, "tmp")
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		return "", err
+	}
+	return os.MkdirTemp(root, "exec-*")
+}
+
+func (ex *execution) cleanupTmp() {
+	if ex.tmpDir != "" {
+		_ = os.RemoveAll(ex.tmpDir)
+	}
+}
+
 func randomReportToken() string {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
@@ -684,7 +712,7 @@ func randomReportToken() string {
 	return hex.EncodeToString(b[:])
 }
 
-func buildEnv(req model.WorkerExecRequest, listenAddr, pythonDir, reportToken string) []string {
+func buildEnv(req model.WorkerExecRequest, listenAddr, pythonDir, tmpDir, reportToken string) []string {
 	envMap := make(map[string]string)
 	for _, entry := range os.Environ() {
 		if k, v, ok := strings.Cut(entry, "="); ok {
@@ -716,8 +744,22 @@ func buildEnv(req model.WorkerExecRequest, listenAddr, pythonDir, reportToken st
 	envMap["TARMAC_JOB_ID"] = req.JobID
 	envMap["TARMAC_JOB_NAME"] = req.JobName
 	envMap["TARMAC_BATCH_ID"] = req.BatchID
+	envMap["TARMAC_EXECUTION_ID"] = req.ExecutionID
+	if req.Attempt > 0 {
+		envMap["TARMAC_ATTEMPT"] = strconv.Itoa(req.Attempt)
+	}
+	if req.NodeID != "" {
+		envMap["TARMAC_NODE_ID"] = req.NodeID
+	}
+	if req.Project != "" {
+		envMap["TARMAC_PROJECT"] = req.Project
+	}
+	envMap["TARMAC_GPUS"] = strconv.Itoa(len(req.GPUs))
 	envMap["TARMAC_OUTPUT_DIR"] = req.OutputDir
 	envMap["TARMAC_ARTIFACTS_DIR"] = req.ArtifactsDir
+	if tmpDir != "" {
+		envMap["TARMAC_TMPDIR"] = tmpDir
+	}
 	envMap["TARMAC_REPORT_DIGITS"] = strconv.Itoa(req.ReportSignificantDigits)
 	// Jobs run on this host. A wildcard bind address is not a portable HTTP destination.
 	if host, port, err := net.SplitHostPort(listenAddr); err == nil {
@@ -747,6 +789,7 @@ func buildEnv(req model.WorkerExecRequest, listenAddr, pythonDir, reportToken st
 func (s *Server) waitExecution(ex *execution, logFile *os.File) {
 	err := ex.cmd.Wait()
 	ex.cleanupPython()
+	ex.cleanupTmp()
 	_ = logFile.Close()
 
 	finishedAt := model.NowUnix()

@@ -524,6 +524,8 @@ type WorkerExecRequest struct {
 	JobID        string            `json:"job_id"`
 	BatchID      string            `json:"batch_id"`
 	JobName      string            `json:"job_name"`
+	NodeID       string            `json:"node_id,omitempty"`
+	Attempt      int               `json:"attempt,omitempty"`
 	Command      []string          `json:"command"`
 	WorkDir      string            `json:"work_dir"`
 	Env          map[string]string `json:"env,omitempty"`

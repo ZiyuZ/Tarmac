@@ -20,9 +20,9 @@ tarmac resource path --node worker-01 -t imagenet
 At execution time, `TARMAC_RESOURCES` contains the visible top-level names and absolute paths as a JSON object. Read this snapshot inside each job. A prior CLI listing may be stale.
 
 ```python
-from tarmac import job
+from tarmac import resources
 
-train = job.resource("imagenet") / "train"
+train = resources.path("imagenet") / "train"
 ```
 
 The SDK returns a `pathlib.Path` for the exact root name. See [reporting](reporting.md) for SDK setup. Pass subpaths separately as above. On `KeyError`, check node, project, spelling and preparation order. Verify access, format and version before use. Keep resource names stable in scripts so the underlying path can move.
@@ -31,7 +31,7 @@ The SDK returns a `pathlib.Path` for the exact root name. See [reporting](report
 
 - Upload a file or directory with `tarmac resource put --node worker-01 ../data/events.csv events-v1.csv`. Uploads refuse to overwrite existing entries. Keep large inputs outside workspace sync. Group related files in one directory to keep the JSON resource map below the 127 KiB execution limit.
 - Register an existing path with `tarmac resource add --node worker-01 imagenet /datasets/imagenet`. Add `--shared` for a node-wide resource. Registration records an absolute path without checking or copying files. Use `ls --external` for registrations even when offline. Add `--all` to inspect all scopes. Omit `--paths` when using `--all`.
-- For a new cache, choose a versioned name under `job.project_resources_dir` (`TARMAC_PROJECT_RESOURCES_DIR`) or `job.resources_dir` (`TARMAC_RESOURCES_DIR`) for shared use. Verify the directory is set. These SDK values are `None` when unset. Use one producer and set `depends_on` or `--after` on consumers so the new name exists when they start.
+- For a new cache, choose a versioned name under `resources.project_dir` (`TARMAC_PROJECT_RESOURCES_DIR`) or `resources.shared_dir` (`TARMAC_RESOURCES_DIR`) for shared use. Verify the directory is set. These SDK values are `None` when unset. Use one producer and set `depends_on` or `--after` on consumers so the new name exists when they start.
 - Keep job-specific outputs in `TARMAC_OUTPUT_DIR` or `TARMAC_ARTIFACTS_DIR`. Avoid registering files there or in resettable workspaces. Registration does not protect a file from cleanup at its original location.
 
 ## Manage resources safely

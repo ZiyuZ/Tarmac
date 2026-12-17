@@ -81,24 +81,33 @@ func TestPythonHelpMatchesVendoredInterface(t *testing.T) {
 import inspect, sys
 from pathlib import Path
 import tarmac
-from tarmac import Job, LogHandler, job
+from tarmac import Job, LogHandler, Resources, Runtime, job, resources, runtime
 assert Path(tarmac.__file__).resolve() == Path("tarmac.py").resolve()
 assert isinstance(job, Job)
-assert set(tarmac.__all__) == {"Job", "LogHandler", "__version__", "job"}
+assert isinstance(resources, Resources)
+assert isinstance(runtime, Runtime)
+assert set(tarmac.__all__) == {"Job", "LogHandler", "Resources", "Runtime", "__version__", "job", "resources", "runtime"}
 assert not hasattr(tarmac, "metrics") and not hasattr(tarmac, "progress")
+assert not hasattr(job, "resource") and not hasattr(job, "resources_dir") and not hasattr(job, "project_resources_dir")
 help_text = sys.stdin.read().replace('"', "'")
-for name in ("project_resources_dir", "resources_dir"):
-    assert hasattr(job, name) and f"job.{name}" in help_text
-for name in dir(job):
-    if name.startswith("_"):
-        continue
-    fn = getattr(job, name)
-    if not callable(fn):
-        continue
-    signature = inspect.signature(fn)
-    params = [p.replace(annotation=inspect.Parameter.empty) for p in signature.parameters.values()]
-    signature = signature.replace(parameters=params, return_annotation=inspect.Signature.empty)
-    assert f"job.{name}{signature}" in help_text, (name, signature)
+for prefix, obj, attrs in (
+    ("runtime", runtime, ("enabled", "node_id", "project", "gpus", "tmp_dir")),
+    ("resources", resources, ("project_dir", "shared_dir")),
+    ("job", job, ("job_id", "job_name", "batch_id", "execution_id", "attempt", "output_dir", "artifacts_dir")),
+):
+    for name in attrs:
+        assert hasattr(obj, name) and f"{prefix}.{name}" in help_text, (prefix, name)
+for prefix, obj in (("job", job), ("resources", resources), ("runtime", runtime)):
+    for name in dir(obj):
+        if name.startswith("_"):
+            continue
+        fn = getattr(obj, name)
+        if not callable(fn):
+            continue
+        signature = inspect.signature(fn)
+        params = [p.replace(annotation=inspect.Parameter.empty) for p in signature.parameters.values()]
+        signature = signature.replace(parameters=params, return_annotation=inspect.Signature.empty)
+        assert f"{prefix}.{name}{signature}" in help_text, (prefix, name, signature)
 handler_sig = inspect.signature(LogHandler)
 handler_params = [p.replace(annotation=inspect.Parameter.empty) for p in handler_sig.parameters.values()]
 handler_sig = handler_sig.replace(parameters=handler_params, return_annotation=inspect.Signature.empty)

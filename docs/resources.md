@@ -18,9 +18,9 @@ The root listing combines project and shared resources. A project resource takes
 The [Python SDK](reporting.md) looks up an exact top-level name and returns a `pathlib.Path`. Append subpaths to the result. A missing name raises `KeyError`.
 
 ```python
-from tarmac import job
+from tarmac import resources
 
-train = job.resource("imagenet") / "train"
+train = resources.path("imagenet") / "train"
 ```
 
 Each execution receives a snapshot of visible names in `TARMAC_RESOURCES` as a JSON object. Changes apply to future executions. Check that the job can read the expected version at the resolved path.
@@ -41,8 +41,8 @@ For a **new cache**, write to a versioned directory under one of the following r
 
 | Scope | Environment variable | Python |
 | --- | --- | --- |
-| Project | `TARMAC_PROJECT_RESOURCES_DIR` | `job.project_resources_dir` |
-| Shared on this node | `TARMAC_RESOURCES_DIR` | `job.resources_dir` |
+| Project | `TARMAC_PROJECT_RESOURCES_DIR` | `resources.project_dir` |
+| Shared on this node | `TARMAC_RESOURCES_DIR` | `resources.shared_dir` |
 
 ## Manage files and registrations
 

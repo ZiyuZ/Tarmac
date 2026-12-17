@@ -39,15 +39,22 @@ func TestBundledPythonReports(t *testing.T) {
 		}
 	}
 	purgeFile(t, filepath.Join(env.workerDir, "resources/shared/corpus"), "shared data")
-	script := `from tarmac import job
+	script := `from tarmac import job, resources, runtime
 import json, os
 assert os.environ["TARMAC_REPORT_DIGITS"] == "8"
-assert job.project_resources_dir.is_dir() and job.resources_dir.is_dir()
-assert job.project_resources_dir != job.resources_dir
+assert runtime.enabled and runtime.node_id == "local" and runtime.project == "vision" and runtime.gpus == 0
+assert runtime.tmp_dir is not None and runtime.tmp_dir.is_dir()
+(runtime.tmp_dir / "scratch.bin").write_text("temp", encoding="utf-8")
+assert resources.project_dir.is_dir() and resources.shared_dir.is_dir()
+assert resources.project_dir != resources.shared_dir
 assert set(json.loads(os.environ["TARMAC_RESOURCES"])) == {"sample", "corpus"}
-assert job.resource("sample").read_text() == "owner=vision"
-assert job.resource("corpus").read_text() == "shared data"
+assert resources.names() == ("corpus", "sample")
+assert "sample" in resources and resources.get("missing") is None
+assert resources.path("sample").read_text() == "owner=vision"
+assert resources["corpus"].read_text() == "shared data"
 assert job.enabled and job.batch_id == "sdk" and job.job_id and job.job_name == "example"
+assert job.attempt == 1 and job.execution_id
+job.output("checkpoints/state.txt").write_text(str(runtime.tmp_dir), encoding="utf-8")
 assert job.message("started" + "x" * 70000)
 assert job.progress("Epoch 2/4", 3, 10)
 for _ in job.track(range(2), stage="验证"):
@@ -87,6 +94,14 @@ job.artifact("results/score.txt").write_text("0.9", encoding="utf-8")
 		local := filepath.Join(env.ctrlDir, "artifacts", j.BatchID, j.ID, "results", "score.txt")
 		if contents, err := os.ReadFile(local); err != nil || string(contents) != "0.9" {
 			t.Fatalf("collected file: %q, %v", contents, err)
+		}
+		ckptPath := filepath.Join(j.OutputDir, "checkpoints", "state.txt")
+		tmpDirBytes, err := os.ReadFile(ckptPath)
+		if err != nil || len(tmpDirBytes) == 0 {
+			t.Fatalf("expected job.output file at %s: %v", ckptPath, err)
+		}
+		if _, err := os.Stat(string(tmpDirBytes)); !os.IsNotExist(err) {
+			t.Fatalf("expected tmp_dir %q to be cleaned after job exit, err=%v", string(tmpDirBytes), err)
 		}
 		code, data = doJSONReq(t, "GET", env.baseURL+"/api/results/"+j.ID, nil)
 		var result results.Row

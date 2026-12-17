@@ -18,9 +18,9 @@ tarmac resource path --node worker-01 -t imagenet
 [Python SDK](reporting.zh-CN.md) 按顶层资源的完整名称查找，返回 `pathlib.Path`。子路径可直接拼接在返回值后。找不到名称时抛出 `KeyError`。
 
 ```python
-from tarmac import job
+from tarmac import resources
 
-train = job.resource("imagenet") / "train"
+train = resources.path("imagenet") / "train"
 ```
 
 每次执行时，任务通过环境变量 `TARMAC_RESOURCES`（JSON 对象）获得当时可见的名称和路径。之后的改动仅影响后续执行。使用前请检查访问权限和数据版本。
@@ -41,8 +41,8 @@ tarmac resource add --node worker-01 --shared bert /models/bert
 
 | 范围 | 环境变量 | Python |
 | --- | --- | --- |
-| 项目资源 | `TARMAC_PROJECT_RESOURCES_DIR` | `job.project_resources_dir` |
-| 节点共享 | `TARMAC_RESOURCES_DIR` | `job.resources_dir` |
+| 项目资源 | `TARMAC_PROJECT_RESOURCES_DIR` | `resources.project_dir` |
+| 节点共享 | `TARMAC_RESOURCES_DIR` | `resources.shared_dir` |
 
 ## 管理文件和登记
 

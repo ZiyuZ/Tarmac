@@ -884,7 +884,7 @@ func TestLocalReportAddress(t *testing.T) {
 		"[::]:7701":      "[::1]:7701",
 		"192.0.2.1:7701": "192.0.2.1:7701",
 	} {
-		env := buildEnv(model.WorkerExecRequest{ExecutionID: "sample"}, bind, "", "tok123")
+		env := buildEnv(model.WorkerExecRequest{ExecutionID: "sample"}, bind, "", "", "tok123")
 		want := "TARMAC_REPORT_URL=http://" + dest + "/report/sample?token=tok123"
 		if !slices.Contains(env, want) {
 			t.Errorf("bind %q missing %q", bind, want)
@@ -924,5 +924,51 @@ func TestPythonPathIsPerExecution(t *testing.T) {
 		if _, err := os.Stat(paths[1]); !os.IsNotExist(err) {
 			t.Fatalf("SDK directory left behind: %s (%v)", paths[1], err)
 		}
+	}
+}
+
+func TestRuntimeEnvVarsAndTmpDirCleanup(t *testing.T) {
+	srv, url := startTestServer(t, "runtime-env", time.Second)
+	dir := t.TempDir()
+	req := model.WorkerExecRequest{
+		StorageID:   srv.storageID(""),
+		JobID:       "j-env",
+		BatchID:     "b-env",
+		JobName:     "run",
+		ExecutionID: "exec-env-1",
+		NodeID:      "carlaw",
+		Project:     "vision",
+		Attempt:     2,
+		OutputDir:   dir,
+		Command: []string{`set -e
+test -d "$TARMAC_TMPDIR"
+printf 'scratch' > "$TARMAC_TMPDIR/note.txt"
+printf '%s\n%s\n%s\n%s\n%s\n%s\n' \
+  "$TARMAC_EXECUTION_ID" "$TARMAC_ATTEMPT" "$TARMAC_NODE_ID" \
+  "$TARMAC_PROJECT" "$TARMAC_GPUS" "$TARMAC_TMPDIR" > "$TARMAC_OUTPUT_DIR/env.txt"`},
+	}
+	resp := doAuthReq(t, "POST", url+"/exec", "runtime-env", req)
+	resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		t.Fatalf("exec failed: %d", resp.StatusCode)
+	}
+	waitExecCompleted(t, url, "runtime-env", "exec-env-1")
+	raw, err := os.ReadFile(filepath.Join(dir, "env.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	if len(lines) != 6 {
+		t.Fatalf("unexpected lines: %q", lines)
+	}
+	if lines[0] != "exec-env-1" || lines[1] != "2" || lines[2] != "carlaw" || lines[3] != "vision" || lines[4] != "0" {
+		t.Fatalf("unexpected runtime env values: %q", lines)
+	}
+	tmpDir := lines[5]
+	if !strings.HasPrefix(tmpDir, filepath.Join(srv.cfg.DataDir, "tmp")+string(filepath.Separator)) {
+		t.Fatalf("expected TARMAC_TMPDIR under worker dataDir/tmp, got %q", tmpDir)
+	}
+	if _, err := os.Stat(tmpDir); !os.IsNotExist(err) {
+		t.Fatalf("expected TARMAC_TMPDIR %q to be removed after exit, err=%v", tmpDir, err)
 	}
 }

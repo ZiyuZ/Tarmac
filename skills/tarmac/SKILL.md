@@ -15,7 +15,8 @@ tarmac run -n train -g 1 -- uv run python train.py
 
 - **Disposable checks / smoke tests**: use a separate temporary batch with `--ephemeral` (archives on completion/cancel, deletes after 1h) or `--ttl 2h`. Failures and blocked jobs are kept. Omit both flags for real training or evaluations.
 - **Placement & directories**: GPU slots default to `0`. Check nodes with `tarmac node ls`. `run` starts a batch in the current directory; appends inherit the batch directory (override with `-w DIR`). See [submission](references/submit.md) for resource flags, YAML batch files, and in-place editing (`tarmac edit` for queued/failed jobs and `tarmac edit --batch` for batch policies).
-- **Datasets & caches**: inspect with `tarmac resource ls --node <node_id>`. See [resources](references/resources.md) for uploads and path registration. Pin prep and consumer jobs to the same node; in Python use `job.resource("name")`.
+- **Datasets & caches**: inspect with `tarmac resource ls --node <node_id>`. See [resources](references/resources.md) for uploads and path registration. Pin prep and consumer jobs to the same node; in Python use `resources.path("name")` (`from tarmac import resources`) instead of hardcoding node-specific paths in commands.
+- **Outputs & runtime context**: let Python scripts default outputs to `job.output_dir` / `job.output(...)` (or `TARMAC_OUTPUT_DIR`) rather than passing hardcoded node paths on the command line. Read node, project, GPU count, and per-execution scratch dir from `runtime` (`from tarmac import runtime`), and retry count from `job.attempt`.
 - **Callbacks**: to resume in the submitting Orca chat or Paseo agent, verify channels with `tarmac notifier ls` (see [callbacks](references/callbacks.md)) and pass `--notify-self`. To take over an existing batch, run `tarmac edit --batch --notify-self <batch_id>`. Keep session IDs out of shared files.
 - **Receipts**: save returned IDs. Prefer callbacks over polling. For quick checks use `tarmac status <job_id>` (`jobs[0].status`). If submission times out, check `tarmac status --batch <batch_id>` before resubmitting.
 
@@ -29,7 +30,7 @@ tarmac run -n train -g 1 -- uv run python train.py
 ## 3. Report from inside a job
 
 - Track the **active loop** with `job.track(items, stage="Epoch 1/10")` or `job.progress(stage, current, total=None)`. Keep `stage` fixed within a loop (changing it resets ETA and stall timing). Progress may go **80% → 0% → 100% → 80%** when switching to validation and back; check job status for completion.
-- Send numeric curves to `job.metrics()`, milestones to `job.message()`, final numbers/summary to `job.result()`, and stdlib logs via `LogHandler()` (`from tarmac import LogHandler, job`).
+- Send numeric curves to `job.metrics()`, milestones to `job.message()`, final numbers/summary to `job.result()`, and stdlib logs via `LogHandler()` (`from tarmac import LogHandler, job, resources, runtime`).
 - Run `tarmac python --help` for exact signatures. See [reporting](references/reporting.md) for vendoring (`tarmac python vendor`), HTTP reporting, structured logs, and delivery guarantees. Keep `TARMAC_REPORT_URL` (which carries a per-execution auth token) out of logs.
 
 ## 4. Manage the cluster

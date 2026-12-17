@@ -36,13 +36,13 @@ tarmac result <job_id>
 tarmac pull -o ./out <job_id>
 ```
 
-Look for validation loss `0.12`, the conclusion and the file `out/score.txt`. Use `job.artifact()` for small files under `TARMAC_ARTIFACTS_DIR`. Write large files to `TARMAC_OUTPUT_DIR` and fetch them by path, for example `tarmac pull -o ./out <job_id> checkpoint.pt`.
+Look for validation loss `0.12`, the conclusion and the file `out/score.txt`. Use `job.artifact()` for small files under `TARMAC_ARTIFACTS_DIR`. Write large files such as checkpoints via `job.output("checkpoint.pt")` (under `job.output_dir` / `TARMAC_OUTPUT_DIR`) and fetch them by path, for example `tarmac pull -o ./out <job_id> checkpoint.pt`.
 
-Read [datasets and caches](resources.md) by name with `job.resource("imagenet")`. It returns a `pathlib.Path` on the execution node.
+Read [datasets and caches](resources.md) by name with `resources.path("imagenet")` (or `resources["imagenet"]`) from `from tarmac import resources`. It returns a `pathlib.Path` on the execution node. Read host execution context (`runtime.enabled`, `runtime.node_id`, `runtime.project`, `runtime.gpus`, `runtime.tmp_dir`) from `from tarmac import runtime`, and retry/attempt context (`job.attempt`, `job.execution_id`) from `job`.
 
 Python reports use a non-blocking background queue with HTTP keep-alive and automatic batching. Non-finite floats (`NaN`/`Inf`) in `metrics()` or `result()` are skipped with a stderr warning so numerical spikes never crash training. Attach `LogHandler()` (`from tarmac import LogHandler`) to Python's `logging` module to emit structured logs automatically. Check `job.flush(timeout=5)` when delivery matters before exit. In distributed jobs, report from rank zero only.
 
-For a package, place the file inside it with `tarmac python vendor src/myapp` and use `from myapp.tarmac import job`. To refresh the SDK, `tarmac python vendor --update <dir>` only updates an unmodified generated file.
+For a package, place the file inside it with `tarmac python vendor src/myapp` and use `from myapp.tarmac import job, resources, runtime`. To refresh the SDK, `tarmac python vendor --update <dir>` only updates an unmodified generated file.
 
 ## Report the active stage
 

@@ -13,7 +13,7 @@ from unittest.mock import patch
 if not sys.flags.isolated:  # Keep -I tests on the installed package.
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import tarmac
-from tarmac import Job, LogHandler, job
+from tarmac import Job, LogHandler, Resources, Runtime, job, resources, runtime
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -50,7 +50,7 @@ class TarmacTest(unittest.TestCase):
         # Import once per process to exercise environment parsing, fork and exit hooks.
         module_dir = str(Path(tarmac.__file__).parent)
         setup = (
-            f"import sys; sys.path.insert(0, {module_dir!r}); import tarmac; from tarmac import job\n"
+            f"import sys; sys.path.insert(0, {module_dir!r}); import tarmac; from tarmac import job, resources, runtime\n"
         )
         base = {k: v for k, v in os.environ.items() if not k.startswith("TARMAC_")}
         base["TARMAC_REPORT_URL"] = (
@@ -73,6 +73,9 @@ class TarmacTest(unittest.TestCase):
             from types import MappingProxyType
             assert job.enabled
             assert (job.job_id, job.job_name, job.batch_id) == ("j", "train", "b")
+            assert (job.execution_id, job.attempt) == ("exec-1", 2)
+            assert (runtime.enabled, runtime.node_id, runtime.project, runtime.gpus) == (True, "carlaw", "vision", 2)
+            assert runtime.tmp_dir == Path("/tmp/tarmac-exec-1")
             assert job.output_dir == Path("out") and job.artifacts_dir == Path("custom")
             from decimal import Decimal
             assert job.config({})
@@ -86,6 +89,12 @@ class TarmacTest(unittest.TestCase):
             TARMAC_JOB_ID="j",
             TARMAC_JOB_NAME="train",
             TARMAC_BATCH_ID="b",
+            TARMAC_EXECUTION_ID="exec-1",
+            TARMAC_ATTEMPT="2",
+            TARMAC_NODE_ID="carlaw",
+            TARMAC_PROJECT="vision",
+            TARMAC_GPUS="2",
+            TARMAC_TMPDIR="/tmp/tarmac-exec-1",
             TARMAC_OUTPUT_DIR="out",
             TARMAC_ARTIFACTS_DIR="custom",
         )
@@ -152,13 +161,23 @@ class TarmacTest(unittest.TestCase):
         self.run_job(
             """
             from pathlib import Path
-            assert job.project_resources_dir == Path("/data/project files")
-            assert job.resources_dir == Path("/data/shared")
-            assert job.resource("imagenet") / "train" == Path("/mnt/data/图像 v1/train").absolute()
-            assert job.resource("labels.csv") == Path("/data/shared/labels.csv").absolute()
-            assert set(tarmac.__all__) == {"Job", "LogHandler", "__version__", "job"}
+            assert resources.project_dir == Path("/data/project files")
+            assert resources.shared_dir == Path("/data/shared")
+            assert resources.path("imagenet") / "train" == Path("/mnt/data/图像 v1/train").absolute()
+            assert resources["labels.csv"] == Path("/data/shared/labels.csv").absolute()
+            assert resources.get("labels.csv") == Path("/data/shared/labels.csv").absolute()
+            assert resources.get("missing") is None
+            assert resources.get("missing", Path("/fallback")) == Path("/fallback")
+            assert "imagenet" in resources and "missing" not in resources
+            assert resources.names() == ("imagenet", "labels.csv")
+            assert list(resources) == ["imagenet", "labels.csv"]
+            assert len(resources) == 2
+            assert set(tarmac.__all__) == {"Job", "LogHandler", "Resources", "Runtime", "__version__", "job", "resources", "runtime"}
             assert not hasattr(tarmac, "resource")
-            assert not job.enabled
+            assert not hasattr(job, "resource")
+            assert not hasattr(job, "resources_dir")
+            assert not hasattr(job, "project_resources_dir")
+            assert not job.enabled and not runtime.enabled
             """,
             TARMAC_PROJECT_RESOURCES_DIR="/data/project files",
             TARMAC_RESOURCES_DIR="/data/shared",
@@ -172,10 +191,13 @@ class TarmacTest(unittest.TestCase):
         )
         self.run_job(
             """
-            assert job.project_resources_dir is None
-            assert job.resources_dir is None
+            assert resources.project_dir is None
+            assert resources.shared_dir is None
+            assert resources.names() == () and len(resources) == 0
+            assert runtime.node_id == "" and runtime.project == "" and runtime.gpus == 0 and runtime.tmp_dir is None
+            assert job.attempt == 0 and job.execution_id == ""
             try:
-                job.resource("dataset")
+                resources.path("dataset")
             except KeyError as exc:
                 assert "dataset" in str(exc) and "TARMAC_RESOURCES" in str(exc)
             else:
@@ -184,24 +206,29 @@ class TarmacTest(unittest.TestCase):
             TARMAC_RESOURCES_DIR="",
         )
 
-    def test_offline_and_artifact_paths(self):
+    def test_offline_and_output_artifact_paths(self):
         with TemporaryDirectory() as tmp:
             self.run_job(
                 """
                 import threading
-                assert not job.enabled and not job.progress("build", 1) and not job.flush()
+                assert not job.enabled and not runtime.enabled
+                assert not job.progress("build", 1) and not job.flush()
                 assert not job.message("offline")
                 assert all(t.name != "tarmac-reports" for t in threading.enumerate())
+                out_path = job.output("checkpoints/best.pt")
+                assert out_path == (job.output_dir / "checkpoints/best.pt").resolve()
+                assert out_path.parent.is_dir()
                 assert job.artifacts_dir == job.output_dir / "artifacts"
                 path = job.artifact("nested/run.txt")
                 assert path == (job.artifacts_dir / "nested/run.txt").resolve()
                 assert path.parent.is_dir()
                 for name in ("", str(path), "../escape"):
-                    try:
-                        job.artifact(name)
-                    except ValueError:
-                        continue
-                    raise AssertionError(name)
+                    for fn in (job.output, job.artifact):
+                        try:
+                            fn(name)
+                        except ValueError:
+                            continue
+                        raise AssertionError((fn.__name__, name))
                 """,
                 TARMAC_REPORT_URL="",
                 TARMAC_OUTPUT_DIR=tmp,
@@ -364,17 +391,26 @@ class TarmacTest(unittest.TestCase):
 class InputTests(unittest.TestCase):
     def test_module_exports_only_clean_namespace(self):
         self.assertIsInstance(job, Job)
-        self.assertEqual(set(tarmac.__all__), {"Job", "LogHandler", "__version__", "job"})
+        self.assertIsInstance(resources, Resources)
+        self.assertIsInstance(runtime, Runtime)
+        self.assertEqual(
+            set(tarmac.__all__),
+            {"Job", "LogHandler", "Resources", "Runtime", "__version__", "job", "resources", "runtime"},
+        )
         for legacy in ("config", "progress", "track", "metrics", "result", "message", "resource", "artifact", "log", "flush"):
             self.assertFalse(hasattr(tarmac, legacy), legacy)
 
-    @patch.object(job, "_resources", {"imagenet": Path("/datasets/imagenet")})
+    @patch.object(resources, "_paths", {"imagenet": Path("/datasets/imagenet")})
     def test_resource_requires_root_name(self):
         with self.assertRaisesRegex(KeyError, "ImageNet"):
-            job.resource("ImageNet")
+            resources.path("ImageNet")
+        with self.assertRaisesRegex(KeyError, "ImageNet"):
+            _ = resources["ImageNet"]
         for name in ("", " ", ".", "..", "data/train", r"data\train", "/data"):
             with self.assertRaises(ValueError):
-                job.resource(name)
+                resources.path(name)
+            with self.assertRaises(ValueError):
+                resources.get(name)
 
     def test_invalid_resource_paths(self):
         for raw in (

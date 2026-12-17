@@ -21,12 +21,23 @@ const pythonHelp = `Tarmac Python SDK (Python 3.9+, standard library only)
 Run "tarmac python vendor ." next to the entry script. Include tarmac.py in the
 project sync. Your editor, local Python and remote workers use the same file.
 
-  from tarmac import job
+  from tarmac import job, resources, runtime
 
+  train_dir = resources.path("imagenet") / "train"
+  ckpt_path = job.output("checkpoints/best.pt")
   job.progress("download", 3, 10)
   job.message("Input validated")
   job.metrics({"loss": 0.24}, step=3)
   job.result({"score": 0.92}, conclusion="Evaluation finished")
+
+Job identity, outputs and delivery
+  job.job_id, job.job_name, job.batch_id, job.execution_id, job.attempt
+  job.output_dir, job.artifacts_dir
+  job.output(name)
+  job.artifact(name)
+  job.log(message, fields=None, *, level="INFO", logger="job")
+  LogHandler(level=0)           from tarmac import LogHandler
+  job.flush(timeout=None)
 
 Progress and measurements
   job.progress(stage, current, total=None)
@@ -51,24 +62,27 @@ Configuration and final results
   job.config(values)
   job.result(values=None, *, conclusion=None)
 
-Logs, output paths and delivery
-  job.log(message, fields=None, *, level="INFO", logger="job")
-  LogHandler(level=0)           from tarmac import LogHandler
-  job.artifact(name)
-  job.flush(timeout=None)
+Execution runtime (from tarmac import runtime)
+  runtime.enabled               True inside a Tarmac worker
+  runtime.node_id               Logical node ID (e.g. carlaw, local)
+  runtime.project               Resolved project name
+  runtime.gpus                  Allocated GPU count (int)
+  runtime.tmp_dir               Isolated scratch dir cleaned on exit (Path or None)
 
-Resources on the execution node
-  job.resource(name)            Look up a file or directory by name
-  job.project_resources_dir     Create caches for this project
-  job.resources_dir             Create caches shared across this node
+Shared resources on the execution node (from tarmac import resources)
+  resources.path(name)          Look up a file or directory by name (or resources[name])
+  resources.get(name, default=None)
+  resources.names()             Sorted tuple of visible top-level resource names
+  resources.project_dir         Create caches for this project (Path or None)
+  resources.shared_dir          Create caches shared across this node (Path or None)
 
-job.resource("imagenet") returns a pathlib.Path or raises KeyError.
+resources.path("imagenet") returns a pathlib.Path or raises KeyError.
 Project names take priority over shared names in TARMAC_RESOURCES.
-The two cache directories are pathlib.Path values or None if unset.
 See "tarmac skill resources".
 
 Reports use the worker environment automatically. Outside Tarmac, job.enabled
-is False. Iteration, logs and local artifact files still work.
+and runtime.enabled are False. Iteration, logs and local output/artifact files
+still work.
 
 One-off command without a project copy (explicit opt-in for this job only)
   tarmac run --inject-python -- uv run python -c 'from tarmac import job; job.progress("check", 1, 1)'

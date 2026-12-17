@@ -36,13 +36,13 @@ tarmac result <job_id>
 tarmac pull -o ./out <job_id>
 ```
 
-结果应包含验证损失 `0.12` 和文字结论，文件位于 `out/score.txt`。`job.artifact()` 在 `TARMAC_ARTIFACTS_DIR` 下生成路径，适合小文件。大文件可写入 `TARMAC_OUTPUT_DIR`，再用 `tarmac pull -o ./out <job_id> checkpoint.pt` 按路径下载。
+结果应包含验证损失 `0.12` 和文字结论，文件位于 `out/score.txt`。`job.artifact()` 在 `TARMAC_ARTIFACTS_DIR` 下生成路径，适合小文件。大文件（如 checkpoint）可通过 `job.output("checkpoint.pt")` 写入 `job.output_dir`（`TARMAC_OUTPUT_DIR`），再用 `tarmac pull -o ./out <job_id> checkpoint.pt` 按路径下载。
 
-用 `job.resource("imagenet")` 按名称读取[数据集和缓存](resources.zh-CN.md)，返回执行节点上的 `pathlib.Path`。
+按名称读取[数据集和缓存](resources.zh-CN.md)请使用 `from tarmac import resources`，调用 `resources.path("imagenet")`（或 `resources["imagenet"]`），返回执行节点上的 `pathlib.Path`。执行节点与运行环境信息（`runtime.enabled`、`runtime.node_id`、`runtime.project`、`runtime.gpus`、`runtime.tmp_dir`）通过 `from tarmac import runtime` 获取，重试次数和执行 ID（`job.attempt`、`job.execution_id`）通过 `job` 获取。
 
 Python 上报使用非阻塞后台队列，并自动复用 HTTP 长连接和合并发送。`metrics()` / `result()` 遇到 `NaN`/`Inf` 会跳过该键并输出 stderr 告警，不会打断训练。可以将 `LogHandler()`（`from tarmac import LogHandler`）挂载到 Python 标准 `logging` 自动输出结构化日志。需要在退出前确认发送结果时，检查 `job.flush(timeout=5)` 的返回值。分布式任务只在主进程上报。
 
-也可以用 `tarmac python vendor src/myapp` 将 SDK 放进项目包内，通过 `from myapp.tarmac import job` 导入。升级时，`tarmac python vendor --update <dir>` 只更新未经修改的生成文件。
+也可以用 `tarmac python vendor src/myapp` 将 SDK 放进项目包内，通过 `from myapp.tarmac import job, resources, runtime` 导入。升级时，`tarmac python vendor --update <dir>` 只更新未经修改的生成文件。
 
 ## 上报当前阶段
 
