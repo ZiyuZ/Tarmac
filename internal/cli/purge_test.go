@@ -21,6 +21,7 @@ func TestPurgeRequiresExplicitTargetsAndConfirmation(t *testing.T) {
 	}))
 	defer server.Close()
 	for _, args := range [][]string{
+		{"--force", "--archived", "--yes"}, {"--force", "a", "b", "--yes"},
 		{}, {"--yes"}, {"batch"}, {"--archived"}, {"batch", "--archived", "--yes"},
 		{"batch", "--dry-run", "--yes"}, {"batch", "batch", "--yes"}, {"--dry-run", ""},
 	} {
@@ -127,5 +128,35 @@ func TestPurgeRejectsIncompletePreview(t *testing.T) {
 			t.Error("incomplete preview accepted")
 		}
 		server.Close()
+	}
+}
+
+func TestForcePurgeRequiresSeparateConfirmation(t *testing.T) {
+	var commits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req model.PurgeRequest
+		if json.NewDecoder(r.Body).Decode(&req) != nil || !slices.Equal(req.IDs, []string{"old"}) {
+			t.Error("unexpected selection")
+		}
+		if req.DryRun {
+			fmt.Fprint(w, `{"batches":[{"id":"old","status":"blocked","force_token":"exception"}]}`)
+			return
+		}
+		if !req.Force || req.Tokens["old"] != "exception" {
+			t.Errorf("missing force confirmation %+v", req)
+		}
+		commits.Add(1)
+		fmt.Fprint(w, `{"batches":[{"id":"old","status":"deleted"}]}`)
+	}))
+	defer server.Close()
+	args := []string{"-a", server.URL, "old"}
+	if runPurge(append(args, "--yes"), nil, io.Discard, io.Discard) == nil {
+		t.Fatal("ordinary deletion bypassed history check")
+	}
+	if runPurge(append(args, "--force"), strings.NewReader("no\n"), io.Discard, io.Discard) == nil || commits.Load() != 0 {
+		t.Fatal("deleted without confirmation")
+	}
+	if err := runPurge(append(args, "--force", "--yes"), nil, io.Discard, io.Discard); err != nil || commits.Load() != 1 {
+		t.Fatalf("force purge failed, err=%v commits=%d", err, commits.Load())
 	}
 }

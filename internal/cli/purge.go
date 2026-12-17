@@ -35,13 +35,14 @@ func runPurge(args []string, terminal io.Reader, stdout, stderr io.Writer) error
 		fs.PrintDefaults()
 	}
 	var address string
-	var text, all, dryRun, yes bool
+	var text, all, dryRun, yes, force bool
 	fs.StringVar(&address, "address", "", "Controller URL")
 	fs.StringVar(&address, "a", "", "Shorthand for --address")
 	fs.BoolVar(&text, "text", false, "Print a human-readable report")
 	fs.BoolVar(&text, "t", false, "Shorthand for --text")
 	fs.BoolVar(&all, "archived", false, "Select every currently archived batch")
 	fs.BoolVar(&dryRun, "dry-run", false, "Preview targets and known file sizes without deleting anything")
+	fs.BoolVar(&force, "force", false, "Accept incomplete history for one blocked archive. Unrecorded files may remain")
 	fs.BoolVar(&yes, "yes", false, "Confirm permanent deletion without an interactive prompt")
 
 	// Parse flags on either side of IDs. A trailing --dry-run must never be
@@ -63,6 +64,9 @@ func runPurge(args []string, terminal io.Reader, stdout, stderr io.Writer) error
 	ids = append(ids, positional...)
 	if all && len(ids) != 0 || !all && len(ids) == 0 || dryRun && yes {
 		return fmt.Errorf("usage: %s", usage)
+	}
+	if force && (all || len(ids) != 1) {
+		return fmt.Errorf("--force requires exactly one archived batch ID")
 	}
 	if !dryRun && !yes && terminal == nil {
 		return fmt.Errorf("permanent deletion requires a terminal or --yes. Preview with --dry-run")
@@ -96,7 +100,13 @@ func runPurge(args []string, terminal io.Reader, stdout, stderr io.Writer) error
 	req.DryRun = false
 	req.Tokens = make(map[string]string, len(ids))
 	for _, row := range preview.Batches {
-		if row.Status == "preview" {
+		if force && row.Status == "blocked" && row.ForceToken != "" {
+			req.Force = true
+			req.Tokens[row.ID] = row.ForceToken
+		} else if row.Status == "preview" {
+			if force {
+				return fmt.Errorf("batch does not require forced deletion. Omit --force")
+			}
 			req.Tokens[row.ID] = row.Token
 		}
 	}
@@ -105,7 +115,11 @@ func runPurge(args []string, terminal io.Reader, stdout, stderr io.Writer) error
 	}
 	if !yes {
 		printPurge(stderr, preview)
-		fmt.Fprint(stderr, "Permanently delete the eligible batches and their files? Offline workers will be retried. Type yes to continue: ")
+		if req.Force {
+			fmt.Fprint(stderr, "Permanently delete this archive and its verified files? Unrecorded files may remain. Type yes to continue: ")
+		} else {
+			fmt.Fprint(stderr, "Permanently delete the eligible batches and their files? Offline workers will be retried. Type yes to continue: ")
+		}
 		answer, err := bufio.NewReader(terminal).ReadString('\n')
 		if err != nil || strings.TrimSpace(answer) != "yes" {
 			return fmt.Errorf("deletion cancelled")
@@ -161,6 +175,9 @@ func printPurge(w io.Writer, result model.PurgeResponse) {
 		fmt.Fprintf(w, "%s  %q  %s", row.Status, row.ID, formatBytes(row.Bytes))
 		if row.Error != "" {
 			fmt.Fprintf(w, "  %q", row.Error)
+		}
+		if row.ForceToken != "" {
+			fmt.Fprint(w, "  (eligible for --force, unrecorded files may remain)")
 		}
 		fmt.Fprintln(w)
 	}

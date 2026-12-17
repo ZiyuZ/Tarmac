@@ -113,6 +113,7 @@ export interface NodePayload {
 }
 
 export interface PurgeResult {
+  force_token?: string;
   history_gaps?: { job_id: string; name: string; attempts: number; recorded: number }[];
   id: string;
   status: 'preview' | 'deleted' | 'pending' | 'blocked';

@@ -35,10 +35,8 @@ const purgeEligible = `
         SELECT 1 FROM jobs WHERE batch_id = batches.id AND status <> 'cancelled'
     ))
     AND NOT EXISTS (
-        SELECT 1 FROM jobs j WHERE j.batch_id = batches.id AND (
-            j.status NOT IN ('succeeded','failed','cancelled','blocked')
-            OR ` + historyMismatch + `
-        )
+        SELECT 1 FROM jobs j WHERE j.batch_id = batches.id
+          AND j.status NOT IN ('succeeded','failed','cancelled','blocked')
     )
     AND NOT EXISTS (
         SELECT 1 FROM jobs j JOIN job_deps d ON j.id = d.depends_on_job_id
@@ -46,6 +44,13 @@ const purgeEligible = `
         WHERE j.batch_id = batches.id AND child.batch_id <> batches.id
           AND child.status NOT IN ('succeeded','failed','cancelled','blocked')
     )`
+
+// Check history when claiming, not when resuming a confirmed purge. Even
+// forced claims must keep every recorded output until a worker acknowledges it.
+const purgeClaimable = purgeEligible + `
+    AND (purge_pending = 1 OR (archived = 1 AND ?) OR NOT EXISTS (
+        SELECT 1 FROM jobs j WHERE j.batch_id = batches.id AND ` + historyMismatch + `
+    ))`
 
 // Missing attempts may have left outputs on a different worker. Report all
 // affected jobs without guessing a storage location from their latest run.
@@ -85,8 +90,8 @@ func (s *Store) purgeConflict(ctx context.Context, id string) error {
 	return fmt.Errorf("%w: batch must be archived or entirely cancelled, have only finished jobs and no active dependents", model.ErrConflict)
 }
 
-func (s *Store) PurgeCandidate(ctx context.Context, id string) (*model.Batch, error) {
-	b, err := scanBatch(s.db.QueryRowContext(ctx, `SELECT `+batchSelectCols+` FROM batches WHERE id = ? AND `+purgeEligible, id))
+func (s *Store) PurgeCandidate(ctx context.Context, id string, force bool) (*model.Batch, error) {
+	b, err := scanBatch(s.db.QueryRowContext(ctx, `SELECT `+batchSelectCols+` FROM batches WHERE id = ? AND `+purgeClaimable, id, force))
 	if err == sql.ErrNoRows {
 		return nil, s.purgeConflict(ctx, id)
 	}
@@ -95,13 +100,13 @@ func (s *Store) PurgeCandidate(ctx context.Context, id string) (*model.Batch, er
 
 // Freeze the batch before the first filesystem operation. An explicitly
 // confirmed cancelled batch joins the same recovery loop as other archives.
-func (s *Store) ClaimPurge(ctx context.Context, id, token string) error {
+func (s *Store) ClaimPurge(ctx context.Context, id, token string, force bool) error {
 	if token == "" {
 		return fmt.Errorf("%w: preview the batch before deletion", model.ErrConflict)
 	}
 	res, err := s.db.ExecContext(ctx, `UPDATE batches SET purge_pending = 1, archived = 1,
         archived_at = CASE WHEN archived = 1 THEN archived_at ELSE ? END
-        WHERE id = ? AND archive_token = ? AND `+purgeEligible, model.NowUnix(), id, token)
+        WHERE id = ? AND archive_token = ? AND `+purgeClaimable, model.NowUnix(), id, token, force)
 	if err != nil {
 		return err
 	}
@@ -120,18 +125,18 @@ func (s *Store) RecordPurgeError(ctx context.Context, id, token, reason string) 
 
 // BindOutputStorage records a verified execution marker before unlinking it.
 // A replay after a lost reply must check the same storage even if the path is gone.
-func (s *Store) BindOutputStorage(ctx context.Context, jobID, executionID, storageID string) error {
+func (s *Store) BindOutputStorage(ctx context.Context, jobID, node, dir, storageID string) error {
 	res, err := s.db.ExecContext(ctx, `UPDATE job_attempts SET storage_id = ?
-        WHERE job_id = ? AND execution_id = ? AND storage_id = '' AND output_removed = 0 AND EXISTS (
+        WHERE job_id = ? AND assigned_node = ? AND output_dir = ? AND storage_id = '' AND output_removed = 0 AND EXISTS (
             SELECT 1 FROM jobs j JOIN batches b ON b.id = j.batch_id
             WHERE j.id = job_attempts.job_id AND b.purge_pending = 1
-        )`, storageID, jobID, executionID)
+        )`, storageID, jobID, node, dir)
 	if err != nil {
 		return err
 	}
 	if n, err := res.RowsAffected(); err != nil {
 		return err
-	} else if n != 1 {
+	} else if n == 0 {
 		return fmt.Errorf("%w: output changed", model.ErrConflict)
 	}
 	return nil

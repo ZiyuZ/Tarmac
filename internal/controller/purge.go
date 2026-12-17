@@ -39,6 +39,13 @@ func (c *Controller) handlePurge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	mode := purgeArchived
+	if req.Force {
+		if req.DryRun || req.CancelledOnly || len(req.IDs) != 1 {
+			writeJSONError(w, 400, "force requires confirmation of one archived batch")
+			return
+		}
+		mode = purgeForced
+	}
 	if req.CancelledOnly {
 		mode = purgeCancelled
 	}
@@ -58,6 +65,7 @@ const (
 	purgeArchived purgeMode = iota
 	purgeCancelled
 	purgeAutomatic
+	purgeForced
 )
 
 // The archive token binds confirmation to the exact previewed batch, even
@@ -68,12 +76,20 @@ func (c *Controller) purgeBatch(ctx context.Context, id, token string, dry bool,
 	// remove the files of a new batch which reused the deleted batch's name.
 	c.purgeMu.Lock()
 	defer c.purgeMu.Unlock()
-	b, err := c.store.PurgeCandidate(ctx, id)
-	if err != nil {
-		var gaps store.PurgeHistoryError
-		if errors.As(err, &gaps) {
-			result.HistoryGaps = gaps
+	force := mode == purgeForced
+	checkException := force || (dry && mode == purgeArchived)
+	b, err := c.store.PurgeCandidate(ctx, id, false)
+	var gaps store.PurgeHistoryError
+	if errors.As(err, &gaps) {
+		result.HistoryGaps = gaps
+		result.Error = gaps.Error()
+		if !checkException {
+			return result
 		}
+		// A history exception never waives the lifecycle or dependency checks.
+		b, err = c.store.PurgeCandidate(ctx, id, true)
+	}
+	if err != nil {
 		result.Error = err.Error()
 		return result
 	}
@@ -84,7 +100,34 @@ func (c *Controller) purgeBatch(ctx context.Context, id, token string, dry bool,
 	}
 	plan, err := c.purgePlan(ctx, id)
 	if err != nil {
+		if len(gaps) > 0 {
+			err = errors.Join(gaps, err)
+		}
 		result.Error = err.Error()
+		return result
+	}
+	// Only a separate, single-archive confirmation can accept incomplete
+	// history. Check every known directory before offering or claiming it.
+	if !b.PurgePending && (len(gaps) > 0 || plan.sharedLegacyOutput) {
+		if len(gaps) == 0 {
+			result.Error = "retries share an output directory without complete storage history"
+		}
+		if !checkException {
+			return result
+		}
+		result.Bytes, err = c.cleanStorage(ctx, plan, true)
+		if err != nil {
+			result.Error = err.Error()
+			return result
+		}
+		if dry {
+			result.ForceToken = b.ArchiveToken
+			return result
+		}
+		result.Error = ""
+		result.HistoryGaps = nil
+	} else if force {
+		result.Error = "force is only available for incomplete archive history"
 		return result
 	}
 	if dry {
@@ -99,7 +142,7 @@ func (c *Controller) purgeBatch(ctx context.Context, id, token string, dry bool,
 				result.Error = "retention period has not elapsed"
 				return result
 			}
-			err = c.store.ClaimPurge(ctx, id, token)
+			err = c.store.ClaimPurge(ctx, id, token, force)
 			c.settingsWriteMu.Unlock()
 			if err != nil {
 				result.Error = err.Error()
@@ -143,14 +186,16 @@ func (c *Controller) purgeBatch(ctx context.Context, id, token string, dry bool,
 }
 
 type outputTarget struct {
-	jobID string
-	node  string
-	req   model.WorkerPurgeRequest
+	needsBinding bool
+	jobID        string
+	node         string
+	req          model.WorkerPurgeRequest
 }
 
 type purgePlan struct {
-	jobs    []*model.Job
-	outputs []outputTarget
+	sharedLegacyOutput bool
+	jobs               []*model.Job
+	outputs            []outputTarget
 }
 
 func (c *Controller) purgePlan(ctx context.Context, id string) (purgePlan, error) {
@@ -177,7 +222,25 @@ func (c *Controller) purgePlan(ctx context.Context, id string) (purgePlan, error
 		if (j.ExecutionID != "" || j.Attempt > 0) && len(attempts) == 0 {
 			return plan, fmt.Errorf("job %s has incomplete execution history", j.ID)
 		}
-		type key struct{ node, dir, storageID string }
+		// Old retries can refer to the same directory before and after
+		// storage IDs were introduced. Never merge different known stores.
+		type location struct{ node, dir string }
+		stores := map[location]string{}
+		ambiguous := map[location]bool{}
+		for _, a := range attempts {
+			if a.OutputRemoved || a.StorageID == "" {
+				continue
+			}
+			loc := location{a.AssignedNode, a.OutputDir}
+			if prior := stores[loc]; prior != "" && prior != a.StorageID {
+				ambiguous[loc] = true
+			}
+			stores[loc] = a.StorageID
+		}
+		type key struct {
+			location
+			storageID string
+		}
 		targets := map[key]int{}
 		for _, a := range attempts {
 			if a.OutputRemoved {
@@ -189,7 +252,14 @@ func (c *Controller) purgePlan(ctx context.Context, id string) (purgePlan, error
 			if a.OutputDir == "" {
 				return plan, fmt.Errorf("job %s has an unknown output location on %s", j.ID, a.AssignedNode)
 			}
-			k := key{a.AssignedNode, a.OutputDir, a.StorageID}
+			loc := location{a.AssignedNode, a.OutputDir}
+			k := key{loc, a.StorageID}
+			if a.StorageID == "" {
+				if ambiguous[loc] {
+					return plan, fmt.Errorf("job %s has conflicting output storage identities", j.ID)
+				}
+				k.storageID = stores[loc]
+			}
 			index, ok := targets[k]
 			if !ok {
 				index = len(plan.outputs)
@@ -197,13 +267,15 @@ func (c *Controller) purgePlan(ctx context.Context, id string) (purgePlan, error
 				plan.outputs = append(plan.outputs, outputTarget{
 					jobID: j.ID, node: a.AssignedNode,
 					req: model.WorkerPurgeRequest{
-						StorageID: a.StorageID, BatchID: id, JobName: j.Name, OutputDir: a.OutputDir,
+						StorageID: k.storageID, BatchID: id, JobName: j.Name, OutputDir: a.OutputDir,
 					},
 				})
 			}
-			req := &plan.outputs[index].req
-			if req.StorageID == "" && len(req.ExecutionIDs) > 0 {
-				return plan, fmt.Errorf("job %s has multiple attempts with unverified storage", j.ID)
+			target := &plan.outputs[index]
+			target.needsBinding = target.needsBinding || a.StorageID == ""
+			req := &target.req
+			if target.needsBinding && len(req.ExecutionIDs) > 0 {
+				plan.sharedLegacyOutput = true
 			}
 			req.ExecutionIDs = append(req.ExecutionIDs, a.ExecutionID)
 		}
@@ -219,9 +291,14 @@ func (c *Controller) cleanOutput(ctx context.Context, target outputTarget, dry b
 	req := target.req
 	// Without a recorded storage ID, first prove ownership using the execution
 	// marker. Persist the identity before deleting that evidence.
-	if dry || req.StorageID == "" {
-		req.DryRun = true
-		out, err := client.PurgeOutput(ctx, req)
+	if dry || target.needsBinding {
+		probe := req
+		probe.DryRun = true
+		if target.needsBinding {
+			// Require an execution marker even if another attempt has a storage ID.
+			probe.StorageID = ""
+		}
+		out, err := client.PurgeOutput(ctx, probe)
 		if err != nil {
 			return 0, err
 		}
@@ -232,7 +309,7 @@ func (c *Controller) cleanOutput(ctx context.Context, target outputTarget, dry b
 			return out.Bytes, nil
 		}
 		req.StorageID = out.StorageID
-		if err := c.store.BindOutputStorage(ctx, target.jobID, req.ExecutionIDs[0], req.StorageID); err != nil {
+		if err := c.store.BindOutputStorage(ctx, target.jobID, target.node, req.OutputDir, req.StorageID); err != nil {
 			return 0, err
 		}
 	}

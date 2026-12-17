@@ -58,7 +58,7 @@ func TestStorageJobs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ClaimPurge(ctx, batch.ID, batch.ArchiveToken); err != nil {
+	if err := s.ClaimPurge(ctx, batch.ID, batch.ArchiveToken, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.ConfirmOutputRemoval(ctx, job.ID, "a", "results", "disk"); err != nil {

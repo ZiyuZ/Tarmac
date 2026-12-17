@@ -159,10 +159,10 @@ export const api = {
       body: JSON.stringify({ ids, dry_run: true, cancelled_only: cancelledOnly }),
       signal,
     }),
-  purgeBatches: (tokens: Record<string, string>, cancelledOnly: boolean) =>
+  purgeBatches: (tokens: Record<string, string>, cancelledOnly: boolean, force = false) =>
     request<PurgeResponse>('/api/batches/purge', {
       method: 'POST',
-      body: JSON.stringify({ ids: Object.keys(tokens), tokens, dry_run: false, cancelled_only: cancelledOnly }),
+      body: JSON.stringify({ ids: Object.keys(tokens), tokens, force, dry_run: false, cancelled_only: cancelledOnly }),
     }),
   archiveCompleted: (ids: string[]) =>
     request<{ archived: string[]; count: number }>('/api/batches/archive-completed', {

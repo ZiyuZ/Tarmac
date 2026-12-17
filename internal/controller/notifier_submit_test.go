@@ -295,7 +295,7 @@ func TestEditArchivedBatchDoesNotRestoreOrChangeRetention(t *testing.T) {
 	if err != nil || *got != *before {
 		t.Fatal(got, err)
 	}
-	if err := env.store.ClaimPurge(ctx, "x", got.ArchiveToken); err != nil {
+	if err := env.store.ClaimPurge(ctx, "x", got.ArchiveToken, false); err != nil {
 		t.Fatal(err)
 	}
 	if code, body := doJSONReq(t, "PATCH", url, map[string]string{"notify_on": "smart"}); code != 409 {

@@ -6,6 +6,7 @@ import (
 )
 
 type PurgeRequest struct {
+	Force         bool              `json:"force,omitempty"`
 	CancelledOnly bool              `json:"cancelled_only,omitempty"`
 	IDs           []string          `json:"ids"`
 	DryRun        bool              `json:"dry_run"`
@@ -20,6 +21,7 @@ type PurgeHistoryGap struct {
 }
 
 type PurgeResult struct {
+	ForceToken  string            `json:"force_token,omitempty"`
 	HistoryGaps []PurgeHistoryGap `json:"history_gaps,omitempty"`
 	ID          string            `json:"id"`
 	Status      string            `json:"status"`

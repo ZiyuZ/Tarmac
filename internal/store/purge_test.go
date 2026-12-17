@@ -85,8 +85,11 @@ func TestPurgeProtectsActiveDependents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.ClaimPurge(ctx, parent.ID, parent.ArchiveToken); !errors.Is(err, model.ErrConflict) {
+	if err := st.ClaimPurge(ctx, parent.ID, parent.ArchiveToken, false); !errors.Is(err, model.ErrConflict) {
 		t.Fatal(err)
+	}
+	if err := st.ClaimPurge(ctx, parent.ID, parent.ArchiveToken, true); !errors.Is(err, model.ErrConflict) {
+		t.Fatal("forced purge bypassed a live dependent", err)
 	}
 	child, err := st.GetJob(ctx, "child")
 	if err != nil {
@@ -96,7 +99,7 @@ func TestPurgeProtectsActiveDependents(t *testing.T) {
 	if err := st.UpdateJob(ctx, child); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.ClaimPurge(ctx, parent.ID, parent.ArchiveToken); err != nil {
+	if err := st.ClaimPurge(ctx, parent.ID, parent.ArchiveToken, false); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := st.RetryJob(ctx, "child"); !errors.Is(err, model.ErrConflict) {
@@ -137,8 +140,45 @@ func TestPurgeNeedsAllPossibleOutputLocations(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, placement := range []string{"auto", "pinned"} {
-		if _, err := st.PurgeCandidate(ctx, placement); !errors.Is(err, model.ErrConflict) {
+		if _, err := st.PurgeCandidate(ctx, placement, false); !errors.Is(err, model.ErrConflict) {
 			t.Fatalf("%s accepted missing worker history: %v", placement, err)
 		}
+	}
+}
+
+func TestForcedPurgeStillRequiresEveryKnownOutput(t *testing.T) {
+	ctx := t.Context()
+	st, err := Open(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.CreateBatch(ctx, &model.Batch{ID: "old", Archived: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateJob(ctx, &model.Job{
+		ID: "j", Name: "task", BatchID: "old", Status: model.JobStatusFailed, Attempt: 3, Command: []string{"true"},
+		ExecutionID: "latest", AssignedNode: "node", OutputDir: "jobs/old/task", StorageID: "disk",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	b, err := st.PurgeCandidate(ctx, "old", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ClaimPurge(ctx, b.ID, b.ArchiveToken, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.FinishPurge(ctx, b.ID, b.ArchiveToken); !errors.Is(err, model.ErrConflict) {
+		t.Fatal("deleted without worker acknowledgement", err)
+	}
+	if resumed, err := st.PurgeCandidate(ctx, b.ID, false); err != nil || !resumed.PurgePending {
+		t.Fatal("could not resume confirmed purge", err)
+	}
+	if err := st.ConfirmOutputRemoval(ctx, "j", "node", "jobs/old/task", "disk"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.FinishPurge(ctx, b.ID, b.ArchiveToken); err != nil {
+		t.Fatal(err)
 	}
 }

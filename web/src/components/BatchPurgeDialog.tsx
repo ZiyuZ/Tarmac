@@ -6,6 +6,7 @@ import type { Batch, Job, PurgeResult } from '../types';
 import { formatBytes, formatRelativeTime } from '../utils';
 import { Alert } from './ui/alert';
 import { Button } from './ui/button';
+import { ConfirmPopover } from './ui/ConfirmPopover';
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog';
 import { errMessage, useFeedback } from './ui/feedback';
 
@@ -76,18 +77,23 @@ export function BatchPurgeDialog({ batches, jobs, onClose, onRefresh }: Props) {
 
   const ready = rows.filter((row): row is PurgeResult & { token: string } =>
     row.status === 'preview' && !!row.token);
+  const forceRow = !finished && !cancelledOnly && rows.length === 1 && rows[0].status === 'blocked'
+    && rows[0].force_token ? rows[0] : null;
   const bytes = ready.reduce((sum, row) => sum + row.bytes, 0);
   const incomplete = ready.some((row) => row.error);
   const deleted = rows.filter((row) => row.status === 'deleted').length;
   const all = selection.size === batches.length;
 
-  async function submit() {
-    if (!ready.length || sending) return;
+  async function submit(force = false) {
+    if (sending || error) return;
+    const tokens = force
+      ? forceRow?.force_token && { [forceRow.id]: forceRow.force_token }
+      : Object.fromEntries(ready.map(({ id, token }) => [id, token]));
+    if (!tokens || !Object.keys(tokens).length) return;
     setSending(true);
     try {
-      const tokens = Object.fromEntries(ready.map(({ id, token }) => [id, token]));
-      const { batches: results } = await api.purgeBatches(tokens, cancelledOnly);
-      if (results.length === ready.length && results.every((row) => row.status === 'deleted')) {
+      const { batches: results } = await api.purgeBatches(tokens, cancelledOnly, force);
+      if (results.length === Object.keys(tokens).length && results.every((row) => row.status === 'deleted')) {
         feedback.success(interpolate(p.deleted, { count: results.length }));
         onClose();
       } else {
@@ -108,10 +114,10 @@ export function BatchPurgeDialog({ batches, jobs, onClose, onRefresh }: Props) {
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             {ids && !finished && <AlertTriangle className="h-4 w-4 shrink-0 text-[var(--danger-text)]" />}
-            {finished ? p.outcome : ids ? p.review : p.manage}
+            {finished ? p.outcome : forceRow ? p.force : ids ? p.review : p.manage}
           </DialogTitle>
           <DialogDescription>
-            {finished ? interpolate(p.deleted, { count: deleted }) : ids ? p.warning : p.scope}
+            {finished ? interpolate(p.deleted, { count: deleted }) : forceRow ? p.forceWarning : ids ? p.warning : p.scope}
           </DialogDescription>
         </DialogHeader>
 
@@ -168,7 +174,7 @@ export function BatchPurgeDialog({ batches, jobs, onClose, onRefresh }: Props) {
                   <div className="flex items-center justify-between gap-3">
                     {batchLabel(row.id)}
                     <span className="shrink-0 tabular-nums text-[var(--text-secondary)]">
-                      {row.status === 'preview' && row.token
+                      {row.force_token || (row.status === 'preview' && row.token)
                         ? formatBytes(row.bytes)
                         : row.status === 'pending' ? p.pending : row.status === 'deleted' ? p.done : p.skipped}
                     </span>
@@ -183,7 +189,8 @@ export function BatchPurgeDialog({ batches, jobs, onClose, onRefresh }: Props) {
                         </div>
                       ))}
                     </div>
-                  ) : row.error && <p className="break-words text-[var(--warning-text)]">{row.error}</p>}
+                  ) : row.error && <p className="break-words text-[var(--warning-text)]">{row.force_token ? p.sharedOutput : row.error}</p>}
+                  {row.force_token && !forceRow && <p className="text-[var(--text-muted)]">{p.forceSeparate}</p>}
                 </li>
               ))}
             </ul>
@@ -198,8 +205,16 @@ export function BatchPurgeDialog({ batches, jobs, onClose, onRefresh }: Props) {
             <Button size="sm" disabled={!selection.size} onClick={() => setIds([...selection])}>
               {p.preview} ({selection.size})
             </Button>
+          ) : forceRow ? (
+            <ConfirmPopover question={p.forceQuestion} name={forceRow.id} dismissLabel={t.common.cancel}
+              confirmLabel={p.confirmForce} onConfirm={() => submit(true)}>
+              <Button variant="destructive" size="sm" disabled={sending || !!error}>
+                <Trash2 className="h-3.5 w-3.5" />
+                {sending ? t.jobActions.working : p.force}
+              </Button>
+            </ConfirmPopover>
           ) : !finished && (
-            <Button variant="destructive" size="sm" disabled={sending || !!error || !ready.length} onClick={submit}>
+            <Button variant="destructive" size="sm" disabled={sending || !!error || !ready.length} onClick={() => submit()}>
               <Trash2 className="h-3.5 w-3.5 max-sm:hidden" />
               {sending ? t.jobActions.working : p.remove}
               {ready.length > 0 && ` (${ready.length})`}

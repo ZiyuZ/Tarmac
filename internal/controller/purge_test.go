@@ -424,7 +424,116 @@ func TestPurgePreviewIdentifiesIncompleteHistory(t *testing.T) {
 		t.Fatalf("%s", body)
 	}
 	b, err := env.store.GetBatch(ctx, "old")
-	if err != nil || b.PurgePending || !errors.Is(env.store.ClaimPurge(ctx, "old", b.ArchiveToken), model.ErrConflict) {
+	if err != nil || b.PurgePending || !errors.Is(env.store.ClaimPurge(ctx, "old", b.ArchiveToken, false), model.ErrConflict) {
 		t.Fatal(b, err)
+	}
+}
+
+func TestForcePurgeLegacyHistory(t *testing.T) {
+	env := setupTestController(t)
+	registerAndStartLocalNode(t, env)
+	ctx := t.Context()
+	client, ok := env.ctrl.transport.Client("local")
+	if !ok {
+		t.Fatal("worker offline")
+	}
+	status, err := client.Status(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	url := env.baseURL + "/api/batches/purge"
+	for _, req := range []model.PurgeRequest{
+		{Force: true, IDs: []string{"a", "b"}},
+		{Force: true, IDs: []string{"a"}, CancelledOnly: true},
+		{Force: true, IDs: []string{"a"}, DryRun: true},
+	} {
+		if code, _ := doJSONReq(t, "POST", url, req); code != 400 {
+			t.Fatal(code)
+		}
+	}
+	for _, tc := range []struct {
+		id         string
+		gap        bool
+		knownStore string
+	}{
+		{"missing", true, ""},
+		{"shared", false, ""},
+		{"mixed", false, status.StorageID},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			id := tc.id
+			dir := filepath.Join(env.workerDir, "jobs", id, id+"-0")
+			job := model.Job{Status: model.JobStatusFailed, AssignedNode: "local", Attempt: 1, ExecutionID: "first", OutputDir: dir}
+			if tc.gap {
+				job.Attempt = 3
+				job.ExecutionID = "last"
+			}
+			seedArchiveBatch(t, env.store, id, job)
+			if !tc.gap {
+				j, err := env.store.GetJob(ctx, id+"-0")
+				if err != nil {
+					t.Fatal(err)
+				}
+				j.Attempt, j.ExecutionID, j.StorageID = 2, "last", tc.knownStore
+				if err := env.store.UpdateJob(ctx, j); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := env.store.ArchiveCompletedBatches(ctx, nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			marker := filepath.Join(dir, ".tarmac-execution")
+			log := env.ctrl.logPath(id + "-0")
+			purgeFile(t, log, "hello")
+			purgeFile(t, marker, "last")
+			request := func(token string, force bool) model.PurgeResult {
+				t.Helper()
+				req := model.PurgeRequest{IDs: []string{id}, DryRun: token == "", Tokens: map[string]string{id: token}, Force: force}
+				code, data := doJSONReq(t, "POST", url, req)
+				var out model.PurgeResponse
+				if code != 200 || json.Unmarshal(data, &out) != nil || len(out.Batches) != 1 {
+					t.Fatal(code, string(data))
+				}
+				return out.Batches[0]
+			}
+			r := request("", false)
+			if r.Status != "blocked" || r.Token != "" || r.ForceToken == "" || r.Bytes != 9 || (len(r.HistoryGaps) > 0) != tc.gap {
+				t.Fatalf("preview %+v", r)
+			}
+			if r := request(r.ForceToken, false); r.Status != "blocked" {
+				t.Fatal(r)
+			}
+			if r := request("stale", true); r.Status != "blocked" {
+				t.Fatal(r)
+			}
+			if r := env.ctrl.purgeBatch(ctx, id, r.ForceToken, false, purgeAutomatic); r.Status != "blocked" {
+				t.Fatal(r)
+			}
+			purgeFile(t, marker, "not-this-job")
+			if r := request("", false); r.ForceToken != "" || r.Status != "blocked" {
+				t.Fatal(r)
+			}
+			if r := request(r.ForceToken, true); r.Status != "blocked" {
+				t.Fatal(r)
+			}
+			if b, err := env.store.GetBatch(ctx, id); err != nil || b.PurgePending {
+				t.Fatal(b, err)
+			}
+			if _, err := os.Stat(log); err != nil {
+				t.Fatal(err)
+			}
+			purgeFile(t, marker, "last")
+			if r := request(r.ForceToken, true); r.Status != "deleted" || r.Bytes != 9 {
+				t.Fatal(r)
+			}
+			for _, path := range []string{dir, log} {
+				if _, err := os.Stat(path); !os.IsNotExist(err) {
+					t.Fatal(path, err)
+				}
+			}
+			if _, err := env.store.GetBatch(ctx, id); !errors.Is(err, model.ErrNotFound) {
+				t.Fatal(err)
+			}
+		})
 	}
 }
