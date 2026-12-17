@@ -7,7 +7,7 @@ from pathlib import Path
 
 if not sys.flags.isolated:  # Keep -I tests on the installed package.
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import tarmac as job
+from tarmac import job
 
 
 class LoggingTests(unittest.TestCase):

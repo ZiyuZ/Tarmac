@@ -9,7 +9,7 @@ Tarmac captures stdout and stderr automatically. To report progress and measurem
 Run `tarmac python vendor <dir>` to generate `tarmac.py` in the source directory you choose. In an empty directory, run `tarmac python vendor .` and save this example as `train.py` next to the generated module.
 
 ```python
-import tarmac as job
+from tarmac import job
 
 job.message("Training started")
 for epoch in range(1, 11):
@@ -40,9 +40,9 @@ Look for validation loss `0.12`, the conclusion and the file `out/score.txt`. Us
 
 Read [datasets and caches](resources.md) by name with `job.resource("imagenet")`. It returns a `pathlib.Path` on the execution node.
 
-Python reports use a non-blocking background queue with HTTP keep-alive and automatic batching. Non-finite floats (`NaN`/`Inf`) in `metrics()` or `result()` are skipped with a stderr warning so numerical spikes never crash training. Attach `job.LogHandler()` to Python's `logging` module to emit structured logs automatically. Check `job.flush(timeout=5)` when delivery matters before exit. In distributed jobs, report from rank zero only.
+Python reports use a non-blocking background queue with HTTP keep-alive and automatic batching. Non-finite floats (`NaN`/`Inf`) in `metrics()` or `result()` are skipped with a stderr warning so numerical spikes never crash training. Attach `LogHandler()` (`from tarmac import LogHandler`) to Python's `logging` module to emit structured logs automatically. Check `job.flush(timeout=5)` when delivery matters before exit. In distributed jobs, report from rank zero only.
 
-For a package, place the file inside it with `tarmac python vendor src/myapp` and use `from myapp import tarmac as job`. To refresh the SDK, `tarmac python vendor --update <dir>` only updates an unmodified generated file.
+For a package, place the file inside it with `tarmac python vendor src/myapp` and use `from myapp.tarmac import job`. To refresh the SDK, `tarmac python vendor --update <dir>` only updates an unmodified generated file.
 
 ## Report the active stage
 
@@ -74,12 +74,12 @@ In **Settings → Data, Artifacts & Retention** (or via `tarmac settings --repor
 Workers leave `PYTHONPATH` unchanged by default. For a temporary command, explicitly enable the worker's SDK with `--inject-python`, or set `inject_python: true` on the job in a batch.
 
 ```sh
-tarmac run --inject-python -- uv run python -c 'import tarmac as job; job.metrics({"loss": 0.24})'
+tarmac run --inject-python -- uv run python -c 'from tarmac import job; job.metrics({"loss": 0.24})'
 ```
 
 ## Other languages
 
-POST a JSON object to the worker-provided URL from inside the job. Send `stage` and `current` together. Tarmac calculates the percentage when `total` is known.
+POST a JSON object to the worker-provided `TARMAC_REPORT_URL` from inside the job. Each attempt receives its own URL containing its execution ID and token, so reports are automatically bound to the current attempt without passing a job ID in the payload. Send `stage` and `current` together. Tarmac calculates the percentage when `total` is known.
 
 ```sh
 curl -fsS --noproxy '*' --max-time 3 "$TARMAC_REPORT_URL" \

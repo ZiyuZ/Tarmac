@@ -9,7 +9,7 @@ Tarmac 自动收集标准输出和错误日志。要用 Python 上报进度和�
 用 `tarmac python vendor <dir>` 在指定源码目录生成 `tarmac.py`。试用时，在空目录中运行 `tarmac python vendor .`，再将以下示例保存为同目录下的 `train.py`。
 
 ```python
-import tarmac as job
+from tarmac import job
 
 job.message("Training started")
 for epoch in range(1, 11):
@@ -40,9 +40,9 @@ tarmac pull -o ./out <job_id>
 
 用 `job.resource("imagenet")` 按名称读取[数据集和缓存](resources.zh-CN.md)，返回执行节点上的 `pathlib.Path`。
 
-Python 上报使用非阻塞后台队列，并自动复用 HTTP 长连接和合并发送。`metrics()` / `result()` 遇到 `NaN`/`Inf` 会跳过该键并输出 stderr 告警，不会打断训练。可以将 `job.LogHandler()` 挂载到 Python 标准 `logging` 自动输出结构化日志。需要在退出前确认发送结果时，检查 `job.flush(timeout=5)` 的返回值。分布式任务只在主进程上报。
+Python 上报使用非阻塞后台队列，并自动复用 HTTP 长连接和合并发送。`metrics()` / `result()` 遇到 `NaN`/`Inf` 会跳过该键并输出 stderr 告警，不会打断训练。可以将 `LogHandler()`（`from tarmac import LogHandler`）挂载到 Python 标准 `logging` 自动输出结构化日志。需要在退出前确认发送结果时，检查 `job.flush(timeout=5)` 的返回值。分布式任务只在主进程上报。
 
-也可以用 `tarmac python vendor src/myapp` 将 SDK 放进项目包内，通过 `from myapp import tarmac as job` 导入。升级时，`tarmac python vendor --update <dir>` 只更新未经修改的生成文件。
+也可以用 `tarmac python vendor src/myapp` 将 SDK 放进项目包内，通过 `from myapp.tarmac import job` 导入。升级时，`tarmac python vendor --update <dir>` 只更新未经修改的生成文件。
 
 ## 上报当前阶段
 
@@ -74,12 +74,12 @@ job.progress("Epoch 4/10", 80, 100)
 Worker 默认不修改 `PYTHONPATH`。临时命令可以用 `--inject-python` 启用 Worker 内置的 SDK，批次中则在对应任务上设置 `inject_python: true`。
 
 ```sh
-tarmac run --inject-python -- uv run python -c 'import tarmac as job; job.metrics({"loss": 0.24})'
+tarmac run --inject-python -- uv run python -c 'from tarmac import job; job.metrics({"loss": 0.24})'
 ```
 
 ## 其他语言
 
-在任务中向 Worker 提供的地址提交 JSON 对象。上报进度时同时填写 `stage` 和 `current`，有 `total` 时由 Tarmac 计算百分比。
+在任务中向 Worker 注入的 `TARMAC_REPORT_URL` 提交 JSON 对象。每次执行都会分配包含专属 `exec_id` 和 `token` 的独立地址，因此在任务进程内直接请求即可自动绑定当前执行，无需在请求体中填写任务 ID。上报进度时同时填写 `stage` 和 `current`，有 `total` 时由 Tarmac 计算百分比。
 
 ```sh
 curl -fsS --noproxy '*' --max-time 3 "$TARMAC_REPORT_URL" \

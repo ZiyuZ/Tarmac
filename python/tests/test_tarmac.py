@@ -13,6 +13,7 @@ from unittest.mock import patch
 if not sys.flags.isolated:  # Keep -I tests on the installed package.
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import tarmac
+from tarmac import Job, LogHandler, job
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -49,7 +50,7 @@ class TarmacTest(unittest.TestCase):
         # Import once per process to exercise environment parsing, fork and exit hooks.
         module_dir = str(Path(tarmac.__file__).parent)
         setup = (
-            f"import sys; sys.path.insert(0, {module_dir!r}); import tarmac as job\n"
+            f"import sys; sys.path.insert(0, {module_dir!r}); import tarmac; from tarmac import job\n"
         )
         base = {k: v for k, v in os.environ.items() if not k.startswith("TARMAC_")}
         base["TARMAC_REPORT_URL"] = (
@@ -155,7 +156,8 @@ class TarmacTest(unittest.TestCase):
             assert job.resources_dir == Path("/data/shared")
             assert job.resource("imagenet") / "train" == Path("/mnt/data/图像 v1/train").absolute()
             assert job.resource("labels.csv") == Path("/data/shared/labels.csv").absolute()
-            assert "resource" in job.__all__
+            assert set(tarmac.__all__) == {"Job", "LogHandler", "__version__", "job"}
+            assert not hasattr(tarmac, "resource")
             assert not job.enabled
             """,
             TARMAC_PROJECT_RESOURCES_DIR="/data/project files",
@@ -301,7 +303,7 @@ class TarmacTest(unittest.TestCase):
                 entered.set()
                 return release.wait(3)
             job._post = delayed
-            job._TIMEOUT = 0.05
+            tarmac._TIMEOUT = 0.05
             assert job.message("sending") and entered.wait(1)
             for i in range(job._outbox.capacity):
                 assert job.metrics({"index": i})
@@ -360,13 +362,19 @@ class TarmacTest(unittest.TestCase):
 
 
 class InputTests(unittest.TestCase):
-    @patch.object(tarmac, "_resources", {"imagenet": Path("/datasets/imagenet")})
+    def test_module_exports_only_clean_namespace(self):
+        self.assertIsInstance(job, Job)
+        self.assertEqual(set(tarmac.__all__), {"Job", "LogHandler", "__version__", "job"})
+        for legacy in ("config", "progress", "track", "metrics", "result", "message", "resource", "artifact", "log", "flush"):
+            self.assertFalse(hasattr(tarmac, legacy), legacy)
+
+    @patch.object(job, "_resources", {"imagenet": Path("/datasets/imagenet")})
     def test_resource_requires_root_name(self):
         with self.assertRaisesRegex(KeyError, "ImageNet"):
-            tarmac.resource("ImageNet")
+            job.resource("ImageNet")
         for name in ("", " ", ".", "..", "data/train", r"data\train", "/data"):
             with self.assertRaises(ValueError):
-                tarmac.resource(name)
+                job.resource(name)
 
     def test_invalid_resource_paths(self):
         for raw in (
@@ -382,7 +390,7 @@ class InputTests(unittest.TestCase):
     def test_invalid_config(self):
         for bad in ({"x": float("nan")}, {1: "x"}, [], {"key": object()}):
             with self.subTest(config=bad), self.assertRaises((TypeError, ValueError)):
-                tarmac.config(bad)
+                job.config(bad)
 
     def test_progress_validation(self):
         for kwargs in (
@@ -396,13 +404,13 @@ class InputTests(unittest.TestCase):
             {"total": 1},
         ):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
-                tarmac.progress(**({"stage": "val", "current": 2} | kwargs))
+                job.progress(**({"stage": "val", "current": 2} | kwargs))
         for field in ("label", "epoch", "epochs", "percent"):
             with self.subTest(field=field), self.assertRaises(TypeError):
-                tarmac.progress("val", 1, 4, **{field: 1})
+                job.progress("val", 1, 4, **{field: 1})
         for bad in ("", "  ", None, 1):
             with self.subTest(message=bad), self.assertRaises(ValueError):
-                tarmac.message(bad)
+                job.message(bad)
 
     def test_metric_validation(self):
         for values in ({}, {" ": 1}, {"loss": False}, [1]):
@@ -410,31 +418,31 @@ class InputTests(unittest.TestCase):
                 self.subTest(values=values),
                 self.assertRaises((TypeError, ValueError)),
             ):
-                tarmac.metrics(values)
+                job.metrics(values)
         with self.assertRaises(ValueError):
-            tarmac.metrics({"loss": 1}, phase=" ")
+            job.metrics({"loss": 1}, phase=" ")
         with self.assertRaises(TypeError):
-            tarmac.metrics(None, step=1)
+            job.metrics(None, step=1)
         with self.assertRaises(TypeError):
-            tarmac.metrics({"loss": 1}, extra=2)
+            job.metrics({"loss": 1}, extra=2)
 
-    @patch.object(tarmac._outbox, "put")
-    @patch.object(tarmac, "enabled", True)
+    @patch.object(job._outbox, "put")
+    @patch.object(job, "enabled", True)
     def test_non_finite_metrics_do_not_crash_training(self, put):
         put.return_value = True
         # Non-finite values are skipped cleanly instead of raising.
-        self.assertFalse(tarmac.metrics({"loss": float("nan")}))
-        self.assertFalse(tarmac.metrics({"loss": float("inf")}))
-        self.assertFalse(tarmac.metrics({"loss": 0.5}, step=float("nan")))
+        self.assertFalse(job.metrics({"loss": float("nan")}))
+        self.assertFalse(job.metrics({"loss": float("inf")}))
+        self.assertFalse(job.metrics({"loss": 0.5}, step=float("nan")))
         put.assert_not_called()
         # Mixed finite + non-finite sends only the finite keys.
-        self.assertTrue(tarmac.metrics({"loss": float("nan"), "acc": 0.9}, step=1))
+        self.assertTrue(job.metrics({"loss": float("nan"), "acc": 0.9}, step=1))
         put.assert_called_once()
         sent = json.loads(put.call_args.args[1])
         self.assertEqual(sent, {"step": 1, "metrics": {"acc": 0.9}})
 
-    @patch.object(tarmac._outbox, "put")
-    @patch.object(tarmac, "enabled", True)
+    @patch.object(job._outbox, "put")
+    @patch.object(job, "enabled", True)
     def test_integral_scalar_and_config_helpers(self, put):
         import numbers
         from enum import Enum
@@ -484,14 +492,14 @@ class InputTests(unittest.TestCase):
             FAST = "fast"
 
         put.return_value = True
-        self.assertTrue(tarmac.progress("train", FakeNPInt(3), FakeNPInt(10)))
-        self.assertTrue(tarmac.config({"dir": Path("/tmp/run"), "mode": Mode.FAST, "step": FakeNPInt(7)}))
+        self.assertTrue(job.progress("train", FakeNPInt(3), FakeNPInt(10)))
+        self.assertTrue(job.config({"dir": Path("/tmp/run"), "mode": Mode.FAST, "step": FakeNPInt(7)}))
         self.assertEqual(put.call_count, 2)
         cfg = json.loads(put.call_args_list[1].args[1])
         self.assertEqual(cfg, {"config": {"dir": "/tmp/run", "mode": "fast", "step": 7}})
 
-    @patch.object(tarmac._outbox, "put")
-    @patch.object(tarmac, "enabled", True)
+    @patch.object(job._outbox, "put")
+    @patch.object(job, "enabled", True)
     def test_result_validation_precedes_delivery(self, put):
         for kwargs in (
             {},
@@ -500,12 +508,12 @@ class InputTests(unittest.TestCase):
             {"values": {"f1": 1}, "conclusion": "  "},
         ):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
-                tarmac.result(**kwargs)
+                job.result(**kwargs)
         # Non-finite result with no conclusion returns False safely; with conclusion still delivers conclusion.
-        self.assertFalse(tarmac.result({"f1": float("nan")}))
+        self.assertFalse(job.result({"f1": float("nan")}))
         put.assert_not_called()
         put.return_value = True
-        self.assertTrue(tarmac.result({"f1": float("nan")}, conclusion="diverged"))
+        self.assertTrue(job.result({"f1": float("nan")}, conclusion="diverged"))
         self.assertEqual(json.loads(put.call_args.args[1]), {"conclusion": "diverged"})
 
     def test_log_handler_and_version(self):
@@ -517,7 +525,7 @@ class InputTests(unittest.TestCase):
         logger = logging.getLogger("tarmac.test.bridge")
         logger.setLevel(logging.INFO)
         logger.propagate = False
-        handler = tarmac.LogHandler()
+        handler = LogHandler()
         logger.addHandler(handler)
         try:
             with patch("sys.stdout", buf):
@@ -535,15 +543,15 @@ class TrackingTests(unittest.TestCase):
     def setUp(self):
         self.sent = []
         sending = patch.object(
-            tarmac, "_send", lambda data, *args: self.sent.append(data)
+            job, "_send", lambda data, *args: self.sent.append(data)
         )
         sending.start()
         self.addCleanup(sending.stop)
 
     def test_track_resume_and_nested_validation(self):
-        for item in tarmac.track(range(3), stage="train", initial=7, min_interval=3600):
+        for item in job.track(range(3), stage="train", initial=7, min_interval=3600):
             if item in (0, 1):
-                list(tarmac.track(["a"], stage="val"))
+                list(job.track(["a"], stage="val"))
         self.assertEqual(
             [(p["stage"], p["current"], p["total"]) for p in self.sent],
             [
@@ -564,14 +572,14 @@ class TrackingTests(unittest.TestCase):
             self.assertEqual(self.sent, [{"stage": "load", "current": 0}])
             yield 1
 
-        self.assertEqual(list(tarmac.track(source(), stage="load")), [1])
+        self.assertEqual(list(job.track(source(), stage="load")), [1])
         self.assertEqual(self.sent[-1], {"stage": "load", "current": 1, "total": 1})
 
     def test_track_unknown_length_and_throttling(self):
-        self.assertEqual(list(tarmac.track([], stage="empty")), [])
+        self.assertEqual(list(job.track([], stage="empty")), [])
         self.assertEqual(self.sent, [])
         self.assertEqual(
-            list(tarmac.track(iter(range(10)), stage="export", min_interval=3600)),
+            list(job.track(iter(range(10)), stage="export", min_interval=3600)),
             list(range(10)),
         )
         self.assertEqual(
@@ -591,14 +599,14 @@ class TrackingTests(unittest.TestCase):
             {"min_interval": -1},
         ):
             with self.subTest(options=options), self.assertRaises(ValueError):
-                list(tarmac.track([1], **({"stage": "build"} | options)))
+                list(job.track([1], **({"stage": "build"} | options)))
 
     def test_interrupted_track_does_not_finish(self):
-        for item in tarmac.track(range(2), stage="export", min_interval=0):
+        for item in job.track(range(2), stage="export", min_interval=0):
             if item == 1:
                 break
         with self.assertRaises(RuntimeError):
-            for _ in tarmac.track(range(1), stage="test"):
+            for _ in job.track(range(1), stage="test"):
                 raise RuntimeError("body failed")
 
         def truncated_source():
@@ -606,5 +614,5 @@ class TrackingTests(unittest.TestCase):
             raise RuntimeError("source failed before exhaustion")
 
         with self.assertRaises(RuntimeError):
-            list(tarmac.track(truncated_source(), stage="test", total=1))
+            list(job.track(truncated_source(), stage="test", total=1))
         self.assertEqual([p["current"] for p in self.sent], [0, 1, 0, 0])

@@ -80,12 +80,18 @@ func TestPythonHelpMatchesVendoredInterface(t *testing.T) {
 	cmd := exec.Command(py, "-S", "-c", `
 import inspect, sys
 from pathlib import Path
-import tarmac as job
-assert Path(job.__file__).resolve() == Path("tarmac.py").resolve()
+import tarmac
+from tarmac import Job, LogHandler, job
+assert Path(tarmac.__file__).resolve() == Path("tarmac.py").resolve()
+assert isinstance(job, Job)
+assert set(tarmac.__all__) == {"Job", "LogHandler", "__version__", "job"}
+assert not hasattr(tarmac, "metrics") and not hasattr(tarmac, "progress")
 help_text = sys.stdin.read().replace('"', "'")
 for name in ("project_resources_dir", "resources_dir"):
-    assert name in job.__all__ and f"job.{name}" in help_text
-for name in job.__all__:
+    assert hasattr(job, name) and f"job.{name}" in help_text
+for name in dir(job):
+    if name.startswith("_"):
+        continue
     fn = getattr(job, name)
     if not callable(fn):
         continue
@@ -93,6 +99,10 @@ for name in job.__all__:
     params = [p.replace(annotation=inspect.Parameter.empty) for p in signature.parameters.values()]
     signature = signature.replace(parameters=params, return_annotation=inspect.Signature.empty)
     assert f"job.{name}{signature}" in help_text, (name, signature)
+handler_sig = inspect.signature(LogHandler)
+handler_params = [p.replace(annotation=inspect.Parameter.empty) for p in handler_sig.parameters.values()]
+handler_sig = handler_sig.replace(parameters=handler_params, return_annotation=inspect.Signature.empty)
+assert f"LogHandler{handler_sig}" in help_text, handler_sig
 `)
 	cmd.Dir = project
 	cmd.Stdin = strings.NewReader(help)

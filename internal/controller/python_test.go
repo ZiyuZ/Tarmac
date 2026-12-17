@@ -39,7 +39,7 @@ func TestBundledPythonReports(t *testing.T) {
 		}
 	}
 	purgeFile(t, filepath.Join(env.workerDir, "resources/shared/corpus"), "shared data")
-	script := `import tarmac as job
+	script := `from tarmac import job
 import json, os
 assert os.environ["TARMAC_REPORT_DIGITS"] == "8"
 assert job.project_resources_dir.is_dir() and job.resources_dir.is_dir()

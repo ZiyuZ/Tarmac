@@ -20,7 +20,7 @@ tarmac resource path --node worker-01 -t imagenet
 At execution time, `TARMAC_RESOURCES` contains the visible top-level names and absolute paths as a JSON object. Read this snapshot inside each job. A prior CLI listing may be stale.
 
 ```python
-import tarmac as job
+from tarmac import job
 
 train = job.resource("imagenet") / "train"
 ```

@@ -21,7 +21,7 @@ const pythonHelp = `Tarmac Python SDK (Python 3.9+, standard library only)
 Run "tarmac python vendor ." next to the entry script. Include tarmac.py in the
 project sync. Your editor, local Python and remote workers use the same file.
 
-  import tarmac as job
+  from tarmac import job
 
   job.progress("download", 3, 10)
   job.message("Input validated")
@@ -53,7 +53,7 @@ Configuration and final results
 
 Logs, output paths and delivery
   job.log(message, fields=None, *, level="INFO", logger="job")
-  job.LogHandler(level=0)
+  LogHandler(level=0)           from tarmac import LogHandler
   job.artifact(name)
   job.flush(timeout=None)
 
@@ -71,7 +71,7 @@ Reports use the worker environment automatically. Outside Tarmac, job.enabled
 is False. Iteration, logs and local artifact files still work.
 
 One-off command without a project copy (explicit opt-in for this job only)
-  tarmac run --inject-python -- uv run python -c 'import tarmac as job; job.progress("check", 1, 1)'
+  tarmac run --inject-python -- uv run python -c 'from tarmac import job; job.progress("check", 1, 1)'
 `
 
 func cmdPython(args []string, stdout io.Writer) error {

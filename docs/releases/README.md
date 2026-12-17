@@ -8,6 +8,7 @@ These notes describe each release at the time it shipped. Check intervening rele
 
 | 版本 · Version | 重点 · Highlights |
 | --- | --- |
+| [v0.12.1](v0.12.1.md) | Python SDK 改为 `from tarmac import job` 命名空间，补充上报绑定说明 · Clean `from tarmac import job` SDK namespace and reporting doc clarification |
 | [v0.12.0](v0.12.0.md) | 独立阶段进度、临时任务自动清理、界面信息架构重整、SDK 生产加固与 CLI 补齐 · Stage progress, ephemeral batches, UI IA overhaul, hardened SDK and CLI parity |
 | [v0.11.2](v0.11.2.md) | 精简 CLI JSON 输出、状态快照接口 · Compact CLI receipts and status snapshot |
 | [v0.11.1](v0.11.1.md) | 批次原地编辑、归档清理细节优化 · In-place batch edits and archive cleanup |

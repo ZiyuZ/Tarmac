@@ -18,7 +18,7 @@ The root listing combines project and shared resources. A project resource takes
 The [Python SDK](reporting.md) looks up an exact top-level name and returns a `pathlib.Path`. Append subpaths to the result. A missing name raises `KeyError`.
 
 ```python
-import tarmac as job
+from tarmac import job
 
 train = job.resource("imagenet") / "train"
 ```

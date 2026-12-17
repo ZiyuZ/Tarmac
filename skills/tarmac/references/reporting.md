@@ -7,7 +7,7 @@ The worker injects these environment variables into every job process:
 - `TARMAC_PROJECT_RESOURCES_DIR` and `TARMAC_RESOURCES_DIR`: writable roots for project-scoped and node-shared caches (`job.project_resources_dir`, `job.resources_dir`).
 - `TARMAC_OUTPUT_DIR`: persistent job output directory (retrievable via `tarmac pull`).
 - `TARMAC_ARTIFACTS_DIR`: lightweight deliverables auto-collected on completion (capped by `artifact_max_mb`, default 100 MB).
-- `TARMAC_REPORT_URL`: authenticated local worker endpoint for JSON reports (includes a per-execution `token` query parameter). Read from env inside the job and **never print it to logs**.
+- `TARMAC_REPORT_URL`: per-execution local worker endpoint (`http://127.0.0.1:<port>/report/<exec_id>?token=...`) injected into each job process. It is already bound to this exact attempt—no job ID field is needed in the payload—and must **never be printed to logs**.
 - `TARMAC_REPORT_DIGITS`: significant digits configured at dispatch (`0` = original, default `6`).
 - `TARMAC_REPORT_BATCH`: set to `1` when the worker accepts JSON array report batches.
 
@@ -15,18 +15,18 @@ The worker injects these environment variables into every job process:
 
 Run `tarmac python --help` for exact signatures. Workers leave `PYTHONPATH` unchanged by default.
 
-1. **Vendor into your project**: run `tarmac python vendor .` next to your entry script (or `tarmac python vendor src/myapp` and import `from myapp import tarmac as job`). Include `tarmac.py` in project sync. Upgrade unmodified copies with `tarmac python vendor --update <dir>`.
+1. **Vendor into your project**: run `tarmac python vendor .` next to your entry script (or `tarmac python vendor src/myapp` and import `from myapp.tarmac import job`). Include `tarmac.py` in project sync. Upgrade unmodified copies with `tarmac python vendor --update <dir>`.
 2. **One-off commands**: pass `--inject-python` on `tarmac run` (or `inject_python: true` in batch YAML) to inject the worker's bundled SDK for that job only.
 3. **Offline behavior**: outside Tarmac (`TARMAC_REPORT_URL` unset), `job.enabled` is `False`, report calls and `flush()` return `False` without spawning threads, while `track()`, `log()`, `LogHandler`, and local `artifact()` still work.
 
 ```python
 import logging
 from pathlib import Path
-import tarmac as job
+from tarmac import LogHandler, job
 
 logger = logging.getLogger("trainer")
 logger.setLevel(logging.INFO)
-logger.addHandler(job.LogHandler())
+logger.addHandler(LogHandler())
 
 job.config({"lr": 3e-4, "checkpoint_dir": Path("checkpoints")})
 job.message("Training started")
@@ -49,7 +49,7 @@ job.result({"best_epoch": 10}, conclusion="Validation loss reached 0.12.")
 - **`job.result(values=None, *, conclusion=None)`**: records `phase="summary"` final metrics, a written conclusion, or both. Non-finite metric keys are skipped safely; the process exit code determines job success.
 - **`job.message(text)`**: records milestone text in the Messages timeline (keep per-item details in logs).
 - **`job.artifact(relpath)`**: returns a resolved `Path` under `TARMAC_ARTIFACTS_DIR`, creating parent folders. Put large checkpoints in `TARMAC_OUTPUT_DIR` instead.
-- **`job.log(msg, fields=None, *, level="INFO", logger="job")`** & **`job.LogHandler()`**: emit structured JSON logs to stdout (`LogHandler` bridges Python's stdlib `logging`, forwarding optional `extra={"tarmac_fields": {...}}`).
+- **`job.log(msg, fields=None, *, level="INFO", logger="job")`** & **`LogHandler()`** (`from tarmac import LogHandler`): emit structured JSON logs to stdout (`LogHandler` bridges Python's stdlib `logging`, forwarding optional `extra={"tarmac_fields": {...}}`).
 
 ## Coordinates and precision
 
@@ -81,7 +81,7 @@ Any language can write one JSON object per stdout line for structured log filter
 
 Timestamped Loguru lines (`YYYY-MM-DD HH:MM:SS.SSS +08:00 | LEVEL | module:func:line - msg`) are also parsed for level/logger filtering.
 
-For non-Python telemetry, POST a JSON object (or a JSON array of up to 256 objects, max 4 MiB body) to `"$TARMAC_REPORT_URL"` with `Content-Type: application/json`, bypassing proxies:
+For non-Python telemetry, POST a JSON object (or a JSON array of up to 256 objects, max 4 MiB body) to `"$TARMAC_REPORT_URL"` with `Content-Type: application/json`, bypassing proxies. Because the worker injects a unique `exec_id` and `token` into each job's `TARMAC_REPORT_URL`, reports from inside the process are automatically bound to the current attempt:
 
 ```bash
 curl -fsS --max-time 3 --noproxy '*' "$TARMAC_REPORT_URL" -H 'Content-Type: application/json' \

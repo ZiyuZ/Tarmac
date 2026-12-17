@@ -1,6 +1,9 @@
 """Report a job's progress and results using the environment set by Tarmac.
 
-Reports are queued in order. Use flush() when you need delivery confirmation.
+Import the active job context with ``from tarmac import job`` (and optionally
+``from tarmac import LogHandler, job`` to bridge Python's ``logging`` module).
+Reports are queued in order. Use ``job.flush()`` when you need delivery
+confirmation.
 """
 
 from __future__ import annotations
@@ -24,30 +27,19 @@ from pathlib import Path
 from typing import TypeVar
 from urllib.parse import urlsplit
 
-__version__ = "0.12.0"
+__version__ = "0.12.1"
 
 __all__ = [
+    "Job",
     "LogHandler",
     "__version__",
-    "artifact",
-    "artifacts_dir",
-    "batch_id",
-    "config",
-    "enabled",
-    "flush",
-    "job_id",
-    "job_name",
-    "log",
-    "message",
-    "metrics",
-    "output_dir",
-    "progress",
-    "project_resources_dir",
-    "resource",
-    "resources_dir",
-    "result",
-    "track",
+    "job",
 ]
+
+_TIMEOUT = 2.0
+_MAX_BATCH = 64
+_MAX_COUNT = (1 << 53) - 1
+_T = TypeVar("_T")
 
 
 def _resource_dir(name: str) -> Path | None:
@@ -81,24 +73,6 @@ def _parse_digits(raw: str | None) -> int:
     return max(0, value)
 
 
-job_id = os.getenv("TARMAC_JOB_ID", "")
-job_name = os.getenv("TARMAC_JOB_NAME", "")
-batch_id = os.getenv("TARMAC_BATCH_ID", "")
-output_dir = Path(os.getenv("TARMAC_OUTPUT_DIR") or ".")
-artifacts_dir = Path(os.getenv("TARMAC_ARTIFACTS_DIR") or output_dir / "artifacts")
-project_resources_dir = _resource_dir("TARMAC_PROJECT_RESOURCES_DIR")
-resources_dir = _resource_dir("TARMAC_RESOURCES_DIR")
-_resources = _resource_paths(os.getenv("TARMAC_RESOURCES", ""))
-_url = os.getenv("TARMAC_REPORT_URL", "").strip()
-enabled = bool(_url)
-_report_digits = _parse_digits(os.getenv("TARMAC_REPORT_DIGITS")) if enabled else 0
-_batch_enabled = os.getenv("TARMAC_REPORT_BATCH", "").strip() == "1"
-
-_TIMEOUT = 2.0
-_MAX_BATCH = 64
-_T = TypeVar("_T")
-
-
 def _parse_number(value: float) -> int | float | None:
     """Validate numeric type; return None for non-finite floats instead of raising."""
     if isinstance(value, (bool, str, bytes)):
@@ -118,39 +92,10 @@ def _number(value: float) -> int | float:
     return parsed
 
 
-def _report_number(value: int | float) -> int | float:
-    """Use the precision selected at dispatch without rounding integer counters."""
-    if not _report_digits or isinstance(value, int) or value.is_integer():
-        return value
-    return float(format(value, f".{_report_digits}g"))
-
-
 def _text(value: str, name: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{name} must be non-empty text")
     return value
-
-
-def _measurements(values: Mapping[str, float]) -> dict[str, int | float]:
-    if not isinstance(values, Mapping):
-        raise TypeError("expected a mapping of metric names to numbers")
-    if not values:
-        raise ValueError("expected at least one metric")
-    cleaned: dict[str, int | float] = {}
-    skipped: list[str] = []
-    for k, v in values.items():
-        name = _text(k, "metric name")
-        parsed = _parse_number(v)
-        if parsed is None:
-            skipped.append(name)
-            continue
-        cleaned[name] = _report_number(parsed)
-    if skipped:
-        print(
-            f"Tarmac skipped non-finite metric value(s): {', '.join(skipped)}",
-            file=sys.stderr,
-        )
-    return cleaned
 
 
 def _config_default(value: object) -> object:
@@ -175,22 +120,6 @@ def _config_default(value: object) -> object:
     raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
 
 
-def config(values: Mapping[str, object]) -> bool:
-    """Replace the run configuration with an arbitrary JSON object."""
-    if not isinstance(values, Mapping) or any(not isinstance(k, str) for k in values):
-        raise TypeError("config must be a JSON object with string keys")
-    body = json.dumps(
-        {"config": dict(values)},
-        allow_nan=False,
-        separators=(",", ":"),
-        default=_config_default,
-    ).encode()
-    return enabled and _outbox.put(None, body)
-
-
-_MAX_COUNT = (1 << 53) - 1
-
-
 def _count(value: int, name: str, minimum: int = 0) -> int:
     if isinstance(value, bool) or not isinstance(value, numbers.Integral):
         raise ValueError(
@@ -202,200 +131,6 @@ def _count(value: int, name: str, minimum: int = 0) -> int:
             f"{name} must be an integer between {minimum} and {_MAX_COUNT}"
         )
     return integer
-
-
-_position = threading.local()
-
-
-def progress(stage: str, current: int, total: int | None = None) -> bool:
-    """Report completed units in a named stage, e.g. progress("Epoch 4/10", 5, 20).
-
-    Keep stage fixed within a loop. Changing it resets ETA and stall timing.
-    Report each loop's actual count, even when the percentage drops. A stage
-    can reach 100% while the job runs. Omit total for an open-ended counter.
-    """
-    stage = _text(stage, "stage").strip()
-    count = _count(current, "current")
-    payload: dict[str, object] = {"stage": stage, "current": count}
-    norm_total: int | None = None
-    if total is not None:
-        norm_total = _count(total, "total", max(1, count))
-        payload["total"] = norm_total
-    # Preserve the first sample (possibly a checkpoint), resets and completion.
-    entering = getattr(_position, "stage", None) != stage
-    _position.stage = stage
-    key = None if entering or count == 0 or count == norm_total else (stage, norm_total)
-    return _send(payload, key)
-
-
-def message(text: str) -> bool:
-    """Append a status message to the job's history."""
-    return _send({"message": _text(text, "message")})
-
-
-def track(
-    iterable: Iterable[_T],
-    *,
-    stage: str,
-    total: int | None = None,
-    initial: int = 0,
-    min_interval: float = 1.0,
-) -> Iterator[_T]:
-    """Track a stage from initial completed units, yielding only the supplied items.
-
-    Use one stable name per loop. Nested loops can each start at zero.
-    On resume, pass the remaining items. An explicit total includes initial.
-    For unsized streams the count alone is shown until exhaustion.
-    """
-    stage = _text(stage, "stage").strip()
-    completed = _count(initial, "initial")
-    min_interval = _number(min_interval)
-    if min_interval < 0:
-        raise ValueError("min_interval cannot be negative")
-    if total is None and isinstance(iterable, Sized):
-        total = initial + len(iterable)
-    if total is not None:
-        total = _count(total, "total", initial)
-
-    def update(size: int | None) -> None:
-        progress(stage, completed, size)
-
-    # Show this stage even while waiting for the first item (e.g. a data loader).
-    if total != initial:
-        update(total)
-    first = True
-    last_time = 0.0
-    for item in iterable:
-        if total == initial:
-            raise ValueError("total must exceed initial for non-empty iterables")
-        yield item
-        completed += 1
-        # Do not signal completion before the iterator ends normally.
-        if total is not None and completed >= total:
-            continue
-        now = time.monotonic()
-        # A nested loop may have temporarily taken over the bar.
-        if first or _position.stage != stage or now - last_time >= min_interval:
-            update(total)
-            last_time, first = now, False
-    if completed > initial:
-        update(max(total or 0, completed))
-
-
-def metrics(
-    values: Mapping[str, float], *, step: float | None = None, phase: str | None = None
-) -> bool:
-    """Record one measurement, e.g. metrics({"epoch": 2, "loss": 0.4}).
-
-    Non-finite float values (NaN/Inf) are skipped with a stderr warning so
-    transient numerical instability never crashes a training run.
-    """
-    cleaned = _measurements(values)
-    payload: dict[str, object] = {}
-    if phase is not None:
-        payload["phase"] = _text(phase, "phase").strip()
-    if step is not None:
-        parsed_step = _parse_number(step)
-        if parsed_step is None:
-            print("Tarmac skipped report with non-finite step", file=sys.stderr)
-            return False
-        payload["step"] = _report_number(parsed_step)
-    if not cleaned:
-        return False
-    payload["metrics"] = cleaned
-    return _send(payload)
-
-
-def result(
-    values: Mapping[str, float] | None = None, *, conclusion: str | None = None
-) -> bool:
-    """Record final numbers, a written conclusion or both in one request."""
-    if values is None and conclusion is None:
-        raise ValueError("nothing to report")
-    payload: dict[str, object] = {}
-    if conclusion is not None:
-        payload["conclusion"] = _text(conclusion, "conclusion")
-    if values is not None:
-        cleaned = _measurements(values)
-        if cleaned:
-            payload["metrics"] = cleaned
-            payload["phase"] = "summary"
-    if not payload:
-        return False
-    return _send(payload)
-
-
-def resource(name: str) -> Path:
-    """Look up an exact top-level resource name. Missing names raise KeyError."""
-    _text(name, "resource name")
-    if name in (".", "..") or "/" in name or "\\" in name:
-        raise ValueError("expected a top-level resource name")
-    try:
-        return _resources[name]
-    except KeyError:
-        raise KeyError(f"resource {name!r} is missing from TARMAC_RESOURCES") from None
-
-
-def artifact(name: str) -> Path:
-    """Return a path inside the artifact directory, creating parent folders."""
-    path = (artifacts_dir / name).resolve()
-    if (
-        not name
-        or Path(name).is_absolute()
-        or artifacts_dir.resolve() not in path.parents
-    ):
-        raise ValueError("expected a relative artifact path inside artifacts_dir")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    return path
-
-
-def log(
-    message: str,
-    fields: Mapping[str, object] | None = None,
-    *,
-    level: str = "INFO",
-    logger: str = "job",
-) -> None:
-    """Emit one structured log record to stdout."""
-    if fields is not None and not isinstance(fields, Mapping):
-        raise TypeError("expected a mapping of log fields")
-    record: dict[str, object] = {
-        "tarmac_log": 1,
-        "time": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
-        "level": _text(level, "level").strip().upper(),
-        "logger": _text(logger, "logger"),
-        "message": _text(message, "message"),
-    }
-    if fields:
-        record["fields"] = dict(fields)
-    try:
-        line = json.dumps(record, ensure_ascii=False, allow_nan=False, default=str)
-    except (TypeError, ValueError, RecursionError):
-        # Non-finite training values must not suppress the log.
-        record["fields"] = {"unserializable": repr(fields)}
-        line = json.dumps(record, ensure_ascii=False)
-    print(line, flush=True)
-
-
-class LogHandler(logging.Handler):
-    """Bridge Python's standard logging module into Tarmac structured logs."""
-
-    def emit(self, record: logging.LogRecord) -> None:
-        try:
-            text = record.getMessage().strip()
-            if not text:
-                return
-            fields = getattr(record, "tarmac_fields", None)
-            if not isinstance(fields, Mapping):
-                fields = None
-            log(
-                text,
-                fields=fields,
-                level=record.levelname,
-                logger=record.name or "job",
-            )
-        except Exception:  # noqa: BLE001
-            self.handleError(record)
 
 
 class _KeepAlivePoster:
@@ -436,25 +171,25 @@ class _KeepAlivePoster:
         path = parsed.path or "/"
         self._target = f"{path}?{parsed.query}" if parsed.query else path
 
-    def _connect_locked(self) -> http.client.HTTPConnection:
+    def _connect_locked(self, timeout: float) -> http.client.HTTPConnection:
         if self._conn is None:
             cls = (
                 http.client.HTTPSConnection
                 if self._scheme == "https"
                 else http.client.HTTPConnection
             )
-            self._conn = cls(self._host, self._port, timeout=_TIMEOUT)
+            self._conn = cls(self._host, self._port, timeout=timeout)
         return self._conn
 
-    def post(self, body: bytes) -> bool:
+    def post(self, target_url: str, body: bytes, timeout: float) -> bool:
         with self._lock:
-            self._ensure_parsed_locked(_url)
+            self._ensure_parsed_locked(target_url)
             headers = {
                 "Content-Type": "application/json",
                 "Connection": "keep-alive",
             }
             for attempt in range(2):
-                conn = self._connect_locked()
+                conn = self._connect_locked(timeout)
                 try:
                     conn.request("POST", self._target, body=body, headers=headers)
                     resp = conn.getresponse()
@@ -472,24 +207,11 @@ class _KeepAlivePoster:
         return False
 
 
-_poster = _KeepAlivePoster()
-
-
-def _post(body: bytes) -> bool:
-    return _poster.post(body)
-
-
-def _send(payload: dict[str, object], key: tuple | None = None) -> bool:
-    if not payload:
-        raise ValueError("nothing to report")
-    body = json.dumps(payload, allow_nan=False, separators=(",", ":")).encode()
-    return enabled and _outbox.put(key, body)
-
-
 class _Outbox:
     """One sender per process. Keep queued bytes stable even if callers mutate inputs."""
 
-    def __init__(self, capacity: int = 64):
+    def __init__(self, owner: Job, capacity: int = 64):
+        self._owner = owner
         self.capacity = capacity
         self.reset()
 
@@ -498,7 +220,7 @@ class _Outbox:
         self.ready = threading.Condition()
         self.pending: deque[tuple[tuple | None, bytes]] = deque()
         self.started = self.busy = self.failed = False
-        _poster.reset()
+        self._owner._poster.reset()
 
     def put(self, key: tuple | None, body: bytes) -> bool:
         with self.ready:
@@ -529,7 +251,7 @@ class _Outbox:
         while True:
             with self.ready:
                 self.ready.wait_for(lambda: self.pending)
-                if _batch_enabled and len(self.pending) > 1:
+                if self._owner._batch_enabled and len(self.pending) > 1:
                     batch: list[bytes] = []
                     while self.pending and len(batch) < _MAX_BATCH:
                         _, item = self.pending.popleft()
@@ -540,7 +262,7 @@ class _Outbox:
                 self.busy = True
                 self.ready.notify_all()
             try:
-                ok = _post(body)
+                ok = self._owner._post(body)
             except Exception:  # noqa: BLE001 - isolate failures at the thread boundary
                 # A single transport error must not strand later reports.
                 ok = False
@@ -560,28 +282,303 @@ class _Outbox:
             return success
 
 
-_outbox = _Outbox()
+class Job:
+    """Active Tarmac job context bound to this process's worker environment."""
+
+    def __init__(self) -> None:
+        self.job_id = os.getenv("TARMAC_JOB_ID", "")
+        self.job_name = os.getenv("TARMAC_JOB_NAME", "")
+        self.batch_id = os.getenv("TARMAC_BATCH_ID", "")
+        self.output_dir = Path(os.getenv("TARMAC_OUTPUT_DIR") or ".")
+        self.artifacts_dir = Path(
+            os.getenv("TARMAC_ARTIFACTS_DIR") or self.output_dir / "artifacts"
+        )
+        self.project_resources_dir = _resource_dir("TARMAC_PROJECT_RESOURCES_DIR")
+        self.resources_dir = _resource_dir("TARMAC_RESOURCES_DIR")
+        self._resources = _resource_paths(os.getenv("TARMAC_RESOURCES", ""))
+        self._url = os.getenv("TARMAC_REPORT_URL", "").strip()
+        self.enabled = bool(self._url)
+        self._report_digits = (
+            _parse_digits(os.getenv("TARMAC_REPORT_DIGITS")) if self.enabled else 0
+        )
+        self._batch_enabled = os.getenv("TARMAC_REPORT_BATCH", "").strip() == "1"
+        self._position = threading.local()
+        self._poster = _KeepAlivePoster()
+        self._outbox = _Outbox(self)
+
+    def _report_number(self, value: int | float) -> int | float:
+        """Use the precision selected at dispatch without rounding integer counters."""
+        if not self._report_digits or isinstance(value, int) or value.is_integer():
+            return value
+        return float(format(value, f".{self._report_digits}g"))
+
+    def _measurements(self, values: Mapping[str, float]) -> dict[str, int | float]:
+        if not isinstance(values, Mapping):
+            raise TypeError("expected a mapping of metric names to numbers")
+        if not values:
+            raise ValueError("expected at least one metric")
+        cleaned: dict[str, int | float] = {}
+        skipped: list[str] = []
+        for k, v in values.items():
+            name = _text(k, "metric name")
+            parsed = _parse_number(v)
+            if parsed is None:
+                skipped.append(name)
+                continue
+            cleaned[name] = self._report_number(parsed)
+        if skipped:
+            print(
+                f"Tarmac skipped non-finite metric value(s): {', '.join(skipped)}",
+                file=sys.stderr,
+            )
+        return cleaned
+
+    def _post(self, body: bytes) -> bool:
+        return self._poster.post(self._url, body, _TIMEOUT)
+
+    def _send(self, payload: dict[str, object], key: tuple | None = None) -> bool:
+        if not payload:
+            raise ValueError("nothing to report")
+        body = json.dumps(payload, allow_nan=False, separators=(",", ":")).encode()
+        return self.enabled and self._outbox.put(key, body)
+
+    def _finish(self) -> None:
+        if not self.flush(timeout=5):
+            print("Tarmac could not deliver all queued reports", file=sys.stderr)
+        self._poster.reset()
+
+    def config(self, values: Mapping[str, object]) -> bool:
+        """Replace the run configuration with an arbitrary JSON object."""
+        if not isinstance(values, Mapping) or any(
+            not isinstance(k, str) for k in values
+        ):
+            raise TypeError("config must be a JSON object with string keys")
+        body = json.dumps(
+            {"config": dict(values)},
+            allow_nan=False,
+            separators=(",", ":"),
+            default=_config_default,
+        ).encode()
+        return self.enabled and self._outbox.put(None, body)
+
+    def progress(self, stage: str, current: int, total: int | None = None) -> bool:
+        """Report completed units in a named stage, e.g. job.progress("Epoch 4/10", 5, 20).
+
+        Keep stage fixed within a loop. Changing it resets ETA and stall timing.
+        Report each loop's actual count, even when the percentage drops. A stage
+        can reach 100% while the job runs. Omit total for an open-ended counter.
+        """
+        stage = _text(stage, "stage").strip()
+        count = _count(current, "current")
+        payload: dict[str, object] = {"stage": stage, "current": count}
+        norm_total: int | None = None
+        if total is not None:
+            norm_total = _count(total, "total", max(1, count))
+            payload["total"] = norm_total
+        # Preserve the first sample (possibly a checkpoint), resets and completion.
+        entering = getattr(self._position, "stage", None) != stage
+        self._position.stage = stage
+        key = (
+            None
+            if entering or count == 0 or count == norm_total
+            else (stage, norm_total)
+        )
+        return self._send(payload, key)
+
+    def message(self, text: str) -> bool:
+        """Append a status message to the job's history."""
+        return self._send({"message": _text(text, "message")})
+
+    def track(
+        self,
+        iterable: Iterable[_T],
+        *,
+        stage: str,
+        total: int | None = None,
+        initial: int = 0,
+        min_interval: float = 1.0,
+    ) -> Iterator[_T]:
+        """Track a stage from initial completed units, yielding only the supplied items.
+
+        Use one stable name per loop. Nested loops can each start at zero.
+        On resume, pass the remaining items. An explicit total includes initial.
+        For unsized streams the count alone is shown until exhaustion.
+        """
+        stage = _text(stage, "stage").strip()
+        completed = _count(initial, "initial")
+        min_interval = _number(min_interval)
+        if min_interval < 0:
+            raise ValueError("min_interval cannot be negative")
+        if total is None and isinstance(iterable, Sized):
+            total = initial + len(iterable)
+        if total is not None:
+            total = _count(total, "total", initial)
+
+        def update(size: int | None) -> None:
+            self.progress(stage, completed, size)
+
+        # Show this stage even while waiting for the first item (e.g. a data loader).
+        if total != initial:
+            update(total)
+        first = True
+        last_time = 0.0
+        for item in iterable:
+            if total == initial:
+                raise ValueError("total must exceed initial for non-empty iterables")
+            yield item
+            completed += 1
+            # Do not signal completion before the iterator ends normally.
+            if total is not None and completed >= total:
+                continue
+            now = time.monotonic()
+            # A nested loop may have temporarily taken over the bar.
+            if (
+                first
+                or getattr(self._position, "stage", None) != stage
+                or now - last_time >= min_interval
+            ):
+                update(total)
+                last_time, first = now, False
+        if completed > initial:
+            update(max(total or 0, completed))
+
+    def metrics(
+        self,
+        values: Mapping[str, float],
+        *,
+        step: float | None = None,
+        phase: str | None = None,
+    ) -> bool:
+        """Record one measurement, e.g. job.metrics({"epoch": 2, "loss": 0.4}).
+
+        Non-finite float values (NaN/Inf) are skipped with a stderr warning so
+        transient numerical instability never crashes a training run.
+        """
+        cleaned = self._measurements(values)
+        payload: dict[str, object] = {}
+        if phase is not None:
+            payload["phase"] = _text(phase, "phase").strip()
+        if step is not None:
+            parsed_step = _parse_number(step)
+            if parsed_step is None:
+                print("Tarmac skipped report with non-finite step", file=sys.stderr)
+                return False
+            payload["step"] = self._report_number(parsed_step)
+        if not cleaned:
+            return False
+        payload["metrics"] = cleaned
+        return self._send(payload)
+
+    def result(
+        self,
+        values: Mapping[str, float] | None = None,
+        *,
+        conclusion: str | None = None,
+    ) -> bool:
+        """Record final numbers, a written conclusion or both in one request."""
+        if values is None and conclusion is None:
+            raise ValueError("nothing to report")
+        payload: dict[str, object] = {}
+        if conclusion is not None:
+            payload["conclusion"] = _text(conclusion, "conclusion")
+        if values is not None:
+            cleaned = self._measurements(values)
+            if cleaned:
+                payload["metrics"] = cleaned
+                payload["phase"] = "summary"
+        if not payload:
+            return False
+        return self._send(payload)
+
+    def resource(self, name: str) -> Path:
+        """Look up an exact top-level resource name. Missing names raise KeyError."""
+        _text(name, "resource name")
+        if name in (".", "..") or "/" in name or "\\" in name:
+            raise ValueError("expected a top-level resource name")
+        try:
+            return self._resources[name]
+        except KeyError:
+            raise KeyError(
+                f"resource {name!r} is missing from TARMAC_RESOURCES"
+            ) from None
+
+    def artifact(self, name: str) -> Path:
+        """Return a path inside the artifact directory, creating parent folders."""
+        path = (self.artifacts_dir / name).resolve()
+        if (
+            not name
+            or Path(name).is_absolute()
+            or self.artifacts_dir.resolve() not in path.parents
+        ):
+            raise ValueError("expected a relative artifact path inside artifacts_dir")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def log(
+        self,
+        message: str,
+        fields: Mapping[str, object] | None = None,
+        *,
+        level: str = "INFO",
+        logger: str = "job",
+    ) -> None:
+        """Emit one structured log record to stdout."""
+        if fields is not None and not isinstance(fields, Mapping):
+            raise TypeError("expected a mapping of log fields")
+        record: dict[str, object] = {
+            "tarmac_log": 1,
+            "time": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+            "level": _text(level, "level").strip().upper(),
+            "logger": _text(logger, "logger"),
+            "message": _text(message, "message"),
+        }
+        if fields:
+            record["fields"] = dict(fields)
+        try:
+            line = json.dumps(record, ensure_ascii=False, allow_nan=False, default=str)
+        except (TypeError, ValueError, RecursionError):
+            # Non-finite training values must not suppress the log.
+            record["fields"] = {"unserializable": repr(fields)}
+            line = json.dumps(record, ensure_ascii=False)
+        print(line, flush=True)
+
+    def flush(self, timeout: float | None = None) -> bool:
+        """Wait for queued reports. Return False offline, on timeout or delivery failure.
+
+        A completed flush clears earlier failures. A timeout leaves pending work intact.
+        """
+        if timeout is not None:
+            timeout = _number(timeout)
+            if timeout < 0:
+                raise ValueError("timeout cannot be negative")
+        return self.enabled and self._outbox.flush(timeout)
 
 
-def flush(timeout: float | None = None) -> bool:
-    """Wait for queued reports. Return False offline, on timeout or delivery failure.
-
-    A completed flush clears earlier failures. A timeout leaves pending work intact.
-    """
-    if timeout is not None:
-        timeout = _number(timeout)
-        if timeout < 0:
-            raise ValueError("timeout cannot be negative")
-    return enabled and _outbox.flush(timeout)
+job = Job()
 
 
-def _finish() -> None:
-    if not flush(timeout=5):
-        print("Tarmac could not deliver all queued reports", file=sys.stderr)
-    _poster.reset()
+class LogHandler(logging.Handler):
+    """Bridge Python's standard logging module into Tarmac structured logs."""
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            text = record.getMessage().strip()
+            if not text:
+                return
+            fields = getattr(record, "tarmac_fields", None)
+            if not isinstance(fields, Mapping):
+                fields = None
+            job.log(
+                text,
+                fields=fields,
+                level=record.levelname,
+                logger=record.name or "job",
+            )
+        except Exception:  # noqa: BLE001
+            self.handleError(record)
 
 
-if enabled:
+if job.enabled:
     if hasattr(os, "register_at_fork"):
-        os.register_at_fork(after_in_child=_outbox.reset)
-    atexit.register(_finish)
+        os.register_at_fork(after_in_child=job._outbox.reset)
+    atexit.register(job._finish)

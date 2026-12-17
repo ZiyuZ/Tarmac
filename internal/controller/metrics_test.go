@@ -22,7 +22,7 @@ func TestRetryMetricsEndToEnd(t *testing.T) {
 	}
 	env := setupTestController(t)
 	registerAndStartLocalNode(t, env)
-	script := `import tarmac as job
+	script := `from tarmac import job
 marker = job.output_dir / "retried"
 if not marker.exists():
     marker.touch()

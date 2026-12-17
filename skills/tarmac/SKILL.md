@@ -29,7 +29,7 @@ tarmac run -n train -g 1 -- uv run python train.py
 ## 3. Report from inside a job
 
 - Track the **active loop** with `job.track(items, stage="Epoch 1/10")` or `job.progress(stage, current, total=None)`. Keep `stage` fixed within a loop (changing it resets ETA and stall timing). Progress may go **80% → 0% → 100% → 80%** when switching to validation and back; check job status for completion.
-- Send numeric curves to `job.metrics()`, milestones to `job.message()`, final numbers/summary to `job.result()`, and stdlib logs via `job.LogHandler()`.
+- Send numeric curves to `job.metrics()`, milestones to `job.message()`, final numbers/summary to `job.result()`, and stdlib logs via `LogHandler()` (`from tarmac import LogHandler, job`).
 - Run `tarmac python --help` for exact signatures. See [reporting](references/reporting.md) for vendoring (`tarmac python vendor`), HTTP reporting, structured logs, and delivery guarantees. Keep `TARMAC_REPORT_URL` (which carries a per-execution auth token) out of logs.
 
 ## 4. Manage the cluster

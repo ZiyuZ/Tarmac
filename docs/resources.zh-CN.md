@@ -18,7 +18,7 @@ tarmac resource path --node worker-01 -t imagenet
 [Python SDK](reporting.zh-CN.md) 按顶层资源的完整名称查找，返回 `pathlib.Path`。子路径可直接拼接在返回值后。找不到名称时抛出 `KeyError`。
 
 ```python
-import tarmac as job
+from tarmac import job
 
 train = job.resource("imagenet") / "train"
 ```
