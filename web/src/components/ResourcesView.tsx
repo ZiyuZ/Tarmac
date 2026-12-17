@@ -47,6 +47,7 @@ function ResourceBrowser({ node, nodes, select, onOpenJob }: {
   const r = t.resources;
   const feedback = useFeedback();
   const [location, navigate] = useState<ResourceLocation>({ node: node.id, scope: 'project', parts: [] });
+  const [sectionTab, setSectionTab] = useState<'project' | 'shared' | 'storage'>('project');
   const { scope, parts } = location;
   const projects = scope === 'project' && !parts.length;
   const online = node.status === 'online';
@@ -151,57 +152,69 @@ function ResourceBrowser({ node, nodes, select, onOpenJob }: {
             ))}
           </SelectContent>
         </Select>
-        <Tabs className="@max-[360px]:w-full" value={scope}
-          onValueChange={value => enter({ node: node.id, scope: value === 'shared' ? 'shared' : 'project', parts: [] })}>
+        <Tabs className="@max-[360px]:w-full" value={sectionTab}
+          onValueChange={value => {
+            const next = value as 'project' | 'shared' | 'storage';
+            setSectionTab(next);
+            if (next === 'project' || next === 'shared') {
+              enter({ node: node.id, scope: next, parts: [] });
+            }
+          }}>
           <TabsList className="@max-[360px]:w-full @max-[360px]:[&>button]:flex-1">
             <TabsTrigger value="project" disabled={!!busy}>{r.projects}</TabsTrigger>
             <TabsTrigger value="shared" disabled={!!busy}>{r.shared}</TabsTrigger>
+            <TabsTrigger value="storage" disabled={!!busy}>{r.storageTab}</TabsTrigger>
           </TabsList>
         </Tabs>
-        <div className="ml-auto flex items-center justify-end gap-2 @max-[930px]:w-full @max-[430px]:gap-1">
-          <div className="flex @max-[930px]:mr-auto">
-            <Hint text={t.app.refresh}>
-              <Button variant="ghost" size="icon" aria-label={t.app.refresh} disabled={loading || !!busy} onClick={refresh}>
-                <RefreshCw className={`size-3.5 ${loading ? 'motion-safe:animate-spin' : ''}`} />
-              </Button>
-            </Hint>
-            {!locked && current?.entries?.some(entry => entry.is_dir) && (
-              <FolderSizes location={location} onLoad={showSizes} />
-            )}
-          </div>
-          {atRoot && (
-            <Button variant={online ? 'outline' : 'default'} disabled={refsLocked} className="@max-[430px]:px-2"
-              onClick={() => setDialog({})}>
-              <Link2 className="size-3.5" />{r.register}
-            </Button>
-          )}
-          {online && (
-            <Hint text={projects ? r.newProject : r.newFolder}>
-              <Button variant={projects ? 'default' : 'outline'} disabled={locked} className="@max-[430px]:px-2"
-                aria-label={projects ? r.newProject : r.newFolder} onClick={() => setCreate(true)}>
-                <FolderPlus className="size-3.5" />
-                <span className={projects ? '' : '@max-[430px]:hidden'}>{projects ? r.newProject : r.newFolder}</span>
-              </Button>
-            </Hint>
-          )}
-          {online && !projects && (
-            <>
-              <input type="file" hidden ref={fileInput} onChange={e => {
-                const file = e.target.files?.[0];
-                e.target.value = '';
-                if (file) upload(file);
-              }} />
-              <Hint text={r.upload}>
-                <Button disabled={locked} aria-label={r.upload} className="@max-[430px]:px-2" onClick={() => fileInput.current?.click()}>
-                  <Upload className="size-3.5" /><span className="@max-[340px]:hidden">{r.upload}</span>
+        {sectionTab !== 'storage' && (
+          <div className="ml-auto flex items-center justify-end gap-2 @max-[930px]:w-full @max-[430px]:gap-1">
+            <div className="flex @max-[930px]:mr-auto">
+              <Hint text={t.app.refresh}>
+                <Button variant="ghost" size="icon" aria-label={t.app.refresh} disabled={loading || !!busy} onClick={refresh}>
+                  <RefreshCw className={`size-3.5 ${loading ? 'motion-safe:animate-spin' : ''}`} />
                 </Button>
               </Hint>
-            </>
-          )}
-        </div>
+              {!locked && current?.entries?.some(entry => entry.is_dir) && (
+                <FolderSizes location={location} onLoad={showSizes} />
+              )}
+            </div>
+            {atRoot && (
+              <Button variant={online ? 'outline' : 'default'} disabled={refsLocked} className="@max-[430px]:px-2"
+                onClick={() => setDialog({})}>
+                <Link2 className="size-3.5" />{r.register}
+              </Button>
+            )}
+            {online && (
+              <Hint text={projects ? r.newProject : r.newFolder}>
+                <Button variant={projects ? 'default' : 'outline'} disabled={locked} className="@max-[430px]:px-2"
+                  aria-label={projects ? r.newProject : r.newFolder} onClick={() => setCreate(true)}>
+                  <FolderPlus className="size-3.5" />
+                  <span className={projects ? '' : '@max-[430px]:hidden'}>{projects ? r.newProject : r.newFolder}</span>
+                </Button>
+              </Hint>
+            )}
+            {online && !projects && (
+              <>
+                <input type="file" hidden ref={fileInput} onChange={e => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (file) upload(file);
+                }} />
+                <Hint text={r.upload}>
+                  <Button disabled={locked} aria-label={r.upload} className="@max-[430px]:px-2" onClick={() => fileInput.current?.click()}>
+                    <Upload className="size-3.5" /><span className="@max-[340px]:hidden">{r.upload}</span>
+                  </Button>
+                </Hint>
+              </>
+            )}
+          </div>
+        )}
       </div>
-      <StorageOverview node={node} key={revision} onOpenJob={onOpenJob} />
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      {sectionTab === 'storage' ? (
+        <StorageOverview node={node} key={revision} defaultExpanded onOpenJob={onOpenJob} />
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-2">
         {!projects && (
           <nav aria-label={r.path} className="flex min-w-0 items-center gap-1 text-xs text-[var(--text-secondary)]">
             {parts.length > 0 && (
@@ -271,6 +284,8 @@ function ResourceBrowser({ node, nodes, select, onOpenJob }: {
         onClose={() => setCreate(false)} onSubmit={makeFolder} />}
       {dialog && <ExternalDialog entry={dialog.entry} entries={references?.entries ?? []} files={current?.entries ?? []}
         project={scope === 'project' ? parts[0] : ''} saving={!!busy} onSave={save} onClose={() => setDialog(undefined)} />}
+        </>
+      )}
     </>
   );
 }

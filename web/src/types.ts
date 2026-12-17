@@ -238,12 +238,15 @@ export interface Job extends Omit<JobConfig, 'node'> {
 }
 
 export interface JobAttempt {
-  config_revision: number;
+  config_revision?: number;
   attempt: number;
+  execution_id?: string;
   status?: JobStatus;
   assigned_node?: string;
   exit_code?: number;
   failure_reason?: string;
+  started_at?: number;
+  finished_at?: number;
   log_available: boolean;
 }
 

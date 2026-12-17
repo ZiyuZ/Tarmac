@@ -628,6 +628,7 @@ export function App() {
                             nodes={nodes}
                             connected={connected}
                             onClose={() => setSelectedJobId(null)}
+                            onCopyJob={(job) => create('', job)}
                             onRefresh={refreshAll}
                           />
                         </div>

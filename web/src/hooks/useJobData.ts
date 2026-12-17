@@ -94,15 +94,16 @@ export function useJobLogs(job: Job, enabled: boolean, attempt?: number) {
 }
 
 /** Loads job metrics (polling while the job is active) and derives curve/summary/message views. */
-export function useJobMetrics(job: Job) {
+export function useJobMetrics(job: Job, attempt?: number) {
   const [metrics, setMetrics] = useState<JobMetric[]>([]);
   const [metricsLoading, setMetricsLoading] = useState(true);
   const [metricsError, setMetricsError] = useState('');
+  const viewingPrevious = attempt !== undefined && attempt !== job.attempt;
   useEffect(() => {
     setMetrics([]);
     setMetricsLoading(true);
     setMetricsError('');
-  }, [job.id, job.execution_id]);
+  }, [job.id, job.execution_id, attempt]);
 
   useEffect(() => {
     let cancelled = false;
@@ -110,7 +111,7 @@ export function useJobMetrics(job: Job) {
     let after = 0;
     async function loadMetrics() {
       try {
-        const data = await api.getJobMetrics(job.id, after, true);
+        const data = await api.getJobMetrics(job.id, after, true, attempt ?? 'current');
         if (!cancelled && (after === 0 || data.length)) {
           const cursor = after;
           const incoming = cursor ? data.filter((row) => row.id > cursor) : data;
@@ -124,7 +125,7 @@ export function useJobMetrics(job: Job) {
       } finally {
         if (!cancelled) setMetricsLoading(false);
       }
-      if (!cancelled && !isTerminalStatus(job.status)) {
+      if (!cancelled && !viewingPrevious && !isTerminalStatus(job.status)) {
         timer = window.setTimeout(loadMetrics, 2500);
       }
     }
@@ -133,7 +134,7 @@ export function useJobMetrics(job: Job) {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [job.id, job.execution_id, job.status]);
+  }, [job.id, job.execution_id, job.status, attempt, viewingPrevious]);
 
   const messageEntries = useMemo(
     () =>

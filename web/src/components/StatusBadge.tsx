@@ -52,9 +52,7 @@ export function NodeStatusBadge({ status, paused }: { status: NodeStatus; paused
   return (
     <span className="inline-flex items-center gap-1.5">
       <Badge variant={s.variant}>
-        <span
-          className={`h-1.5 w-1.5 rounded-full ${s.dot} ${['syncing', 'running', 'collecting'].includes(status) ? 'animate-pulse' : ''}`}
-        />
+        <span className={`h-1.5 w-1.5 rounded-full ${s.dot}`} />
         {t.status[status] ?? status}
       </Badge>
       {paused && <Badge variant="warning">{t.status.paused}</Badge>}

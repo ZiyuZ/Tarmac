@@ -136,7 +136,7 @@ export function NodeModal({ open, editingNode, onClose, onSaved }: NodeModalProp
 
             {testResult && <TestResultPanel testResult={testResult} />}
 
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-3">
+            <div className="sticky -bottom-4 -mx-5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] bg-[var(--bg-raised)] px-5 py-3">
               <Button
                 type="button"
                 variant="outline"

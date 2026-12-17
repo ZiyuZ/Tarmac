@@ -104,18 +104,6 @@ export function NotificationsSection({ settings, disabled, saved, update }: Prop
           onCommit={(v) => update('notifications', 'default_notify_debounce_sec', v)}
         />
       </SettingRow>
-
-      <SettingRow label={t.settings.artifactLimitLabel} tip={t.settings.artifactLimitTip}>
-        <UnitNumberInput
-          label={t.settings.artifactLimitLabel}
-          value={settings.artifact_max_mb}
-          min={1}
-          max={2048}
-          unit="MB"
-          disabled={disabled}
-          onCommit={(v) => update('notifications', 'artifact_max_mb', v)}
-        />
-      </SettingRow>
     </Card>
   );
 }

@@ -129,7 +129,7 @@ export function BatchCompareModal({ batchId, onClose, onSelectJob }: BatchCompar
 
   return (
     <Dialog open={!!batchId} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="h-[min(85dvh,39rem)] max-w-4xl">
+      <DialogContent className="h-[min(88dvh,48rem)] max-w-6xl">
         <DialogHeader>
           <DialogTitle>{t.batches.compareTitle}</DialogTitle>
           <DialogDescription>

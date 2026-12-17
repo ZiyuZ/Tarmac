@@ -2,13 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Archive,
-  ArchiveRestore,
   BarChart3,
   ChevronDown,
   ChevronRight,
   Copy,
   FolderGit2,
-  Settings2,
   Plus,
   RotateCcw,
   Search,
@@ -284,18 +282,6 @@ export function BatchesView({
                           {batch.id}
                         </span>
                       </button>
-                      <Hint text={t.batches.copyName}>
-                        <Button
-                          type="button"
-                          size="icon-sm"
-                          variant="ghost"
-                          aria-label={t.batches.copyName}
-                          className="-ml-1 shrink-0 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                          onClick={() => feedback.copy(batch.id, t.batches.copyName)}
-                        >
-                          <Copy className="size-3.5" />
-                        </Button>
-                      </Hint>
                       {batch.paused && !batch.archived && (
                         <Badge variant="muted" className="shrink-0 px-1.5 py-0 text-[10px]">
                           {t.status.paused}
@@ -303,27 +289,17 @@ export function BatchesView({
                       )}
                     </div>
                     <div className="flex items-center gap-0.5 @min-[460px]:gap-1 @min-[820px]:order-last">
-                      <Hint text={t.batches.configTitle}>
-                        <Button size="icon-sm" variant="ghost" aria-label={t.batches.configTitle}
-                          aria-haspopup="dialog" onClick={() => setConfigId(batch.id)}
-                          className="text-[var(--text-muted)] hover:text-[var(--text-primary)]">
-                          <Settings2 className="h-3.5 w-3.5" />
+                      <Hint text={t.batches.compareTooltip}>
+                        <Button
+                          size="icon-sm"
+                          aria-label={t.batches.compareTooltip}
+                          variant="ghost"
+                          onClick={() => setCompareBatchId(batch.id)}
+                          className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                        >
+                          <BarChart3 className="h-3.5 w-3.5" />
                         </Button>
                       </Hint>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <Button
-                            size="icon-sm"
-                            aria-label={t.batches.compareTooltip}
-                            variant="ghost"
-                            onClick={() => setCompareBatchId(batch.id)}
-                            className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                          >
-                            <BarChart3 className="h-3.5 w-3.5" />
-                          </Button>
-                        </TooltipTrigger>
-                        <TooltipContent>{t.batches.compareTooltip}</TooltipContent>
-                      </Tooltip>
                       {canAppend && (
                         <Hint text={t.batches.addJobTooltip}>
                           <Button size="sm" variant="ghost" aria-label={t.batches.addJobTooltip}
@@ -334,43 +310,51 @@ export function BatchesView({
                           </Button>
                         </Hint>
                       )}
-                      {batch.archived && !batch.purge_pending && (
-                        <Hint text={t.batches.unarchiveTooltip}>
-                          <Button size="icon-sm" aria-label={t.batches.unarchiveTooltip}
-                            variant="ghost" disabled={busyId === batch.id}
-                            onClick={() => runAction(batch.id, api.unarchiveBatch(batch.id))}
-                            className="text-[var(--text-muted)] hover:text-[var(--text-primary)]">
-                            <ArchiveRestore className="h-3.5 w-3.5" />
-                          </Button>
-                        </Hint>
-                      )}
-                      {canArchive && (
-                        <Hint text={t.batches.archiveTooltip}>
-                          <Button size="icon-sm" variant="ghost" aria-label={t.batches.archiveTooltip}
-                            disabled={busyId === batch.id}
-                            onClick={() => runAction(batch.id, api.archiveBatch(batch.id))}
-                            className="text-[var(--text-muted)] hover:text-[var(--text-primary)]">
-                            <Archive className="h-3.5 w-3.5" />
-                          </Button>
-                        </Hint>
-                      )}
-                      {(batch.archived || allCancelled) && !selection.ids && (
+                      {batch.purge_pending && !selection.ids && (
                         <Hint text={purgeLabel}>
                           <Button size="icon-sm" aria-label={purgeLabel} variant="ghost"
                             disabled={busy || busyId !== null} onClick={() => setPurgeTargets([batch])}
-                            className="text-[var(--text-muted)] hover:text-[var(--danger-text)]">
-                            {batch.purge_pending
-                              ? <RotateCcw className="h-3.5 w-3.5" />
-                              : <Trash2 className="h-3.5 w-3.5" />}
+                            className="text-[var(--danger-text)]">
+                            <RotateCcw className="h-3.5 w-3.5" />
                           </Button>
                         </Hint>
                       )}
-                      {canSchedule && !selection.ids && (
-                        <QueueMenu target="batch" paused={!!batch.paused} disabled={busyId !== null}
-                          onTogglePause={() => runAction(batch.id, api.setBatchPaused(batch.id, !batch.paused))}
-                          onMove={canMove
-                            ? (action) => runAction(batch.id, api.reorderBatch(batch.id, action))
-                            : undefined} />
+                      {!selection.ids && (
+                        <QueueMenu
+                          target="batch"
+                          paused={!!batch.paused}
+                          disabled={busyId !== null}
+                          canSchedule={canSchedule}
+                          onConfig={() => setConfigId(batch.id)}
+                          onCopyName={() => feedback.copy(batch.id, t.batches.copyName)}
+                          onTogglePause={
+                            canSchedule
+                              ? () => runAction(batch.id, api.setBatchPaused(batch.id, !batch.paused))
+                              : undefined
+                          }
+                          onMove={
+                            canSchedule && canMove
+                              ? (action) => runAction(batch.id, api.reorderBatch(batch.id, action))
+                              : undefined
+                          }
+                          onArchive={
+                            canArchive
+                              ? () => runAction(batch.id, api.archiveBatch(batch.id))
+                              : undefined
+                          }
+                          onUnarchive={
+                            batch.archived && !batch.purge_pending
+                              ? () => runAction(batch.id, api.unarchiveBatch(batch.id))
+                              : undefined
+                          }
+                          onPurge={
+                            (batch.archived || allCancelled) && !busy
+                              ? () => setPurgeTargets([batch])
+                              : undefined
+                          }
+                          purgePending={batch.purge_pending}
+                          purgeLabel={purgeLabel}
+                        />
                       )}
                     </div>
 

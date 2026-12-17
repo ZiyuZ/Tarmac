@@ -7,6 +7,7 @@ import { Alert } from './ui/alert';
 import { LoadingState } from './ui/loading-state';
 import { AppearanceSection, ChartSection } from './settings/AppearanceSection';
 import { DangerSection } from './settings/DangerSection';
+import { DataRetentionSection } from './settings/DataRetentionSection';
 import { MonitoringSection } from './settings/MonitoringSection';
 import { NotificationsSection } from './settings/NotificationsSection';
 import { SchedulingSection } from './settings/SchedulingSection';
@@ -49,6 +50,7 @@ export function SettingsView({
             </div>
             <div className="space-y-3">
               <SchedulingSection {...operations} />
+              <DataRetentionSection {...operations} />
               <NotificationsSection {...operations} />
             </div>
             <DangerSection {...operations} />

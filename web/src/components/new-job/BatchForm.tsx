@@ -166,7 +166,7 @@ export function BatchForm({ form, notifiers, onClose }: Props) {
         )}
       </div>
 
-      <div className="flex items-center justify-end gap-2 border-t border-[var(--border-hairline)] pt-3">
+      <div className="sticky -bottom-4 -mx-5 flex items-center justify-end gap-2 border-t border-[var(--border-hairline)] bg-[var(--bg-raised)] px-5 py-3">
         <Button type="button" variant="outline" onClick={onClose}>
           {t.newJob.cancel}
         </Button>

@@ -114,7 +114,16 @@ export function NotificationHistory({ archived, saving, setSaving, onOpenJob, on
               variant="outline"
               aria-label={bulkAction}
               className="@max-[480px]:gap-1 @max-[480px]:px-1.5"
-              onClick={() => move(history.map(({ id }) => id))}
+              onClick={async () => {
+                if (!archived) {
+                  const ok = await feedback.confirm({
+                    title: interpolate(t.notifiers.archiveShownConfirm, { count: history.length }),
+                    confirmLabel: bulkAction,
+                  });
+                  if (!ok) return;
+                }
+                void move(history.map(({ id }) => id));
+              }}
               disabled={busy}
             >
               <ActionIcon className="size-3.5" />

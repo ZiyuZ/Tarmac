@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
-import { AlertTriangle, ArrowLeft, LineChart, RotateCcw, Table2 } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Copy, LineChart, Pencil, RotateCcw, Table2 } from 'lucide-react';
 import { QueueReasons } from './QueueReasons';
 import { RunDetails } from './job-detail/RunDetails';
+import { EditJobDialog } from './job-detail/EditJobDialog';
+import { canEditJob } from '../jobConfig';
 import { api } from '../api';
 import { interpolate, useI18n } from '../i18n';
 import { useChartPrefs } from '../hooks/useChartPrefs';
@@ -31,17 +33,19 @@ interface JobDetailViewProps {
   batch?: Batch;
   connected: boolean;
   onClose: () => void;
+  onCopyJob?: (job: Job) => void;
   onRefresh: () => void;
 }
 
 type DetailTab = 'logs' | 'messages' | 'metrics' | 'files';
 
-export function JobDetailView({ job, nodes, batch, connected, onClose, onRefresh }: JobDetailViewProps) {
+export function JobDetailView({ job, nodes, batch, connected, onClose, onCopyJob, onRefresh }: JobDetailViewProps) {
   const { t } = useI18n();
   const feedback = useFeedback();
   const purgePending = batch?.purge_pending;
   const node = nodes.find(n => n.id === job.assigned_node);
   const [tab, setTab] = useState<DetailTab>('logs');
+  const [editOpen, setEditOpen] = useState(false);
   const [currentPath, setCurrentPath] = useState('');
   const [syncOpen, setSyncOpen] = useState(false);
 
@@ -58,7 +62,7 @@ export function JobDetailView({ job, nodes, batch, connected, onClose, onRefresh
   useEffect(() => setLogFilter(allLogs), [job.execution_id, attempt]);
 
   useEffect(() => {
-    if (tab !== 'logs' || !job.attempt || (job.attempt === 1 && job.execution_id)) return;
+    if (!job.attempt || (job.attempt === 1 && job.execution_id)) return;
     let active = true;
     api.listJobAttempts(job.id)
       .then((rows) => {
@@ -72,10 +76,10 @@ export function JobDetailView({ job, nodes, batch, connected, onClose, onRefresh
     return () => {
       active = false;
     };
-  }, [job.id, job.attempt, job.execution_id, tab]);
+  }, [job.id, job.attempt, job.execution_id]);
 
   // Metrics state
-  const { metadata, curveMetrics, summaries, messageEntries, metricsLoading, metricsError } = useJobMetrics(job);
+  const { metadata, curveMetrics, summaries, messageEntries, metricsLoading, metricsError } = useJobMetrics(job, attempt);
   const { prefs, updatePrefs, canEdit } = useChartPrefs();
   const [metricSlot, setMetricSlot] = useState<HTMLDivElement | null>(null);
 
@@ -113,14 +117,43 @@ export function JobDetailView({ job, nodes, batch, connected, onClose, onRefresh
             </div>
             <div className="col-span-2 row-start-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[var(--text-muted)] empty:hidden">
               <JobActivity job={job} node={node} connected={connected} />
-              {job.attempt > 1 && (tab !== 'logs' || previous || !history.length) && (
+              {job.attempt > 1 && (tab === 'files' || previous || !history.length) && (
                 <span>{interpolate(t.batches.retryCount, { n: job.attempt })}</span>
               )}
             </div>
           </div>
-          <div className="col-start-2 row-start-1 flex items-center gap-1.5">
+          <div className="col-start-2 row-start-1 flex items-center gap-1">
+            {onCopyJob && (
+              <Hint text={t.jobActions.copy}>
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label={t.jobActions.copy}
+                  onClick={() => onCopyJob(job)}
+                  className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                >
+                  <Copy className="size-3.5" />
+                </Button>
+              </Hint>
+            )}
+            {!purgePending && canEditJob(job) && (
+              <Hint text={t.jobConfig.edit}>
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label={t.jobConfig.edit}
+                  aria-haspopup="dialog"
+                  onClick={() => setEditOpen(true)}
+                  className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                >
+                  <Pencil className="size-3.5" />
+                </Button>
+              </Hint>
+            )}
             <RunDetails job={job} purgePending={purgePending} nodes={nodes} onRefresh={onRefresh}
-              selectedRevision={tab === 'logs' ? previous?.config_revision : undefined} />
+              selectedRevision={tab !== 'files' ? previous?.config_revision : undefined} />
             {canCancelJob(job.status) && (
               <CancelJobButton job={job} onRefresh={onRefresh} />
             )}
@@ -205,7 +238,7 @@ export function JobDetailView({ job, nodes, batch, connected, onClose, onRefresh
 
           {/* Contextual right-side tab action bar */}
           <div className="flex items-center gap-1 empty:hidden">
-            {tab === 'logs' && (
+            {tab !== 'files' && (
               <AttemptPicker job={job} history={history} selected={attempt} onChange={setAttempt} />
             )}
             {tab === 'metrics' && curveMetrics.length > 0 && (
@@ -275,6 +308,14 @@ export function JobDetailView({ job, nodes, batch, connected, onClose, onRefresh
 
         {tab === 'files' && <FilesPanel job={job} currentPath={currentPath} setCurrentPath={setCurrentPath} syncOpen={syncOpen} onToggleSync={() => setSyncOpen((v) => !v)} />}
       </div>
+      {editOpen && (
+        <EditJobDialog
+          job={job}
+          nodes={nodes}
+          onClose={() => setEditOpen(false)}
+          onRefresh={onRefresh}
+        />
+      )}
     </Card>
   );
 }

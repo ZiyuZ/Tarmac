@@ -7,6 +7,7 @@ import {
   Folder,
   FolderSync,
   LoaderCircle,
+  RefreshCw,
 } from 'lucide-react';
 import { api } from '../../api';
 import { interpolate, useI18n } from '../../i18n';
@@ -15,6 +16,9 @@ import { formatBytes } from '../../utils';
 import { Button } from '../ui/button';
 import { StorageReadout } from '../resources/StorageReadout';
 import { LoadingState } from '../ui/loading-state';
+import { Hint } from '../ui/tooltip';
+
+const INTERNAL_OUTPUT_FILES = new Set(['output.log', 'metrics.jsonl', 'exit.json']);
 
 function triggerDownload(url: string) {
   const link = document.createElement('a');
@@ -119,26 +123,38 @@ export function FilesPanel({
               </span>
             )}
           </h3>
-          {listing && shownPath !== currentPath && !filesError && (
-            <LoaderCircle
-              className="ml-auto size-4 motion-safe:animate-spin"
-              aria-label={t.app.loading}
-              role="status"
-            />
-          )}
-          {shownPath && (
-            <Button
-              variant="ghost"
-              size="xs"
-              onClick={() => {
-                const parts = shownPath.split('/').filter(Boolean);
-                parts.pop();
-                setCurrentPath(parts.join('/'));
-              }}
-            >
-              {t.jobDetail.upOneLevel}
-            </Button>
-          )}
+          <div className="flex items-center gap-1">
+            {listing && shownPath !== currentPath && !filesError && (
+              <LoaderCircle
+                className="size-4 motion-safe:animate-spin"
+                aria-label={t.app.loading}
+                role="status"
+              />
+            )}
+            {shownPath && (
+              <Button
+                variant="ghost"
+                size="xs"
+                onClick={() => {
+                  const parts = shownPath.split('/').filter(Boolean);
+                  parts.pop();
+                  setCurrentPath(parts.join('/'));
+                }}
+              >
+                {t.jobDetail.upOneLevel}
+              </Button>
+            )}
+            <Hint text={t.app.refresh}>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label={t.app.refresh}
+                onClick={() => retry((n) => n + 1)}
+              >
+                <RefreshCw className="size-3.5" />
+              </Button>
+            </Hint>
+          </div>
         </div>
 
         {filesError && (
@@ -155,51 +171,75 @@ export function FilesPanel({
           <div className="rounded-lg border border-dashed border-[var(--border-hairline)] px-4 py-6 text-center text-xs text-[var(--text-muted)]">
             {t.jobDetail.noFiles}
           </div>
-        ) : (
-          <div className="divide-y divide-[var(--border-hairline)] rounded-lg border border-[var(--border-hairline)]">
-            {fileEntries.map((entry) => (
-              <div
-                key={entry.path}
-                className="flex items-center justify-between gap-2 px-3 py-2 text-xs hover:bg-[var(--bg-hover)]/50"
-              >
-                {entry.is_dir ? (
-                  <button
-                    type="button"
-                    onClick={() => setCurrentPath(entry.path)}
-                    className="flex items-center gap-2 font-mono font-medium text-[var(--text-primary)] hover:text-[var(--text-secondary)] cursor-pointer"
-                  >
-                    <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
-                    {entry.name}/
-                  </button>
-                ) : (
-                  <span className="flex items-center gap-2 font-mono text-[var(--text-primary)]">
-                    <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
-                    {entry.name}
-                  </span>
+        ) : (() => {
+          const isRoot = !shownPath;
+          const primaryEntries = isRoot
+            ? fileEntries.filter((e) => e.is_dir || !INTERNAL_OUTPUT_FILES.has(e.name))
+            : fileEntries;
+          const internalEntries = isRoot
+            ? fileEntries.filter((e) => !e.is_dir && INTERNAL_OUTPUT_FILES.has(e.name))
+            : [];
+          const renderRow = (entry: WorkerFileEntry) => (
+            <div
+              key={entry.path}
+              className="flex items-center justify-between gap-2 px-3 py-2 text-xs hover:bg-[var(--bg-hover)]/50"
+            >
+              {entry.is_dir ? (
+                <button
+                  type="button"
+                  onClick={() => setCurrentPath(entry.path)}
+                  className="flex items-center gap-2 font-mono font-medium text-[var(--text-primary)] hover:text-[var(--text-secondary)] cursor-pointer"
+                >
+                  <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                  {entry.name}/
+                </button>
+              ) : (
+                <span className="flex items-center gap-2 font-mono text-[var(--text-primary)]">
+                  <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                  {entry.name}
+                </span>
+              )}
+              <div className="flex shrink-0 items-center gap-2">
+                {!entry.is_dir && (
+                  <>
+                    <span className="tabular-nums text-[11px] text-[var(--text-muted)]">
+                      {formatBytes(entry.size_bytes)}
+                    </span>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      aria-label={t.jobDetail.download}
+                      className="@max-[420px]:w-7 @max-[420px]:px-0"
+                      onClick={() => triggerDownload(api.downloadJobFileUrl(job.id, entry.path))}
+                    >
+                      <Download className="h-3 w-3" />
+                      <span className="@max-[420px]:hidden">{t.jobDetail.download}</span>
+                    </Button>
+                  </>
                 )}
-                <div className="flex shrink-0 items-center gap-2">
-                  {!entry.is_dir && (
-                    <>
-                      <span className="tabular-nums text-[11px] text-[var(--text-muted)]">
-                        {formatBytes(entry.size_bytes)}
-                      </span>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        aria-label={t.jobDetail.download}
-                        className="@max-[420px]:w-7 @max-[420px]:px-0"
-                        onClick={() => triggerDownload(api.downloadJobFileUrl(job.id, entry.path))}
-                      >
-                        <Download className="h-3 w-3" />
-                        <span className="@max-[420px]:hidden">{t.jobDetail.download}</span>
-                      </Button>
-                    </>
-                  )}
-                </div>
               </div>
-            ))}
-          </div>
-        )}
+            </div>
+          );
+          return (
+            <div className="space-y-3">
+              {primaryEntries.length > 0 && (
+                <div className="divide-y divide-[var(--border-hairline)] rounded-lg border border-[var(--border-hairline)]">
+                  {primaryEntries.map(renderRow)}
+                </div>
+              )}
+              {internalEntries.length > 0 && (
+                <details open={primaryEntries.length === 0} className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/30">
+                  <summary className="cursor-pointer select-none px-3 py-2 text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-secondary)]">
+                    {t.jobDetail.internalFiles} ({internalEntries.length})
+                  </summary>
+                  <div className="divide-y divide-[var(--border-hairline)] border-t border-[var(--border-hairline)]">
+                    {internalEntries.map(renderRow)}
+                  </div>
+                </details>
+              )}
+            </div>
+          );
+        })()}
       </div>
     </div>
   );

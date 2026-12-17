@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useState, type ReactNode } from 'react';
 import { Activity, ChevronDown, ChevronRight } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import type { Node } from '../../types';
@@ -10,7 +10,7 @@ const NodeUsagePlot = lazy(() =>
   import('../NodeUsagePlot').then((m) => ({ default: m.NodeUsagePlot })),
 );
 
-export function ClusterOverview({ nodes }: { nodes: Node[] }) {
+export function ClusterOverview({ nodes, action }: { nodes: Node[]; action?: ReactNode }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const stats = summarizeCluster(nodes);
@@ -31,20 +31,23 @@ export function ClusterOverview({ nodes }: { nodes: Node[] }) {
     <Card className="@container mb-4 space-y-3 p-3.5">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <h2 className="font-semibold">{t.analytics.overview}</h2>
-        <button
-          type="button"
-          aria-expanded={open}
-          onClick={() => setOpen(!open)}
-          className="inline-flex cursor-pointer items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-        >
-          <Activity className="h-3.5 w-3.5" />
-          {t.analytics.trend}
-          {open ? (
-            <ChevronDown className="h-3.5 w-3.5" />
-          ) : (
-            <ChevronRight className="h-3.5 w-3.5" />
-          )}
-        </button>
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+            className="inline-flex cursor-pointer items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+          >
+            <Activity className="h-3.5 w-3.5" />
+            {t.analytics.trend}
+            {open ? (
+              <ChevronDown className="h-3.5 w-3.5" />
+            ) : (
+              <ChevronRight className="h-3.5 w-3.5" />
+            )}
+          </button>
+          {action}
+        </div>
       </div>
       <dl className="grid grid-cols-2 gap-3 @min-[680px]:grid-cols-[1.4fr_1fr_1fr_1fr_1.6fr]">
         {statsList.map(([title, value], index) => (

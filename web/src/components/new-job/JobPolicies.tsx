@@ -20,11 +20,13 @@ export function JobPolicies({ form, notifiers, editing = false }: Props) {
   const inherited = (policy?: NotifyPolicy | BatchFailurePolicy) =>
     policy ? t.newJob.inherit + ' · ' + t.policies[policy] : t.newJob.inherit;
   const { channel, target, required, unavailable } = notifierParts(notifierRef, notifiers);
+  const locked = !editing && !!form.existingBatch;
   return (
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
       <div>
         <FieldLabel htmlFor="job-on-failure">{t.newJob.onFailure}</FieldLabel>
         <Select
+          disabled={locked}
           value={onFailure ?? 'inherit'}
           onValueChange={(v) =>
             setOnFailure(v === 'inherit' ? undefined : (v as BatchFailurePolicy))
@@ -43,6 +45,7 @@ export function JobPolicies({ form, notifiers, editing = false }: Props) {
       <div>
         <FieldLabel htmlFor="job-notify-policy">{t.newJob.notifyPolicy}</FieldLabel>
         <Select
+          disabled={locked}
           value={notifyOn ?? 'inherit'}
           onValueChange={(v) => setNotifyOn(v === 'inherit' ? undefined : (v as NotifyPolicy))}
         >
@@ -66,7 +69,7 @@ export function JobPolicies({ form, notifiers, editing = false }: Props) {
       )}
       <div>
         <FieldLabel htmlFor="job-notifier">{t.newJob.notifierChannel}</FieldLabel>
-        <Select value={channel ? ':' + channel : 'unset'} onValueChange={value =>
+        <Select disabled={locked} value={channel ? ':' + channel : 'unset'} onValueChange={value =>
           setNotifierRef(value === 'unset' ? '' : value.slice(1))}>
           <SelectTrigger id="job-notifier"><SelectValue /></SelectTrigger>
           <SelectContent>
@@ -79,7 +82,7 @@ export function JobPolicies({ form, notifiers, editing = false }: Props) {
       </div>
       <div>
         <FieldLabel htmlFor="job-recipient" required={required}>{t.newJob.recipient}</FieldLabel>
-        <Input id="job-recipient" disabled={!channel} spellCheck={false} autoComplete="off"
+        <Input id="job-recipient" disabled={locked || !channel} spellCheck={false} autoComplete="off"
           className="font-mono" value={target} placeholder={required ? t.newJob.recipientHint : t.newJob.optionalRecipient}
           onChange={e => setNotifierRef(channel + (e.target.value ? ':' + e.target.value : ''))} />
         {required && !target.trim() && (

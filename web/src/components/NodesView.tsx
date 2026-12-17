@@ -27,7 +27,7 @@ import { ConfirmPopover } from './ui/ConfirmPopover';
 import { ConfirmQuestion } from './ui/ConfirmQuestion';
 import { Card } from './ui/card';
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip';
-import { useFeedback } from './ui/feedback';
+import { errMessage, useFeedback } from './ui/feedback';
 import { Alert } from './ui/alert';
 
 const NodeUsagePlot = lazy(() => import('./NodeUsagePlot').then((m) => ({ default: m.NodeUsagePlot })));
@@ -94,49 +94,42 @@ export function NodesView({ nodes, onRefresh, onOpenJob }: NodesViewProps) {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingNode, setEditingNode] = useState<Node | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [actionError, setActionError] = useState('');
   const [expandedUsage, setExpandedUsage] = useState<Record<string, boolean>>({});
 
   const runAction = async (id: string, fn: () => Promise<unknown>) => {
     setBusyId(id);
-    setActionError('');
     try {
       await fn();
       onRefresh();
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Node action failed');
+      feedback.error(`${t.common.actionFailed}: ${errMessage(err)}`);
     } finally {
       setBusyId(null);
     }
   };
 
+  const addNodeButton = (
+    <Button
+      size="sm"
+      onClick={() => {
+        setEditingNode(null);
+        setModalOpen(true);
+      }}
+    >
+      <Plus className="h-3.5 w-3.5" />
+      {t.nodes.addNode}
+    </Button>
+  );
+
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
-      <div className="flex shrink-0 justify-end">
-        <Button
-          className="h-8"
-          onClick={() => {
-            setEditingNode(null);
-            setModalOpen(true);
-          }}
-        >
-          <Plus className="h-3.5 w-3.5" />
-          {t.nodes.addNode}
-        </Button>
-      </div>
-
-      {actionError && (
-        <Alert tone="danger" className="shrink-0">
-          {actionError}
-        </Alert>
-      )}
-
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {nodes.length > 0 && <ClusterOverview nodes={nodes} />}
+        {nodes.length > 0 && <ClusterOverview nodes={nodes} action={addNodeButton} />}
         {nodes.length === 0 ? (
           <Card className="border-dashed px-6 py-12 text-center">
             <p className="text-sm font-medium text-[var(--text-secondary)]">{t.nodes.emptyTitle}</p>
             <p className="mt-1 text-xs text-[var(--text-muted)]">{t.nodes.emptyDesc}</p>
+            <div className="mt-4">{addNodeButton}</div>
           </Card>
         ) : (
           <div className="grid grid-cols-1 gap-4 pb-2 lg:grid-cols-2">

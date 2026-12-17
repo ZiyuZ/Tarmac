@@ -400,7 +400,7 @@ export function NotifiersView({ notifiers, onRefresh, onOpenJob, onOpenBatch }: 
                 </p>
               )}
 
-              <div className="flex items-center justify-end gap-2 border-t border-[var(--border-hairline)] pt-3">
+              <div className="sticky -bottom-4 -mx-5 flex items-center justify-end gap-2 border-t border-[var(--border-hairline)] bg-[var(--bg-raised)] px-5 py-3">
                 <Button type="button" variant="outline" onClick={() => setModalOpen(false)}>
                   {t.notifiers.cancel}
                 </Button>
