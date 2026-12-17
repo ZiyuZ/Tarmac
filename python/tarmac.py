@@ -6,8 +6,11 @@ Reports are queued in order. Use flush() when you need delivery confirmation.
 from __future__ import annotations
 
 import atexit
+import http.client
 import json
+import logging
 import math
+import numbers
 import os
 import sys
 import threading
@@ -15,11 +18,17 @@ import time
 from collections import deque
 from collections.abc import Iterable, Iterator, Mapping, Sized
 from datetime import datetime, timezone
+from decimal import Decimal
+from enum import Enum
 from pathlib import Path
 from typing import TypeVar
-from urllib.request import ProxyHandler, Request, build_opener
+from urllib.parse import urlsplit
+
+__version__ = "0.11.2"
 
 __all__ = [
+    "LogHandler",
+    "__version__",
     "artifact",
     "artifacts_dir",
     "batch_id",
@@ -62,6 +71,16 @@ def _resource_paths(raw: str) -> dict[str, Path]:
     return {name: Path(path) for name, path in paths.items()}
 
 
+def _parse_digits(raw: str | None) -> int:
+    if raw is None or not raw.strip():
+        return 6
+    try:
+        value = int(raw.strip())
+    except ValueError:
+        return 6
+    return max(0, value)
+
+
 job_id = os.getenv("TARMAC_JOB_ID", "")
 job_name = os.getenv("TARMAC_JOB_NAME", "")
 batch_id = os.getenv("TARMAC_BATCH_ID", "")
@@ -72,23 +91,31 @@ resources_dir = _resource_dir("TARMAC_RESOURCES_DIR")
 _resources = _resource_paths(os.getenv("TARMAC_RESOURCES", ""))
 _url = os.getenv("TARMAC_REPORT_URL", "").strip()
 enabled = bool(_url)
-_report_digits = int(os.getenv("TARMAC_REPORT_DIGITS", "6")) if enabled else 0
+_report_digits = _parse_digits(os.getenv("TARMAC_REPORT_DIGITS")) if enabled else 0
+_batch_enabled = os.getenv("TARMAC_REPORT_BATCH", "").strip() == "1"
 
-# The endpoint is local to the worker. Never forward it to an HTTP proxy.
-_http = build_opener(ProxyHandler({}))
 _TIMEOUT = 2.0
+_MAX_BATCH = 64
 _T = TypeVar("_T")
 
 
-def _number(value: float) -> int | float:
+def _parse_number(value: float) -> int | float | None:
+    """Validate numeric type; return None for non-finite floats instead of raising."""
     if isinstance(value, (bool, str, bytes)):
         raise TypeError("expected a numeric value")
-    if isinstance(value, int):
-        return value
-    value = float(value)
-    if not math.isfinite(value):
+    if isinstance(value, numbers.Integral):
+        return int(value)
+    converted = float(value)
+    if not math.isfinite(converted):
+        return None
+    return converted
+
+
+def _number(value: float) -> int | float:
+    parsed = _parse_number(value)
+    if parsed is None:
         raise ValueError("values must be finite")
-    return value
+    return parsed
 
 
 def _report_number(value: int | float) -> int | float:
@@ -104,32 +131,77 @@ def _text(value: str, name: str) -> str:
     return value
 
 
-def _measurements(values: Mapping[str, float]) -> dict:
+def _measurements(values: Mapping[str, float]) -> dict[str, int | float]:
     if not isinstance(values, Mapping):
         raise TypeError("expected a mapping of metric names to numbers")
     if not values:
         raise ValueError("expected at least one metric")
-    return {
-        _text(k, "metric name"): _report_number(_number(v)) for k, v in values.items()
-    }
+    cleaned: dict[str, int | float] = {}
+    skipped: list[str] = []
+    for k, v in values.items():
+        name = _text(k, "metric name")
+        parsed = _parse_number(v)
+        if parsed is None:
+            skipped.append(name)
+            continue
+        cleaned[name] = _report_number(parsed)
+    if skipped:
+        print(
+            f"Tarmac skipped non-finite metric value(s): {', '.join(skipped)}",
+            file=sys.stderr,
+        )
+    return cleaned
+
+
+def _config_default(value: object) -> object:
+    if isinstance(value, os.PathLike):
+        return os.fspath(value)
+    if isinstance(value, Enum):
+        return value.value
+    if isinstance(value, (set, frozenset)):
+        return list(value)
+    if isinstance(value, Decimal):
+        converted = float(value)
+        if not math.isfinite(converted):
+            raise ValueError("config values must be finite")
+        return converted
+    if isinstance(value, numbers.Integral) and not isinstance(value, bool):
+        return int(value)
+    if isinstance(value, numbers.Real) and not isinstance(value, bool):
+        converted = float(value)
+        if not math.isfinite(converted):
+            raise ValueError("config values must be finite")
+        return converted
+    raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
 
 
 def config(values: Mapping[str, object]) -> bool:
     """Replace the run configuration with an arbitrary JSON object."""
     if not isinstance(values, Mapping) or any(not isinstance(k, str) for k in values):
         raise TypeError("config must be a JSON object with string keys")
-    return _send({"config": dict(values)})
+    body = json.dumps(
+        {"config": dict(values)},
+        allow_nan=False,
+        separators=(",", ":"),
+        default=_config_default,
+    ).encode()
+    return enabled and _outbox.put(None, body)
 
 
 _MAX_COUNT = (1 << 53) - 1
 
 
 def _count(value: int, name: str, minimum: int = 0) -> int:
-    if type(value) is not int or not minimum <= value <= _MAX_COUNT:
+    if isinstance(value, bool) or not isinstance(value, numbers.Integral):
         raise ValueError(
             f"{name} must be an integer between {minimum} and {_MAX_COUNT}"
         )
-    return value
+    integer = int(value)
+    if not minimum <= integer <= _MAX_COUNT:
+        raise ValueError(
+            f"{name} must be an integer between {minimum} and {_MAX_COUNT}"
+        )
+    return integer
 
 
 _position = threading.local()
@@ -143,13 +215,16 @@ def progress(stage: str, current: int, total: int | None = None) -> bool:
     can reach 100% while the job runs. Omit total for an open-ended counter.
     """
     stage = _text(stage, "stage").strip()
-    payload = {"stage": stage, "current": _count(current, "current")}
+    count = _count(current, "current")
+    payload: dict[str, object] = {"stage": stage, "current": count}
+    norm_total: int | None = None
     if total is not None:
-        payload["total"] = _count(total, "total", max(1, current))
+        norm_total = _count(total, "total", max(1, count))
+        payload["total"] = norm_total
     # Preserve the first sample (possibly a checkpoint), resets and completion.
     entering = getattr(_position, "stage", None) != stage
     _position.stage = stage
-    key = None if entering or current == 0 or current == total else (stage, total)
+    key = None if entering or count == 0 or count == norm_total else (stage, norm_total)
     return _send(payload, key)
 
 
@@ -180,7 +255,7 @@ def track(
     if total is None and isinstance(iterable, Sized):
         total = initial + len(iterable)
     if total is not None:
-        _count(total, "total", initial)
+        total = _count(total, "total", initial)
 
     def update(size: int | None) -> None:
         progress(stage, completed, size)
@@ -210,12 +285,24 @@ def track(
 def metrics(
     values: Mapping[str, float], *, step: float | None = None, phase: str | None = None
 ) -> bool:
-    """Record one measurement, e.g. metrics({"epoch": 2, "loss": 0.4})."""
-    payload = {"metrics": _measurements(values)}
+    """Record one measurement, e.g. metrics({"epoch": 2, "loss": 0.4}).
+
+    Non-finite float values (NaN/Inf) are skipped with a stderr warning so
+    transient numerical instability never crashes a training run.
+    """
+    cleaned = _measurements(values)
+    payload: dict[str, object] = {}
     if phase is not None:
         payload["phase"] = _text(phase, "phase").strip()
     if step is not None:
-        payload["step"] = _report_number(_number(step))
+        parsed_step = _parse_number(step)
+        if parsed_step is None:
+            print("Tarmac skipped report with non-finite step", file=sys.stderr)
+            return False
+        payload["step"] = _report_number(parsed_step)
+    if not cleaned:
+        return False
+    payload["metrics"] = cleaned
     return _send(payload)
 
 
@@ -223,11 +310,18 @@ def result(
     values: Mapping[str, float] | None = None, *, conclusion: str | None = None
 ) -> bool:
     """Record final numbers, a written conclusion or both in one request."""
-    payload = {}
-    if values is not None:
-        payload.update(metrics=_measurements(values), phase="summary")
+    if values is None and conclusion is None:
+        raise ValueError("nothing to report")
+    payload: dict[str, object] = {}
     if conclusion is not None:
         payload["conclusion"] = _text(conclusion, "conclusion")
+    if values is not None:
+        cleaned = _measurements(values)
+        if cleaned:
+            payload["metrics"] = cleaned
+            payload["phase"] = "summary"
+    if not payload:
+        return False
     return _send(payload)
 
 
@@ -265,7 +359,7 @@ def log(
     """Emit one structured log record to stdout."""
     if fields is not None and not isinstance(fields, Mapping):
         raise TypeError("expected a mapping of log fields")
-    record = {
+    record: dict[str, object] = {
         "tarmac_log": 1,
         "time": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
         "level": _text(level, "level").strip().upper(),
@@ -283,13 +377,109 @@ def log(
     print(line, flush=True)
 
 
+class LogHandler(logging.Handler):
+    """Bridge Python's standard logging module into Tarmac structured logs."""
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            text = record.getMessage().strip()
+            if not text:
+                return
+            fields = getattr(record, "tarmac_fields", None)
+            if not isinstance(fields, Mapping):
+                fields = None
+            log(
+                text,
+                fields=fields,
+                level=record.levelname,
+                logger=record.name or "job",
+            )
+        except Exception:  # noqa: BLE001
+            self.handleError(record)
+
+
+class _KeepAlivePoster:
+    """Persistent direct HTTP/HTTPS connection to the worker, bypassing proxies."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._conn: http.client.HTTPConnection | None = None
+        self._cached_url = ""
+        self._scheme = ""
+        self._host = ""
+        self._port: int | None = None
+        self._target = ""
+
+    def reset(self) -> None:
+        with self._lock:
+            self._close_locked()
+
+    def _close_locked(self) -> None:
+        if self._conn is not None:
+            try:
+                self._conn.close()
+            except Exception:  # noqa: BLE001
+                pass
+            self._conn = None
+
+    def _ensure_parsed_locked(self, target_url: str) -> None:
+        if target_url == self._cached_url and self._host:
+            return
+        self._close_locked()
+        parsed = urlsplit(target_url)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            raise ValueError(f"invalid TARMAC_REPORT_URL: {target_url!r}")
+        self._cached_url = target_url
+        self._scheme = parsed.scheme
+        self._host = parsed.hostname
+        self._port = parsed.port
+        path = parsed.path or "/"
+        self._target = f"{path}?{parsed.query}" if parsed.query else path
+
+    def _connect_locked(self) -> http.client.HTTPConnection:
+        if self._conn is None:
+            cls = (
+                http.client.HTTPSConnection
+                if self._scheme == "https"
+                else http.client.HTTPConnection
+            )
+            self._conn = cls(self._host, self._port, timeout=_TIMEOUT)
+        return self._conn
+
+    def post(self, body: bytes) -> bool:
+        with self._lock:
+            self._ensure_parsed_locked(_url)
+            headers = {
+                "Content-Type": "application/json",
+                "Connection": "keep-alive",
+            }
+            for attempt in range(2):
+                conn = self._connect_locked()
+                try:
+                    conn.request("POST", self._target, body=body, headers=headers)
+                    resp = conn.getresponse()
+                    resp.read()
+                    if resp.will_close:
+                        self._close_locked()
+                    return 200 <= resp.status < 300
+                except (
+                    http.client.HTTPException,
+                    OSError,
+                ):
+                    self._close_locked()
+                    if attempt == 1:
+                        raise
+        return False
+
+
+_poster = _KeepAlivePoster()
+
+
 def _post(body: bytes) -> bool:
-    request = Request(_url, data=body, headers={"Content-Type": "application/json"})
-    with _http.open(request, timeout=_TIMEOUT) as response:
-        return 200 <= response.status < 300
+    return _poster.post(body)
 
 
-def _send(payload: dict, key: tuple | None = None) -> bool:
+def _send(payload: dict[str, object], key: tuple | None = None) -> bool:
     if not payload:
         raise ValueError("nothing to report")
     body = json.dumps(payload, allow_nan=False, separators=(",", ":")).encode()
@@ -308,6 +498,7 @@ class _Outbox:
         self.ready = threading.Condition()
         self.pending: deque[tuple[tuple | None, bytes]] = deque()
         self.started = self.busy = self.failed = False
+        _poster.reset()
 
     def put(self, key: tuple | None, body: bytes) -> bool:
         with self.ready:
@@ -326,9 +517,8 @@ class _Outbox:
             if key is not None and self.pending and self.pending[-1][0] == key:
                 self.pending[-1] = (key, body)
                 return True
-            if not self.ready.wait_for(
-                lambda: len(self.pending) < self.capacity, _TIMEOUT
-            ):
+            if len(self.pending) >= self.capacity:
+                # Never stall the training loop when the report queue is saturated.
                 self.failed = True
                 return False
             self.pending.append((key, body))
@@ -339,7 +529,14 @@ class _Outbox:
         while True:
             with self.ready:
                 self.ready.wait_for(lambda: self.pending)
-                _, body = self.pending.popleft()
+                if _batch_enabled and len(self.pending) > 1:
+                    batch: list[bytes] = []
+                    while self.pending and len(batch) < _MAX_BATCH:
+                        _, item = self.pending.popleft()
+                        batch.append(item)
+                    body = b"[" + b",".join(batch) + b"]"
+                else:
+                    _, body = self.pending.popleft()
                 self.busy = True
                 self.ready.notify_all()
             try:
@@ -381,6 +578,7 @@ def flush(timeout: float | None = None) -> bool:
 def _finish() -> None:
     if not flush(timeout=5):
         print("Tarmac could not deliver all queued reports", file=sys.stderr)
+    _poster.reset()
 
 
 if enabled:

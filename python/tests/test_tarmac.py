@@ -321,6 +321,43 @@ class TarmacTest(unittest.TestCase):
             [{"phase": "summary", "metrics": {"score": 0.4}}, {"conclusion": "done"}],
         )
 
+    def test_batch_mode_sends_json_array(self):
+        self.run_job(
+            """
+            import threading
+            entered, release = threading.Event(), threading.Event()
+            send = job._post
+            def delayed(body):
+                entered.set()
+                assert release.wait(4)
+                return send(body)
+            job._post = delayed
+            assert job.message("first") and entered.wait(2)
+            assert job.metrics({"loss": 0.5}, step=1)
+            assert job.metrics({"loss": 0.25}, step=2)
+            release.set()
+            assert job.flush(timeout=4)
+            """,
+            TARMAC_REPORT_BATCH="1",
+        )
+        self.assertEqual(
+            self.server.received,
+            [
+                {"message": "first"},
+                [
+                    {"step": 1, "metrics": {"loss": 0.5}},
+                    {"step": 2, "metrics": {"loss": 0.25}},
+                ],
+            ],
+        )
+
+    def test_empty_digits_env_does_not_crash_import(self):
+        self.run_job(
+            'assert job.metrics({"loss": 0.123456789}) and job.flush(timeout=4)',
+            TARMAC_REPORT_DIGITS="",
+        )
+        self.assertEqual(self.server.received[-1]["metrics"]["loss"], 0.123457)
+
 
 class InputTests(unittest.TestCase):
     @patch.object(tarmac, "_resources", {"imagenet": Path("/datasets/imagenet")})
@@ -368,7 +405,7 @@ class InputTests(unittest.TestCase):
                 tarmac.message(bad)
 
     def test_metric_validation(self):
-        for values in ({}, {" ": 1}, {"loss": False}, {"loss": float("inf")}, [1]):
+        for values in ({}, {" ": 1}, {"loss": False}, [1]):
             with (
                 self.subTest(values=values),
                 self.assertRaises((TypeError, ValueError)),
@@ -383,17 +420,115 @@ class InputTests(unittest.TestCase):
 
     @patch.object(tarmac._outbox, "put")
     @patch.object(tarmac, "enabled", True)
+    def test_non_finite_metrics_do_not_crash_training(self, put):
+        put.return_value = True
+        # Non-finite values are skipped cleanly instead of raising.
+        self.assertFalse(tarmac.metrics({"loss": float("nan")}))
+        self.assertFalse(tarmac.metrics({"loss": float("inf")}))
+        self.assertFalse(tarmac.metrics({"loss": 0.5}, step=float("nan")))
+        put.assert_not_called()
+        # Mixed finite + non-finite sends only the finite keys.
+        self.assertTrue(tarmac.metrics({"loss": float("nan"), "acc": 0.9}, step=1))
+        put.assert_called_once()
+        sent = json.loads(put.call_args.args[1])
+        self.assertEqual(sent, {"step": 1, "metrics": {"acc": 0.9}})
+
+    @patch.object(tarmac._outbox, "put")
+    @patch.object(tarmac, "enabled", True)
+    def test_integral_scalar_and_config_helpers(self, put):
+        import numbers
+        from enum import Enum
+
+        class FakeNPInt(numbers.Integral):
+            def __init__(self, v):
+                self._v = int(v)
+            def __int__(self):
+                return self._v
+            def __index__(self):
+                return self._v
+            def __add__(self, o): return int(self) + o
+            def __radd__(self, o): return o + int(self)
+            def __neg__(self): return -int(self)
+            def __pos__(self): return +int(self)
+            def __abs__(self): return abs(int(self))
+            def __mul__(self, o): return int(self) * o
+            def __rmul__(self, o): return o * int(self)
+            def __truediv__(self, o): return int(self) / o
+            def __rtruediv__(self, o): return o / int(self)
+            def __floordiv__(self, o): return int(self) // o
+            def __rfloordiv__(self, o): return o // int(self)
+            def __mod__(self, o): return int(self) % o
+            def __rmod__(self, o): return o % int(self)
+            def __pow__(self, o, m=None): return pow(int(self), o, m)
+            def __rpow__(self, o): return pow(o, int(self))
+            def __lshift__(self, o): return int(self) << o
+            def __rlshift__(self, o): return o << int(self)
+            def __rshift__(self, o): return int(self) >> o
+            def __rrshift__(self, o): return o >> int(self)
+            def __and__(self, o): return int(self) & o
+            def __rand__(self, o): return o & int(self)
+            def __xor__(self, o): return int(self) ^ o
+            def __rxor__(self, o): return o ^ int(self)
+            def __or__(self, o): return int(self) | o
+            def __ror__(self, o): return o | int(self)
+            def __invert__(self): return ~int(self)
+            def __trunc__(self): return int(self)
+            def __floor__(self): return int(self)
+            def __ceil__(self): return int(self)
+            def __round__(self, n=None): return round(int(self), n)
+            def __eq__(self, o): return int(self) == o
+            def __lt__(self, o): return int(self) < o
+            def __le__(self, o): return int(self) <= o
+
+        class Mode(Enum):
+            FAST = "fast"
+
+        put.return_value = True
+        self.assertTrue(tarmac.progress("train", FakeNPInt(3), FakeNPInt(10)))
+        self.assertTrue(tarmac.config({"dir": Path("/tmp/run"), "mode": Mode.FAST, "step": FakeNPInt(7)}))
+        self.assertEqual(put.call_count, 2)
+        cfg = json.loads(put.call_args_list[1].args[1])
+        self.assertEqual(cfg, {"config": {"dir": "/tmp/run", "mode": "fast", "step": 7}})
+
+    @patch.object(tarmac._outbox, "put")
+    @patch.object(tarmac, "enabled", True)
     def test_result_validation_precedes_delivery(self, put):
         for kwargs in (
             {},
             {"values": {}},
             {"conclusion": "  "},
             {"values": {"f1": 1}, "conclusion": "  "},
-            {"values": {"f1": float("nan")}, "conclusion": "invalid"},
         ):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 tarmac.result(**kwargs)
+        # Non-finite result with no conclusion returns False safely; with conclusion still delivers conclusion.
+        self.assertFalse(tarmac.result({"f1": float("nan")}))
         put.assert_not_called()
+        put.return_value = True
+        self.assertTrue(tarmac.result({"f1": float("nan")}, conclusion="diverged"))
+        self.assertEqual(json.loads(put.call_args.args[1]), {"conclusion": "diverged"})
+
+    def test_log_handler_and_version(self):
+        import io
+        import logging
+
+        self.assertTrue(isinstance(tarmac.__version__, str) and tarmac.__version__)
+        buf = io.StringIO()
+        logger = logging.getLogger("tarmac.test.bridge")
+        logger.setLevel(logging.INFO)
+        logger.propagate = False
+        handler = tarmac.LogHandler()
+        logger.addHandler(handler)
+        try:
+            with patch("sys.stdout", buf):
+                logger.warning("grad norm high", extra={"tarmac_fields": {"norm": 12.5}})
+        finally:
+            logger.removeHandler(handler)
+        parsed = json.loads(buf.getvalue().strip())
+        self.assertEqual(parsed["level"], "WARNING")
+        self.assertEqual(parsed["logger"], "tarmac.test.bridge")
+        self.assertEqual(parsed["message"], "grad norm high")
+        self.assertEqual(parsed["fields"], {"norm": 12.5})
 
 
 class TrackingTests(unittest.TestCase):

@@ -53,6 +53,7 @@ Configuration and final results
 
 Logs, output paths and delivery
   job.log(message, fields=None, *, level="INFO", logger="job")
+  job.LogHandler(level=0)
   job.artifact(name)
   job.flush(timeout=None)
 
