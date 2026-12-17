@@ -23,7 +23,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
 import { Hint } from './ui/tooltip';
 
-export function ResourcesView({ nodes }: { nodes: Node[] }) {
+export function ResourcesView({ nodes, onOpenJob }: { nodes: Node[]; onOpenJob?: (jobId: string) => void }) {
   const online = nodes.filter(node => node.status === 'online');
   const preferred = online.find(node => node.is_default) ?? online[0] ?? nodes[0];
   const [selected, select] = useState(preferred?.id);
@@ -31,16 +31,17 @@ export function ResourcesView({ nodes }: { nodes: Node[] }) {
   return (
     <div className="@container h-full space-y-3 overflow-y-auto">
       {node ? (
-        <ResourceBrowser key={JSON.stringify([node.id, node.resource_root])} node={node} nodes={nodes} select={select} />
-      ) : <StorageOverview />}
+        <ResourceBrowser key={JSON.stringify([node.id, node.resource_root])} node={node} nodes={nodes} select={select} onOpenJob={onOpenJob} />
+      ) : <StorageOverview onOpenJob={onOpenJob} defaultExpanded />}
     </div>
   );
 }
 
-function ResourceBrowser({ node, nodes, select }: {
+function ResourceBrowser({ node, nodes, select, onOpenJob }: {
   node: Node;
   nodes: Node[];
   select: (id: string) => void;
+  onOpenJob?: (jobId: string) => void;
 }) {
   const { t } = useI18n();
   const r = t.resources;
@@ -199,7 +200,7 @@ function ResourceBrowser({ node, nodes, select }: {
           )}
         </div>
       </div>
-      <StorageOverview node={node} key={revision} />
+      <StorageOverview node={node} key={revision} onOpenJob={onOpenJob} />
       <div className="flex flex-wrap items-center justify-between gap-2">
         {!projects && (
           <nav aria-label={r.path} className="flex min-w-0 items-center gap-1 text-xs text-[var(--text-secondary)]">

@@ -31,9 +31,11 @@ interface Props {
   archived: boolean;
   saving: boolean;
   setSaving: (value: boolean) => void;
+  onOpenJob?: (jobId: string) => void;
+  onOpenBatch?: (batchId: string) => void;
 }
 
-export function NotificationHistory({ archived, saving, setSaving }: Props) {
+export function NotificationHistory({ archived, saving, setSaving, onOpenJob, onOpenBatch }: Props) {
   const { t } = useI18n();
   const feedback = useFeedback();
   const [history, setHistory] = useState<(NotificationLog & { preview: string })[]>([]);
@@ -208,11 +210,40 @@ export function NotificationHistory({ archived, saving, setSaving }: Props) {
                           {item.notifier_name || '—'}
                         </TableCell>
                         <TableCell className="@max-[640px]:col-span-3 @max-[640px]:col-start-2 @max-[640px]:row-start-3">
-                          {item.batch_id || (!item.job_id && '—')}
-                          {item.batch_id && item.job_id && ' / '}
-                          {item.job_id && (
-                            <span className="inline-block max-w-full">{item.job_id}</span>
+                          {item.batch_id ? (
+                            onOpenBatch ? (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onOpenBatch(item.batch_id!);
+                                }}
+                                className="cursor-pointer text-left text-[var(--accent)] hover:underline"
+                              >
+                                {item.batch_id}
+                              </button>
+                            ) : (
+                              item.batch_id
+                            )
+                          ) : (
+                            !item.job_id && '—'
                           )}
+                          {item.batch_id && item.job_id && ' / '}
+                          {item.job_id &&
+                            (onOpenJob ? (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onOpenJob(item.job_id!);
+                                }}
+                                className="inline-block max-w-full cursor-pointer text-left text-[var(--accent)] hover:underline"
+                              >
+                                {item.job_id}
+                              </button>
+                            ) : (
+                              <span className="inline-block max-w-full">{item.job_id}</span>
+                            ))}
                         </TableCell>
                         <TableCell className="font-sans @max-[640px]:col-start-3 @max-[640px]:row-start-2 @max-[640px]:max-w-20 @max-[640px]:text-right">
                           {eventNames.get(item.event_type) ?? item.event_type}

@@ -12,7 +12,15 @@ import { Card } from '../ui/card';
 import { Input } from '../ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 
-export function StorageDetails({ section, snapshot }: { section: StorageSection; snapshot: StorageSnapshot }) {
+export function StorageDetails({
+  section,
+  snapshot,
+  onOpenJob,
+}: {
+  section: StorageSection;
+  snapshot: StorageSnapshot;
+  onOpenJob?: (jobId: string) => void;
+}) {
   const { t } = useI18n();
   const s = t.storage;
   const [filter, setFilter] = useState<StorageFilter>('all');
@@ -67,7 +75,9 @@ export function StorageDetails({ section, snapshot }: { section: StorageSection;
             {project.batches.map(batch => (
               <Group key={batch.name} amount={batch} name={batch.name} count={batch.jobs.length}
                 batch archived={batch.archived} initiallyOpen={!!query}>
-                {batch.jobs.map(job => <JobRow key={job.job_id} job={job} controller={!snapshot.node} />)}
+                {batch.jobs.map(job => (
+                  <JobRow key={job.job_id} job={job} controller={!snapshot.node} onOpenJob={onOpenJob} />
+                ))}
               </Group>
             ))}
           </Group>
@@ -131,7 +141,15 @@ function Group({ name, count, amount, batch, archived, initiallyOpen, children }
   );
 }
 
-function JobRow({ job, controller }: { job: StorageJob; controller: boolean }) {
+function JobRow({
+  job,
+  controller,
+  onOpenJob,
+}: {
+  job: StorageJob;
+  controller: boolean;
+  onOpenJob?: (jobId: string) => void;
+}) {
   const { t } = useI18n();
   const part = (bytes: number = 0) => formatStorage({ bytes, incomplete: !!job.error });
   return (
@@ -139,7 +157,17 @@ function JobRow({ job, controller }: { job: StorageJob; controller: boolean }) {
       <div className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
         <div className="flex flex-wrap items-center gap-1.5">
           <JobStatusBadge status={job.status} />
-          <span className="font-medium">{job.name || job.job_id}</span>
+          {onOpenJob ? (
+            <button
+              type="button"
+              onClick={() => onOpenJob(job.job_id)}
+              className="cursor-pointer text-left font-medium text-[var(--accent)] hover:underline"
+            >
+              {job.name || job.job_id}
+            </button>
+          ) : (
+            <span className="font-medium">{job.name || job.job_id}</span>
+          )}
           {job.name && job.name !== job.job_id && <span className="font-mono text-[10px] text-[var(--text-muted)]">{job.job_id}</span>}
         </div>
         {controller && (

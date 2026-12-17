@@ -53,6 +53,7 @@ interface BatchesViewProps {
   notifiers: Notifier[];
   connected: boolean;
   selectedJobId: string | null;
+  focusBatch?: { id: string; archived?: boolean; seq: number } | null;
   onSelectJob: (jobId: string) => void;
   onOpenNewJob: (batchId?: string, source?: Job) => void;
   searchRequest: number;
@@ -67,6 +68,7 @@ export function BatchesView({
   notifiers,
   connected,
   selectedJobId,
+  focusBatch,
   onSelectJob,
   onOpenNewJob,
   searchRequest, onSearchFocused,
@@ -90,6 +92,13 @@ export function BatchesView({
     searchInput.current?.select();
     onSearchFocused();
   }, [searchRequest, onSearchFocused]);
+  useEffect(() => {
+    if (!focusBatch) return;
+    setTab(focusBatch.archived ? 'archived' : 'active');
+    setSearch(focusBatch.id);
+    setStatus('all');
+    setCollapsedBatches((prev) => ({ ...prev, [focusBatch.id]: false }));
+  }, [focusBatch, setTab, setSearch, setStatus]);
   const [collapsedBatches, setCollapsedBatches] = useState<Record<string, boolean>>({});
   const [archiving, setArchiving] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);

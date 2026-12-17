@@ -2,7 +2,7 @@ import { interpolate, useI18n } from '../i18n';
 import type { GPUInfo } from '../types';
 import { Badge } from './ui/badge';
 
-export function NodeGPU({ gpu }: { gpu: GPUInfo }) {
+export function NodeGPU({ gpu, onOpenJob }: { gpu: GPUInfo; onOpenJob?: (jobId: string) => void }) {
   const { t } = useI18n();
   const percent =
     gpu.memory_total_mb > 0
@@ -16,11 +16,22 @@ export function NodeGPU({ gpu }: { gpu: GPUInfo }) {
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-mono font-semibold text-[var(--text-muted)]">GPU {gpu.index}</span>
           <span className="text-xs font-medium text-[var(--text-primary)]">{gpu.name}</span>
-          {gpu.assigned_job_id && (
-            <Badge variant="info" className="font-mono">
-              {gpu.assigned_job_id}
-            </Badge>
-          )}
+          {gpu.assigned_job_id &&
+            (onOpenJob ? (
+              <button
+                type="button"
+                onClick={() => onOpenJob(gpu.assigned_job_id!)}
+                className="cursor-pointer rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
+              >
+                <Badge variant="info" className="font-mono hover:brightness-95 transition">
+                  {gpu.assigned_job_id}
+                </Badge>
+              </button>
+            ) : (
+              <Badge variant="info" className="font-mono">
+                {gpu.assigned_job_id}
+              </Badge>
+            ))}
         </div>
         <span>
           {t.nodes.gpuUtil} {gpu.utilization}%

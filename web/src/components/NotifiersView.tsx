@@ -29,9 +29,11 @@ type Tab = 'history' | 'archived' | 'channels';
 interface NotifiersViewProps {
   notifiers: Notifier[];
   onRefresh?: () => void;
+  onOpenJob?: (jobId: string) => void;
+  onOpenBatch?: (batchId: string) => void;
 }
 
-export function NotifiersView({ notifiers, onRefresh }: NotifiersViewProps) {
+export function NotifiersView({ notifiers, onRefresh, onOpenJob, onOpenBatch }: NotifiersViewProps) {
   const { t } = useI18n();
   const feedback = useFeedback();
   const [tab, setTab] = useState<Tab>('history');
@@ -199,6 +201,8 @@ export function NotifiersView({ notifiers, onRefresh }: NotifiersViewProps) {
             archived={tab === 'archived'}
             saving={savingHistory}
             setSaving={setSavingHistory}
+            onOpenJob={onOpenJob}
+            onOpenBatch={onOpenBatch}
           />
         ) : (
           <>

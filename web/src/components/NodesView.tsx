@@ -85,9 +85,10 @@ function NodeResources({ node }: { node: Node }) {
 interface NodesViewProps {
   nodes: Node[];
   onRefresh: () => void;
+  onOpenJob?: (jobId: string) => void;
 }
 
-export function NodesView({ nodes, onRefresh }: NodesViewProps) {
+export function NodesView({ nodes, onRefresh, onOpenJob }: NodesViewProps) {
   const { t, lang } = useI18n();
   const feedback = useFeedback();
   const [modalOpen, setModalOpen] = useState(false);
@@ -334,7 +335,7 @@ export function NodesView({ nodes, onRefresh }: NodesViewProps) {
                         </div>
                       ) : (
                         node.gpu_snapshot.map((gpu) => (
-                          <NodeGPU key={gpu.uuid || gpu.index} gpu={gpu} />
+                          <NodeGPU key={gpu.uuid || gpu.index} gpu={gpu} onOpenJob={onOpenJob} />
                         ))
                       )}
 

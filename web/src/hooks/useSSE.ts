@@ -104,6 +104,10 @@ export function useGlobalSSE(handlers: SSEHandlers) {
         }
       });
 
+      es.addEventListener('resync', () => {
+        handlersRef.current.onReconnect?.();
+      });
+
       es.onerror = () => {
         setConnected(false);
         es?.close();

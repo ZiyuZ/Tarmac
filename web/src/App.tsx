@@ -33,6 +33,7 @@ import { useI18n } from './i18n';
 import type { Batch, Job, JobProgressEvent, Node, Notifier } from './types';
 import { useTheme } from './hooks/useTheme';
 import { useGlobalSSE } from './hooks/useSSE';
+import { useRoute, type NavTab } from './hooks/useRoute';
 import { CommandPalette } from './components/CommandPalette';
 import { JobDetailView } from './components/JobDetailView';
 import { BatchesView } from './components/BatchesView';
@@ -59,7 +60,6 @@ const ResourcesView = lazy(() =>
 );
 
 type DashboardSection = 'batches' | 'nodes' | 'notifiers';
-type NavTab = DashboardSection | 'resources' | 'settings';
 const SIDEBAR_KEY = 'tarmac-sidebar-collapsed';
 
 class ViewBoundary extends Component<{ route: NavTab; children: ReactNode; fallback: ReactNode }> {
@@ -82,8 +82,8 @@ export function App() {
   const { theme, setTheme, toggle: toggleTheme } = useTheme();
   const { lang, toggleLang, t } = useI18n();
   const [pending, transition] = useTransition();
-  const [nav, navigate] = useState<NavTab>('batches');
-  const setNav = (next: NavTab) => transition(() => navigate(next));
+  const { nav, selectedJobId, setNav: navigateRoute, setSelectedJobId } = useRoute();
+  const setNav = (next: NavTab) => transition(() => navigateRoute(next));
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem(SIDEBAR_KEY);
@@ -118,7 +118,7 @@ export function App() {
   const section = nav === 'resources' ? 'nodes' : nav;
   const error = failures[section];
 
-  const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
+  const [focusBatch, setFocusBatch] = useState<{ id: string; archived?: boolean; seq: number } | null>(null);
   const [source, setSource] = useState<Job>();
   const [searchRequest, setSearchRequest] = useState(0);
   const [newJobOpen, setNewJobOpen] = useState(false);
@@ -262,6 +262,44 @@ export function App() {
 
   useEffect(() => setConnected(connected), [connected, setConnected]);
 
+  const openJob = useCallback(
+    (jobId: string) => {
+      const target = jobs.find((j) => j.id === jobId);
+      const targetBatch = target ? batches.find((b) => b.id === target.batch_id) : undefined;
+      if (targetBatch?.archived) {
+        setFocusBatch((prev) => ({ id: targetBatch.id, archived: true, seq: (prev?.seq ?? 0) + 1 }));
+      }
+      setSelectedJobId(jobId);
+    },
+    [jobs, batches, setSelectedJobId],
+  );
+
+  const openBatch = useCallback(
+    (batchId: string) => {
+      const targetBatch = batches.find((b) => b.id === batchId);
+      setFocusBatch((prev) => ({
+        id: batchId,
+        archived: Boolean(targetBatch?.archived),
+        seq: (prev?.seq ?? 0) + 1,
+      }));
+      setNav('batches');
+    },
+    [batches, setNav],
+  );
+
+  useEffect(() => {
+    if (nav !== 'batches' || !selectedJobId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      const active = document.activeElement as HTMLElement | null;
+      if (active && ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName)) return;
+      if (document.querySelector('[role="dialog"]')) return;
+      setSelectedJobId(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [nav, selectedJobId, setSelectedJobId]);
+
   const selectedJob = useMemo(
     () => jobs.find((j) => j.id === selectedJobId) ?? null,
     [jobs, selectedJobId],
@@ -372,8 +410,13 @@ export function App() {
                         : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
                     }`}
                   >
-                    <span className="flex min-w-0 flex-col items-center gap-1 sm:flex-row sm:gap-2.5">
+                    <span className="relative flex min-w-0 flex-col items-center gap-1 sm:flex-row sm:gap-2.5">
                       <Icon className="h-4 w-4 shrink-0" />
+                      {item.badge !== undefined && (
+                        <span className="absolute -right-2 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--accent)] px-1 text-[9px] font-semibold tabular-nums text-white sm:@min-[9.5rem]/rail:hidden">
+                          {item.badge}
+                        </span>
+                      )}
                       <span className="max-w-full truncate text-[11px] max-[360px]:text-[10px] sm:text-xs sm:@max-[9.5rem]/rail:hidden">
                         {item.id === 'notifiers' ? (
                           <>
@@ -442,8 +485,7 @@ export function App() {
                 setSearchRequest((n) => n + 1);
               }}
               openJob={(id) => {
-                setNav('batches');
-                setSelectedJobId(id);
+                openJob(id);
               }}
               actions={[
                 ...navItems.map((item) => ({
@@ -454,10 +496,10 @@ export function App() {
                   },
                 })),
                 { label: t.app.refresh, run: refreshAll },
-                ...(canEdit ? [{
+                {
                   label: theme === 'light' ? t.app.switchToDark : t.app.switchToLight,
                   run: toggleTheme,
-                }] : []),
+                },
                 ...(install === 'prompt' ? [{
                   label: t.settings.install.title,
                   run: () => { void installWebApp().catch(() => feedback.error(t.settings.install.error)); },
@@ -498,7 +540,6 @@ export function App() {
                 <Button
                   variant="ghost"
                   size="icon"
-                  disabled={!canEdit}
                   onClick={toggleTheme}
                   aria-label={theme === 'light' ? t.app.switchToDark : t.app.switchToLight}
                 >
@@ -570,6 +611,7 @@ export function App() {
                           nodes={nodes}
                           connected={connected}
                           selectedJobId={selectedJobId}
+                          focusBatch={focusBatch}
                           onSelectJob={(id) => setSelectedJobId(id)}
                           onOpenNewJob={create}
                           searchRequest={searchRequest}
@@ -594,17 +636,19 @@ export function App() {
                   )}
 
                   {nav === 'nodes' && (
-                    <NodesView nodes={nodes} onRefresh={refreshAll} />
+                    <NodesView nodes={nodes} onRefresh={refreshAll} onOpenJob={openJob} />
                   )}
 
                   {nav === 'resources' && (
-                    <ResourcesView nodes={nodes} />
+                    <ResourcesView nodes={nodes} onOpenJob={openJob} />
                   )}
 
                   {nav === 'notifiers' && (
                     <NotifiersView
                       notifiers={notifiers}
                       onRefresh={connected ? undefined : refreshNotifiers}
+                      onOpenJob={openJob}
+                      onOpenBatch={openBatch}
                     />
                   )}
 

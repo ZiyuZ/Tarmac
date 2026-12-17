@@ -11,13 +11,21 @@ import { errMessage } from '../ui/feedback';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { StorageDetails } from './StorageDetails';
 
-export function StorageOverview({ node }: { node?: Node }) {
-  const [expanded, setExpanded] = useState(false);
+export function StorageOverview({
+  node,
+  onOpenJob,
+  defaultExpanded = false,
+}: {
+  node?: Node;
+  onOpenJob?: (jobId: string) => void;
+  defaultExpanded?: boolean;
+}) {
+  const [expanded, setExpanded] = useState(defaultExpanded);
   const [controller, setController] = useState(false);
   return (
     <StorageTarget key={controller ? 'controller' : 'node'} node={controller ? undefined : node}
       expanded={expanded} toggle={() => setExpanded(!expanded)}
-      nodeID={node?.id} selectController={setController} />
+      nodeID={node?.id} selectController={setController} onOpenJob={onOpenJob} />
   );
 }
 
@@ -27,11 +35,12 @@ interface TargetProps {
   expanded: boolean;
   toggle: () => void;
   selectController: (value: boolean) => void;
+  onOpenJob?: (jobId: string) => void;
 }
 
 // Only the selected location's last measurement is read on mount. Expanding
 // the card and changing resource tabs never start a filesystem scan.
-function StorageTarget({ node, nodeID, expanded, toggle, selectController }: TargetProps) {
+function StorageTarget({ node, nodeID, expanded, toggle, selectController, onOpenJob }: TargetProps) {
   const [snapshot, setSnapshot] = useState<StorageSnapshot | null>();
   const { t, lang } = useI18n();
   const s = t.storage;
@@ -171,7 +180,7 @@ function StorageTarget({ node, nodeID, expanded, toggle, selectController }: Tar
             <Card className="px-4 py-8 text-center text-xs text-[var(--text-muted)]">
               {external ? s.externalHint : s.unsupported}
             </Card>
-          ) : <StorageDetails key={section} section={section} snapshot={snapshot} />)}
+          ) : <StorageDetails key={section} section={section} snapshot={snapshot} onOpenJob={onOpenJob} />)}
         </>
       )}
     </Card>
