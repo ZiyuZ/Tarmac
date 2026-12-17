@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import TypeVar
 from urllib.parse import urlsplit
 
-__version__ = "0.11.2"
+__version__ = "0.12.0"
 
 __all__ = [
     "LogHandler",
