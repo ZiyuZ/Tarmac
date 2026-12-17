@@ -10,6 +10,8 @@ import (
 // visits and timings. Counters from an earlier visit never constrain this one.
 type metricCursor struct {
 	count                 int
+	offset                int64
+	incremental           bool
 	startAt, startCurrent int64
 }
 

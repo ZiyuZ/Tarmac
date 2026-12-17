@@ -26,7 +26,8 @@ func NewEventHub() *EventHub {
 
 // Subscribe registers a new subscriber channel and returns an unsubscribe function.
 func (h *EventHub) Subscribe() (<-chan SSEEvent, func()) {
-	ch := make(chan SSEEvent, 64)
+	// Reserve 1 extra slot beyond 64 normal events for a coalesced resync signal.
+	ch := make(chan SSEEvent, 65)
 	h.mu.Lock()
 	h.subs[ch] = struct{}{}
 	h.mu.Unlock()
@@ -41,7 +42,8 @@ func (h *EventHub) Subscribe() (<-chan SSEEvent, func()) {
 	}
 }
 
-// Publish broadcasts an event to all subscribers, dropping if a subscriber's buffer is full.
+// Publish broadcasts an event to all subscribers. If a slow subscriber's buffer
+// fills up, a coalesced "resync" event is queued in the reserved tail slot.
 func (h *EventHub) Publish(eventType string, data any) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
@@ -54,9 +56,17 @@ func (h *EventHub) Publish(eventType string, data any) {
 		return
 	}
 	ev := SSEEvent{Type: eventType, Data: payload}
+	resync := SSEEvent{Type: "resync", Data: json.RawMessage(`{}`)}
 	for ch := range h.subs {
+		if len(ch) < 64 {
+			select {
+			case ch <- ev:
+				continue
+			default:
+			}
+		}
 		select {
-		case ch <- ev:
+		case ch <- resync:
 		default:
 		}
 	}

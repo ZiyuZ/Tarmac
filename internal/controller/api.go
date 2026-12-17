@@ -167,8 +167,8 @@ type nodePayload struct {
 	ResourceRoot *string           `json:"resource_root"`
 	DataDir      string            `json:"data_dir"`
 	NvidiaSMI    string            `json:"nvidia_smi"`
-	Priority     int               `json:"priority"`
-	IsDefault    bool              `json:"is_default"`
+	Priority     *int              `json:"priority"`
+	IsDefault    *bool             `json:"is_default"`
 	Enabled      *bool             `json:"enabled"`
 	Tags         []string          `json:"tags"`
 	Env          map[string]string `json:"env"`
@@ -229,6 +229,14 @@ func (c *Controller) handleCreateNode(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	var priority int
+	if req.Priority != nil {
+		priority = *req.Priority
+	}
+	var isDefault bool
+	if req.IsDefault != nil {
+		isDefault = *req.IsDefault
+	}
 	n := &model.Node{
 		ID:           req.ID,
 		Kind:         req.Kind,
@@ -242,8 +250,8 @@ func (c *Controller) handleCreateNode(w http.ResponseWriter, r *http.Request) {
 		ResourceRoot: root,
 		DataDir:      dataDir,
 		NvidiaSMI:    req.NvidiaSMI,
-		Priority:     req.Priority,
-		IsDefault:    req.IsDefault,
+		Priority:     priority,
+		IsDefault:    isDefault,
 		Enabled:      enabled,
 		Tags:         req.Tags,
 		Env:          req.Env,
@@ -328,8 +336,12 @@ func (c *Controller) handleUpdateNode(w http.ResponseWriter, r *http.Request) {
 	if req.NvidiaSMI != "" {
 		existing.NvidiaSMI = req.NvidiaSMI
 	}
-	existing.Priority = req.Priority
-	existing.IsDefault = req.IsDefault
+	if req.Priority != nil {
+		existing.Priority = *req.Priority
+	}
+	if req.IsDefault != nil {
+		existing.IsDefault = *req.IsDefault
+	}
 	if req.Enabled != nil {
 		existing.Enabled = *req.Enabled
 	}
@@ -346,7 +358,7 @@ func (c *Controller) handleUpdateNode(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	if req.IsDefault {
+	if req.IsDefault != nil && *req.IsDefault {
 		_ = c.store.SetDefaultNode(r.Context(), existing.ID)
 	}
 	c.storage.invalidate(id)
@@ -1030,7 +1042,7 @@ func (c *Controller) handleCancelJob(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusAccepted, map[string]string{"status": "cancelling", "job_id": job.ID})
+	writeJSON(w, http.StatusAccepted, map[string]string{"id": job.ID, "job_id": job.ID, "status": "cancelling"})
 }
 
 func (c *Controller) handleRetryJob(w http.ResponseWriter, r *http.Request) {
@@ -1222,16 +1234,45 @@ func (c *Controller) handleJobMetrics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	afterID, _ := strconv.ParseInt(r.URL.Query().Get("after_id"), 10, 64)
-	list := c.store.ListCurrentJobReports
-	switch r.URL.Query().Get("attempt") {
+	includeMessages := r.URL.Query().Get("include_messages") == "1"
+	var (
+		metrics []*model.JobMetric
+		err     error
+	)
+	switch attemptParam := r.URL.Query().Get("attempt"); attemptParam {
 	case "", "current":
+		metrics, err = c.store.ListCurrentJobReports(r.Context(), id, afterID, includeMessages)
 	case "all":
-		list = c.store.ListJobReports
+		metrics, err = c.store.ListJobReports(r.Context(), id, afterID, includeMessages)
 	default:
-		writeJSONError(w, http.StatusBadRequest, "attempt must be current or all")
-		return
+		n, parseErr := strconv.Atoi(attemptParam)
+		if parseErr != nil || n < 1 {
+			writeJSONError(w, http.StatusBadRequest, "attempt must be current, all, or a positive integer")
+			return
+		}
+		job, getErr := c.store.GetJob(r.Context(), id)
+		if getErr != nil {
+			writeErr(w, getErr)
+			return
+		}
+		execID := ""
+		if job.Attempt == n && job.ExecutionID != "" {
+			execID = job.ExecutionID
+		} else {
+			attempts, listErr := c.store.ListJobAttempts(r.Context(), id)
+			if listErr != nil {
+				writeErr(w, listErr)
+				return
+			}
+			for _, a := range attempts {
+				if a.Attempt == n {
+					execID = a.ExecutionID
+					break
+				}
+			}
+		}
+		metrics, err = c.store.ListExecutionJobReports(r.Context(), id, execID, afterID, includeMessages)
 	}
-	metrics, err := list(r.Context(), id, afterID, r.URL.Query().Get("include_messages") == "1")
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -1522,10 +1563,18 @@ func (c *Controller) handleEvents(w http.ResponseWriter, r *http.Request) {
 	defer unsub()
 	flusher.Flush()
 
+	keepalive := time.NewTicker(25 * time.Second)
+	defer keepalive.Stop()
+
 	for {
 		select {
 		case <-r.Context().Done():
 			return
+		case <-keepalive.C:
+			if _, err := w.Write([]byte(": keepalive\n\n")); err != nil {
+				return
+			}
+			flusher.Flush()
 		case ev, ok := <-ch:
 			if !ok {
 				return

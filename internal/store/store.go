@@ -1272,13 +1272,21 @@ func (s *Store) ListJobMetrics(ctx context.Context, jobID string, afterID int64)
 
 // ListJobReports optionally includes messages, configurations and conclusions without metrics.
 func (s *Store) ListJobReports(ctx context.Context, jobID string, afterID int64, includeMessages bool) ([]*model.JobMetric, error) {
-	return s.listJobReports(ctx, jobID, afterID, includeMessages, false)
+	return s.listJobReports(ctx, jobID, "", afterID, includeMessages, false)
 }
 
 // ListCurrentJobReports scopes the dashboard to the current attempt while
 // retaining the complete history for API clients and diagnostics.
 func (s *Store) ListCurrentJobReports(ctx context.Context, jobID string, afterID int64, includeMessages bool) ([]*model.JobMetric, error) {
-	return s.listJobReports(ctx, jobID, afterID, includeMessages, true)
+	return s.listJobReports(ctx, jobID, "", afterID, includeMessages, true)
+}
+
+// ListExecutionJobReports returns reports for one specific execution ID.
+func (s *Store) ListExecutionJobReports(ctx context.Context, jobID, executionID string, afterID int64, includeMessages bool) ([]*model.JobMetric, error) {
+	if executionID == "" {
+		return []*model.JobMetric{}, nil
+	}
+	return s.listJobReports(ctx, jobID, executionID, afterID, includeMessages, false)
 }
 
 // CountCurrentJobMetrics uses the same scope as the default metrics endpoint.
@@ -1290,16 +1298,20 @@ func (s *Store) CountCurrentJobMetrics(ctx context.Context, jobID string) (int, 
 	return n, err
 }
 
-func (s *Store) listJobReports(ctx context.Context, jobID string, afterID int64, includeMessages, current bool) ([]*model.JobMetric, error) {
+func (s *Store) listJobReports(ctx context.Context, jobID, executionID string, afterID int64, includeMessages, current bool) ([]*model.JobMetric, error) {
 	query := `SELECT m.id, m.job_id, COALESCE(m.execution_id, ''), COALESCE(m.report_index, 0),
 		COALESCE(m.phase, ''), m.step, COALESCE(m.message, ''), m.metrics_json, m.config_json, m.conclusion, m.created_at
 		FROM job_metrics m JOIN jobs j ON j.id = m.job_id
 		WHERE m.job_id = ? AND m.id > ?
 		AND (m.metrics_json NOT IN ('', 'null', '{}') OR (? AND (m.message <> '' OR m.config_json <> '' OR m.conclusion <> '')))`
-	if current {
+	args := []any{jobID, afterID, includeMessages}
+	if executionID != "" {
+		query += ` AND m.execution_id = ?`
+		args = append(args, executionID)
+	} else if current {
 		query += ` AND j.execution_id <> '' AND m.execution_id = j.execution_id`
 	}
-	rows, err := s.db.QueryContext(ctx, query+" ORDER BY m.id ASC", jobID, afterID, includeMessages)
+	rows, err := s.db.QueryContext(ctx, query+" ORDER BY m.id ASC", args...)
 	if err != nil {
 		return nil, err
 	}

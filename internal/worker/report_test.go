@@ -102,3 +102,87 @@ func TestStageReportValidation(t *testing.T) {
 	post(`{"stage":"index","current":3}`, 200)
 	post(`{"stage":"Epoch 4/10","current":2,"total":10,"metrics":{"epoch":3.2,"loss":0.1}}`, 200)
 }
+
+func TestReportAuthBatchLimitAndIncrementalMetrics(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "reports.jsonl")
+	s := &Server{execs: map[string]*execution{"run": {
+		metricsPath: path,
+		startedAt:   1,
+		reportToken: "secret-tok",
+		req:         model.WorkerExecRequest{ReportSignificantDigits: 6},
+	}}}
+
+	send := func(target, bearer, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, target, strings.NewReader(body))
+		req.SetPathValue("exec_id", "run")
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		rec := httptest.NewRecorder()
+		s.handleReport(rec, req)
+		return rec
+	}
+
+	// Missing or wrong token rejected.
+	if rec := send("/report/run", "", `{"message":"no-tok"}`); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("missing token: got %d", rec.Code)
+	}
+	if rec := send("/report/run?token=wrong", "", `{"message":"bad-tok"}`); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("wrong token: got %d", rec.Code)
+	}
+
+	// Valid query token with single object.
+	if rec := send("/report/run?token=secret-tok", "", `{"metrics":{"loss":0.5},"step":1}`); rec.Code != http.StatusOK {
+		t.Fatalf("query token single: %d %s", rec.Code, rec.Body)
+	}
+
+	// Valid Bearer token with JSON array batch.
+	if rec := send("/report/run", "secret-tok", `[{"metrics":{"loss":0.4},"step":2},{"message":"batch-ok"}]`); rec.Code != http.StatusOK {
+		t.Fatalf("bearer batch: %d %s", rec.Code, rec.Body)
+	}
+
+	// Empty array rejected.
+	if rec := send("/report/run?token=secret-tok", "", `[]`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("empty batch: got %d", rec.Code)
+	}
+
+	// Oversized payload rejected with 413.
+	huge := `{"message":"` + strings.Repeat("x", maxReportBodyBytes+1024) + `"}`
+	if rec := send("/report/run?token=secret-tok", "", huge); rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized body: got %d", rec.Code)
+	}
+
+	// Incremental GET /metrics/{exec_id}?after_offset=<n>
+	fetch := func(query string) ([]model.WorkerMetricEntry, string) {
+		req := httptest.NewRequest(http.MethodGet, "/metrics/run"+query, nil)
+		req.SetPathValue("exec_id", "run")
+		rec := httptest.NewRecorder()
+		s.handleGetMetrics(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("metrics %s: %d %s", query, rec.Code, rec.Body)
+		}
+		var rows []model.WorkerMetricEntry
+		if err := json.Unmarshal(rec.Body.Bytes(), &rows); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		return rows, rec.Header().Get("Tarmac-Metrics-Offset")
+	}
+
+	rows, off1 := fetch("")
+	if len(rows) != 3 || off1 == "" || off1 == "0" {
+		t.Fatalf("initial fetch: len=%d offset=%q", len(rows), off1)
+	}
+	// Fetching again from off1 returns empty and same offset.
+	rows2, off2 := fetch("?after_offset=" + off1)
+	if len(rows2) != 0 || off2 != off1 {
+		t.Fatalf("empty delta: len=%d off2=%q off1=%q", len(rows2), off2, off1)
+	}
+	// Append one more report and fetch incrementally.
+	if rec := send("/report/run?token=secret-tok", "", `{"metrics":{"loss":0.1},"step":3}`); rec.Code != http.StatusOK {
+		t.Fatalf("append report: %d", rec.Code)
+	}
+	rows3, off3 := fetch("?after_offset=" + off1)
+	if len(rows3) != 1 || rows3[0].Metrics["loss"] != 0.1 || off3 == off1 {
+		t.Fatalf("delta fetch: rows=%+v off3=%q off1=%q", rows3, off3, off1)
+	}
+}

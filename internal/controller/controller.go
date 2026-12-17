@@ -409,18 +409,53 @@ func (c *Controller) reconcileRunningExec(ctx context.Context, client transport.
 	_ = c.mergeReports(ctx, client, job, offset)
 }
 
+type incrementalMetricsClient interface {
+	MetricsFrom(ctx context.Context, execID string, afterOffset int64) (entries []model.WorkerMetricEntry, nextOffset int64, incremental bool, err error)
+}
+
 func (c *Controller) mergeReports(ctx context.Context, client transport.WorkerClient, job *model.Job, offset workerOffset) error {
 	execID := job.ExecutionID
-	entries, err := client.Metrics(ctx, execID)
-	if err != nil || len(entries) == 0 {
-		return err
-	}
 
 	c.mu.Lock()
 	cursor := c.metricCursors[execID]
 	c.mu.Unlock()
 
-	if len(entries) <= cursor.count {
+	var (
+		entries     []model.WorkerMetricEntry
+		nextOffset  int64
+		incremental bool
+		err         error
+	)
+	if ic, ok := client.(incrementalMetricsClient); ok {
+		afterOffset := int64(0)
+		if cursor.incremental {
+			afterOffset = cursor.offset
+		}
+		entries, nextOffset, incremental, err = ic.MetricsFrom(ctx, execID, afterOffset)
+	} else {
+		entries, err = client.Metrics(ctx, execID)
+	}
+	if err != nil {
+		return err
+	}
+
+	var newEntries []model.WorkerMetricEntry
+	if incremental {
+		newEntries = entries
+	} else {
+		if len(entries) <= cursor.count {
+			return nil
+		}
+		newEntries = entries[cursor.count:]
+	}
+	if len(newEntries) == 0 {
+		if incremental && (!cursor.incremental || nextOffset != cursor.offset) {
+			c.mu.Lock()
+			cursor.incremental = true
+			cursor.offset = nextOffset
+			c.metricCursors[execID] = cursor
+			c.mu.Unlock()
+		}
 		return nil
 	}
 
@@ -429,7 +464,7 @@ func (c *Controller) mergeReports(ctx context.Context, client transport.WorkerCl
 	if cursor.count > 0 && job.Progress != nil {
 		*prog = *job.Progress
 	}
-	for i, entry := range entries[cursor.count:] {
+	for i, entry := range newEntries {
 		entry.Timestamp = offset.at(entry.Timestamp)
 		cursor.mergeProgress(prog, entry)
 		if len(entry.Metrics) > 0 || entry.Message != "" || entry.Config != nil || entry.Conclusion != "" {
@@ -459,7 +494,11 @@ func (c *Controller) mergeReports(ctx context.Context, client transport.WorkerCl
 	}
 
 	c.mu.Lock()
-	cursor.count = len(entries)
+	cursor.count += len(newEntries)
+	if incremental {
+		cursor.incremental = true
+		cursor.offset = nextOffset
+	}
 	c.metricCursors[execID] = cursor
 	c.mu.Unlock()
 

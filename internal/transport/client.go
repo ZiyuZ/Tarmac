@@ -184,11 +184,42 @@ func (c *HTTPWorkerClient) Logs(ctx context.Context, execID string, query logpag
 }
 
 func (c *HTTPWorkerClient) Metrics(ctx context.Context, execID string) ([]model.WorkerMetricEntry, error) {
-	var out []model.WorkerMetricEntry
-	if err := c.doJSON(ctx, http.MethodGet, "/metrics/"+url.PathEscape(execID), nil, &out); err != nil {
-		return nil, err
+	entries, _, _, err := c.MetricsFrom(ctx, execID, 0)
+	return entries, err
+}
+
+func (c *HTTPWorkerClient) MetricsFrom(ctx context.Context, execID string, afterOffset int64) ([]model.WorkerMetricEntry, int64, bool, error) {
+	path := "/metrics/" + url.PathEscape(execID)
+	if afterOffset > 0 {
+		path += "?after_offset=" + strconv.FormatInt(afterOffset, 10)
 	}
-	return out, nil
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
+	if err != nil {
+		return nil, 0, false, err
+	}
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return nil, 0, false, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return nil, 0, false, &HTTPStatusError{StatusCode: resp.StatusCode, Body: strings.TrimSpace(string(b))}
+	}
+	var out []model.WorkerMetricEntry
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return nil, 0, false, fmt.Errorf("decode response: %w", err)
+	}
+	if raw := resp.Header.Get("Tarmac-Metrics-Offset"); raw != "" {
+		if next, err := strconv.ParseInt(raw, 10, 64); err == nil && next >= 0 {
+			return out, next, true, nil
+		}
+	}
+	return out, 0, false, nil
 }
 
 func (c *HTTPWorkerClient) FilesList(ctx context.Context, execID, relPath string) (*model.WorkerFilesListResponse, error) {

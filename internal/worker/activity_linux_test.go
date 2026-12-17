@@ -61,7 +61,14 @@ func TestActivityStatusStopResume(t *testing.T) {
 		_ = syscall.Kill(run.PID, syscall.SIGKILL)
 		waitExecCompleted(t, base, "activity", "live")
 	}()
-	resp = doAuthReq(t, "POST", base+"/report/live", "", map[string]any{"stage": "wait", "current": 0})
+	ex, ok := srv.getExec("live")
+	if !ok {
+		t.Fatal("missing execution")
+	}
+	resp = doAuthReq(t, "POST", base+"/report/live?token="+ex.reportToken, "", map[string]any{"stage": "wait", "current": 0})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("report status = %d", resp.StatusCode)
+	}
 	resp.Body.Close()
 	check := func(stopped bool) {
 		t.Helper()
