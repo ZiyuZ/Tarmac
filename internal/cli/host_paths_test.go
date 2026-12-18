@@ -28,8 +28,8 @@ func TestCheckCommandHostPaths(t *testing.T) {
 	}
 	for _, cmd := range blocked {
 		err := checkCommandHostPaths(cmd, false)
-		if err == nil || !strings.Contains(err.Error(), "--allow-host-paths") {
-			t.Errorf("expected host path error for %q, got %v", cmd, err)
+		if err == nil || !strings.Contains(err.Error(), "host-specific path") || strings.Contains(err.Error(), "--allow-host-paths") {
+			t.Errorf("expected host path error without bypass hint for %q, got %v", cmd, err)
 		}
 		if err := checkCommandHostPaths(cmd, true); err != nil {
 			t.Errorf("expected allowHostPaths=true to permit %q, got %v", cmd, err)

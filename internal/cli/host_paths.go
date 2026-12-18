@@ -18,7 +18,7 @@ func checkCommandHostPaths(command []string, allowHostPaths bool) error {
 	for _, arg := range command {
 		if bad := findHostPathInArg(arg, home); bad != "" {
 			return fmt.Errorf(
-				"command contains host-specific path %q; hardcoding user home or mount paths breaks portability across nodes. Use Tarmac SDK (job.output_dir / resources.path / job.dep_output) or TARMAC_* env vars, or pass --allow-host-paths to override",
+				"command contains host-specific path %q; hardcoding user home or mount paths breaks portability across nodes. Use Tarmac SDK (job.output_dir / resources.path / job.dep_output), TARMAC_* env vars, or register/promote the path with tarmac resource",
 				bad,
 			)
 		}
