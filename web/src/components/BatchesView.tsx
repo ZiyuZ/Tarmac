@@ -437,8 +437,8 @@ export function BatchesView({
                                   onChange={() => selection.toggle([job])} />
                               )}
                               <div className="@container/runtime grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-0.5">
-                                {/* Keep whole groups together. In a narrow queue the live readings use the full row below the actions. */}
-                                <div className={`flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 ${running ? '@max-[400px]/runtime:contents' : ''}`}>
+                                {/* Keep whole groups together. When the row wraps to two lines, live telemetry uses the full second row while stage and ETA stay aligned with the action buttons on row 1. */}
+                                <div className={`flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 ${running ? '@max-[680px]/runtime:contents' : ''}`}>
                                   <div className="flex min-w-0 max-w-full items-center gap-2">
                                     <JobStatusBadge status={job.status} position={position} />
                                     <button type="button" aria-current={isSelected || undefined}
@@ -475,9 +475,15 @@ export function BatchesView({
                                         {oom ? `${t.jobDetail.exitCode} ${job.exit_code}` : job.failure_reason}
                                       </span>
                                     ) : null}
+                                  </div>
+                                </div>
+                                {(stage || !selection.ids) && (
+                                  <div className="relative col-start-2 row-start-1 flex items-center justify-end gap-1.5">
                                     {stage && (
-                                      <div className="ml-auto flex min-w-0 items-center gap-1.5 whitespace-nowrap tabular-nums text-[var(--text-secondary)]">
-                                        <StageBadge stage={stage} />
+                                      <div className="flex min-w-0 items-center gap-1.5 whitespace-nowrap tabular-nums text-[var(--text-secondary)]">
+                                        <div className="flex min-w-0 max-w-28 @min-[480px]/runtime:max-w-44 @min-[680px]/runtime:max-w-60">
+                                          <StageBadge stage={stage} />
+                                        </div>
                                         <StageValue stage={stage} />
                                         {eta && (
                                           <Hint text={`${t.activity.stageFinishAt} ${eta.finishAt}`}>
@@ -488,9 +494,8 @@ export function BatchesView({
                                         )}
                                       </div>
                                     )}
-                                  </div>
-                                </div>
-                                {!selection.ids && <div className="relative col-start-2 row-start-1 flex items-center justify-end gap-0.5 opacity-80 transition-opacity group-hover:opacity-100">
+                                    {!selection.ids && (
+                                      <div className="flex items-center justify-end gap-0.5 opacity-80 transition-opacity group-hover:opacity-100">
                                   <Tooltip>
                                     <TooltipTrigger asChild>
                                       <Button size="icon-sm" variant="ghost" aria-label={t.jobActions.copy}
@@ -521,10 +526,13 @@ export function BatchesView({
                                           <RotateCcw className="h-3.5 w-3.5" />
                                         </Button>
                                       </TooltipTrigger>
-                                      <TooltipContent>{t.batches.retryTooltip}</TooltipContent>
-                                    </Tooltip>
-                                  )}
-                                </div>}
+                                        <TooltipContent>{t.batches.retryTooltip}</TooltipContent>
+                                      </Tooltip>
+                                    )}
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
                               </div>
                             </div>
                           );
