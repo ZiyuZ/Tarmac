@@ -19,6 +19,7 @@ type StatusBatch struct {
 	TTLSec    int64             `json:"ttl_sec,omitempty"`
 	ExpiresAt int64             `json:"expires_at,omitempty"`
 	ID        string            `json:"id"`
+	Priority  int               `json:"priority,omitempty"`
 	Paused    bool              `json:"paused,omitempty"`
 	Archived  bool              `json:"archived,omitempty"`
 	Counts    map[JobStatus]int `json:"counts"`

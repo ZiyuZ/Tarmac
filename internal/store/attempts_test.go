@@ -9,7 +9,8 @@ import (
 	"github.com/ZiyuZ/Tarmac/internal/model"
 )
 
-const dropRetention = `ALTER TABLE batches DROP COLUMN ttl_sec;
+const dropBatchPriority = `ALTER TABLE batches DROP COLUMN priority;`
+const dropRetention = dropBatchPriority + `ALTER TABLE batches DROP COLUMN ttl_sec;
 ALTER TABLE batches DROP COLUMN expires_at;`
 const dropWorkspace = dropRetention + `ALTER TABLE jobs DROP COLUMN workspace_cleaned;`
 const dropRetryBase = dropWorkspace + `ALTER TABLE jobs DROP COLUMN retry_base;`
@@ -217,7 +218,31 @@ func TestUpgradePreservesOrdinaryBatchRetention(t *testing.T) {
 	}
 	defer s.Close()
 	b, err := s.GetBatch(t.Context(), "old")
-	if err != nil || !b.Archived || b.ArchivedAt != 100 || b.TTLSec != 0 || b.ExpiresAt != 0 {
+	if err != nil || !b.Archived || b.ArchivedAt != 100 || b.TTLSec != 0 || b.ExpiresAt != 0 || b.Priority != 0 {
 		t.Fatal(b, err)
+	}
+}
+
+func TestUpgradeV17AddsBatchPriority(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "v17.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(dropBatchPriority + `PRAGMA user_version=17;
+	INSERT INTO batches(id,created_at,updated_at) VALUES ('legacy',1,2);`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	b, err := s.GetBatch(t.Context(), "legacy")
+	if err != nil || b.Priority != 0 {
+		t.Fatalf("legacy batch after v17->v18 upgrade: %+v %v", b, err)
 	}
 }

@@ -20,6 +20,9 @@ export function BatchForm({ form, notifiers, onClose }: Props) {
   const {
     batchId,
     setBatchId,
+    priorityText,
+    setPriorityText,
+    existingBatch,
     batchInputMode,
     setBatchInputMode,
     batchRows,
@@ -31,8 +34,8 @@ export function BatchForm({ form, notifiers, onClose }: Props) {
   return (
     <form onSubmit={form.handleBatchSubmit} className="space-y-4">
       {/* Batch Header Settings */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <div>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="sm:col-span-2">
           <FieldLabel htmlFor="job-batch-id">{t.newJob.batchId}</FieldLabel>
           <Input
             id="job-batch-id"
@@ -42,8 +45,25 @@ export function BatchForm({ form, notifiers, onClose }: Props) {
             className="font-mono"
           />
         </div>
-        <WorkDirField form={form} mode="batch" />
+        <div>
+          <FieldLabel htmlFor="batch-priority">{t.newJob.priority}</FieldLabel>
+          <Input
+            id="batch-priority"
+            type="text"
+            inputMode="numeric"
+            value={priorityText}
+            onChange={(e) => setPriorityText(e.target.value)}
+            aria-describedby="batch-priority-hint"
+            placeholder={existingBatch ? `${t.newJob.inherit} · ${existingBatch.priority ?? 0}` : '0'}
+            className="font-mono tabular-nums"
+          />
+          <p id="batch-priority-hint" className="mt-1 text-[11px] text-[var(--text-muted)]">
+            {t.newJob.priorityHint}
+          </p>
+        </div>
       </div>
+
+      <WorkDirField form={form} mode="batch" />
 
       <JobPolicies form={form} notifiers={notifiers} />
 

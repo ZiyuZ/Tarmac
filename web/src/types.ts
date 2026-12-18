@@ -135,6 +135,7 @@ export interface Batch {
   purge_error?: string;
   id: string;
   project_dir?: string;
+  priority?: number;
   on_failure: BatchFailurePolicy;
   notify_on: NotifyPolicy;
   notifier_ref?: string;
@@ -146,7 +147,7 @@ export interface Batch {
 }
 
 export type BatchConfig = Required<Pick<Batch,
-  'project_dir' | 'on_failure' | 'notify_on' | 'notifier_ref' | 'notify_debounce_sec' | 'ttl_sec'
+  'project_dir' | 'priority' | 'on_failure' | 'notify_on' | 'notifier_ref' | 'notify_debounce_sec' | 'ttl_sec'
 >>;
 export type BatchPatch = Partial<BatchConfig> & { expected: BatchConfig };
 
@@ -254,6 +255,7 @@ interface BatchOptions {
   ttl_sec?: number;
   batch_id?: string;
   project_dir?: string;
+  priority?: number;
   on_failure?: BatchFailurePolicy;
   notify_on?: NotifyPolicy;
   notifier_ref?: string;

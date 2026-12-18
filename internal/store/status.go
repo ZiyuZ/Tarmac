@@ -88,7 +88,7 @@ func statusBatches(ctx context.Context, tx *sql.Tx, id string) ([]model.StatusBa
 	if id != "" {
 		where, args = "b.id=?", []any{id}
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT b.id,b.paused,b.archived,b.ttl_sec,b.expires_at,coalesce(j.status,''),count(j.id)
+	rows, err := tx.QueryContext(ctx, `SELECT b.id,b.priority,b.paused,b.archived,b.ttl_sec,b.expires_at,coalesce(j.status,''),count(j.id)
 		FROM batches b LEFT JOIN jobs j ON j.batch_id=b.id WHERE `+where+`
 		GROUP BY b.id,j.status ORDER BY b.created_at DESC,b.id ASC`, args...)
 	if err != nil {
@@ -100,7 +100,7 @@ func statusBatches(ctx context.Context, tx *sql.Tx, id string) ([]model.StatusBa
 		var b model.StatusBatch
 		var state model.JobStatus
 		var count int
-		if err := rows.Scan(&b.ID, &b.Paused, &b.Archived, &b.TTLSec, &b.ExpiresAt, &state, &count); err != nil {
+		if err := rows.Scan(&b.ID, &b.Priority, &b.Paused, &b.Archived, &b.TTLSec, &b.ExpiresAt, &state, &count); err != nil {
 			return nil, err
 		}
 		if len(out) == 0 || out[len(out)-1].ID != b.ID {

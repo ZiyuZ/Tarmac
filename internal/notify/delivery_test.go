@@ -96,7 +96,7 @@ func TestRecipientChangesDuringJobDelivery(t *testing.T) {
 				t.Errorf("unexpected first delivery: %+v", p)
 			}
 			// Only future executions should reach the new recipient.
-			if _, err := st.EditBatch(ctx, p.BatchID, store.BatchEdit{BatchFields: store.BatchFields{NotifierRef: new("orca:new")}}); err != nil {
+			if _, _, err := st.EditBatch(ctx, p.BatchID, store.BatchEdit{BatchFields: store.BatchFields{NotifierRef: new("orca:new")}}); err != nil {
 				t.Error(err)
 			}
 		case "other":

@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { api, ApiError } from '../api';
-import { batchConfig, batchPatch, notifierParts } from '../batchConfig';
+import { batchConfig, batchPatch, notifierParts, parseSignedInt } from '../batchConfig';
 import { useI18n } from '../i18n';
 import type { Batch, BatchFailurePolicy, Notifier, NotifyPolicy } from '../types';
 import { JobPolicies } from './new-job/JobPolicies';
@@ -28,6 +28,7 @@ export function BatchConfigDialog({ batch, notifiers, onClose, onRefresh }: Prop
   const [notifyOn, setNotifyOn] = useState<NotifyPolicy | undefined>(original.notify_on);
   const [notifierRef, setNotifierRef] = useState(original.notifier_ref);
   const [directory, setDirectory] = useState(original.project_dir);
+  const [priorityText, setPriorityText] = useState(String(original.priority));
   const [seconds, setSeconds] = useState(String(original.notify_debounce_sec));
   const [temporary, setTemporary] = useState(!!original.ttl_sec);
   const [saving, setSaving] = useState(false);
@@ -37,9 +38,12 @@ export function BatchConfigDialog({ batch, notifiers, onClose, onRefresh }: Prop
   const form = { onFailure, setOnFailure, notifyOn, setNotifyOn, notifierRef, setNotifierRef };
   const smart = notifyOn === 'smart';
   const { channel, target, required } = notifierParts(notifierRef, notifiers);
+  const parsedPriority = parseSignedInt(priorityText);
+  const priorityValid = parsedPriority !== undefined;
   const patch = batchPatch(original, {
     ttl_sec: temporary ? original.ttl_sec : 0,
     project_dir: directory === original.project_dir ? directory : directory.trim(),
+    priority: parsedPriority ?? original.priority,
     on_failure: onFailure ?? original.on_failure,
     notify_on: notifyOn ?? original.notify_on,
     notifier_ref: notifierRef === original.notifier_ref ? notifierRef : notifierRef.trim(),
@@ -47,7 +51,7 @@ export function BatchConfigDialog({ batch, notifiers, onClose, onRefresh }: Prop
   });
   const locked = saving || stale || !!batch.purge_pending;
   const routeChanged = patch?.notifier_ref !== undefined || patch?.notify_on !== undefined;
-  const disabled = locked || !patch || (routeChanged && required && !target.trim()) || (smart && seconds === '');
+  const disabled = locked || !priorityValid || !patch || (routeChanged && required && !target.trim()) || (smart && seconds === '');
 
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -108,6 +112,27 @@ export function BatchConfigDialog({ batch, notifiers, onClose, onRefresh }: Prop
                 </div>
               )}
               {smart && seconds === '0' && <p className="text-xs text-[var(--text-muted)]">{t.settings.debounceTip}</p>}
+              <div className="border-t border-[var(--border-hairline)] pt-3">
+                <div className="flex items-center justify-between gap-3">
+                  <label className="text-xs font-medium text-[var(--text-secondary)]" htmlFor="batch-priority">
+                    {t.newJob.priority}
+                  </label>
+                  <Input
+                    id="batch-priority"
+                    type="text"
+                    inputMode="numeric"
+                    className="w-24 font-mono tabular-nums"
+                    aria-describedby="batch-priority-desc"
+                    value={priorityText}
+                    onChange={e => setPriorityText(e.target.value)}
+                  />
+                </div>
+                <p id="batch-priority-desc" className="mt-1.5 text-[11px] text-[var(--text-muted)]">
+                  {priorityValid ? t.batches.priorityHint : (
+                    <span className="text-[var(--danger-text)]">{t.newJob.priorityInvalid}</span>
+                  )}
+                </p>
+              </div>
               <div className="border-t border-[var(--border-hairline)] pt-3">
                 <FieldLabel htmlFor="batch-dir">{t.newJob.batchProjectDir}</FieldLabel>
                 <Input id="batch-dir" className="font-mono" spellCheck={false} value={directory}

@@ -82,7 +82,7 @@ func TestSmartFailureCoalescing(t *testing.T) {
 	// Two failures within 1s window while j3 is still running.
 	eng.OnJobTerminal(ctx, j1)
 	eng.OnJobTerminal(ctx, j2)
-	if _, err := st.EditBatch(ctx, batch.ID, store.BatchEdit{BatchFields: store.BatchFields{NotifierRef: new("hook:new-chat")}}); err != nil {
+	if _, _, err := st.EditBatch(ctx, batch.ID, store.BatchEdit{BatchFields: store.BatchFields{NotifierRef: new("hook:new-chat")}}); err != nil {
 		t.Fatal(err)
 	}
 	// Mutating the caller’s copy must not change the queued failure receipt.
@@ -178,7 +178,7 @@ func TestSummaryFollowsAttemptsAcrossConcurrentCallbacksAndRestart(t *testing.T)
 		Config: model.NotifierConfig{URL: srv.URL}, Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.EditBatch(ctx, j1.BatchID, store.BatchEdit{BatchFields: store.BatchFields{NotifierRef: new("other:new-chat")}}); err != nil {
+	if _, _, err := st.EditBatch(ctx, j1.BatchID, store.BatchEdit{BatchFields: store.BatchFields{NotifierRef: new("other:new-chat")}}); err != nil {
 		t.Fatal(err)
 	}
 	eng.OnJobTerminal(ctx, j1)

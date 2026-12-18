@@ -19,7 +19,7 @@ import (
 
 func cmdEdit(args []string, stdout, stderr io.Writer) error {
 	const usage = `tarmac edit [flags] JOB_ID [-- command ...]
-       tarmac edit --batch [--notify-self | --notify name:target] [--notify-on POLICY] [--on-failure POLICY] [--project-dir DIR] [--notify-debounce SEC] [--ttl 0] BATCH_ID`
+       tarmac edit --batch [--priority N] [--notify-self | --notify name:target] [--notify-on POLICY] [--on-failure POLICY] [--project-dir DIR] [--notify-debounce SEC] [--ttl 0] BATCH_ID`
 	fs := flag.NewFlagSet("edit", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
@@ -37,6 +37,7 @@ func cmdEdit(args []string, stdout, stderr io.Writer) error {
 	fs.BoolVar(&text, "text", false, "Human-readable summary (default: JSON)")
 	fs.BoolVar(&text, "t", false, "Shorthand for --text")
 	batch := fs.Bool("batch", false, "Edit batch settings")
+	priority := fs.Int("priority", 0, "Scheduling priority (negative yields to normal batches, positive runs earlier)")
 	onFailure := fs.String("on-failure", "", "Batch failure policy (continue|stop_batch, requires --batch)")
 	projectDir := fs.String("project-dir", "", "Batch project directory (requires --batch)")
 	notifyDebounce := fs.Int("notify-debounce", 0, "Batch failure notification debounce seconds (requires --batch)")
@@ -62,7 +63,7 @@ func cmdEdit(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	var notificationEdit, policySet, onFailureSet, projectDirSet, debounceSet bool
+	var notificationEdit, policySet, onFailureSet, projectDirSet, debounceSet, prioritySet bool
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "notify", "notify-self":
@@ -75,6 +76,8 @@ func cmdEdit(args []string, stdout, stderr io.Writer) error {
 			projectDirSet = true
 		case "notify-debounce":
 			debounceSet = true
+		case "priority":
+			prioritySet = true
 		}
 	})
 	if fs.NArg() > 1 {
@@ -87,10 +90,13 @@ func cmdEdit(args []string, stdout, stderr io.Writer) error {
 		if !opts.Empty() || len(flags.env) != 0 {
 			return errors.New("job changes cannot be combined with --batch")
 		}
-		if !notificationEdit && !policySet && !clearTTL && !onFailureSet && !projectDirSet && !debounceSet {
-			return errors.New("specify at least one batch field (--notify-on, --notify-self, --notify, --on-failure, --project-dir, --notify-debounce or --ttl 0)")
+		if !notificationEdit && !policySet && !clearTTL && !onFailureSet && !projectDirSet && !debounceSet && !prioritySet {
+			return errors.New("specify at least one batch field (--priority, --notify-on, --notify-self, --notify, --on-failure, --project-dir, --notify-debounce or --ttl 0)")
 		}
 		extra := map[string]any{}
+		if prioritySet {
+			extra["priority"] = *priority
+		}
 		if onFailureSet {
 			extra["on_failure"] = strings.TrimSpace(*onFailure)
 		}
@@ -111,14 +117,31 @@ func cmdEdit(args []string, stdout, stderr io.Writer) error {
 	if notificationEdit || policySet {
 		return errors.New("notification flags require --batch and a batch ID")
 	}
-	if opts.Empty() && len(flags.env) == 0 {
+	hasConfigEdit := !opts.Empty() || len(flags.env) != 0
+	if !hasConfigEdit && !prioritySet {
 		return errors.New("specify at least one job change")
 	}
 
 	client := newAPIClient(address)
+	if !hasConfigEdit {
+		var updated model.Job
+		if _, _, err := client.doJSON(context.Background(), http.MethodPost, "/api/jobs/"+url.PathEscape(id)+"/priority", map[string]int{"priority": *priority}, &updated); err != nil {
+			return err
+		}
+		if text {
+			_, err := fmt.Fprintf(stdout, "Job %s priority %d (%s)\n", id, updated.Priority, updated.Status)
+			return err
+		}
+		return json.NewEncoder(stdout).Encode(map[string]any{
+			"id": id, "priority": updated.Priority, "status": updated.Status,
+		})
+	}
 	current, err := client.editJobRequest(http.MethodGet, id, nil)
 	if err != nil {
 		return err
+	}
+	if prioritySet && (current.Status != model.JobStatusQueued || current.ExecutionID != "") {
+		return errors.New("--priority can only be set on a job awaiting dispatch")
 	}
 	opts.Env = flags.applyEnv(current.Env)
 	payload := struct {
@@ -131,13 +154,26 @@ func cmdEdit(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if prioritySet {
+		if _, _, err := client.doJSON(context.Background(), http.MethodPost, "/api/jobs/"+url.PathEscape(id)+"/priority", map[string]int{"priority": *priority}, &updated); err != nil {
+			return err
+		}
+	}
 	if text {
+		if prioritySet {
+			_, err := fmt.Fprintf(stdout, "Job %s revision %d priority %d (%s, attempt %d)\n", id, updated.ConfigRevision, updated.Priority, updated.Status, updated.Attempt)
+			return err
+		}
 		_, err := fmt.Fprintf(stdout, "Job %s revision %d (%s, attempt %d)\n", id, updated.ConfigRevision, updated.Status, updated.Attempt)
 		return err
 	}
-	return json.NewEncoder(stdout).Encode(map[string]any{
+	out := map[string]any{
 		"id": id, "config_revision": updated.ConfigRevision, "attempt": updated.Attempt, "status": updated.Status,
-	})
+	}
+	if prioritySet {
+		out["priority"] = updated.Priority
+	}
+	return json.NewEncoder(stdout).Encode(out)
 }
 
 func (c *apiClient) editBatch(id string, flags *callbackFlags, changeRef, policySet, clearTTL bool, extra map[string]any, text bool, stdout io.Writer) error {
@@ -168,8 +204,11 @@ func (c *apiClient) editBatch(id string, flags *callbackFlags, changeRef, policy
 	}
 	if text {
 		suffix := ""
+		if _, ok := extra["priority"]; ok || updated.Priority != 0 {
+			suffix += fmt.Sprintf(" (priority=%d)", updated.Priority)
+		}
 		if clearTTL {
-			suffix = " (global retention)"
+			suffix += " (global retention)"
 		}
 		_, err = fmt.Fprintf(stdout, "Batch %s: %s (notify_on=%s)%s\n", updated.ID, updated.NotifierRef, updated.NotifyOn, suffix)
 	} else {

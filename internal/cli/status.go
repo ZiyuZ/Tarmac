@@ -84,6 +84,9 @@ func printStatus(stdout io.Writer, s model.StatusSnapshot) error {
 		fmt.Fprintln(tw, "BATCHES:")
 		for _, b := range s.Batches {
 			name := b.ID
+			if b.Priority != 0 {
+				name += fmt.Sprintf(" (priority %d)", b.Priority)
+			}
 			if b.TTLSec > 0 {
 				name += " (temporary)"
 			}

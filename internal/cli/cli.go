@@ -386,6 +386,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 	name := fs.String("name", "", "Job name")
 	fs.StringVar(name, "n", "", "Shorthand for --name")
 	flags := addJobFlags(fs, false)
+	priority := fs.Int("priority", 0, "Scheduling priority (default 0; negative yields to normal batches, positive runs earlier)")
 	retention := addRetentionFlags(fs)
 	callback := addSubmissionCallbacks(fs, "tarmac run [flags] -- command ...", "tarmac run --notify-self -- uv run python train.py")
 	onFailure := fs.String("on-failure", "", "Batch failure policy (continue|stop_batch, default from controller)")
@@ -396,6 +397,12 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	var prioritySet bool
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "priority" {
+			prioritySet = true
+		}
+	})
 	cmdArgs := fs.Args()
 	if len(cmdArgs) > 0 && cmdArgs[0] == "--" {
 		cmdArgs = cmdArgs[1:]
@@ -426,6 +433,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 		TTLSec      int64  `json:"ttl_sec,omitempty"`
 		BatchID     string `json:"batch_id,omitempty"`
 		Name        string `json:"name,omitempty"`
+		Priority    *int   `json:"priority,omitempty"`
 		ProjectDir  string `json:"project_dir"`
 		OnFailure   string `json:"on_failure,omitempty"`
 		NotifierRef string `json:"notifier_ref,omitempty"`
@@ -433,6 +441,10 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 	}{
 		JobOptions: opts, TTLSec: ttl, BatchID: *batchID, Name: *name,
 		OnFailure: *onFailure, NotifierRef: notifyRef, NotifyOn: notifyOn,
+	}
+	if prioritySet {
+		p := *priority
+		payload.Priority = &p
 	}
 	// project_dir initializes a new batch. Only work_dir overrides its
 	// stored project directory when appending a job.
@@ -459,7 +471,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 
 type batchSubmitJobDoc struct {
 	Name             string `json:"name" yaml:"name"`
-	Priority         int    `json:"priority,omitempty" yaml:"priority,omitempty"`
+	Priority         *int   `json:"priority,omitempty" yaml:"priority,omitempty"`
 	model.JobOptions `yaml:",inline"`
 }
 
@@ -467,6 +479,7 @@ type batchSubmitDoc struct {
 	TTLSec            int64               `json:"ttl_sec,omitempty" yaml:"ttl_sec,omitempty"`
 	BatchID           string              `json:"batch_id,omitempty" yaml:"batch_id,omitempty"`
 	ProjectDir        string              `json:"project_dir,omitempty" yaml:"project_dir,omitempty"`
+	Priority          *int                `json:"priority,omitempty" yaml:"priority,omitempty"`
 	OnFailure         string              `json:"on_failure,omitempty" yaml:"on_failure,omitempty"`
 	NotifyOn          string              `json:"notify_on,omitempty" yaml:"notify_on,omitempty"`
 	NotifierRef       string              `json:"notifier_ref,omitempty" yaml:"notifier_ref,omitempty"`
@@ -519,12 +532,19 @@ the file's project_dir, then the stored batch directory. Appending keeps the bat
 Set work_dir: "" to skip project sync for a job.`, "tarmac submit --notify-self batch.yaml")
 	address := fs.String("address", "", "Controller URL")
 	fs.StringVar(address, "a", "", "Shorthand for --address")
+	priority := fs.Int("priority", 0, "Batch scheduling priority (negative yields to normal batches, positive runs earlier)")
 	allowHostPaths := fs.Bool("allow-host-paths", false, "Allow user home or mount paths (/home, /Users, /mnt, ~/) in job commands")
 	textOut := fs.Bool("text", false, "Human-readable submission receipt (default: JSON)")
 	fs.BoolVar(textOut, "t", false, "Shorthand for --text")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	var prioritySet bool
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "priority" {
+			prioritySet = true
+		}
+	})
 	if fs.NArg() != 1 {
 		return fmt.Errorf("usage: tarmac submit [--notify-self | --notify name:target] [--notify-on policy] [--text] <file|->")
 	}
@@ -553,6 +573,10 @@ Set work_dir: "" to skip project sync for a job.`, "tarmac submit --notify-self 
 			}
 			return fmt.Errorf("%s: %w", label, err)
 		}
+	}
+	if prioritySet {
+		p := *priority
+		doc.Priority = &p
 	}
 	doc.TTLSec, err = retention.resolve(doc.TTLSec)
 	if err != nil {
@@ -623,6 +647,10 @@ func cmdExport(args []string, stdout, stderr io.Writer) error {
 		NotifyDebounceSec: resp.Batch.NotifyDebounceSec,
 		Jobs:              make([]batchSubmitJobDoc, 0, len(resp.Jobs)),
 	}
+	if resp.Batch.Priority != 0 {
+		p := resp.Batch.Priority
+		doc.Priority = &p
+	}
 	for _, j := range resp.Jobs {
 		var deps []string
 		for _, depID := range j.DependsOn {
@@ -654,7 +682,12 @@ func cmdExport(args []string, stdout, stderr io.Writer) error {
 		if j.MinDiskGB != 0 {
 			opts.MinDiskGB = &j.MinDiskGB
 		}
-		doc.Jobs = append(doc.Jobs, batchSubmitJobDoc{Name: j.Name, Priority: j.Priority, JobOptions: opts})
+		var jobPriority *int
+		if j.Priority != resp.Batch.Priority {
+			p := j.Priority
+			jobPriority = &p
+		}
+		doc.Jobs = append(doc.Jobs, batchSubmitJobDoc{Name: j.Name, Priority: jobPriority, JobOptions: opts})
 	}
 
 	switch strings.ToLower(*format) {
@@ -716,6 +749,9 @@ func cmdShow(args []string, stdout, stderr io.Writer) error {
 		}
 		fmt.Fprintf(stdout, "Job: %s (%s)\nBatch: %s\nStatus: %s\nNode: %s GPUs: %v\nArtifacts: %d\n",
 			job.ID, job.Name, job.BatchID, job.Status, job.AssignedNode, job.AssignedGPUs, len(job.Artifacts))
+		if job.Priority != 0 {
+			fmt.Fprintf(stdout, "Priority: %d\n", job.Priority)
+		}
 		if job.Progress != nil && job.Progress.Stage != "" {
 			p := job.Progress
 			fmt.Fprintln(stdout, "Stage:", stageText(p.StageProgress, p.Percent, p.StageETASeconds))
@@ -761,6 +797,9 @@ func writeJobSummary(stdout io.Writer, j *model.Job) error {
 	job := map[string]any{
 		"id": j.ID, "name": j.Name, "batch_id": j.BatchID, "status": j.Status, "attempt": j.Attempt,
 		"config_revision": j.ConfigRevision, "max_retries": j.MaxRetries, "work_dir": j.WorkDir, "node_req": j.NodeReq, "gpus": j.GPUs,
+	}
+	if j.Priority != 0 {
+		job["priority"] = j.Priority
 	}
 	if j.OutputDir != "" {
 		job["output_dir"] = j.OutputDir

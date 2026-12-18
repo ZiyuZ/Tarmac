@@ -47,12 +47,32 @@ func (c *Controller) handleEditBatch(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "project_dir must be an absolute path on the controller")
 		return
 	}
-	batch, err := c.store.EditBatch(r.Context(), r.PathValue("id"), edit)
+	var (
+		batch           *model.Batch
+		priorityChanges map[string]int
+		err             error
+	)
+	if edit.Priority != nil {
+		c.queueMu.Lock()
+		batch, priorityChanges, err = c.store.EditBatch(r.Context(), r.PathValue("id"), edit)
+		if err == nil {
+			if len(priorityChanges) > 0 {
+				c.queueRevision++
+				c.events.Publish("queue_reordered", priorityChanges)
+			}
+			c.events.Publish("batch_updated", batch)
+		}
+		c.queueMu.Unlock()
+	} else {
+		batch, _, err = c.store.EditBatch(r.Context(), r.PathValue("id"), edit)
+		if err == nil {
+			c.events.Publish("batch_updated", batch)
+		}
+	}
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	c.events.Publish("batch_updated", batch)
 	writeJSON(w, http.StatusOK, batch)
 }
 

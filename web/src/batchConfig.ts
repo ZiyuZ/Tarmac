@@ -4,11 +4,19 @@ export function batchConfig(batch: Batch): BatchConfig {
   return {
     ttl_sec: batch.ttl_sec ?? 0,
     project_dir: batch.project_dir ?? '',
+    priority: batch.priority ?? 0,
     on_failure: batch.on_failure,
     notify_on: batch.notify_on,
     notifier_ref: batch.notifier_ref ?? '',
     notify_debounce_sec: batch.notify_debounce_sec,
   };
+}
+
+export function parseSignedInt(raw: string): number | undefined {
+  const trimmed = raw.trim();
+  if (!/^[+-]?\d+$/.test(trimmed)) return undefined;
+  const value = Number.parseInt(trimmed, 10);
+  return Number.isSafeInteger(value) ? value : undefined;
 }
 
 export function batchPatch(expected: BatchConfig, draft: BatchConfig): BatchPatch | undefined {

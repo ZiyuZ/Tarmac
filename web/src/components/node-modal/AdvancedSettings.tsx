@@ -11,8 +11,8 @@ export function AdvancedSettings({ form }: { form: NodeForm }) {
     setShowAdvanced,
     dataDir,
     setDataDir,
-    priority,
-    setPriority,
+    priorityText,
+    setPriorityText,
     nvidiaSmi,
     setNvidiaSmi,
     tagsText,
@@ -53,10 +53,12 @@ export function AdvancedSettings({ form }: { form: NodeForm }) {
               <FieldLabel htmlFor="node-priority">{t.nodes.priority}</FieldLabel>
               <Input
                 id="node-priority"
-                type="number"
-                value={priority}
-                onChange={(e) => setPriority(Number(e.target.value))}
-                className="tabular-nums"
+                type="text"
+                inputMode="numeric"
+                value={priorityText}
+                onChange={(e) => setPriorityText(e.target.value)}
+                placeholder="0"
+                className="font-mono tabular-nums"
               />
             </div>
           </div>

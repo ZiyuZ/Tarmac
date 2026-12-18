@@ -827,12 +827,13 @@ type batchOptions struct {
 type createJobRequest struct {
 	model.JobOptions
 	Name     string `json:"name"`
-	Priority int    `json:"priority"`
+	Priority *int   `json:"priority"`
 }
 
 type submitBatchRequest struct {
 	batchOptions
-	Jobs []createJobRequest `json:"jobs"`
+	Priority *int               `json:"priority"`
+	Jobs     []createJobRequest `json:"jobs"`
 }
 
 func (c *Controller) handleCreateJob(w http.ResponseWriter, r *http.Request) {
@@ -851,7 +852,11 @@ func (c *Controller) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 	if req.ProjectDir == "" && req.WorkDir != nil {
 		req.ProjectDir = *req.WorkDir
 	}
-	jobs, err := c.submitJobs(r.Context(), req.batchOptions, []createJobRequest{req.createJobRequest})
+	var batchPriority int
+	if req.Priority != nil {
+		batchPriority = *req.Priority
+	}
+	jobs, err := c.submitJobs(r.Context(), req.batchOptions, batchPriority, []createJobRequest{req.createJobRequest})
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -867,8 +872,8 @@ func (c *Controller) handleSubmitBatch(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	// An explicit project in a batch file applies to its rows without
-	// changing the stored default for subsequent submissions.
+	// An explicit project or priority in a batch file applies to its rows
+	// without changing the stored defaults for subsequent submissions.
 	if req.ProjectDir != "" {
 		for i := range req.Jobs {
 			if req.Jobs[i].WorkDir == nil {
@@ -876,7 +881,16 @@ func (c *Controller) handleSubmitBatch(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	jobs, err := c.submitJobs(r.Context(), req.batchOptions, req.Jobs)
+	var batchPriority int
+	if req.Priority != nil {
+		batchPriority = *req.Priority
+		for i := range req.Jobs {
+			if req.Jobs[i].Priority == nil {
+				req.Jobs[i].Priority = req.Priority
+			}
+		}
+	}
+	jobs, err := c.submitJobs(r.Context(), req.batchOptions, batchPriority, req.Jobs)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -884,7 +898,7 @@ func (c *Controller) handleSubmitBatch(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]any{"batch_id": jobs[0].BatchID, "jobs": jobs})
 }
 
-func (c *Controller) submitJobs(ctx context.Context, opts batchOptions, requests []createJobRequest) ([]*model.Job, error) {
+func (c *Controller) submitJobs(ctx context.Context, opts batchOptions, batchPriority int, requests []createJobRequest) ([]*model.Job, error) {
 	settings := c.getSettings()
 	if opts.BatchID == "" {
 		opts.BatchID = "b-" + randomHex(4)
@@ -909,7 +923,7 @@ func (c *Controller) submitJobs(ctx context.Context, opts batchOptions, requests
 		return nil, err
 	}
 	batch := &model.Batch{
-		ID: opts.BatchID, ProjectDir: projectDir, TTLSec: opts.TTLSec,
+		ID: opts.BatchID, ProjectDir: projectDir, Priority: batchPriority, TTLSec: opts.TTLSec,
 		OnFailure: opts.OnFailure, NotifyOn: opts.NotifyOn,
 		NotifierRef: opts.NotifierRef, NotifyDebounceSec: opts.NotifyDebounceSec,
 	}
@@ -922,9 +936,13 @@ func (c *Controller) submitJobs(ctx context.Context, opts batchOptions, requests
 		if !model.ValidPathComponent(req.Name) {
 			return nil, fmt.Errorf("%w: job name must be a single directory name", model.ErrInvalidInput)
 		}
-		job := &model.Job{ID: "j-" + randomHex(6), BatchID: batch.ID, Name: req.Name, Priority: req.Priority, MaxRetries: settings.DefaultMaxRetries}
+		var priority int
+		if req.Priority != nil {
+			priority = *req.Priority
+		}
+		job := &model.Job{ID: "j-" + randomHex(6), BatchID: batch.ID, Name: req.Name, Priority: priority, MaxRetries: settings.DefaultMaxRetries}
 		jobs = append(jobs, job)
-		submissions = append(submissions, store.JobSubmission{Job: job, Options: req.JobOptions})
+		submissions = append(submissions, store.JobSubmission{Job: job, Options: req.JobOptions, InheritPriority: req.Priority == nil})
 	}
 	restored, err := c.store.SubmitJobs(ctx, batch, submissions)
 	if err != nil {

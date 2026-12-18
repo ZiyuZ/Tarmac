@@ -1,4 +1,5 @@
 import { formatCommand, jobCreateOptions, scriptIndex } from '../jobConfig';
+import { parseSignedInt } from '../batchConfig';
 import { useJobFields } from './useJobFields';
 import { useSystemSettings } from './useSystemSettings';
 import { useState, type FormEvent } from 'react';
@@ -46,7 +47,7 @@ export function useNewJobForm({ source, onClose, batches, defaultBatchId, onCrea
   const fields = useJobFields(source);
   const { workDir, options } = fields;
   // A copied job should not inherit a queue position assigned by reordering.
-  const [priority, setPriority] = useState(0);
+  const [priorityText, setPriorityText] = useState('');
   const [maxRetries, setMaxRetries] = useState(source?.max_retries);
   const [onFailure, setOnFailure] = useState<BatchFailurePolicy>();
   const [ttl, setTTL] = useState(0);
@@ -81,6 +82,13 @@ export function useNewJobForm({ source, onClose, batches, defaultBatchId, onCrea
       return;
     }
 
+    const parsedPriority = priorityText.trim() === '' ? undefined : parseSignedInt(priorityText);
+    if (priorityText.trim() !== '' && parsedPriority === undefined) {
+      setError(t.newJob.priorityInvalid);
+      setAdvancedOpen(true);
+      return;
+    }
+
     setSubmitting(true);
     try {
       const created = await api.createJob({
@@ -91,7 +99,7 @@ export function useNewJobForm({ source, onClose, batches, defaultBatchId, onCrea
           ? source.command
           : ['bash', '-lc', trimmed],
         ...jobCreateOptions(options),
-        priority,
+        priority: parsedPriority,
         max_retries: maxRetries,
         on_failure: onFailure,
         notify_on: notifyOn,
@@ -110,6 +118,12 @@ export function useNewJobForm({ source, onClose, batches, defaultBatchId, onCrea
     e.preventDefault();
     setError('');
 
+    const parsedPriority = priorityText.trim() === '' ? undefined : parseSignedInt(priorityText);
+    if (priorityText.trim() !== '' && parsedPriority === undefined) {
+      setError(t.newJob.priorityInvalid);
+      return;
+    }
+
     let payload: SubmitBatchRequest;
     if (batchInputMode === 'json') {
       try {
@@ -127,6 +141,7 @@ export function useNewJobForm({ source, onClose, batches, defaultBatchId, onCrea
           ttl_sec: parsed.ttl_sec ?? ttlSec,
           batch_id: parsed.batch_id ?? (batchId.trim() || undefined),
           project_dir: parsed.project_dir ?? (workDir.trim() || undefined),
+          priority: parsed.priority ?? parsedPriority,
           on_failure: parsed.on_failure ?? onFailure,
           notify_on: parsed.notify_on ?? notifyOn,
           notifier_ref: parsed.notifier_ref ?? (notifierRef.trim() || undefined),
@@ -155,6 +170,7 @@ export function useNewJobForm({ source, onClose, batches, defaultBatchId, onCrea
         ttl_sec: ttlSec,
         batch_id: batchId.trim() || undefined,
         project_dir: workDir.trim() || undefined,
+        priority: parsedPriority,
         on_failure: onFailure,
         notify_on: notifyOn,
         notifier_ref: notifierRef.trim() || undefined,
@@ -183,7 +199,7 @@ export function useNewJobForm({ source, onClose, batches, defaultBatchId, onCrea
     batchId, setBatchId,
     commandText, setCommandText,
     ...fields,
-    priority, setPriority,
+    priorityText, setPriorityText,
     defaults,
     maxRetries, setMaxRetries,
     ttl, setTTL, existingBatch,

@@ -203,6 +203,7 @@ type Batch struct {
 	ExpiresAt         int64              `json:"expires_at,omitempty"`
 	ID                string             `json:"id"`
 	ProjectDir        string             `json:"project_dir,omitempty"`
+	Priority          int                `json:"priority"`
 	OnFailure         BatchFailurePolicy `json:"on_failure"`
 	NotifyOn          NotifyPolicy       `json:"notify_on"`
 	NotifierRef       string             `json:"notifier_ref,omitempty"`

@@ -50,29 +50,30 @@ tarmac history -t <job_id>
 ## Edit a batch in place
 
 ```bash
+tarmac edit --batch --priority -10 <batch_id>
 tarmac edit --batch --on-failure stop_batch --notify-debounce 15 <batch_id>
 tarmac edit --batch --notify-self --notify-on batch_only <batch_id>
 tarmac edit --batch --project-dir /path/to/project <batch_id>
 tarmac edit --batch --ttl 0 <batch_id>
 ```
 
-Supports `--on-failure`, `--notify-self` / `--notify name:target`, `--notify-on`, `--notify-debounce` (0–600s), `--project-dir` (for future appends), and `--ttl 0` (return a temporary batch to global retention).
+Supports `--priority` (signed integer; `0` normal, negative yields to normal batches, updates all queued jobs in the batch), `--on-failure`, `--notify-self` / `--notify name:target`, `--notify-on`, `--notify-debounce` (0–600s), `--project-dir` (for future appends), and `--ttl 0` (return a temporary batch to global retention). For a single queued job, `tarmac edit --priority N <job_id>` updates its scheduling priority without bumping `config_revision`.
 
 For `PATCH /api/jobs/{id}`, set `expected_revision` to the job's current `config_revision`, `expected_attempt` to its `attempt`, and `expected_status` to its `status`. Use the job fields listed below except `name` and `priority`. Maps and lists replace the whole value. Recheck the job on conflict. `GET /api/jobs/{id}/revisions` returns full history.
 
 ## Multi-job batch (`tarmac submit`)
 
 ```bash
-tarmac submit batch.yaml        # accepts YAML or JSON from file or stdin (-)
+tarmac submit [--priority -10] batch.yaml   # accepts YAML or JSON from file or stdin (-)
 tarmac export -f yaml <batch_id>
 ```
 
-A job inherits the file’s `project_dir`, then the stored batch directory. A job-level `work_dir` overrides both. An explicit `work_dir: ""` skips project sync. Relative paths resolve from the CLI working directory. Appends leave the stored default unchanged.
+A job inherits the file’s `project_dir` and `priority`, then the stored batch defaults. A job-level `work_dir` or `priority` overrides both (including explicit `priority: 0`). An explicit `work_dir: ""` skips project sync. Relative paths resolve from the CLI working directory. Appends leave the stored defaults unchanged.
 
 Batch submission is atomic. A validation or write failure leaves no new jobs. Forward references within the batch are allowed. A network timeout can leave delivery uncertain, so check the batch before resubmitting. All requested node tags must match.
 
 `tarmac submit` rejects unknown fields.
-- Top-level fields: `batch_id`, `project_dir`, `on_failure`, `notify_on`, `notifier_ref`, `notify_debounce_sec`, `ttl_sec`, `jobs`
+- Top-level fields: `batch_id`, `project_dir`, `priority`, `on_failure`, `notify_on`, `notifier_ref`, `notify_debounce_sec`, `ttl_sec`, `jobs`
 - Job fields: `name`, `command` (string array), `work_dir`, `clean_workspace` (bool), `inject_python` (bool), `node`, `require_tags`, `gpus` (default `0`), `min_vram_mb`, `min_disk_gb`, `collect_glob`, `env`, `priority`, `max_retries`, `depends_on` (job name in batch or job ID)
 
 ```yaml

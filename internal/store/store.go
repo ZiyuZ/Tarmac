@@ -68,12 +68,12 @@ func Open(dbPath string) (*Store, error) {
 	return &Store{db: db}, nil
 }
 
-const currentSchemaVersion = 17
+const currentSchemaVersion = 18
 
 var requiredSchemaColumns = map[string][]string{
 	"external_resources": {"node_id", "project", "name", "path", "token"},
 	"nodes":              {"id", "kind", "auto_connect", "resource_root", "worker_url", "cpu_percent", "mem_used_mb", "disk_free_gb", "os_info", "hostname"},
-	"batches":            {"id", "on_failure", "notify_on", "summary_cursor_at", "archived_at", "archive_token", "purge_pending", "purge_error", "paused", "ttl_sec", "expires_at"},
+	"batches":            {"id", "priority", "on_failure", "notify_on", "summary_cursor_at", "archived_at", "archive_token", "purge_pending", "purge_error", "paused", "ttl_sec", "expires_at"},
 	"jobs":               {"storage_id", "id", "batch_id", "name", "sync_summary_json", "status", "clean_workspace", "workspace_cleaned", "inject_python", "attempt", "execution_id", "silent_cancel", "config_revision", "retry_base", "max_retries"},
 	"job_attempts":       {"storage_id", "job_id", "output_dir", "output_removed", "attempt", "execution_id", "status", "assigned_node", "exit_code", "failure_reason", "started_at", "finished_at", "config_revision"},
 	"job_revisions":      {"job_id", "revision", "changed_at", "config_json"},
@@ -106,7 +106,7 @@ func initOrValidateSchema(db *sql.DB, dsn string) error {
 		if tables != 0 {
 			return fmt.Errorf("incompatible database schema at %s (unversioned): please remove or rename this file and restart tarmac server", dbLoc)
 		}
-		if _, err := tx.Exec(schemaSQL + purgeSchema + storageSchema + nodeConnectionSchema + batchPauseSchema + resourceSchema + externalResourceSchema + jobRevisionSchema + retrySchema + workspaceSchema + batchRetentionSchema); err != nil {
+		if _, err := tx.Exec(schemaSQL + purgeSchema + storageSchema + nodeConnectionSchema + batchPauseSchema + resourceSchema + externalResourceSchema + jobRevisionSchema + retrySchema + workspaceSchema + batchRetentionSchema + batchPrioritySchema); err != nil {
 			return fmt.Errorf("init schema: %w", err)
 		}
 	case 1:
@@ -204,6 +204,11 @@ func initOrValidateSchema(db *sql.DB, dsn string) error {
 	case 16:
 		if _, err := tx.Exec(batchRetentionSchema); err != nil {
 			return fmt.Errorf("upgrade batch retention in %s: %w", dbLoc, err)
+		}
+		fallthrough
+	case 17:
+		if _, err := tx.Exec(batchPrioritySchema); err != nil {
+			return fmt.Errorf("upgrade batch priority in %s: %w", dbLoc, err)
 		}
 	case currentSchemaVersion:
 	default:
@@ -639,15 +644,15 @@ func insertBatch(ctx context.Context, db executor, b *model.Batch, ifMissing boo
 
 	query := `
 		INSERT INTO batches (
-			id, project_dir, on_failure, notify_on, notifier_ref,
+			id, project_dir, priority, on_failure, notify_on, notifier_ref,
 			notify_debounce_sec, summary_cursor_at, archived, created_at, updated_at, paused, ttl_sec, archived_at, archive_token
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? THEN ? ELSE 0 END,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? THEN ? ELSE 0 END,
 			hex(randomblob(16)))`
 	if ifMissing {
 		query += " ON CONFLICT(id) DO NOTHING"
 	}
 	_, err := db.ExecContext(ctx, query,
-		b.ID, b.ProjectDir, string(b.OnFailure), string(b.NotifyOn), b.NotifierRef,
+		b.ID, b.ProjectDir, b.Priority, string(b.OnFailure), string(b.NotifyOn), b.NotifierRef,
 		b.NotifyDebounceSec, b.SummaryCursorAt, boolToInt(b.Archived), b.CreatedAt, b.UpdatedAt, b.Paused, b.TTLSec, b.Archived, now,
 	)
 	if err != nil {
@@ -659,7 +664,7 @@ func insertBatch(ctx context.Context, db executor, b *model.Batch, ifMissing boo
 	return nil
 }
 
-const batchSelectCols = `id, project_dir, on_failure, notify_on, notifier_ref,
+const batchSelectCols = `id, project_dir, priority, on_failure, notify_on, notifier_ref,
 	notify_debounce_sec, summary_cursor_at, archived, created_at, updated_at, archived_at, archive_token, purge_pending, purge_error, paused, ttl_sec, expires_at`
 
 // GetBatch fetches a batch by ID.
@@ -793,7 +798,7 @@ func scanBatch(row scanner) (*model.Batch, error) {
 	var onFailure, notifyOn string
 	var archived int
 	err := row.Scan(
-		&b.ID, &b.ProjectDir, &onFailure, &notifyOn, &b.NotifierRef,
+		&b.ID, &b.ProjectDir, &b.Priority, &onFailure, &notifyOn, &b.NotifierRef,
 		&b.NotifyDebounceSec, &b.SummaryCursorAt, &archived, &b.CreatedAt, &b.UpdatedAt, &b.ArchivedAt, &b.ArchiveToken, &b.PurgePending, &b.PurgeError, &b.Paused, &b.TTLSec, &b.ExpiresAt,
 	)
 	if err != nil {

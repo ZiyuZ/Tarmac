@@ -69,7 +69,7 @@ func TestTemporaryBatchLifecycle(t *testing.T) {
 		}
 		old := check("kept", true, deadline)
 		zero := int64(0)
-		if b, err := st.EditBatch(ctx, "kept", store.BatchEdit{BatchFields: store.BatchFields{TTLSec: &zero}}); err != nil || b.TTLSec != 0 || b.ExpiresAt != 0 {
+		if b, _, err := st.EditBatch(ctx, "kept", store.BatchEdit{BatchFields: store.BatchFields{TTLSec: &zero}}); err != nil || b.TTLSec != 0 || b.ExpiresAt != 0 {
 			t.Fatal(b, err)
 		}
 		if err := st.ClaimAutomaticPurge(ctx, "kept", old.ArchiveToken); !errors.Is(err, model.ErrConflict) {

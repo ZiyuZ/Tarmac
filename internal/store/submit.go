@@ -22,8 +22,9 @@ type executor interface {
 // JobSubmission keeps omitted options distinct until the batch defaults
 // have been read inside the submission transaction.
 type JobSubmission struct {
-	Job     *model.Job
-	Options model.JobOptions
+	Job             *model.Job
+	Options         model.JobOptions
+	InheritPriority bool
 }
 
 // SubmitJobs appends jobs atomically, creating the batch only if it does not exist.
@@ -68,6 +69,9 @@ func insertJobs(ctx context.Context, tx *sql.Tx, batch *model.Batch, jobs []JobS
 		}
 		if options.WorkDir == nil && job.WorkDir == "" {
 			options.WorkDir = &batch.ProjectDir
+		}
+		if sub.InheritPriority {
+			job.Priority = batch.Priority
 		}
 		if err := options.Apply(job); err != nil {
 			return err

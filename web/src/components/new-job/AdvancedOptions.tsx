@@ -8,7 +8,7 @@ import { JobOptionsFields } from './JobOptionsFields';
 
 export function AdvancedOptions({ form, notifiers }: { form: NewJobForm; notifiers: Notifier[] }) {
   const { t } = useI18n();
-  const { priority, setPriority, maxRetries, setMaxRetries } = form;
+  const { priorityText, setPriorityText, existingBatch, maxRetries, setMaxRetries } = form;
   return (
     <div className="mt-3 space-y-3">
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -17,10 +17,12 @@ export function AdvancedOptions({ form, notifiers }: { form: NewJobForm; notifie
           <FieldLabel htmlFor="job-priority">{t.newJob.priority}</FieldLabel>
           <Input
             id="job-priority"
-            type="number"
-            value={priority}
-            onChange={(e) => setPriority(Number(e.target.value))}
-            className="tabular-nums"
+            type="text"
+            inputMode="numeric"
+            value={priorityText}
+            onChange={(e) => setPriorityText(e.target.value)}
+            placeholder={existingBatch ? `${t.newJob.inherit} · ${existingBatch.priority ?? 0}` : '0'}
+            className="font-mono tabular-nums"
           />
         </div>
         <RetryField

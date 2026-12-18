@@ -69,7 +69,7 @@ tarmac show --batch <batch_id>
 
 指定其他会话时，将 `--notify-self` 换成 `--notify orca:<会话ID>` 或 `--notify paseo:<Agent ID>`。回读时核对 `batch.notifier_ref` 和 `batch.notify_on`。只有显式指定 `--notify-on` 才会改变原策略，原来为 `none` 的批次仍保持静默。更换接收方只影响后续投递，不补发历史通知，也不会中断任务或调整队列。
 
-在批次右上角的「…」菜单打开「批次配置」（或运行 `tarmac edit --batch`），可修改失败策略（`--on-failure`）、通知渠道与接收方（`--notify`）、通知策略（`--notify-on`）、智能合并窗口（`--notify-debounce`）和批次项目目录（`--project-dir`，仅影响之后追加且未指定目录的任务）。只改通知策略并保留接收方，可运行 `tarmac edit --batch --notify-on batch_only <batch_id>`。
+在批次右上角的「…」菜单打开「批次配置」（或运行 `tarmac edit --batch`），可修改批次优先级（`--priority`）、失败策略（`--on-failure`）、通知渠道与接收方（`--notify`）、通知策略（`--notify-on`）、智能合并窗口（`--notify-debounce`）和批次项目目录（`--project-dir`，仅影响之后追加且未指定目录的任务）。只改通知策略并保留接收方，可运行 `tarmac edit --batch --notify-on batch_only <batch_id>`。
 
 ## 调整排队顺序
 
@@ -82,6 +82,16 @@ tarmac reorder --batch --front <batch_id>       # 整批移至队首
 ```
 
 用 `--back` 可以移至队尾。整批移动保留批内顺序，只影响当前还在控制器等待派发的任务。运行中的任务继续执行。排在前面的任务仍需满足依赖和资源要求。
+
+如果希望某一批长期避让其他普通批次（包括之后新提交的批次），可以设置负优先级（默认 `0`，负数低优，正数高优）：
+
+```sh
+tarmac run --priority -10 -b sweep -- uv run python train.py
+tarmac submit --priority -10 sweep.yaml
+tarmac edit --batch --priority -10 <batch_id>
+```
+
+后续向该批次追加且未指定 `--priority` 的任务会自动继承批次优先级；修改批次优先级会同步更新该批所有尚未派发的排队任务。
 
 ## 暂停与恢复批次
 

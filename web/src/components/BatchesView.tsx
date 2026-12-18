@@ -300,6 +300,16 @@ export function BatchesView({
                           {t.status.paused}
                         </Badge>
                       )}
+                      {!!batch.priority && !batch.archived && (
+                        <Badge
+                          variant={batch.priority < 0 ? 'muted' : 'info'}
+                          className="shrink-0 px-1.5 py-0 font-mono text-[10px] tabular-nums"
+                        >
+                          {interpolate(t.batches.priorityBadge, {
+                            n: batch.priority > 0 ? `+${batch.priority}` : batch.priority,
+                          })}
+                        </Badge>
+                      )}
                     </div>
                     <div className="flex items-center gap-0.5 @min-[460px]:gap-1 @min-[820px]:order-last">
                       <Hint text={t.batches.compareTooltip}>

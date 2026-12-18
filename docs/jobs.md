@@ -69,7 +69,7 @@ tarmac show --batch <batch_id>
 
 For another session, replace `--notify-self` with `--notify orca:<session-id>` or `--notify paseo:<agent-id>`. Check `batch.notifier_ref` and `batch.notify_on`. The policy stays unchanged, including `none`, unless you specify `--notify-on`. The change affects future deliveries only. Running jobs continue and queued jobs keep their positions.
 
-Open **Batch settings** from the batch **…** menu (or use `tarmac edit --batch`) to edit failure handling (`--on-failure`), the notification channel/recipient (`--notify`), policy (`--notify-on`), smart alert window (`--notify-debounce`), and project directory (`--project-dir`, applied to future appends without an explicit directory). Use `tarmac edit --batch --notify-on batch_only <batch_id>` to change just the policy and keep the recipient.
+Open **Batch settings** from the batch **…** menu (or use `tarmac edit --batch`) to edit batch priority (`--priority`), failure handling (`--on-failure`), the notification channel/recipient (`--notify`), policy (`--notify-on`), smart alert window (`--notify-debounce`), and project directory (`--project-dir`, applied to future appends without an explicit directory). Use `tarmac edit --batch --notify-on batch_only <batch_id>` to change just the policy and keep the recipient.
 
 ## Change queue order
 
@@ -82,6 +82,16 @@ tarmac reorder --batch --front <batch_id>       # move the batch to the front
 ```
 
 Use `--back` to move to the end. A batch move preserves internal order and affects only jobs currently awaiting dispatch. Running jobs continue. Dependencies and resource requirements still apply.
+
+For a background batch that should keep yielding to future normal batches, set a negative priority (default is `0`; negative is lower, positive is higher):
+
+```sh
+tarmac run --priority -10 -b sweep -- uv run python train.py
+tarmac submit --priority -10 sweep.yaml
+tarmac edit --batch --priority -10 <batch_id>
+```
+
+Jobs appended later without `--priority` inherit the batch's priority. Changing a batch's priority updates all queued jobs awaiting dispatch in that batch.
 
 ## Pause and resume a batch
 
