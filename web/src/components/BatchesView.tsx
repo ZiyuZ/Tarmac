@@ -459,6 +459,16 @@ export function BatchesView({
                                       {job.name}
                                     </button>
                                     {running && !!batch.ttl_sec && <TemporaryBadge batch={batch} />}
+                                    {!isTerminalStatus(job.status) && job.priority !== (batch.priority ?? 0) && (
+                                      <Badge
+                                        variant={job.priority < 0 ? 'muted' : job.priority > 0 ? 'info' : 'default'}
+                                        className="shrink-0 rounded px-1.5 py-0 font-mono text-[10px] tabular-nums"
+                                      >
+                                        {interpolate(t.batches.priorityBadge, {
+                                          n: job.priority > 0 ? `+${job.priority}` : job.priority,
+                                        })}
+                                      </Badge>
+                                    )}
                                     {oom && (
                                       <Badge variant="destructive" className="shrink-0 rounded px-1.5 py-0 text-[10px] @max-[420px]:px-1">
                                         <AlertTriangle className="h-3 w-3" />

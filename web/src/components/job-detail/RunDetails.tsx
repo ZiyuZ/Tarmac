@@ -57,6 +57,8 @@ export function RunDetails({ job, nodes, selectedRevision, onRefresh, purgePendi
             </dd>
             <dt>{t.jobDetail.attempt}</dt>
             <dd className="tabular-nums">{job.attempt || '—'}</dd>
+            <dt>{t.newJob.priority}</dt>
+            <dd className="font-mono tabular-nums">{job.priority > 0 ? `+${job.priority}` : job.priority}</dd>
             <dt>{t.newJob.maxRetries}</dt>
             <dd className="tabular-nums">{job.max_retries}</dd>
             {!!job.started_at && (

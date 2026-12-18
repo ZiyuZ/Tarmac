@@ -20,6 +20,7 @@ import { LogsPanel } from './job-detail/LogsPanel';
 import { MessagesPanel } from './job-detail/MessagesPanel';
 import { MetricsPanel } from './job-detail/MetricsPanel';
 import { JobStatusBadge } from './StatusBadge';
+import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Card } from './ui/card';
 import { ProgressBar } from './ui/progress';
@@ -114,6 +115,16 @@ export function JobDetailView({ job, nodes, batch, connected, onClose, onCopyJob
                 {job.name}
               </h2>
               {!!batch?.ttl_sec && <TemporaryBadge batch={batch} />}
+              {job.priority !== 0 && (
+                <Badge
+                  variant={job.priority < 0 ? 'muted' : 'info'}
+                  className="shrink-0 px-1.5 py-0 font-mono text-[10px] tabular-nums"
+                >
+                  {interpolate(t.batches.priorityBadge, {
+                    n: job.priority > 0 ? `+${job.priority}` : job.priority,
+                  })}
+                </Badge>
+              )}
             </div>
             <div className="col-span-2 row-start-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[var(--text-muted)] empty:hidden">
               <JobActivity job={job} node={node} connected={connected} />
