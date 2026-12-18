@@ -28,6 +28,7 @@ const resourceUsage = `Usage:
 
 Managed files:
   tarmac resource put      --node ID [scope] <local_file_or_dir> [path]
+  tarmac resource promote  [scope] <job_id> <job_output_subpath> [name]
   tarmac resource get      --node ID [scope] <path> [local_dest]
   tarmac resource mkdir    --node ID [scope] [path]
   tarmac resource rm       --node ID [scope] --yes <path>
@@ -55,7 +56,7 @@ func cmdResource(args []string, stdout, stderr io.Writer) error {
 	case "-h", "--help", "help":
 		fmt.Fprintln(stdout, resourceUsage)
 		return nil
-	case "ls", "path", "projects", "put", "get", "mkdir", "rm", "add", "unlink":
+	case "ls", "path", "projects", "put", "promote", "get", "mkdir", "rm", "add", "unlink":
 	default:
 		return fmt.Errorf("unknown resource subcommand: %s", action)
 	}
@@ -70,7 +71,9 @@ func cmdResource(args []string, stdout, stderr io.Writer) error {
 	out := resourceOutput{w: stdout}
 	fs.StringVar(&address, "address", "", "Controller URL")
 	fs.StringVar(&address, "a", "", "Shorthand for --address")
-	fs.StringVar(&node, "node", "", "Target node ID (required)")
+	if action != "promote" {
+		fs.StringVar(&node, "node", "", "Target node ID (required)")
+	}
 	fs.BoolVar(&out.text, "text", false, "Human-readable text output")
 	fs.BoolVar(&out.text, "t", false, "Shorthand for --text")
 	if action != "projects" {
@@ -100,11 +103,43 @@ func cmdResource(args []string, stdout, stderr io.Writer) error {
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
-	if strings.TrimSpace(node) == "" {
+	if action != "promote" && strings.TrimSpace(node) == "" {
 		return fmt.Errorf("--node is required")
 	}
 	if shared && project != "" {
 		return fmt.Errorf("--project and --shared cannot be combined")
+	}
+	if action == "promote" {
+		if fs.NArg() < 2 || fs.NArg() > 3 || strings.TrimSpace(fs.Arg(0)) == "" || strings.TrimSpace(fs.Arg(1)) == "" || (fs.NArg() == 3 && strings.TrimSpace(fs.Arg(2)) == "") {
+			return errors.New("usage: tarmac resource promote [--project NAME|--shared] [-t] <job_id> <job_output_subpath> [name]")
+		}
+		scope := "project"
+		if shared {
+			scope = "shared"
+		}
+		dest := ""
+		if fs.NArg() == 3 {
+			dest = fs.Arg(2)
+		}
+		var result model.PromoteResourceResponse
+		payload := map[string]string{
+			"source_path": fs.Arg(1),
+			"dest_path":   dest,
+			"scope":       scope,
+			"project":     project,
+		}
+		if _, _, err := newAPIClient(address).doJSON(context.Background(), http.MethodPost, "/api/jobs/"+url.PathEscape(fs.Arg(0))+"/promote-resource", payload, &result); err != nil {
+			return err
+		}
+		if out.text {
+			targetScope := result.Scope
+			if result.Project != "" {
+				targetScope = "project:" + result.Project
+			}
+			_, err := fmt.Fprintf(out.w, "Promoted %s:%s -> %s (%s): %s (%d bytes)\n", fs.Arg(0), fs.Arg(1), result.Node, targetScope, result.Name, result.SizeBytes)
+			return err
+		}
+		return json.NewEncoder(out.w).Encode(result)
 	}
 	if all && (!external || shared || project != "" || out.paths) {
 		return errors.New("--all requires --external and cannot be combined with --project, --shared, or --paths")

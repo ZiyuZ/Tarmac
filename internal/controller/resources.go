@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ZiyuZ/Tarmac/internal/model"
+	"github.com/ZiyuZ/Tarmac/internal/syncer"
 )
 
 func resourceRoot(kind model.NodeKind, current string, value *string) (string, error) {
@@ -187,4 +188,116 @@ func (c *Controller) handleExternalResources(w http.ResponseWriter, r *http.Requ
 	}
 	c.storage.invalidate(node)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (c *Controller) handlePromoteResource(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var body struct {
+		SourcePath string `json:"source_path"`
+		DestPath   string `json:"dest_path"`
+		Scope      string `json:"scope"`
+		Project    string `json:"project"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&body) != nil || dec.Decode(new(any)) != io.EOF {
+		writeJSONError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	sourcePath := strings.TrimSpace(strings.TrimPrefix(body.SourcePath, "./"))
+	if !model.ValidResourcePath(sourcePath) {
+		writeJSONError(w, http.StatusBadRequest, "invalid source_path")
+		return
+	}
+	destPath := strings.TrimSpace(body.DestPath)
+	if destPath == "" {
+		destPath = path.Base(sourcePath)
+	}
+	if !model.ValidResourcePath(destPath) {
+		writeJSONError(w, http.StatusBadRequest, "invalid dest_path")
+		return
+	}
+	scope := strings.TrimSpace(body.Scope)
+	if scope == "" {
+		scope = "project"
+	}
+	project := strings.TrimSpace(body.Project)
+	if scope == "shared" && project != "" {
+		writeJSONError(w, http.StatusBadRequest, "project cannot be set for shared scope")
+		return
+	}
+	if scope != "project" && scope != "shared" {
+		writeJSONError(w, http.StatusBadRequest, "scope must be project or shared")
+		return
+	}
+
+	ctx := r.Context()
+	job, err := c.store.GetJob(ctx, id)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if job.AssignedNode == "" || job.OutputDir == "" {
+		writeJSONError(w, http.StatusBadRequest, "job has no output directory on a node")
+		return
+	}
+	if scope == "project" {
+		if project == "" {
+			project = syncer.ResolveProjectName(job.WorkDir)
+		}
+		if !model.ValidProjectName(project) {
+			writeJSONError(w, http.StatusBadRequest, "invalid project name")
+			return
+		}
+	}
+	node, err := c.store.GetNode(ctx, job.AssignedNode)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	client, storageID, err := c.resourceWorker(ctx, node.ID, requireReadyWorker)
+	if err != nil {
+		writeResourceFailure(w, err)
+		return
+	}
+
+	lock := c.resourceLock(node.ID)
+	lock.RLock()
+	defer lock.RUnlock()
+
+	topName, _, _ := strings.Cut(destPath, "/")
+	refProject := project
+	if scope == "shared" {
+		refProject = ""
+	}
+	refs, err := c.store.ListExternalResources(ctx, node.ID, &refProject)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	for _, ref := range refs {
+		if ref.Name == topName {
+			writeJSONError(w, http.StatusConflict, "this name is already registered in the same scope")
+			return
+		}
+	}
+
+	promoteCtx, cancel := context.WithTimeout(ctx, 15*time.Minute)
+	defer cancel()
+	result, err := client.PromoteResource(promoteCtx, model.PromoteResourceRequest{
+		StorageID:    storageID,
+		ResourceRoot: node.ResourceRoot,
+		Scope:        scope,
+		Project:      project,
+		OutputDir:    job.OutputDir,
+		SourcePath:   sourcePath,
+		DestPath:     destPath,
+	})
+	if err != nil {
+		writeResourceFailure(w, err)
+		return
+	}
+	c.storage.invalidate(node.ID)
+	result.Node = node.ID
+	writeJSON(w, http.StatusOK, result)
 }

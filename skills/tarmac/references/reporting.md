@@ -7,6 +7,7 @@ The worker injects these environment variables into every job process:
 - `TARMAC_RESOURCES`: JSON object mapping visible resource names to absolute node paths (see [resources](resources.md)). In Python, use `resources.path("imagenet") / "train"` or `resources["imagenet"]` (missing names raise `KeyError`; `resources.get("imagenet")` returns `None`).
 - `TARMAC_PROJECT_RESOURCES_DIR` and `TARMAC_RESOURCES_DIR`: writable roots for project-scoped and node-shared caches (`resources.project_dir`, `resources.shared_dir`).
 - `TARMAC_OUTPUT_DIR`: persistent job output directory (`job.output_dir`, `job.output(relpath)`; retrievable via `tarmac pull`, reused across retries).
+- `TARMAC_DEPS`: JSON object mapping succeeded upstream dependency job names (from `--after` / `depends_on`) on the same execution node to their absolute output directories (`job.dep_output(name)`, `job.dep_names()`).
 - `TARMAC_ARTIFACTS_DIR`: lightweight deliverables auto-collected on completion (`job.artifacts_dir`, `job.artifact(relpath)`; capped by `artifact_max_mb`, default 100 MB).
 - `TARMAC_REPORT_URL`: per-execution local worker endpoint (`http://127.0.0.1:<port>/report/<exec_id>?token=...`) injected into each job process. It is already bound to this exact attempt (no job ID field is needed in the payload) and must **never be printed to logs**.
 - `TARMAC_REPORT_DIGITS`: significant digits configured at dispatch (`0` = original, default `6`).
@@ -52,6 +53,7 @@ job.result({"best_epoch": 10}, conclusion="Validation loss reached 0.12.")
 - **`job.result(values=None, *, conclusion=None)`**: records `phase="summary"` final metrics, a written conclusion, or both. Non-finite metric keys are skipped safely; the process exit code determines job success.
 - **`job.message(text)`**: records milestone text in the Messages timeline (keep per-item details in logs).
 - **`job.output(relpath)`**: returns a resolved `Path` under `TARMAC_OUTPUT_DIR`, creating parent folders. Use for persistent checkpoints and large run outputs instead of hardcoding node paths in CLI flags.
+- **`job.dep_output(name)`** / **`job.dep_names()`**: look up a succeeded upstream dependency's output directory on the same execution node (`TARMAC_DEPS`, raises `KeyError` if absent or on another node).
 - **`job.artifact(relpath)`**: returns a resolved `Path` under `TARMAC_ARTIFACTS_DIR`, creating parent folders. Put large checkpoints in `job.output()` / `TARMAC_OUTPUT_DIR` instead.
 - **`runtime`** (`from tarmac import runtime`): read `runtime.enabled`, `runtime.node_id`, `runtime.project`, `runtime.gpus`, and `runtime.tmp_dir` (auto-cleaned scratch dir on the node data disk).
 - **`resources`** (`from tarmac import resources`): read `resources.path(name)` (or `resources[name]`), `resources.get(name, default=None)`, `resources.names()`, `resources.project_dir`, and `resources.shared_dir`.

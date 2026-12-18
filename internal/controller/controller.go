@@ -893,6 +893,36 @@ func (c *Controller) reserveJob(ctx context.Context, candidate *model.Job, plan 
 	return job, nil
 }
 
+// resolveDepOutputs returns a map of upstream dependency job name (or job ID on
+// cross-batch name collisions) to its output directory when it ran on the same node.
+func (c *Controller) resolveDepOutputs(ctx context.Context, job *model.Job, nodeID string) map[string]string {
+	if len(job.DependsOn) == 0 {
+		return nil
+	}
+	var sameNode []*model.Job
+	nameCounts := make(map[string]int, len(job.DependsOn))
+	for _, depID := range job.DependsOn {
+		dep, err := c.store.GetJob(ctx, depID)
+		if err != nil || dep.Status != model.JobStatusSucceeded || dep.AssignedNode != nodeID || dep.OutputDir == "" {
+			continue
+		}
+		sameNode = append(sameNode, dep)
+		nameCounts[dep.Name]++
+	}
+	if len(sameNode) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(sameNode))
+	for _, dep := range sameNode {
+		key := dep.Name
+		if key == "" || nameCounts[key] > 1 {
+			key = dep.ID
+		}
+		out[key] = dep.OutputDir
+	}
+	return out
+}
+
 func (c *Controller) dispatchJob(ctx context.Context, candidate *model.Job, plan *placement) error {
 	node, gpus := plan.node, plan.gpus
 	client, ok := c.transport.Client(node.ID)
@@ -976,6 +1006,8 @@ func (c *Controller) dispatchJob(ctx context.Context, candidate *model.Job, plan
 		mergedEnv[k] = v
 	}
 
+	depOutputs := c.resolveDepOutputs(ctx, job, node.ID)
+
 	request := model.WorkerExecRequest{
 		ReportSignificantDigits: c.getSettings().ReportSignificantDigits,
 
@@ -995,6 +1027,7 @@ func (c *Controller) dispatchJob(ctx context.Context, candidate *model.Job, plan
 		GPUs:         gpus,
 		OutputDir:    outputDir,
 		ArtifactsDir: filepath.Join(outputDir, "artifacts"),
+		DepOutputs:   depOutputs,
 	}
 	// Snapshot the selected node's references after sync, without persisting
 	// machine-specific paths in the submitted job or carrying them into retries.

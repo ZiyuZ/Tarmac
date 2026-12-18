@@ -40,6 +40,7 @@ func cmdEdit(args []string, stdout, stderr io.Writer) error {
 	onFailure := fs.String("on-failure", "", "Batch failure policy (continue|stop_batch, requires --batch)")
 	projectDir := fs.String("project-dir", "", "Batch project directory (requires --batch)")
 	notifyDebounce := fs.Int("notify-debounce", 0, "Batch failure notification debounce seconds (requires --batch)")
+	allowHostPaths := fs.Bool("allow-host-paths", false, "Allow user home or mount paths (/home, /Users, /mnt, ~/) in command arguments")
 	var clearTTL bool
 	fs.Func("ttl", "Use --batch --ttl 0 to return a temporary batch to global retention", func(raw string) error {
 		if raw != "0" {
@@ -78,6 +79,9 @@ func cmdEdit(args []string, stdout, stderr io.Writer) error {
 	})
 	if fs.NArg() > 1 {
 		opts.Command = fs.Args()[2:]
+		if err := checkCommandHostPaths(opts.Command, *allowHostPaths); err != nil {
+			return err
+		}
 	}
 	if *batch {
 		if !opts.Empty() || len(flags.env) != 0 {

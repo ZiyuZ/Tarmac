@@ -86,19 +86,26 @@ def _subpath(base: Path, name: str, label: str) -> Path:
     return path
 
 
-def _resource_paths(raw: str) -> dict[str, Path]:
+def _path_map(raw: str, env_name: str) -> dict[str, Path]:
     if not raw.strip():
         return {}
     try:
         paths = json.loads(raw)
     except json.JSONDecodeError as exc:
-        raise ValueError("TARMAC_RESOURCES must be a JSON object") from exc
+        raise ValueError(f"{env_name} must be a JSON object") from exc
     if not isinstance(paths, dict) or any(
-        not name.strip() or not isinstance(path, str) or not Path(path).is_absolute()
+        not isinstance(name, str)
+        or not name.strip()
+        or not isinstance(path, str)
+        or not Path(path).is_absolute()
         for name, path in paths.items()
     ):
-        raise ValueError("TARMAC_RESOURCES must map names to absolute paths")
+        raise ValueError(f"{env_name} must map names to absolute paths")
     return {name: Path(path) for name, path in paths.items()}
+
+
+def _resource_paths(raw: str) -> dict[str, Path]:
+    return _path_map(raw, "TARMAC_RESOURCES")
 
 
 def _parse_digits(raw: str | None) -> int:
@@ -387,6 +394,7 @@ class Job:
         self.artifacts_dir = Path(
             os.getenv("TARMAC_ARTIFACTS_DIR") or self.output_dir / "artifacts"
         )
+        self._deps = _path_map(os.getenv("TARMAC_DEPS", ""), "TARMAC_DEPS")
         self._url = os.getenv("TARMAC_REPORT_URL", "").strip()
         self.enabled = bool(self._url)
         self._report_digits = (
@@ -588,6 +596,20 @@ class Job:
     def artifact(self, name: str) -> Path:
         """Return a path inside the artifact directory, creating parent folders."""
         return _subpath(self.artifacts_dir, name, "artifact")
+
+    def dep_output(self, name: str) -> Path:
+        """Look up an upstream dependency job's output directory on this node."""
+        name = _text(name, "dependency name")
+        try:
+            return self._deps[name]
+        except KeyError:
+            raise KeyError(
+                f"dependency {name!r} is missing from TARMAC_DEPS (must be a succeeded dependency on this node)"
+            ) from None
+
+    def dep_names(self) -> tuple[str, ...]:
+        """Return upstream dependency names whose outputs are available on this node."""
+        return tuple(sorted(self._deps))
 
     def log(
         self,

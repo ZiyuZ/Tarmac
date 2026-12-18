@@ -231,6 +231,7 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("GET /status", s.withAuth(s.handleStatus))
 	mux.HandleFunc("POST /resources/resolve", s.withAuth(s.handleResolveResources))
 	mux.HandleFunc("POST /resources/delete-source", s.withAuth(s.handleDeleteSource))
+	mux.HandleFunc("POST /resources/promote", s.withAuth(s.handlePromoteResource))
 	mux.HandleFunc("POST /storage", s.withAuth(s.handleStorage))
 	mux.HandleFunc("POST /purge", s.withAuth(s.handlePurgeOutput))
 	mux.HandleFunc("POST /exec", s.withAuth(s.handleExec))
@@ -409,6 +410,18 @@ func (s *Server) handleExec(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		req.WorkDir = workDir
+	}
+	if len(req.DepOutputs) > 0 {
+		resolvedDeps := make(map[string]string, len(req.DepOutputs))
+		for depName, rawDir := range req.DepOutputs {
+			depDir, err := s.resolveWorkerPath(caller, rawDir)
+			if err != nil {
+				writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid dep_outputs[%q]: %v", depName, err))
+				return
+			}
+			resolvedDeps[depName] = depDir
+		}
+		req.DepOutputs = resolvedDeps
 	}
 
 	s.resourceMu.RLock()
@@ -757,6 +770,11 @@ func buildEnv(req model.WorkerExecRequest, listenAddr, pythonDir, tmpDir, report
 	envMap["TARMAC_GPUS"] = strconv.Itoa(len(req.GPUs))
 	envMap["TARMAC_OUTPUT_DIR"] = req.OutputDir
 	envMap["TARMAC_ARTIFACTS_DIR"] = req.ArtifactsDir
+	if len(req.DepOutputs) > 0 {
+		if data, err := json.Marshal(req.DepOutputs); err == nil {
+			envMap["TARMAC_DEPS"] = string(data)
+		}
+	}
 	if tmpDir != "" {
 		envMap["TARMAC_TMPDIR"] = tmpDir
 	}

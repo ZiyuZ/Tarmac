@@ -21,6 +21,7 @@ type WorkerClient interface {
 	BaseURL() string
 	ResolveResources(context.Context, model.ResolveResourcesRequest) (model.ResourceResolution, error)
 	DeleteSource(context.Context, model.DeleteSourceRequest) (model.DeleteSourceResponse, error)
+	PromoteResource(context.Context, model.PromoteResourceRequest) (model.PromoteResourceResponse, error)
 	ScanStorage(context.Context, model.WorkerStorageRequest) (model.WorkerStorageResponse, error)
 	Resources(ctx context.Context, method string, query url.Values, body io.Reader, length int64) (*http.Response, error)
 	Health(ctx context.Context) (*model.WorkerHealthResponse, error)
@@ -386,5 +387,13 @@ func (c *HTTPWorkerClient) DeleteSource(ctx context.Context, req model.DeleteSou
 	client := *c
 	client.client = c.streamClient
 	err := client.doJSON(ctx, http.MethodPost, "/resources/delete-source", req, &result)
+	return result, err
+}
+
+func (c *HTTPWorkerClient) PromoteResource(ctx context.Context, req model.PromoteResourceRequest) (model.PromoteResourceResponse, error) {
+	var result model.PromoteResourceResponse
+	client := *c
+	client.client = c.streamClient
+	err := client.doJSON(ctx, http.MethodPost, "/resources/promote", req, &result)
 	return result, err
 }

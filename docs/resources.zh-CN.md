@@ -31,6 +31,7 @@ train = resources.path("imagenet") / "train"
 
 ```sh
 tarmac resource put --node worker-01 ../data/events.csv events-v1.csv
+tarmac resource promote <job_id> checkpoints/best.pt base-ckpt.pt
 tarmac resource add --node worker-01 imagenet /datasets/imagenet
 tarmac resource add --node worker-01 --shared bert /models/bert
 ```

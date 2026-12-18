@@ -35,6 +35,8 @@ Job identity, outputs and delivery
   job.output_dir, job.artifacts_dir
   job.output(name)
   job.artifact(name)
+  job.dep_output(name)          Upstream dependency output dir on this node (TARMAC_DEPS)
+  job.dep_names()               Sorted tuple of available upstream dependency names
   job.log(message, fields=None, *, level="INFO", logger="job")
   LogHandler(level=0)           from tarmac import LogHandler
   job.flush(timeout=None)

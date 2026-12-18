@@ -72,6 +72,7 @@ func (c *Controller) routes() http.Handler {
 	mux.HandleFunc("GET /api/results/{id}", c.handleResult)
 	mux.HandleFunc("GET /api/compare", c.handleCompare)
 	mux.HandleFunc("GET /api/jobs/{id}/diagnose", c.handleDiagnose)
+	mux.HandleFunc("POST /api/jobs/{id}/promote-resource", c.handlePromoteResource)
 
 	// Jobs
 	mux.HandleFunc("POST /api/jobs", c.handleCreateJob)

@@ -191,9 +191,30 @@ class TarmacTest(unittest.TestCase):
         )
         self.run_job(
             """
+            from pathlib import Path
+            assert job.dep_names() == ("prep", "train")
+            assert job.dep_output("train") / "best.pt" == Path("/data/jobs/b/train/best.pt").absolute()
+            try:
+                job.dep_output("missing")
+            except KeyError as exc:
+                assert "missing" in str(exc) and "TARMAC_DEPS" in str(exc)
+            else:
+                raise AssertionError("missing dep did not raise")
+            """,
+            TARMAC_DEPS=json.dumps(
+                {
+                    "train": str(Path("/data/jobs/b/train").absolute()),
+                    "prep": str(Path("/data/jobs/b/prep").absolute()),
+                }
+            ),
+            TARMAC_REPORT_URL="",
+        )
+        self.run_job(
+            """
             assert resources.project_dir is None
             assert resources.shared_dir is None
             assert resources.names() == () and len(resources) == 0
+            assert job.dep_names() == ()
             assert runtime.node_id == "" and runtime.project == "" and runtime.gpus == 0 and runtime.tmp_dir is None
             assert job.attempt == 0 and job.execution_id == ""
             try:

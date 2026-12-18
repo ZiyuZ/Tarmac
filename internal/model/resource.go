@@ -117,3 +117,23 @@ type DeleteSourceResponse struct {
 	IsDir       bool   `json:"is_dir"`
 	Removed     bool   `json:"removed,omitempty"`
 }
+
+type PromoteResourceRequest struct {
+	StorageID    string `json:"storage_id"`
+	ResourceRoot string `json:"resource_root,omitempty"`
+	Scope        string `json:"scope"`
+	Project      string `json:"project,omitempty"`
+	OutputDir    string `json:"output_dir"`
+	SourcePath   string `json:"source_path"`
+	DestPath     string `json:"dest_path"`
+}
+
+type PromoteResourceResponse struct {
+	Node      string `json:"node,omitempty"`
+	Scope     string `json:"scope"`
+	Project   string `json:"project,omitempty"`
+	Name      string `json:"name"`
+	Path      string `json:"path"`
+	IsDir     bool   `json:"is_dir"`
+	SizeBytes int64  `json:"size_bytes"`
+}

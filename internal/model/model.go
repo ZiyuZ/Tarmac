@@ -532,6 +532,7 @@ type WorkerExecRequest struct {
 	GPUs         []string          `json:"gpus,omitempty"`
 	OutputDir    string            `json:"output_dir"`
 	ArtifactsDir string            `json:"artifacts_dir,omitempty"`
+	DepOutputs   map[string]string `json:"dep_outputs,omitempty"`
 }
 
 // WorkerExecResponse is returned by POST /exec.

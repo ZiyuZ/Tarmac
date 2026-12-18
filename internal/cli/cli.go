@@ -389,6 +389,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 	retention := addRetentionFlags(fs)
 	callback := addSubmissionCallbacks(fs, "tarmac run [flags] -- command ...", "tarmac run --notify-self -- uv run python train.py")
 	onFailure := fs.String("on-failure", "", "Batch failure policy (continue|stop_batch, default from controller)")
+	allowHostPaths := fs.Bool("allow-host-paths", false, "Allow user home or mount paths (/home, /Users, /mnt, ~/) in command arguments")
 	textOut := fs.Bool("text", false, "Human-readable submission receipt (default: JSON)")
 	fs.BoolVar(textOut, "t", false, "Shorthand for --text")
 
@@ -401,6 +402,9 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 	}
 	if len(cmdArgs) == 0 {
 		return fmt.Errorf("command is required (e.g. tarmac run -- ./run.sh)")
+	}
+	if err := checkCommandHostPaths(cmdArgs, *allowHostPaths); err != nil {
+		return err
 	}
 
 	notifyRef, notifyOn, err := callback.resolve("", "")
@@ -515,6 +519,7 @@ the file's project_dir, then the stored batch directory. Appending keeps the bat
 Set work_dir: "" to skip project sync for a job.`, "tarmac submit --notify-self batch.yaml")
 	address := fs.String("address", "", "Controller URL")
 	fs.StringVar(address, "a", "", "Shorthand for --address")
+	allowHostPaths := fs.Bool("allow-host-paths", false, "Allow user home or mount paths (/home, /Users, /mnt, ~/) in job commands")
 	textOut := fs.Bool("text", false, "Human-readable submission receipt (default: JSON)")
 	fs.BoolVar(textOut, "t", false, "Shorthand for --text")
 	if err := fs.Parse(args); err != nil {
@@ -539,6 +544,15 @@ Set work_dir: "" to skip project sync for a job.`, "tarmac submit --notify-self 
 	doc, err := parseBatchSubmitDoc(data)
 	if err != nil {
 		return err
+	}
+	for i, j := range doc.Jobs {
+		if err := checkCommandHostPaths(j.Command, *allowHostPaths); err != nil {
+			label := j.Name
+			if label == "" {
+				label = fmt.Sprintf("jobs[%d]", i)
+			}
+			return fmt.Errorf("%s: %w", label, err)
+		}
 	}
 	doc.TTLSec, err = retention.resolve(doc.TTLSec)
 	if err != nil {

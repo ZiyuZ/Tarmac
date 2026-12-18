@@ -122,7 +122,36 @@ job.artifact("results/score.txt").write_text("0.9", encoding="utf-8")
 				t.Fatalf("message history: %s", data)
 			}
 		}
-		return
+		// Downstream dependent job on the same node should receive upstream output via TARMAC_DEPS / job.dep_output.
+		evalScript := `from tarmac import job
+assert job.dep_names() == ("example",)
+state = (job.dep_output("example") / "checkpoints/state.txt").read_text(encoding="utf-8")
+assert state
+job.result({"upstream_ok": 1}, conclusion="Verified dep_output")
+`
+		code, data = doJSONReq(t, "POST", env.baseURL+"/api/jobs", map[string]any{
+			"batch_id": "sdk", "name": "eval", "work_dir": projectDir, "node": "local",
+			"depends_on": []string{j.ID}, "inject_python": true, "command": []string{py, "-c", evalScript}, "max_retries": 0,
+		})
+		var evalJob model.Job
+		if code != http.StatusCreated || json.Unmarshal(data, &evalJob) != nil {
+			t.Fatalf("submit eval: %d %s", code, data)
+		}
+		for evalDeadline := time.Now().Add(6 * time.Second); time.Now().Before(evalDeadline); time.Sleep(30 * time.Millisecond) {
+			ej, err := env.store.GetJob(t.Context(), evalJob.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !ej.Status.IsTerminal() {
+				continue
+			}
+			if ej.Status != model.JobStatusSucceeded {
+				_, logs := doJSONReq(t, "GET", env.baseURL+"/api/jobs/"+evalJob.ID+"/logs", nil)
+				t.Fatalf("eval job failed: %+v logs: %s", ej, logs)
+			}
+			return
+		}
+		t.Fatal("eval job did not finish")
 	}
 	t.Fatal("job did not finish")
 }
