@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  externalURL, resourceRows, resourceExpression, resourceURL, validExternalPath, validResourceName,
+  externalURL, filterResourceRows, resourceRows, resourceExpression, resourceURL, validExternalPath, validResourceName,
 } from '../src/resources.ts';
 
 const project = (...parts) => ({ node: 'gpu#1', scope: 'project', parts });
@@ -85,12 +85,12 @@ test('projects with only references appear once, without fictitious file metadat
   const rows = resourceRows(project(), [vision], references);
   assert.deepEqual(rows, [{ name: 'shared' }, { name: 'vision', managed: vision }]);
   assert.deepEqual(resourceRows(project(), [], references).map(row => row.name), ['shared', 'vision']);
-  assert.deepEqual(resourceRows(project(), [], references, ' /data/train '), [{ name: 'vision' }]);
-  assert.deepEqual(resourceRows(project(), [], references, 'backup'), []);
+  assert.deepEqual(filterResourceRows(resourceRows(project(), [], references), ' /data/train ', references), [{ name: 'vision' }]);
+  assert.deepEqual(filterResourceRows(rows, 'backup', references), []);
 });
 
 test('references belong only to their own root, including a project named shared', () => {
-  const refs = (loc, query) => resourceRows(loc, [], references, query).map(row => row.reference);
+  const refs = (loc, query) => filterResourceRows(resourceRows(loc, [], references), query).map(row => row.reference);
   assert.deepEqual(refs(project('shared')), [references[0], references[3]]);
   assert.deepEqual(refs(shared()), [references[1]]);
   assert.deepEqual(refs(project('vision'), 'INP'), [references[2]]);
@@ -108,5 +108,8 @@ test('folders sort first and references never inherit managed file actions or to
     { name: 'Checkpoint', managed: file },
     { name: 'Checkpoint', reference: references[1] },
   ]);
-  assert.deepEqual(resourceRows(shared(), [file, folder], references, 'models'), [rows[0]]);
+  assert.equal(filterResourceRows(rows, '  '), rows);
+  assert.deepEqual(filterResourceRows(rows, 'models'), [rows[0]]);
+  assert.deepEqual(filterResourceRows(rows, 'checkpoint'), rows.slice(1));
+  assert.deepEqual(filterResourceRows(rows, 'backup'), [rows[2]]);
 });

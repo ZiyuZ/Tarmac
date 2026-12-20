@@ -1,8 +1,8 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ChevronRight, Copy, FolderPlus, HardDrive, Link2, LoaderCircle, RefreshCw, Search, Server, Upload, X } from 'lucide-react';
 import { api } from '../api';
 import { interpolate, useI18n } from '../i18n';
-import { resourceExpression, resourceRows, type ExternalRegistration, type ExternalResource, type ResourceEntry, type ResourceLocation } from '../resources';
+import { filterResourceRows, resourceExpression, resourceRows, type ExternalRegistration, type ExternalResource, type ResourceEntry, type ResourceLocation } from '../resources';
 import type { Node } from '../types';
 import { ExternalDialog } from './resources/ExternalDialog';
 import { FolderDialog } from './resources/FolderDialog';
@@ -73,8 +73,11 @@ function ResourceBrowser({ node, nodes, select, onOpenJob }: {
   const [search, setSearch] = useState('');
   const fileInput = useRef<HTMLInputElement>(null);
   const referenceActions = useReferenceActions(node, mutate, setBusy);
-  const rows = resourceRows(location, current?.entries ?? [], references?.entries ?? []);
-  const visible = search ? resourceRows(location, current?.entries ?? [], references?.entries ?? [], search) : rows;
+  const rows = useMemo(
+    () => resourceRows(location, current?.entries ?? [], references?.entries ?? []),
+    [location, current?.entries, references?.entries],
+  );
+  const visible = filterResourceRows(rows, search, projects ? references?.entries : undefined);
 
   function enter(target: ResourceLocation) {
     setSearch('');
@@ -200,8 +203,8 @@ function ResourceBrowser({ node, nodes, select, onOpenJob }: {
         <Tabs
           className="@max-[360px]:w-full"
           value={sectionTab}
-          onValueChange={(value) => {
-            const next = value as 'project' | 'shared' | 'storage';
+          onValueChange={(next) => {
+            if (next !== 'project' && next !== 'shared' && next !== 'storage') return;
             setSectionTab(next);
             if (next === 'project' || next === 'shared') {
               setControllerStorage(false);

@@ -68,15 +68,12 @@ export interface ResourceRow {
   reference?: ExternalResource;
 }
 
-export function resourceRows(location: ResourceLocation, files: ResourceEntry[], references: ExternalResource[], search = '') {
+export function resourceRows(location: ResourceLocation, files: ResourceEntry[], references: ExternalResource[]) {
   const { scope, parts } = location;
   const project = scope === 'project' ? parts[0] : '';
   const index = project === undefined;
   const root = parts.length === (scope === 'project' ? 1 : 0);
-  const query = search.trim().toLowerCase();
-  const matches = (value: string) => value.toLowerCase().includes(query);
   const rows: ResourceRow[] = files.map(managed => ({ name: managed.name, managed }));
-  const matchingProjects = new Set<string>();
   if (index) {
     const projects = new Set(files.map(file => file.name));
     for (const ref of references) {
@@ -85,7 +82,6 @@ export function resourceRows(location: ResourceLocation, files: ResourceEntry[],
         projects.add(ref.project);
         rows.push({ name: ref.project });
       }
-      if (query && (matches(ref.name) || matches(ref.path))) matchingProjects.add(ref.project);
     }
   } else if (root) {
     for (const ref of references) {
@@ -93,7 +89,17 @@ export function resourceRows(location: ResourceLocation, files: ResourceEntry[],
     }
   }
   const folder = (row: ResourceRow) => index || row.managed?.is_dir;
+  return rows.sort((a, b) => Number(!!folder(b)) - Number(!!folder(a)) || a.name.localeCompare(b.name));
+}
+
+export function filterResourceRows(rows: ResourceRow[], search = '', projectRefs?: ExternalResource[]) {
+  const query = search.trim().toLowerCase();
+  if (!query) return rows;
+  const matches = (value: string) => value.toLowerCase().includes(query);
+  const matchingProjects = new Set<string>();
+  for (const ref of projectRefs ?? []) {
+    if (ref.project && (matches(ref.name) || matches(ref.path))) matchingProjects.add(ref.project);
+  }
   return rows.filter(row => matches(row.name) || matchingProjects.has(row.name) ||
-    (row.reference && matches(row.reference.path)))
-    .sort((a, b) => Number(!!folder(b)) - Number(!!folder(a)) || a.name.localeCompare(b.name));
+    (row.reference && matches(row.reference.path)));
 }
