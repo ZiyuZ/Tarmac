@@ -5,6 +5,7 @@ package model
 type StorageSnapshot struct {
 	Node            string            `json:"node"`
 	ScannedAt       int64             `json:"scanned_at"`
+	Stale           bool              `json:"stale,omitempty"`
 	Jobs            []StorageJob      `json:"jobs"`
 	Resources       []StorageResource `json:"resources"`
 	ExternalScanned bool              `json:"external_scanned"`
@@ -32,6 +33,7 @@ type StorageResource struct {
 	Scope   string `json:"scope"`
 	Project string `json:"project"`
 	Name    string `json:"name"`
+	IsDir   bool   `json:"is_dir,omitempty"`
 	StorageSize
 }
 

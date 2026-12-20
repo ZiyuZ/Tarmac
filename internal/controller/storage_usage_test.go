@@ -111,9 +111,19 @@ func TestStorageOverview(t *testing.T) {
 	if rows := get(""); len(rows) != 2 || rows[1].Resources[2].Bytes != 7 {
 		t.Fatal("offline scan replaced cache")
 	}
+	// Persisted snapshots survive controller restarts.
+	restarted := New(Config{DataDir: env.ctrlDir}, env.store, nil, nil, nil)
+	if len(restarted.storage.entries) != 2 || restarted.storage.entries["local"].snapshot.Resources[2].Bytes != 7 {
+		t.Fatalf("persisted snapshots did not reload: %+v", restarted.storage.entries)
+	}
+	// Purging a batch removes its jobs from snapshots and marks them stale,
+	// without wiping resource measurements.
 	env.ctrl.storage.forgetBatch("b")
-	if len(get("")) != 0 {
+	if len(get("?batch=b")) != 0 {
 		t.Fatal("retained purged batch")
+	}
+	if rows := get("?node=local"); len(rows) != 1 || !rows[0].Stale || len(rows[0].Jobs) != 0 || len(rows[0].Resources) != 3 {
+		t.Fatalf("forgetBatch should keep resources and mark stale: %+v", rows)
 	}
 }
 
@@ -134,7 +144,14 @@ func TestStorageCacheCancellationAndInvalidation(t *testing.T) {
 	old := cache.begin("worker")
 	cache.invalidate("worker")
 	current := cache.begin("worker")
-	if cache.finish("worker", old, snapshot) || cache.entries["worker"] != current {
+	if cache.finish("worker", old, snapshot) || cache.entries["worker"] != current.entry {
 		t.Fatal("stale scan survived node change")
+	}
+	if !cache.finish("worker", current, &model.StorageSnapshot{Node: "worker", ScannedAt: 2}) {
+		t.Fatal("current scan failed")
+	}
+	cache.markStale("worker")
+	if !cache.entries["worker"].snapshot.Stale {
+		t.Fatal("markStale did not set Stale flag")
 	}
 }

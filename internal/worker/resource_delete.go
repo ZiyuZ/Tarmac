@@ -36,8 +36,8 @@ func (s *Server) handleDeleteSource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.resourceMu.Unlock()
-	if s.resourcesBusy("", req.Reference.Project) {
-		writeJSONError(w, 409, "active jobs can still use this resource")
+	if holder, busy := s.resourceBusy("", req.Reference.Path, ""); busy {
+		writeResourceError(w, resourceBusyError(holder))
 		return
 	}
 	result, err := s.deleteSource(r, req)

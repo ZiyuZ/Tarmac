@@ -75,9 +75,6 @@ func (s *Server) serveResources(w http.ResponseWriter, r *http.Request) error {
 			return fmt.Errorf("%w: resource transfer in progress", model.ErrConflict)
 		}
 		defer s.resourceMu.Unlock()
-		if s.resourcesBusy(owner, project) {
-			return fmt.Errorf("%w: active jobs can still use these resources", model.ErrConflict)
-		}
 	} else if put || download {
 		s.resourceMu.RLock()
 		defer s.resourceMu.RUnlock()
@@ -156,8 +153,12 @@ func (s *Server) serveResources(w http.ResponseWriter, r *http.Request) error {
 	case put:
 		err = s.importResource(root, name, r.Body, archive)
 	case del:
-		if q.Get("token") != s.resourceToken(owner, filepath.Join(root.Name(), name), info) {
+		targetPath := filepath.Join(root.Name(), name)
+		if q.Get("token") != s.resourceToken(owner, targetPath, info) {
 			return fmt.Errorf("%w: refresh before deleting a changed resource", model.ErrConflict)
+		}
+		if holder, busy := s.resourceBusy(owner, targetPath, root.Name()); busy {
+			return resourceBusyError(holder)
 		}
 		err = root.RemoveAll(name)
 	}
@@ -213,18 +214,4 @@ func (s *Server) resourceEntries(ctx context.Context, owner string, root *os.Roo
 // metadata. A stale browser must not delete the same name on a new volume.
 func (s *Server) resourceToken(owner, path string, info fs.FileInfo) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%d:%d:%d", s.storageID(owner), path, info.Mode(), info.Size(), info.ModTime().UnixNano()))))
-}
-
-func (s *Server) resourcesBusy(owner, project string) bool {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	for _, ex := range s.execs {
-		ex.mu.Lock()
-		busy := !ex.done && ex.owner == owner && (project == "" || project == ex.req.Project)
-		ex.mu.Unlock()
-		if busy {
-			return true
-		}
-	}
-	return false
 }

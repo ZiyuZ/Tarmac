@@ -43,9 +43,10 @@ The SDK returns a `pathlib.Path` for the exact root name. See [reporting](report
 
 ## Check storage usage
 
-On the **Resources** page, choose a node and select **Calculate** or **Recalculate** on the storage card. Open **Details** to select the controller. The Nodes page reports usage of the entire filesystem. Scans are manual and can be canceled. Check the last successful scan time before reporting sizes. Restarting the controller clears the cache. Expand projects and batches to find large jobs.
+On the **Resources** page, opening a node with no cached snapshot triggers one automatic background scan; snapshots are persisted in SQLite across controller restarts and refreshed on demand. Use the **Storage** tab to switch between nodes and the controller, inspect the interactive treemap, and review **Job outputs** and per-item **Managed resources** separately.
 
-- `GET /api/storage` reads the cache. Filter with `?node=worker-01`, `?node=` for the controller, `?job=<id>` or `?batch=<id>`. To scan, send `POST /api/storage` with `{"node":"worker-01","external":false}`. Set `node` to `""` for the controller.
-- The controller counts local logs including retries and collected artifacts. Nodes count job output directories once across retries, plus managed project and shared resources.
-- Scan external paths only on explicit request and only on local or SSH nodes. Overlapping registrations are skipped. External sizes are separate from totals.
+- `GET /api/storage` reads the persisted cache (including `stale` when files changed after the last scan). Filter with `?node=worker-01`, `?node=` for the controller, `?job=<id>` or `?batch=<id>`. To scan, send `POST /api/storage` with `{"node":"worker-01","external":false}`. Set `node` to `""` for the controller.
+- The controller counts local logs including retries and collected artifacts. Nodes count job output directories once across retries, plus per-item managed project resources and shared resources.
+- External path scanning is available only on local or SSH nodes. Overlapping registrations are skipped. External sizes are separate from managed totals.
+- Deletion locking checks per-resource usage (command/env path references and live Linux process open files, working directories and memory maps), allowing unrelated resources in the same project to be deleted while a job is running.
 - Scans never delete files. Report logical file sizes, which exclude the database and code workspaces. Hard links can skew estimates of reclaimable space.

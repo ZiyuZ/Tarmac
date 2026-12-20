@@ -454,6 +454,7 @@ export interface StorageResource {
   scope: 'project' | 'shared' | 'external';
   project: string;
   name: string;
+  is_dir?: boolean;
   bytes: number;
   error?: string;
 }
@@ -461,6 +462,7 @@ export interface StorageResource {
 export interface StorageSnapshot {
   node: string;
   scanned_at: number;
+  stale?: boolean;
   jobs: StorageJob[];
   resources: StorageResource[];
   external_scanned: boolean;

@@ -56,14 +56,14 @@ tarmac resource ls --node worker-01 --external --all
 tarmac resource add --node worker-01 --replace imagenet /new/path
 ```
 
-To remove just the reference, use **Unregister** or `tarmac resource unlink --node worker-01 imagenet`. **Deleting the original files is permanent.** This separate action requires confirmation on a connected local or SSH Linux worker. Deletion is blocked for overlapping references, managed storage and active jobs in the same scope.
+To remove just the reference, use **Unregister** or `tarmac resource unlink --node worker-01 imagenet`. **Deleting the original files is permanent.** This separate action requires confirmation on a connected local or SSH Linux worker. Deletion is blocked for overlapping references, managed storage and any resource actively used by running jobs (matched by command/env path references and live Linux process open files, working directories and memory maps); unrelated sibling resources in the same project can still be removed.
 
 ## Check storage usage
 
-In **Resources**, choose a node and select **Calculate** or **Recalculate** on the storage card. Open **Details** to switch to the controller. The card measures files managed by Tarmac. The Nodes page shows usage for the entire filesystem. You can cancel a scan at any time. Check the last successful scan time before using the results. Restarting the controller clears the cache. Sort by size and expand projects and batches to find large jobs.
+In **Resources**, opening a node with no cached measurement triggers one automatic background scan; after that, results are persisted in SQLite across controller restarts and refreshed on demand. On the **Storage** tab, switch between nodes and **Controller (global)** from the top selector, inspect the interactive treemap to drill down from categories to individual jobs or resources, and browse **Job outputs** and **Managed resources** separately below.
 
 - **Controller** counts local job logs, including retries, and collected artifacts.
-- **Node** counts job outputs and managed project and shared resources. Retries that share an output directory count it once.
-- **Also scan referenced paths** is available only on local and SSH nodes. Scans skip overlapping registrations and show external sizes separately, outside the total.
+- **Node** counts job outputs separately from managed project resources (measured per item inside each project) and shared resources. Retries that share an output directory count it once.
+- **Include referenced paths** is available on local and SSH nodes (remembered per browser). Scans skip overlapping registrations and display external sizes separately, outside the managed total.
 
 Scans never delete files. They sum the logical sizes of regular files, excluding the database and code workspaces. Hard links can make the sum differ from physical disk usage.

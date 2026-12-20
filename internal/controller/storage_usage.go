@@ -18,25 +18,76 @@ import (
 	"github.com/ZiyuZ/Tarmac/internal/syncer"
 )
 
-// Retain only the last completed scan per location. Readers can keep using
-// it while a refresh runs, even if that refresh is cancelled or fails.
+// Retain only the last completed scan per location, persisted in SQLite so
+// snapshots survive restarts. Readers can keep using the cached snapshot while
+// a refresh runs, even if that refresh is cancelled or fails.
 type storageCache struct {
 	mu      sync.Mutex
+	store   *store.Store
 	entries map[string]*storageEntry
 }
 
 type storageEntry struct {
 	snapshot *model.StorageSnapshot
 	scanning bool
+	gen      uint64
+}
+
+type storageScanToken struct {
+	entry *storageEntry
+	gen   uint64
+}
+
+func (s *storageCache) attachStore(st *store.Store) {
+	if st == nil {
+		return
+	}
+	snaps, err := st.ListStorageSnapshots(context.Background())
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.store = st
+	if err != nil {
+		return
+	}
+	if s.entries == nil {
+		s.entries = make(map[string]*storageEntry, len(snaps))
+	}
+	for _, snap := range snaps {
+		if _, exists := s.entries[snap.Node]; !exists {
+			s.entries[snap.Node] = &storageEntry{snapshot: snap}
+		}
+	}
 }
 
 func (s *storageCache) invalidate(node string) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	delete(s.entries, node)
+	st := s.store
+	s.mu.Unlock()
+	if st != nil {
+		_ = st.DeleteStorageSnapshot(context.Background(), node)
+	}
 }
 
-func (s *storageCache) begin(node string) *storageEntry {
+func (s *storageCache) markStale(node string) {
+	s.mu.Lock()
+	entry := s.entries[node]
+	if entry != nil {
+		entry.gen++
+		if entry.snapshot != nil && !entry.snapshot.Stale {
+			cp := *entry.snapshot
+			cp.Stale = true
+			entry.snapshot = &cp
+		}
+	}
+	st := s.store
+	s.mu.Unlock()
+	if st != nil {
+		_ = st.MarkStorageSnapshotStale(context.Background(), node)
+	}
+}
+
+func (s *storageCache) begin(node string) *storageScanToken {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.entries == nil {
@@ -51,39 +102,75 @@ func (s *storageCache) begin(node string) *storageEntry {
 		return nil
 	}
 	entry.scanning = true
-	return entry
+	return &storageScanToken{entry: entry, gen: entry.gen}
 }
 
-func (s *storageCache) finish(node string, entry *storageEntry, snapshot *model.StorageSnapshot) bool {
+func (s *storageCache) finish(node string, token *storageScanToken, snapshot *model.StorageSnapshot) bool {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.entries[node] != entry {
+	entry := s.entries[node]
+	if token == nil || entry != token.entry || entry.gen != token.gen {
+		if token != nil && entry == token.entry {
+			entry.scanning = false
+		}
+		s.mu.Unlock()
 		return false
 	}
 	entry.scanning = false
+	var toPersist *model.StorageSnapshot
 	if snapshot != nil {
+		snapshot.Stale = false
 		entry.snapshot = snapshot
+		toPersist = snapshot
 	} else if entry.snapshot == nil {
 		delete(s.entries, node)
+	}
+	st := s.store
+	s.mu.Unlock()
+	if st != nil && toPersist != nil {
+		_ = st.SaveStorageSnapshot(context.Background(), toPersist)
 	}
 	return true
 }
 
-// Discard affected snapshots when a batch is purged. A scan started before
-// deletion must not reintroduce the removed job names into the cache.
+// Remove jobs belonging to a purged batch from cached snapshots and mark those
+// snapshots stale without discarding unaffected job and resource measurements.
 func (s *storageCache) forgetBatch(id string) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	for node, entry := range s.entries {
+	var updated []*model.StorageSnapshot
+	for _, entry := range s.entries {
 		if entry.scanning {
-			delete(s.entries, node)
+			entry.gen++
+		}
+		if entry.snapshot == nil {
 			continue
 		}
+		matched := false
 		for _, job := range entry.snapshot.Jobs {
 			if job.BatchID == id {
-				delete(s.entries, node)
+				matched = true
 				break
 			}
+		}
+		if !matched {
+			continue
+		}
+		filtered := make([]model.StorageJob, 0, len(entry.snapshot.Jobs))
+		for _, job := range entry.snapshot.Jobs {
+			if job.BatchID != id {
+				filtered = append(filtered, job)
+			}
+		}
+		cp := *entry.snapshot
+		cp.Jobs = filtered
+		cp.Stale = true
+		entry.snapshot = &cp
+		updated = append(updated, &cp)
+	}
+	st := s.store
+	s.mu.Unlock()
+	if st != nil {
+		for _, snap := range updated {
+			_ = st.SaveStorageSnapshot(context.Background(), snap)
 		}
 	}
 }
@@ -109,7 +196,7 @@ func (c *Controller) handleStorageSnapshots(w http.ResponseWriter, r *http.Reque
 				}
 			}
 			if len(rows) > 0 {
-				matches = append(matches, &model.StorageSnapshot{Node: source.Node, ScannedAt: source.ScannedAt, Jobs: rows, Resources: []model.StorageResource{}})
+				matches = append(matches, &model.StorageSnapshot{Node: source.Node, ScannedAt: source.ScannedAt, Stale: source.Stale, Jobs: rows, Resources: []model.StorageResource{}})
 			}
 		}
 		snapshots = matches

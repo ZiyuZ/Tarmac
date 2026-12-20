@@ -55,6 +55,15 @@ ALTER TABLE batches ADD COLUMN expires_at INTEGER NOT NULL DEFAULT 0;
 
 const batchPrioritySchema = `ALTER TABLE batches ADD COLUMN priority INTEGER NOT NULL DEFAULT 0;`
 
+const storageSnapshotsSchema = `
+CREATE TABLE IF NOT EXISTS storage_snapshots (
+	node_id TEXT PRIMARY KEY,
+	scanned_at INTEGER NOT NULL,
+	stale INTEGER NOT NULL DEFAULT 0,
+	snapshot_json TEXT NOT NULL
+);
+`
+
 const batchPauseSchema = `ALTER TABLE batches ADD COLUMN paused INTEGER NOT NULL DEFAULT 0;`
 
 const resourceSchema = `ALTER TABLE nodes ADD COLUMN resource_root TEXT NOT NULL DEFAULT '';`

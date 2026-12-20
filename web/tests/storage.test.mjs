@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { formatStorage, scanOptions, storageIssue, storageJobs, storageResources, storageSummary } from '../src/storage.ts';
+import {
+  formatStorage,
+  lookupCachedRowSize,
+  scanOptions,
+  storageIssue,
+  storageJobs,
+  storageProjectGroups,
+  storageResources,
+  storageSummary,
+} from '../src/storage.ts';
 
 const jobs = [
   { job_id: 'j1', batch_id: 'b1', name: 'Train', project: 'Vision', bytes: 10, status: 'succeeded' },
@@ -10,8 +19,9 @@ const jobs = [
   { job_id: 'j5', batch_id: 'b3', name: 'Train', project: 'Audio', bytes: 5, status: 'failed' },
 ];
 const resources = [
-  { scope: 'project', project: 'Vision', name: 'Vision', bytes: 100 },
-  { scope: 'shared', name: 'Data', project: '', bytes: 30 },
+  { scope: 'project', project: 'Vision', name: 'dataset', is_dir: true, bytes: 70 },
+  { scope: 'project', project: 'Vision', name: 'weights.pt', is_dir: false, bytes: 30 },
+  { scope: 'shared', name: 'Data', project: '', is_dir: true, bytes: 30 },
   { scope: 'external', name: 'Copy', project: 'Vision', bytes: 0, error: 'overlaps managed storage' },
   { scope: 'external', name: 'Inputs', project: 'Text', bytes: 8000 },
 ];
@@ -22,10 +32,11 @@ test('managed totals exclude external data and count logs and artifacts exactly 
     resources,
   });
   assert.deepEqual(result.total, { bytes: 220, incomplete: false });
+  assert.deepEqual(result.managedResources, { bytes: 130, incomplete: false });
   assert.equal(result.logs, 60);
   assert.equal(result.artifacts, 30);
   assert.deepEqual(result.sections.external, { bytes: 8000, incomplete: true });
-  assert.deepEqual(result.issues, [{ name: 'Copy', error: 'overlaps managed storage' }]);
+  assert.deepEqual(result.issues, [{ name: 'Vision/Copy', error: 'overlaps managed storage' }]);
   const messages = { managedOverlap: 'managed', externalOverlap: 'external' };
   assert.equal(storageIssue(result.issues[0].error, messages), 'managed');
   assert.equal(storageIssue('overlaps another external resource', messages), 'external');
@@ -79,9 +90,9 @@ test('archive wins over terminal status, counts precede the status filter and ea
 });
 
 test('resource filters isolate each scope and can match project names', () => {
-  assert.deepEqual(storageResources(resources, 'shared', '', 'largest'), [resources[1]]);
-  assert.deepEqual(storageResources(resources, 'external', 'vision', 'largest'), [resources[2]]);
-  assert.deepEqual(storageResources(resources, 'external', '', 'largest'), [resources[3], resources[2]]);
+  assert.deepEqual(storageResources(resources, 'shared', '', 'largest'), [resources[2]]);
+  assert.deepEqual(storageResources(resources, 'external', 'vision', 'largest'), [resources[3]]);
+  assert.deepEqual(storageResources(resources, 'external', '', 'largest'), [resources[4], resources[3]]);
 });
 
 test('controller stays available without a node, external scanning is limited to managed nodes', () => {
@@ -91,4 +102,24 @@ test('controller stays available without a node, external scanning is limited to
     assert.deepEqual(scanOptions({ kind, status: 'online' }), { available: true, external: true });
     assert.equal(scanOptions({ kind, status: 'offline' }).available, false);
   }
+});
+
+test('project resources group per item and cached row sizes resolve managed and external entries', () => {
+  const groups = storageProjectGroups(resources, '', 'largest');
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].name, 'Vision');
+  assert.equal(groups[0].bytes, 100);
+  assert.deepEqual(groups[0].items.map(i => i.name), ['dataset', 'weights.pt']);
+
+  const snap = { node: 'carlaw', scanned_at: 10, external_scanned: true, jobs: [], resources };
+  const rootSize = lookupCachedRowSize(snap, { node: 'carlaw', scope: 'project', parts: [] }, { name: 'Vision', managed: { name: 'Vision', is_dir: true, size: 0, mod_time: 1 } });
+  assert.equal(rootSize?.bytes, 100);
+  assert.equal(rootSize?.externalBytes, 0);
+  assert.equal(rootSize?.externalIncomplete, true);
+
+  const itemSize = lookupCachedRowSize(snap, { node: 'carlaw', scope: 'project', parts: ['Vision'] }, { name: 'dataset', managed: { name: 'dataset', is_dir: true, size: 0, mod_time: 1 } });
+  assert.deepEqual(itemSize, { bytes: 70, incomplete: false, error: undefined });
+
+  const extSize = lookupCachedRowSize(snap, { node: 'carlaw', scope: 'project', parts: ['Text'] }, { name: 'Inputs', reference: { project: 'Text', name: 'Inputs', path: '/data/inputs', token: 't' } });
+  assert.deepEqual(extSize, { bytes: 8000, incomplete: false, error: undefined });
 });

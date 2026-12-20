@@ -115,6 +115,7 @@ func New(cfg Config, st *store.Store, tm *transport.Manager, sy *syncer.Syncer, 
 		lastNodeState:   make(map[string]string),
 		settings:        loadSettings(st),
 	}
+	c.storage.attachStore(st)
 	c.notify.SetTTLMinutes(c.settings.NotifyTTLMinutes)
 	c.mux = c.routes()
 	c.httpServer = &http.Server{

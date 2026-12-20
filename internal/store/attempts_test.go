@@ -9,7 +9,8 @@ import (
 	"github.com/ZiyuZ/Tarmac/internal/model"
 )
 
-const dropBatchPriority = `ALTER TABLE batches DROP COLUMN priority;`
+const dropStorageSnapshots = `DROP TABLE storage_snapshots;`
+const dropBatchPriority = dropStorageSnapshots + `ALTER TABLE batches DROP COLUMN priority;`
 const dropRetention = dropBatchPriority + `ALTER TABLE batches DROP COLUMN ttl_sec;
 ALTER TABLE batches DROP COLUMN expires_at;`
 const dropWorkspace = dropRetention + `ALTER TABLE jobs DROP COLUMN workspace_cleaned;`
@@ -243,6 +244,41 @@ func TestUpgradeV17AddsBatchPriority(t *testing.T) {
 	defer s.Close()
 	b, err := s.GetBatch(t.Context(), "legacy")
 	if err != nil || b.Priority != 0 {
-		t.Fatalf("legacy batch after v17->v18 upgrade: %+v %v", b, err)
+		t.Fatalf("legacy batch after v17->v19 upgrade: %+v %v", b, err)
+	}
+}
+
+func TestUpgradeV18AddsStorageSnapshots(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "v18.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(dropStorageSnapshots + `PRAGMA user_version=18;`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	snap := &model.StorageSnapshot{
+		Node:      "local",
+		ScannedAt: 42,
+		Jobs:      []model.StorageJob{},
+		Resources: []model.StorageResource{{Scope: "project", Project: "vision", Name: "data", IsDir: true, StorageSize: model.StorageSize{Bytes: 128}}},
+	}
+	if err := s.SaveStorageSnapshot(t.Context(), snap); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkStorageSnapshotStale(t.Context(), "local"); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := s.ListStorageSnapshots(t.Context())
+	if err != nil || len(loaded) != 1 || !loaded[0].Stale || loaded[0].Resources[0].Bytes != 128 {
+		t.Fatalf("persisted snapshot: %+v %v", loaded, err)
 	}
 }

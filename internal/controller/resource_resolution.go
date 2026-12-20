@@ -161,7 +161,7 @@ func (c *Controller) deleteReferenceSource(ctx context.Context, node *model.Node
 	if !result.Removed {
 		return empty, errors.New("worker did not confirm source deletion")
 	}
-	c.storage.invalidate(node.ID)
+	c.storage.markStale(node.ID)
 	// Complete registry cleanup even if the browser has gone away.
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()

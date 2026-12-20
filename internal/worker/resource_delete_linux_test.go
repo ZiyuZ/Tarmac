@@ -63,12 +63,18 @@ func TestDeleteSourceBoundaries(t *testing.T) {
 		t.Fatal(preview)
 	}
 	req.SourceToken = preview.SourceToken
-	s.execs["busy"] = &execution{req: model.WorkerExecRequest{Project: "vision"}}
+	// An active job in the same project that does NOT use this source allows deletion preview/removal,
+	// whereas one referencing this path blocks deletion.
+	s.execs["busy"] = &execution{req: model.WorkerExecRequest{
+		JobID:   "j-busy",
+		Project: "vision",
+		Command: []string{"python", "train.py", "--features", file},
+	}}
 	send("secret", 409)
 	if _, err := os.Stat(file); err != nil {
 		t.Fatal(err)
 	}
-	delete(s.execs, "busy")
+	s.execs["busy"].req.Command = []string{"python", "train.py", "--features", filepath.Join(data, "unrelated")}
 	if !send("secret", 200).Removed {
 		t.Fatal("missing deletion confirmation")
 	}

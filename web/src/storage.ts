@@ -1,3 +1,4 @@
+import type { ResourceLocation, ResourceRow } from './resources';
 import type { Node, StorageJob, StorageResource, StorageSnapshot } from './types';
 import { formatBytes, isTerminalStatus } from './utils.ts';
 
@@ -47,15 +48,16 @@ export function storageSummary(snapshot: StorageSnapshot) {
   const issuesByScope = Object.entries(snapshot.errors ?? {}) as [StorageResource['scope'], string][];
   for (const [scope] of issuesByScope) sections[scope].incomplete = true;
   // A registered path can overlap other storage. Never count it towards the managed total.
+  const managedResources = sum([sections.project, sections.shared]);
   const total = sum([sections.jobs, sections.project, sections.shared]);
   const logs = jobs.reduce((n, j) => n + (j.logs_bytes ?? 0), 0);
   const artifacts = jobs.reduce((n, j) => n + (j.artifacts_bytes ?? 0), 0);
   const issues = [
     ...issuesByScope.map(([scope, error]) => ({ scope, error })),
     ...jobs.flatMap(j => j.error ? [{ name: `${j.project}/${j.batch_id}/${j.name || j.job_id}`, error: j.error }] : []),
-    ...resources.flatMap(item => item.error ? [{ name: item.name, error: item.error }] : []),
+    ...resources.flatMap(item => item.error ? [{ name: item.project ? `${item.project}/${item.name}` : item.name, error: item.error }] : []),
   ];
-  return { total, sections, logs, artifacts, issues };
+  return { total, managedResources, sections, logs, artifacts, issues };
 }
 
 function compare(sort: StorageSort) {
@@ -72,6 +74,107 @@ function matches(query: string, ...values: string[]) {
 export function storageResources(items: StorageResource[], scope: StorageResource['scope'], search: string, sort: StorageSort) {
   const query = search.trim().toLowerCase();
   return items.filter(item => item.scope === scope && matches(query, item.name, item.project)).sort(compare(sort));
+}
+
+export interface StorageProjectGroup extends StorageAmount {
+  name: string;
+  items: StorageResource[];
+}
+
+export function storageProjectGroups(items: StorageResource[], search: string, sort: StorageSort): StorageProjectGroup[] {
+  const query = search.trim().toLowerCase();
+  const byProject = new Map<string, StorageResource[]>();
+  for (const item of items) {
+    if (item.scope !== 'project') continue;
+    const project = item.project || item.name;
+    if (!matches(query, project, item.name)) continue;
+    const group = byProject.get(project);
+    if (group) group.push(item);
+    else byProject.set(project, [item]);
+  }
+  const order = compare(sort);
+  return [...byProject].map(([name, rows]) => ({
+    name,
+    ...sum(rows),
+    items: rows.sort(order),
+  })).sort(order);
+}
+
+export interface CachedRowSize extends StorageAmount {
+  externalBytes?: number;
+  externalIncomplete?: boolean;
+  error?: string;
+}
+
+/**
+ * Look up a resource row's cached size from the node's persisted StorageSnapshot.
+ * Works for project totals at root, per-item managed folders at depth 1, and
+ * registered external references when external scanning has completed.
+ */
+export function lookupCachedRowSize(
+  snapshot: StorageSnapshot | null | undefined,
+  location: ResourceLocation,
+  row: ResourceRow,
+): CachedRowSize | undefined {
+  if (!snapshot) return undefined;
+  const resources = snapshot.resources ?? [];
+  const { scope, parts } = location;
+
+  // Projects index: each row is a project directory (or reference-only project).
+  if (scope === 'project' && parts.length === 0) {
+    const managedItems = resources.filter(r => r.scope === 'project' && (r.project || r.name) === row.name);
+    const extItems = snapshot.external_scanned
+      ? resources.filter(r => r.scope === 'external' && r.project === row.name)
+      : [];
+    const extSum = extItems.length ? sum(extItems) : undefined;
+    if (managedItems.length) {
+      const m = sum(managedItems);
+      return {
+        bytes: m.bytes,
+        incomplete: m.incomplete || !!snapshot.errors?.project,
+        externalBytes: extSum?.bytes,
+        externalIncomplete: extSum?.incomplete,
+      };
+    }
+    if (row.managed && !snapshot.errors?.project) {
+      return {
+        bytes: 0,
+        incomplete: false,
+        externalBytes: extSum?.bytes,
+        externalIncomplete: extSum?.incomplete,
+      };
+    }
+    if (extSum) {
+      return {
+        bytes: 0,
+        incomplete: false,
+        externalBytes: extSum.bytes,
+        externalIncomplete: extSum.incomplete,
+      };
+    }
+    return undefined;
+  }
+
+  // Only top-level items inside a project or shared root are indexed by snapshots.
+  const atScopeRoot = parts.length === (scope === 'project' ? 1 : 0);
+  if (!atScopeRoot) return undefined;
+  const project = scope === 'project' ? parts[0] : '';
+
+  if (row.reference) {
+    if (!snapshot.external_scanned) return undefined;
+    const match = resources.find(r => r.scope === 'external' && r.project === project && r.name === row.name);
+    if (!match) return undefined;
+    return { bytes: match.bytes, incomplete: !!match.error, error: match.error };
+  }
+
+  if (row.managed?.is_dir) {
+    const match = resources.find(r => r.scope === scope && r.project === project && r.name === row.name);
+    if (match) {
+      return { bytes: match.bytes, incomplete: !!match.error, error: match.error };
+    }
+  }
+
+  return undefined;
 }
 
 function groupBy(rows: StorageJob[], field: 'project' | 'batch_id') {

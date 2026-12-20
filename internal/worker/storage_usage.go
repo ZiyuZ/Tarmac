@@ -127,6 +127,9 @@ func (s *Server) scanManaged(ctx context.Context, owner, configured string, out 
 }
 
 func scanResourceDir(ctx context.Context, dir *os.Root, scope string, out *model.WorkerStorageResponse) error {
+	if scope == "project" {
+		return scanProjectResources(ctx, dir, out)
+	}
 	items, err := fs.ReadDir(dir.FS(), ".")
 	if err != nil {
 		return err
@@ -139,18 +142,64 @@ func scanResourceDir(ctx context.Context, dir *os.Root, scope string, out *model
 		if strings.HasPrefix(name, ".tarmac-upload-") || item.Type()&os.ModeSymlink != 0 {
 			continue
 		}
-		row := model.StorageResource{Scope: scope, Name: name}
-		if scope == "project" {
-			if !item.IsDir() || !model.ValidProjectName(name) {
-				continue
-			}
-			row.Project = name
-		}
+		row := model.StorageResource{Scope: scope, Name: name, IsDir: item.IsDir()}
 		row.Bytes, err = purgefs.Size(ctx, dir, name)
 		if err != nil {
 			row.Error = err.Error()
 		}
 		out.Resources = append(out.Resources, row)
+	}
+	return nil
+}
+
+func scanProjectResources(ctx context.Context, dir *os.Root, out *model.WorkerStorageResponse) error {
+	projects, err := fs.ReadDir(dir.FS(), ".")
+	if err != nil {
+		return err
+	}
+	for _, proj := range projects {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		projName := proj.Name()
+		if strings.HasPrefix(projName, ".tarmac-upload-") || proj.Type()&os.ModeSymlink != 0 ||
+			!proj.IsDir() || !model.ValidProjectName(projName) {
+			continue
+		}
+		projDir, err := dir.OpenRoot(projName)
+		if err != nil {
+			out.Resources = append(out.Resources, model.StorageResource{
+				Scope: "project", Project: projName, Name: projName, IsDir: true,
+				StorageSize: model.StorageSize{Error: err.Error()},
+			})
+			continue
+		}
+		items, err := fs.ReadDir(projDir.FS(), ".")
+		if err != nil {
+			projDir.Close()
+			out.Resources = append(out.Resources, model.StorageResource{
+				Scope: "project", Project: projName, Name: projName, IsDir: true,
+				StorageSize: model.StorageSize{Error: err.Error()},
+			})
+			continue
+		}
+		for _, item := range items {
+			if err := ctx.Err(); err != nil {
+				projDir.Close()
+				return err
+			}
+			name := item.Name()
+			if strings.HasPrefix(name, ".tarmac-upload-") || item.Type()&os.ModeSymlink != 0 {
+				continue
+			}
+			row := model.StorageResource{Scope: "project", Project: projName, Name: name, IsDir: item.IsDir()}
+			row.Bytes, err = purgefs.Size(ctx, projDir, name)
+			if err != nil {
+				row.Error = err.Error()
+			}
+			out.Resources = append(out.Resources, row)
+		}
+		projDir.Close()
 	}
 	return nil
 }
@@ -208,7 +257,7 @@ func (s *Server) scanExternal(ctx context.Context, configured string, refs []mod
 		}
 		if row.Error == "" {
 			seen[path] = true
-			row.Bytes, err = externalUsage(ctx, path)
+			row.Bytes, row.IsDir, err = externalUsage(ctx, path)
 			if err != nil {
 				row.Error = err.Error()
 			}
@@ -217,21 +266,22 @@ func (s *Server) scanExternal(ctx context.Context, configured string, refs []mod
 	}
 }
 
-func externalUsage(ctx context.Context, path string) (int64, error) {
+func externalUsage(ctx context.Context, path string) (int64, bool, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	if info.Mode().IsRegular() {
-		return info.Size(), nil
+		return info.Size(), false, nil
 	}
 	if !info.IsDir() {
-		return 0, errors.New("expected a regular file or directory")
+		return 0, false, errors.New("expected a regular file or directory")
 	}
 	root, err := os.OpenRoot(path)
 	if err != nil {
-		return 0, err
+		return 0, true, err
 	}
 	defer root.Close()
-	return purgefs.Size(ctx, root, ".")
+	size, err := purgefs.Size(ctx, root, ".")
+	return size, true, err
 }

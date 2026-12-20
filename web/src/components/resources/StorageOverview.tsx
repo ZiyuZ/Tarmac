@@ -1,241 +1,357 @@
-import { useEffect, useMemo, useState } from 'react';
-import { ChevronDown, ChevronUp, HardDrive, LoaderCircle, RefreshCw, ScanLine, TriangleAlert } from 'lucide-react';
-import { api } from '../../api';
+import { useMemo, useState } from 'react';
+import { HardDrive, LoaderCircle, RefreshCw, ScanLine, TriangleAlert } from 'lucide-react';
 import { interpolate, useI18n } from '../../i18n';
-import { formatStorage, scanOptions, storageIssue, storageSummary, type StorageSection } from '../../storage';
-import type { Node, StorageSnapshot } from '../../types';
+import { formatStorage, storageIssue, storageSummary } from '../../storage';
+import type { TreemapNode, TreemapScope } from '../../treemap';
+import type { Node } from '../../types';
+import { formatBytes } from '../../utils';
 import { Alert } from '../ui/alert';
+import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
 import { Card } from '../ui/card';
-import { errMessage } from '../ui/feedback';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { Switch } from '../ui/switch';
-import { StorageDetails } from './StorageDetails';
+import { Tabs, TabsList, TabsTrigger } from '../ui/tabs';
+import { StorageDetails, type DetailsMode, type ResourceDetailsScope } from './StorageDetails';
+import { StorageTreemap } from './StorageTreemap';
+import type { NodeStorageState } from './useNodeStorage';
 
-export function StorageOverview({
-  node,
-  onOpenJob,
-  defaultExpanded = false,
-}: {
+interface Props {
   node?: Node;
+  storage: NodeStorageState;
   onOpenJob?: (jobId: string) => void;
-  defaultExpanded?: boolean;
-}) {
-  const [expanded, setExpanded] = useState(defaultExpanded);
-  const [controller, setController] = useState(false);
-  return (
-    <StorageTarget key={controller ? 'controller' : 'node'} node={controller ? undefined : node}
-      expanded={expanded} toggle={() => setExpanded(!expanded)}
-      nodeID={node?.id} selectController={setController} onOpenJob={onOpenJob} />
-  );
+  onOpenResource?: (location: { scope: 'project' | 'shared'; parts: string[] }) => void;
 }
 
-interface TargetProps {
-  node?: Node;
-  nodeID?: string;
-  expanded: boolean;
-  toggle: () => void;
-  selectController: (value: boolean) => void;
-  onOpenJob?: (jobId: string) => void;
-}
-
-// Only the selected location's last measurement is read on mount. Expanding
-// the card and changing resource tabs never start a filesystem scan.
-function StorageTarget({ node, nodeID, expanded, toggle, selectController, onOpenJob }: TargetProps) {
-  const [snapshot, setSnapshot] = useState<StorageSnapshot | null>();
+export function StorageOverview({ node, storage, onOpenJob, onOpenResource }: Props) {
   const { t, lang } = useI18n();
   const s = t.storage;
-  const { available, external } = scanOptions(node);
-  const [includeExternal, setIncludeExternal] = useState(false);
-  const [scan, setScan] = useState<AbortController>();
-  const [failure, setFailure] = useState('');
-  const [section, setSection] = useState<StorageSection>('jobs');
-  const summary = useMemo(() => snapshot && storageSummary(snapshot), [snapshot]);
-  useEffect(() => () => scan?.abort(), [scan]);
+  const { snapshot, scanning, failure, available, canExternal, includeExternal, setIncludeExternal, toggleScan } = storage;
 
-  const id = node?.id ?? '';
-  useEffect(() => {
-    const controller = new AbortController();
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]);
-    api.storageSnapshots(signal, { node: id }).then(({ snapshots }) => {
-      if (!controller.signal.aborted) setSnapshot(snapshots.find(item => item.node === id) ?? null);
-    }).catch(error => {
-      if (!controller.signal.aborted) {
-        setSnapshot(null);
-        setFailure(errMessage(error));
-      }
-    });
-    return () => controller.abort();
-  }, [id]);
+  const [treemapScope, setTreemapScope] = useState<TreemapScope>('managed');
+  const [treemapPath, setTreemapPath] = useState<string[]>([]);
+  const [detailsMode, setDetailsMode] = useState<DetailsMode>('outputs');
+  const [resourceScope, setResourceScope] = useState<ResourceDetailsScope>('project');
 
-  async function toggleScan() {
-    if (scan) {
-      scan.abort();
-      setIncludeExternal(false);
-      setScan(undefined);
-      return;
-    }
-    if (!available) return;
-    const controller = new AbortController();
-    setScan(controller);
-    setFailure('');
-    try {
-      const result = await api.scanStorage(node?.id ?? '', external && expanded && includeExternal, controller.signal);
-      if (!controller.signal.aborted) setSnapshot(result);
-    } catch (error) {
-      if (!controller.signal.aborted) setFailure(errMessage(error));
-    } finally {
-      if (!controller.signal.aborted) {
-        setScan(undefined);
-        setIncludeExternal(false);
-      }
-    }
-  }
+  const summary = useMemo(() => (snapshot ? storageSummary(snapshot) : null), [snapshot]);
 
   const stamp = snapshot?.scanned_at
     ? new Date(snapshot.scanned_at * 1000).toLocaleString(lang, { dateStyle: 'medium', timeStyle: 'short' })
     : undefined;
-  const Icon = scan ? LoaderCircle : snapshot ? RefreshCw : ScanLine;
-  const Chevron = expanded ? ChevronUp : ChevronDown;
+
+  const freeDiskBytes = node && node.status === 'online' && (node.disk_free_gb ?? 0) > 0
+    ? (node.disk_free_gb ?? 0) * 1024 * 1024 * 1024
+    : 0;
+
+  const Icon = scanning ? LoaderCircle : snapshot ? RefreshCw : ScanLine;
+
+  function focusCategory(key: 'jobs' | 'project' | 'shared' | 'external') {
+    if (key === 'jobs') {
+      setDetailsMode('outputs');
+      setTreemapScope('outputs');
+      setTreemapPath([]);
+      return;
+    }
+    setDetailsMode('resources');
+    setResourceScope(key);
+    if (key === 'external') {
+      if (snapshot?.external_scanned) {
+        setTreemapScope('external');
+        setTreemapPath([]);
+      }
+      return;
+    }
+    setTreemapScope('resources');
+    setTreemapPath([key === 'project' ? 'res/project' : 'res/shared']);
+  }
+
+  function handleTreemapFocus(target: TreemapNode) {
+    if (target.section === 'outputs') {
+      setDetailsMode('outputs');
+    } else if (target.section === 'resources') {
+      setDetailsMode('resources');
+      if (target.resourceScope) setResourceScope(target.resourceScope);
+    }
+  }
+
   return (
-    <Card className="space-y-3 px-3 py-2.5" aria-label={s.title}>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-            <span className="inline-flex items-center gap-1.5 text-xs text-[var(--text-secondary)]">
-              <HardDrive className="size-3.5" />{node ? s.managed : s.controller}
-            </span>
-            {summary && <strong className="text-sm font-semibold tabular-nums">{formatStorage(summary.total)}</strong>}
-            {!!summary?.issues.length && !expanded && <TriangleAlert className="size-3.5 text-[var(--warning-text)]" />}
-          </div>
-          <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
-            {snapshot === undefined ? t.app.loading : snapshot ? interpolate(s.scanned, { time: stamp ?? s.unknown })
-              : available ? s.noScan : s.offline}
-          </p>
-        </div>
-        {!expanded && summary && node && (
-          <div className="hidden items-center gap-4 text-xs @min-[720px]:flex">
-            {(['jobs', 'project', 'shared'] as const).map(key => (
-              <span key={key} className="text-[var(--text-secondary)]">
-                {s[key]} <span className="font-medium tabular-nums text-[var(--text-primary)]">{formatStorage(summary.sections[key])}</span>
+    <div className="space-y-3">
+      {/* Top Total Storage Summary Card */}
+      <Card className="space-y-3 px-4 py-3" aria-label={s.title}>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)]">
+                <HardDrive className="size-3.5" />
+                {node ? s.managed : s.controller}
               </span>
-            ))}
-          </div>
-        )}
-        <div className="ml-auto flex items-center gap-1">
-          <Button variant="outline" size="sm" disabled={!scan && (!available || snapshot === undefined)} onClick={toggleScan}>
-            <Icon className={`size-3.5 ${scan ? 'motion-safe:animate-spin' : ''}`} />
-            {scan ? s.cancel : snapshot ? s.refresh : s.scan}
-          </Button>
-          <Button variant="ghost" size="sm" aria-expanded={expanded} onClick={() => {
-            setIncludeExternal(false);
-            toggle();
-          }}>
-            {expanded ? s.collapse : s.details}<Chevron className="size-3.5" />
-          </Button>
-        </div>
-      </div>
-      {failure && <Alert className="[overflow-wrap:anywhere]">{failure}</Alert>}
-      {expanded && (
-        <>
-          {nodeID && (
-            <div className="flex flex-wrap items-center gap-3 border-t border-[var(--border-hairline)] pt-3">
-              <Select value={node ? 'node' : 'controller'} disabled={!!scan}
-                onValueChange={v => selectController(v === 'controller')}>
-                <SelectTrigger aria-label={s.target} className="w-auto max-w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="node">{nodeID}</SelectItem>
-                  <SelectItem value="controller">{s.controller}</SelectItem>
-                </SelectContent>
-              </Select>
-              {external && (
-                <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--text-secondary)]">
-                  <Switch checked={includeExternal} disabled={!available || !!scan}
-                    onCheckedChange={setIncludeExternal} />
-                  {s.externalOption}
-                </label>
+              {summary && (
+                <strong className="text-lg font-semibold leading-none tabular-nums">
+                  {formatStorage(summary.total)}
+                </strong>
               )}
-              {!available && snapshot && <span className="text-xs text-[var(--text-muted)]">{s.offline}</span>}
+              {freeDiskBytes > 0 && (
+                <Badge variant="muted" className="text-[11px] font-normal text-[var(--text-secondary)] tabular-nums">
+                  {interpolate(s.diskFree, { free: formatBytes(freeDiskBytes) })}
+                </Badge>
+              )}
+              {snapshot?.stale && (
+                <Badge variant="warning" className="text-[11px] font-normal">
+                  {s.stale}
+                </Badge>
+              )}
+            </div>
+            <p className="text-[11px] text-[var(--text-muted)]">
+              {scanning
+                ? s.scanning
+                : snapshot === undefined
+                  ? t.app.loading
+                  : snapshot
+                    ? interpolate(s.scanned, { time: stamp ?? s.unknown })
+                    : available
+                      ? s.noScan
+                      : s.offline}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            {canExternal && (
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--text-secondary)]">
+                <Switch
+                  checked={includeExternal}
+                  disabled={!available || scanning}
+                  onCheckedChange={setIncludeExternal}
+                />
+                {s.externalOption}
+              </label>
+            )}
+            <Button
+              variant={snapshot?.stale ? 'default' : 'outline'}
+              size="sm"
+              disabled={!scanning && (!available || snapshot === undefined)}
+              onClick={toggleScan}
+            >
+              <Icon className={`size-3.5 ${scanning ? 'motion-safe:animate-spin' : ''}`} />
+              {scanning ? s.cancel : snapshot ? s.refresh : s.scan}
+            </Button>
+          </div>
+        </div>
+
+        {failure && <Alert className="[overflow-wrap:anywhere]">{failure}</Alert>}
+
+        {summary && snapshot && (
+          <SummaryBreakdown
+            node={node}
+            snapshot={snapshot}
+            summary={summary}
+            activeDetails={detailsMode}
+            activeResourceScope={resourceScope}
+            onSelect={focusCategory}
+          />
+        )}
+
+        {!!summary?.issues.length && (
+          <details className="rounded-lg border border-[var(--warning-border)] bg-[var(--warning-soft)] px-3 py-2 text-xs text-[var(--warning-text)]">
+            <summary className="cursor-pointer">
+              <TriangleAlert className="mx-1 inline size-3.5" />
+              {s.partial} · {summary.issues.length}
+            </summary>
+            <ul className="mt-2 list-disc space-y-1 pl-5 [overflow-wrap:anywhere]">
+              {summary.issues.map((issue, i) => (
+                <li key={i}>
+                  {'scope' in issue ? s[issue.scope] : issue.name} · {storageIssue(issue.error, s)}
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+      </Card>
+
+      {/* WizTree-style Interactive Treemap Panel */}
+      {snapshot && (
+        <Card className="px-4 py-3">
+          <StorageTreemap
+            snapshot={snapshot}
+            scope={treemapScope}
+            onScopeChange={(next) => {
+              setTreemapScope(next);
+              if (next === 'outputs') setDetailsMode('outputs');
+              else if (next === 'resources') setDetailsMode('resources');
+              else if (next === 'external') {
+                setDetailsMode('resources');
+                setResourceScope('external');
+              }
+            }}
+            path={treemapPath}
+            onPathChange={setTreemapPath}
+            onFocusNode={handleTreemapFocus}
+            onOpenJob={onOpenJob}
+            onOpenResource={onOpenResource}
+          />
+        </Card>
+      )}
+
+      {/* Separated Outputs vs Resources Detail Tree */}
+      {snapshot && (
+        <div className="space-y-2.5">
+          {snapshot.node && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Tabs
+                value={detailsMode}
+                onValueChange={(v) => setDetailsMode(v as DetailsMode)}
+              >
+                <TabsList>
+                  <TabsTrigger value="outputs" className="gap-1.5">
+                    <span className="size-2 rounded-full bg-blue-500" />
+                    {s.outputs}
+                  </TabsTrigger>
+                  <TabsTrigger value="resources" className="gap-1.5">
+                    <span className="size-2 rounded-full bg-teal-500" />
+                    {s.resourcesGroup}
+                  </TabsTrigger>
+                </TabsList>
+              </Tabs>
             </div>
           )}
-          {summary && snapshot && (
-            <Breakdown snapshot={snapshot} summary={summary} section={section} select={setSection} />
-          )}
-          {!!summary?.issues.length && (
-            <details className="rounded-lg border border-[var(--warning-border)] bg-[var(--warning-soft)] px-3 py-2 text-xs text-[var(--warning-text)]">
-              <summary className="cursor-pointer">
-                <TriangleAlert className="mx-1 inline size-3.5" />{s.partial} · {summary.issues.length}
-              </summary>
-              <ul className="mt-2 list-disc space-y-1 pl-5 [overflow-wrap:anywhere]">
-                {
-                  summary.issues.map((issue, i) => (
-                    <li key={i}>{'scope' in issue ? s[issue.scope] : issue.name} · {storageIssue(issue.error, s)}</li>
-                  ))
-                }
-              </ul>
-            </details>
-          )}
-          {snapshot && (section === 'external' && !snapshot.external_scanned ? (
-            <Card className="px-4 py-8 text-center text-xs text-[var(--text-muted)]">
-              {external ? s.externalHint : s.unsupported}
-            </Card>
-          ) : <StorageDetails key={section} section={section} snapshot={snapshot} onOpenJob={onOpenJob} />)}
-        </>
+
+          <StorageDetails
+            mode={snapshot.node ? detailsMode : 'outputs'}
+            resourceScope={resourceScope}
+            onResourceScopeChange={setResourceScope}
+            snapshot={snapshot}
+            canExternal={canExternal}
+            onOpenJob={onOpenJob}
+            onOpenResource={onOpenResource}
+          />
+        </div>
       )}
-    </Card>
+    </div>
   );
 }
 
-function Breakdown({ snapshot, summary, section, select }: {
-  snapshot: StorageSnapshot;
+function SummaryBreakdown({
+  node,
+  snapshot,
+  summary,
+  activeDetails,
+  activeResourceScope,
+  onSelect,
+}: {
+  node?: Node;
+  snapshot: NonNullable<NodeStorageState['snapshot']>;
   summary: ReturnType<typeof storageSummary>;
-  section: StorageSection;
-  select: (section: StorageSection) => void;
+  activeDetails: DetailsMode;
+  activeResourceScope: ResourceDetailsScope;
+  onSelect: (key: 'jobs' | 'project' | 'shared' | 'external') => void;
 }) {
   const { t } = useI18n();
+  const s = t.storage;
   const { sections, logs, artifacts, total } = summary;
-  const colors = ['bg-blue-500', 'bg-teal-500', 'bg-violet-400', 'bg-slate-400'];
-  const keys = ['jobs', 'project', 'shared', 'external'] as const;
-  const values = snapshot.node ? [sections.jobs, sections.project, sections.shared] : [
-    { bytes: logs, incomplete: total.incomplete },
-    { bytes: artifacts, incomplete: total.incomplete },
-  ];
-  return (
-    <>
-      <div className="flex h-2 overflow-hidden rounded-full bg-[var(--bg-subtle)]" aria-hidden="true">
-        {total.bytes > 0 && values.map((value, i) => (
-          <div key={i} style={{ width: `${100 * value.bytes / total.bytes}%` }} className={colors[i]} />
-        ))}
-      </div>
-      {snapshot.node ? (
-        <div className="grid grid-cols-2 gap-1.5 @min-[550px]:grid-cols-4">
-          {keys.map((key, i) => (
-            <button key={key} type="button" aria-pressed={section === key} onClick={() => select(key)}
-              className="cursor-pointer rounded-lg border border-transparent px-2 py-1.5 text-left text-xs hover:bg-[var(--bg-hover)] aria-pressed:border-[var(--border-hairline)] aria-pressed:bg-[var(--bg-subtle)]">
-              <span className="flex flex-wrap items-center gap-x-1.5 text-[11px] text-[var(--text-secondary)]">
-                <span className={`size-2 rounded-full ${colors[i]}`} />
-                {t.storage[key]}
-                {key === 'external' && <span className="text-[10px] text-[var(--text-muted)]">· {t.storage.excluded}</span>}
-              </span>
-              <span className="mt-0.5 block font-semibold tabular-nums">
-                {key === 'external' && !snapshot.external_scanned ? t.storage.notScanned : formatStorage(sections[key])}
-              </span>
-            </button>
+
+  if (!node) {
+    const parts = [
+      { label: s.logs, color: 'bg-sky-500', value: { bytes: logs, incomplete: total.incomplete } },
+      { label: s.artifacts, color: 'bg-indigo-500', value: { bytes: artifacts, incomplete: total.incomplete } },
+    ];
+    return (
+      <div className="space-y-2">
+        <div className="flex h-2 overflow-hidden rounded-full bg-[var(--bg-subtle)]" aria-hidden="true">
+          {total.bytes > 0 && parts.map((p, i) => (
+            <div key={i} style={{ width: `${(100 * p.value.bytes) / total.bytes}%` }} className={p.color} />
           ))}
         </div>
-      ) : (
         <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs">
-          {values.map((value, i) => (
+          {parts.map((p, i) => (
             <span key={i} className="inline-flex items-center gap-1.5">
-              <span className={`size-2 rounded-full ${colors[i]}`} />
-              <span className="text-[var(--text-secondary)]">{i ? t.storage.artifacts : t.storage.logs}</span>
-              <strong className="font-semibold tabular-nums">{formatStorage(value)}</strong>
+              <span className={`size-2 rounded-full ${p.color}`} />
+              <span className="text-[var(--text-secondary)]">{p.label}</span>
+              <strong className="font-semibold tabular-nums">{formatStorage(p.value)}</strong>
             </span>
           ))}
         </div>
-      )}
-    </>
+      </div>
+    );
+  }
+
+  const managedBars = [
+    { key: 'jobs' as const, color: 'bg-blue-500', value: sections.jobs },
+    { key: 'project' as const, color: 'bg-teal-500', value: sections.project },
+    { key: 'shared' as const, color: 'bg-violet-500', value: sections.shared },
+  ];
+
+  const cards = [
+    {
+      key: 'jobs' as const,
+      dot: 'bg-blue-500',
+      label: s.outputs,
+      amount: formatStorage(sections.jobs),
+      active: activeDetails === 'outputs',
+      excluded: false,
+    },
+    {
+      key: 'project' as const,
+      dot: 'bg-teal-500',
+      label: s.project,
+      amount: formatStorage(sections.project),
+      active: activeDetails === 'resources' && activeResourceScope === 'project',
+      excluded: false,
+    },
+    {
+      key: 'shared' as const,
+      dot: 'bg-violet-500',
+      label: s.shared,
+      amount: formatStorage(sections.shared),
+      active: activeDetails === 'resources' && activeResourceScope === 'shared',
+      excluded: false,
+    },
+    {
+      key: 'external' as const,
+      dot: 'bg-amber-500',
+      label: s.external,
+      amount: snapshot.external_scanned ? formatStorage(sections.external) : s.notScanned,
+      active: activeDetails === 'resources' && activeResourceScope === 'external',
+      excluded: true,
+    },
+  ];
+
+  return (
+    <div className="space-y-2.5">
+      <div className="flex h-2 overflow-hidden rounded-full bg-[var(--bg-subtle)]" aria-hidden="true">
+        {total.bytes > 0 && managedBars.map((bar) => (
+          <div
+            key={bar.key}
+            style={{ width: `${(100 * bar.value.bytes) / total.bytes}%` }}
+            className={bar.color}
+          />
+        ))}
+      </div>
+      <div className="grid grid-cols-2 gap-2 @min-[620px]:grid-cols-4">
+        {cards.map((card) => (
+          <button
+            key={card.key}
+            type="button"
+            aria-pressed={card.active}
+            onClick={() => onSelect(card.key)}
+            className={`cursor-pointer rounded-lg border px-2.5 py-2 text-left text-xs transition-colors hover:bg-[var(--bg-hover)] ${
+              card.active
+                ? 'border-[var(--accent)]/50 bg-[var(--bg-subtle)]'
+                : card.excluded
+                  ? 'border-dashed border-[var(--border-hairline)] bg-transparent'
+                  : 'border-[var(--border-hairline)]/60 bg-transparent'
+            }`}
+          >
+            <span className="flex flex-wrap items-center gap-x-1.5 text-[11px] text-[var(--text-secondary)]">
+              <span className={`size-2 rounded-full ${card.dot}`} />
+              <span>{card.label}</span>
+              {card.excluded && (
+                <span className="text-[10px] text-[var(--text-muted)]">· {s.excluded}</span>
+              )}
+            </span>
+            <span className="mt-1 block text-sm font-semibold tabular-nums text-[var(--text-primary)]">
+              {card.amount}
+            </span>
+          </button>
+        ))}
+      </div>
+    </div>
   );
 }

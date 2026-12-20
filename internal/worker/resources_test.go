@@ -77,12 +77,43 @@ func TestResourceIsolationAndManualRemoval(t *testing.T) {
 		t.Fatal(err)
 	}
 	send("DELETE", file+"&token="+token, nil, 409)
-	token = readToken(project)
-	s.execs["running"] = &execution{owner: "alice", req: model.WorkerExecRequest{Project: "vision"}}
-	send("DELETE", project+"&path=dataset&token="+token, nil, 409)
-	s.execs["running"].req.Project = "another"
-	send("DELETE", shared+"&token="+readToken("scope=shared"), nil, 409)
-	send("DELETE", project+"&path=dataset&token="+token, nil, 200)
+	const gazeFile = project + "&path=gaze_cache/item.bin"
+	send("PUT", gazeFile, strings.NewReader("gaze"), 200)
+	// Running job using dataset via env/command blocks deleting dataset,
+	// but allows deleting an unrelated sibling resource in the same project.
+	s.execs["running"] = &execution{owner: "alice", req: model.WorkerExecRequest{
+		JobID:   "j-dora",
+		Project: "vision",
+		Command: []string{"python", "train.py", "--data", "$TARMAC_PROJECT_RESOURCES_DIR/dataset"},
+		Env:     map[string]string{"HOME": base},
+	}}
+	var projectList model.ResourceList
+	if err := json.Unmarshal([]byte(send("GET", project, nil, 200)), &projectList); err != nil {
+		t.Fatal(err)
+	}
+	tokens := map[string]string{}
+	for _, entry := range projectList.Entries {
+		tokens[entry.Name] = entry.Token
+	}
+	send("DELETE", project+"&path=dataset&token="+tokens["dataset"], nil, 409)
+	send("DELETE", project+"&path=gaze_cache&token="+tokens["gaze_cache"], nil, 200)
+	if _, err := os.Stat(filepath.Join(root, "gaze_cache")); !os.IsNotExist(err) {
+		t.Fatalf("unrelated sibling resource not removed: %v", err)
+	}
+	// Shared resource referenced explicitly is blocked; unrelated shared resource is allowed.
+	send("PUT", "scope=shared&path=other_shared", strings.NewReader("other"), 200)
+	s.execs["running"].req.Command = []string{"python", "train.py", "--shared", "${TARMAC_RESOURCES_DIR}/common"}
+	var sharedList model.ResourceList
+	if err := json.Unmarshal([]byte(send("GET", "scope=shared", nil, 200)), &sharedList); err != nil {
+		t.Fatal(err)
+	}
+	sharedTokens := map[string]string{}
+	for _, entry := range sharedList.Entries {
+		sharedTokens[entry.Name] = entry.Token
+	}
+	send("DELETE", shared+"&token="+sharedTokens["common"], nil, 409)
+	send("DELETE", "scope=shared&path=other_shared&token="+sharedTokens["other_shared"], nil, 200)
+	send("DELETE", project+"&path=dataset&token="+tokens["dataset"], nil, 200)
 	if _, err := os.Stat(filepath.Join(root, "dataset")); !os.IsNotExist(err) {
 		t.Fatalf("directory not removed: %v", err)
 	}

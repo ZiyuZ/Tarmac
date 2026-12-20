@@ -288,6 +288,7 @@ func (c *Controller) handleUpdateNode(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	prevKind, prevResourceRoot, prevDataDir, prevWorkerURL, prevSSHHost := existing.Kind, existing.ResourceRoot, existing.DataDir, existing.WorkerURL, existing.SSHHost
 	if req.Kind != "" {
 		existing.Kind = req.Kind
 	}
@@ -364,7 +365,10 @@ func (c *Controller) handleUpdateNode(w http.ResponseWriter, r *http.Request) {
 	if req.IsDefault != nil && *req.IsDefault {
 		_ = c.store.SetDefaultNode(r.Context(), existing.ID)
 	}
-	c.storage.invalidate(id)
+	if existing.Kind != prevKind || existing.ResourceRoot != prevResourceRoot ||
+		existing.DataDir != prevDataDir || existing.WorkerURL != prevWorkerURL || existing.SSHHost != prevSSHHost {
+		c.storage.invalidate(id)
+	}
 	c.publishNode(existing)
 	writeJSON(w, http.StatusOK, existing)
 }

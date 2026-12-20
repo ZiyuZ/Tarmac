@@ -77,7 +77,7 @@ func (c *Controller) handleResources(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if resp.StatusCode == http.StatusOK && (r.Method == http.MethodPut || r.Method == http.MethodDelete) {
-		c.storage.invalidate(id)
+		c.storage.markStale(id)
 	}
 	if resp.StatusCode == http.StatusOK && q.Get("download") == "1" {
 		w.Header().Set("Content-Type", "application/octet-stream")
@@ -177,7 +177,7 @@ func (c *Controller) handleExternalResources(w http.ResponseWriter, r *http.Requ
 		writeResourceFailure(w, err)
 		return
 	}
-	c.storage.invalidate(node)
+	c.storage.markStale(node)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -280,7 +280,7 @@ func (c *Controller) handlePromoteResource(w http.ResponseWriter, r *http.Reques
 		writeResourceFailure(w, err)
 		return
 	}
-	c.storage.invalidate(node.ID)
+	c.storage.markStale(node.ID)
 	result.Node = node.ID
 	writeJSON(w, http.StatusOK, result)
 }

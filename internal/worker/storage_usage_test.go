@@ -33,6 +33,7 @@ func TestStorageScanRunningAndExternal(t *testing.T) {
 	put(filepath.Join(output, executionMarker), "run2")
 	put(filepath.Join(output, "checkpoint"), "cache")
 	put(filepath.Join(managed, "projects", "vision", "model"), "model")
+	put(filepath.Join(managed, "projects", "vision", "cache", "shard"), "01234567")
 	put(filepath.Join(managed, "shared", "data", "data"), "set")
 	put(filepath.Join(external, "part", "f"), "abcdef")
 	if err := os.Symlink(external, filepath.Join(output, "alias")); err != nil {
@@ -69,14 +70,23 @@ func TestStorageScanRunningAndExternal(t *testing.T) {
 	}
 	got := map[string]model.StorageResource{}
 	for _, r := range out.Resources {
-		got[r.Name] = r
+		got[r.Scope+":"+r.Project+":"+r.Name] = r
 	}
-	if got["vision"].Bytes != 5 || got["data"].Bytes != 3 || got["main"].Bytes != 6 || got["main"].Scope != "external" {
-		t.Fatal(got)
+	if r := got["project:vision:model"]; r.Bytes != 5 || r.IsDir {
+		t.Fatalf("vision/model: %+v", r)
+	}
+	if r := got["project:vision:cache"]; r.Bytes != 8 || !r.IsDir {
+		t.Fatalf("vision/cache: %+v", r)
+	}
+	if r := got["shared::data"]; r.Bytes != 3 || !r.IsDir {
+		t.Fatalf("shared/data: %+v", r)
+	}
+	if r := got["external::main"]; r.Bytes != 6 || r.Scope != "external" || !r.IsDir {
+		t.Fatalf("external/main: %+v", r)
 	}
 	for _, name := range []string{"nested", "duplicate", "inside", "missing"} {
-		if got[name].Bytes != 0 || got[name].Error == "" {
-			t.Fatalf("%s: %+v", name, got[name])
+		if r := got["external::"+name]; r.Bytes != 0 || r.Error == "" {
+			t.Fatalf("%s: %+v", name, r)
 		}
 	}
 	req.External = nil

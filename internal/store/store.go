@@ -68,7 +68,7 @@ func Open(dbPath string) (*Store, error) {
 	return &Store{db: db}, nil
 }
 
-const currentSchemaVersion = 18
+const currentSchemaVersion = 19
 
 var requiredSchemaColumns = map[string][]string{
 	"external_resources": {"node_id", "project", "name", "path", "token"},
@@ -83,6 +83,7 @@ var requiredSchemaColumns = map[string][]string{
 	"notification_logs":  {"id", "batch_id", "notifier_name", "status", "archived"},
 	"node_usage":         {"id", "node_id", "cpu_percent", "vram_used_mb"},
 	"settings":           {"key", "value"},
+	"storage_snapshots":  {"node_id", "scanned_at", "stale", "snapshot_json"},
 }
 
 func initOrValidateSchema(db *sql.DB, dsn string) error {
@@ -106,7 +107,7 @@ func initOrValidateSchema(db *sql.DB, dsn string) error {
 		if tables != 0 {
 			return fmt.Errorf("incompatible database schema at %s (unversioned): please remove or rename this file and restart tarmac server", dbLoc)
 		}
-		if _, err := tx.Exec(schemaSQL + purgeSchema + storageSchema + nodeConnectionSchema + batchPauseSchema + resourceSchema + externalResourceSchema + jobRevisionSchema + retrySchema + workspaceSchema + batchRetentionSchema + batchPrioritySchema); err != nil {
+		if _, err := tx.Exec(schemaSQL + purgeSchema + storageSchema + nodeConnectionSchema + batchPauseSchema + resourceSchema + externalResourceSchema + jobRevisionSchema + retrySchema + workspaceSchema + batchRetentionSchema + batchPrioritySchema + storageSnapshotsSchema); err != nil {
 			return fmt.Errorf("init schema: %w", err)
 		}
 	case 1:
@@ -209,6 +210,11 @@ func initOrValidateSchema(db *sql.DB, dsn string) error {
 	case 17:
 		if _, err := tx.Exec(batchPrioritySchema); err != nil {
 			return fmt.Errorf("upgrade batch priority in %s: %w", dbLoc, err)
+		}
+		fallthrough
+	case 18:
+		if _, err := tx.Exec(storageSnapshotsSchema); err != nil {
+			return fmt.Errorf("upgrade storage snapshots in %s: %w", dbLoc, err)
 		}
 	case currentSchemaVersion:
 	default:
