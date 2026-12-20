@@ -110,36 +110,7 @@ func cmdResource(args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("--project and --shared cannot be combined")
 	}
 	if action == "promote" {
-		if fs.NArg() < 2 || fs.NArg() > 3 || strings.TrimSpace(fs.Arg(0)) == "" || strings.TrimSpace(fs.Arg(1)) == "" || (fs.NArg() == 3 && strings.TrimSpace(fs.Arg(2)) == "") {
-			return errors.New("usage: tarmac resource promote [--project NAME|--shared] [-t] <job_id> <job_output_subpath> [name]")
-		}
-		scope := "project"
-		if shared {
-			scope = "shared"
-		}
-		dest := ""
-		if fs.NArg() == 3 {
-			dest = fs.Arg(2)
-		}
-		var result model.PromoteResourceResponse
-		payload := map[string]string{
-			"source_path": fs.Arg(1),
-			"dest_path":   dest,
-			"scope":       scope,
-			"project":     project,
-		}
-		if _, _, err := newAPIClient(address).doJSON(context.Background(), http.MethodPost, "/api/jobs/"+url.PathEscape(fs.Arg(0))+"/promote-resource", payload, &result); err != nil {
-			return err
-		}
-		if out.text {
-			targetScope := result.Scope
-			if result.Project != "" {
-				targetScope = "project:" + result.Project
-			}
-			_, err := fmt.Fprintf(out.w, "Promoted %s:%s -> %s (%s): %s (%d bytes)\n", fs.Arg(0), fs.Arg(1), result.Node, targetScope, result.Name, result.SizeBytes)
-			return err
-		}
-		return json.NewEncoder(out.w).Encode(result)
+		return runPromoteResource(newAPIClient(address), project, shared, fs.Args(), out)
 	}
 	if all && (!external || shared || project != "" || out.paths) {
 		return errors.New("--all requires --external and cannot be combined with --project, --shared, or --paths")
@@ -166,11 +137,52 @@ func cmdResource(args []string, stdout, stderr io.Writer) error {
 	if external || action == "add" || action == "unlink" {
 		return client.runExternalResource(action, base+"/external", project, fs.Args(), all, replace, out)
 	}
-
-	if action == "path" || action == "ls" && fs.NArg() == 0 {
+	if action == "path" || (action == "ls" && fs.NArg() == 0) {
 		return client.resolveResource(base+"/resolve", project, fs.Arg(0), sizes, out)
 	}
 
+	remote, local, err := resolveResourcePaths(action, fs.Args(), shared, yes)
+	if err != nil {
+		return err
+	}
+	q := resourceScopeQuery(action, project, shared, sizes, remote)
+	return client.runResource(action, base+"?", q, local, out)
+}
+
+func runPromoteResource(client *apiClient, project string, shared bool, args []string, out resourceOutput) error {
+	if len(args) < 2 || len(args) > 3 || strings.TrimSpace(args[0]) == "" || strings.TrimSpace(args[1]) == "" || (len(args) == 3 && strings.TrimSpace(args[2]) == "") {
+		return errors.New("usage: tarmac resource promote [--project NAME|--shared] [-t] <job_id> <job_output_subpath> [name]")
+	}
+	scope := "project"
+	if shared {
+		scope = "shared"
+	}
+	dest := ""
+	if len(args) == 3 {
+		dest = args[2]
+	}
+	var result model.PromoteResourceResponse
+	payload := map[string]string{
+		"source_path": args[1],
+		"dest_path":   dest,
+		"scope":       scope,
+		"project":     project,
+	}
+	if _, _, err := client.doJSON(context.Background(), http.MethodPost, "/api/jobs/"+url.PathEscape(args[0])+"/promote-resource", payload, &result); err != nil {
+		return err
+	}
+	if out.text {
+		targetScope := result.Scope
+		if result.Project != "" {
+			targetScope = "project:" + result.Project
+		}
+		_, err := fmt.Fprintf(out.w, "Promoted %s:%s -> %s (%s): %s (%d bytes)\n", args[0], args[1], result.Node, targetScope, result.Name, result.SizeBytes)
+		return err
+	}
+	return json.NewEncoder(out.w).Encode(result)
+}
+
+func resourceScopeQuery(action, project string, shared, sizes bool, remote string) url.Values {
 	q := url.Values{}
 	if sizes {
 		q.Set("sizes", "1")
@@ -184,38 +196,44 @@ func cmdResource(args []string, stdout, stderr io.Writer) error {
 		q.Set("scope", "project")
 		q.Set("project", project)
 	}
+	if remote != "" {
+		q.Set("path", remote)
+	}
+	return q
+}
 
-	n := fs.NArg()
+func resolveResourcePaths(action string, args []string, shared, yes bool) (remote, local string, err error) {
+	n := len(args)
+	arg := func(i int) string {
+		if i < n {
+			return args[i]
+		}
+		return ""
+	}
 	switch {
 	case action == "rm" && (n != 1 || !yes):
-		return errors.New("usage: tarmac resource rm --node ID [--project NAME|--shared] --yes <path>")
+		return "", "", errors.New("usage: tarmac resource rm --node ID [--project NAME|--shared] --yes <path>")
 	case action == "projects" && n != 0,
 		action == "ls" && n > 1,
 		action == "mkdir" && (n > 1 || shared && n == 0),
-		(action == "put" || action == "get") && (n < 1 || n > 2 || fs.Arg(0) == "" || n == 2 && fs.Arg(1) == ""):
-		return errors.New(resourceUsage)
+		(action == "put" || action == "get") && (n < 1 || n > 2 || arg(0) == "" || (n == 2 && arg(1) == "")):
+		return "", "", errors.New(resourceUsage)
 	}
-	remote := fs.Arg(0)
-	local := fs.Arg(1)
+	remote, local = arg(0), arg(1)
 	if action == "put" {
-		var err error
-		local, err = filepath.Abs(fs.Arg(0))
+		local, err = filepath.Abs(arg(0))
 		if err != nil {
-			return err
+			return "", "", err
 		}
-		remote = fs.Arg(1)
+		remote = arg(1)
 		if n == 1 {
 			remote = filepath.Base(local)
 		}
 	}
 	if n > 0 && !model.ValidResourcePath(remote) {
-		return fmt.Errorf("invalid relative resource path %q", remote)
+		return "", "", fmt.Errorf("invalid relative resource path %q", remote)
 	}
-
-	if remote != "" {
-		q.Set("path", remote)
-	}
-	return client.runResource(action, base+"?", q, local, out)
+	return remote, local, nil
 }
 
 func (client *apiClient) runResource(action, base string, q url.Values, local string, out resourceOutput) error {

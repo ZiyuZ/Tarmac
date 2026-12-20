@@ -4,7 +4,9 @@ import (
 	"archive/tar"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -202,5 +204,61 @@ func TestResourceStorageSurvivesWorkspaceResetAndJobPurge(t *testing.T) {
 	}
 	if data, err := os.ReadFile(filepath.Join(dir, "keep")); err != nil || string(data) != "persist" {
 		t.Fatal(string(data), err)
+	}
+}
+
+func TestParseResourceRequest(t *testing.T) {
+	valid := []struct {
+		name   string
+		method string
+		target string
+		wantOp resourceOp
+		wantRe string
+	}{
+		{"list projects", http.MethodGet, "/resources?scope=projects", resOpList, "projects"},
+		{"list shared", http.MethodGet, "/resources?scope=shared&path=ds", resOpList, "shared"},
+		{"download file", http.MethodGet, "/resources?scope=project&project=demo&path=a/b&download=1", resOpDownload, filepath.Join("projects", "demo")},
+		{"mkdir project root", http.MethodPut, "/resources?scope=project&project=demo&mkdir=1", resOpMkdir, filepath.Join("projects", "demo")},
+		{"put tar", http.MethodPut, "/resources?scope=shared&path=ds&tar=1", resOpPut, "shared"},
+		{"delete file", http.MethodDelete, "/resources?scope=shared&path=ds&token=abc", resOpDelete, "shared"},
+	}
+	for _, tc := range valid {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, tc.target, nil)
+			got, err := parseResourceRequest(req)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got.op != tc.wantOp || got.rel != tc.wantRe {
+				t.Fatalf("got op=%d rel=%q, want op=%d rel=%q", got.op, got.rel, tc.wantOp, tc.wantRe)
+			}
+		})
+	}
+
+	invalid := []struct {
+		name   string
+		method string
+		target string
+	}{
+		{"unsupported method", http.MethodPost, "/resources?scope=shared&path=a"},
+		{"download without path", http.MethodGet, "/resources?scope=shared&download=1"},
+		{"download on put", http.MethodPut, "/resources?scope=shared&path=a&download=1"},
+		{"mkdir and tar", http.MethodPut, "/resources?scope=shared&path=a&mkdir=1&tar=1"},
+		{"projects with path", http.MethodGet, "/resources?scope=projects&path=demo"},
+		{"projects on put", http.MethodPut, "/resources?scope=projects&mkdir=1"},
+		{"shared mkdir without path", http.MethodPut, "/resources?scope=shared&mkdir=1"},
+		{"shared with project param", http.MethodGet, "/resources?scope=shared&project=demo"},
+		{"invalid project name", http.MethodGet, "/resources?scope=project&project=../bad"},
+		{"invalid path traversal", http.MethodGet, "/resources?scope=shared&path=../etc"},
+		{"delete without path", http.MethodDelete, "/resources?scope=shared"},
+		{"unknown scope", http.MethodGet, "/resources?scope=other"},
+	}
+	for _, tc := range invalid {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, tc.target, nil)
+			if _, err := parseResourceRequest(req); !errors.Is(err, model.ErrInvalidInput) {
+				t.Fatalf("expected ErrInvalidInput, got %v", err)
+			}
+		})
 	}
 }

@@ -39,128 +39,211 @@ func writeResourceError(w http.ResponseWriter, err error) {
 	writeJSONError(w, code, err.Error())
 }
 
-func (s *Server) serveResources(w http.ResponseWriter, r *http.Request) error {
+type resourceOp int
+
+const (
+	resOpList resourceOp = iota
+	resOpDownload
+	resOpMkdir
+	resOpPut
+	resOpDelete
+)
+
+type resourceReq struct {
+	op      resourceOp
+	scope   string
+	rel     string
+	name    string
+	root    string
+	token   string
+	sizes   bool
+	archive bool
+}
+
+func (req resourceReq) isWrite() bool {
+	return req.op == resOpPut || req.op == resOpMkdir
+}
+
+func parseResourceRequest(r *http.Request) (resourceReq, error) {
 	q := r.URL.Query()
-	owner := callerOwner(r.Context())
-	if err := s.checkStorage(owner, q.Get("storage_id")); err != nil {
-		return fmt.Errorf("%w: %v", model.ErrConflict, err)
-	}
-	scope, project, name := q.Get("scope"), q.Get("project"), q.Get("path")
-	get, put, del := r.Method == "GET", r.Method == "PUT", r.Method == "DELETE"
+	scope, project, rawName := q.Get("scope"), q.Get("project"), q.Get("path")
 	download, mkdir, archive := q.Get("download") == "1", q.Get("mkdir") == "1", q.Get("tar") == "1"
-	if (!get && !put && !del) || (download && !get) || ((mkdir || archive) && !put) || (mkdir && archive) ||
-		(name != "" && !model.ValidResourcePath(name)) || (name == "" && !get && !(mkdir && scope == "project")) ||
-		(download && name == "") || (scope != "project" && project != "") {
-		return model.ErrInvalidInput
+
+	var op resourceOp
+	switch r.Method {
+	case http.MethodGet:
+		if mkdir || archive {
+			return resourceReq{}, model.ErrInvalidInput
+		}
+		if download {
+			if rawName == "" {
+				return resourceReq{}, model.ErrInvalidInput
+			}
+			op = resOpDownload
+		} else {
+			op = resOpList
+		}
+	case http.MethodPut:
+		if download || (mkdir && archive) {
+			return resourceReq{}, model.ErrInvalidInput
+		}
+		if mkdir {
+			op = resOpMkdir
+		} else {
+			op = resOpPut
+		}
+	case http.MethodDelete:
+		if download || mkdir || archive {
+			return resourceReq{}, model.ErrInvalidInput
+		}
+		op = resOpDelete
+	default:
+		return resourceReq{}, model.ErrInvalidInput
 	}
+
+	if (rawName != "" && !model.ValidResourcePath(rawName)) ||
+		(rawName == "" && op != resOpList && !(op == resOpMkdir && scope == "project")) ||
+		(scope != "project" && project != "") {
+		return resourceReq{}, model.ErrInvalidInput
+	}
+
 	var rel string
 	switch scope {
 	case "projects":
-		if !get || name != "" {
-			return model.ErrInvalidInput
+		if op != resOpList || rawName != "" {
+			return resourceReq{}, model.ErrInvalidInput
 		}
 		rel = "projects"
 	case "shared":
 		rel = "shared"
 	case "project":
 		if !model.ValidProjectName(project) {
-			return fmt.Errorf("%w: invalid project name", model.ErrInvalidInput)
+			return resourceReq{}, fmt.Errorf("%w: invalid project name", model.ErrInvalidInput)
 		}
 		rel = filepath.Join("projects", project)
 	default:
-		return fmt.Errorf("%w: invalid resource scope", model.ErrInvalidInput)
+		return resourceReq{}, fmt.Errorf("%w: invalid resource scope", model.ErrInvalidInput)
 	}
-	if del {
+
+	return resourceReq{
+		op:      op,
+		scope:   scope,
+		rel:     rel,
+		name:    filepath.FromSlash(rawName),
+		root:    q.Get("root"),
+		token:   q.Get("token"),
+		sizes:   q.Get("sizes") == "1",
+		archive: archive,
+	}, nil
+}
+
+func downloadResource(w http.ResponseWriter, root *os.Root, name string, info fs.FileInfo) error {
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%w: expected a regular file", model.ErrInvalidInput)
+	}
+	f, err := root.Open(name)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": info.Name()}))
+	w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))
+	w.WriteHeader(http.StatusOK)
+	if _, err := io.CopyN(w, f, info.Size()); err != nil {
+		panic(http.ErrAbortHandler)
+	}
+	return nil
+}
+
+func (s *Server) serveResources(w http.ResponseWriter, r *http.Request) error {
+	owner := callerOwner(r.Context())
+	if err := s.checkStorage(owner, r.URL.Query().Get("storage_id")); err != nil {
+		return fmt.Errorf("%w: %v", model.ErrConflict, err)
+	}
+	req, err := parseResourceRequest(r)
+	if err != nil {
+		return err
+	}
+	if req.op == resOpDelete {
 		if !s.resourceMu.TryLock() {
 			return fmt.Errorf("%w: resource transfer in progress", model.ErrConflict)
 		}
 		defer s.resourceMu.Unlock()
-	} else if put || download {
+	} else if req.isWrite() || req.op == resOpDownload {
 		s.resourceMu.RLock()
 		defer s.resourceMu.RUnlock()
 	}
-	base, err := s.openResources(owner, q.Get("root"), put)
+
+	create := req.isWrite()
+	base, err := s.openResources(owner, req.root, create)
 	if err == nil {
 		defer base.Close()
 	}
 	var root *os.Root
 	if err == nil {
-		root, err = resourceSubdir(base, rel, put)
+		root, err = resourceSubdir(base, req.rel, create)
 	}
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) && get && name == "" {
-			writeJSON(w, 200, model.ResourceList{Entries: []model.ResourceEntry{}})
+		if errors.Is(err, fs.ErrNotExist) && req.op == resOpList && req.name == "" {
+			writeJSON(w, http.StatusOK, model.ResourceList{Entries: []model.ResourceEntry{}})
 			return nil
 		}
 		return err
 	}
 	defer root.Close()
-	name = filepath.FromSlash(name)
+
 	var info fs.FileInfo
-	if name != "" {
-		info, err = purgefs.Inspect(root, name)
+	if req.name != "" {
+		info, err = purgefs.Inspect(root, req.name)
 		if err != nil {
 			return fmt.Errorf("%w: %v", model.ErrInvalidInput, err)
 		}
-		if !put && info == nil {
+		if !create && info == nil {
 			return fs.ErrNotExist
 		}
-		if put && info != nil {
+		if create && info != nil {
 			return fmt.Errorf("%w: resource already exists", model.ErrConflict)
 		}
 	}
-	switch {
-	case download:
-		if !info.Mode().IsRegular() {
-			return fmt.Errorf("%w: expected a regular file", model.ErrInvalidInput)
-		}
-		f, err := root.Open(name)
-		if err != nil {
-			return err
-		}
-		defer f.Close()
-		w.Header().Set("Content-Type", "application/octet-stream")
-		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": info.Name()}))
-		w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))
-		w.WriteHeader(http.StatusOK)
-		if _, err := io.CopyN(w, f, info.Size()); err != nil {
-			panic(http.ErrAbortHandler)
-		}
-		return nil
-	case get:
-		if name != "" {
+
+	switch req.op {
+	case resOpDownload:
+		return downloadResource(w, root, req.name, info)
+	case resOpList:
+		if req.name != "" {
 			if !info.IsDir() {
 				return fmt.Errorf("%w: expected a directory", model.ErrInvalidInput)
 			}
-			root, err = root.OpenRoot(name)
+			root, err = root.OpenRoot(req.name)
 			if err != nil {
 				return err
 			}
 			defer root.Close()
 		}
-		entries, err := s.resourceEntries(r.Context(), owner, root, scope == "projects", q.Get("sizes") == "1")
+		entries, err := s.resourceEntries(r.Context(), owner, root, req.scope == "projects", req.sizes)
 		if err != nil {
 			return err
 		}
-		writeJSON(w, 200, model.ResourceList{Entries: entries})
+		writeJSON(w, http.StatusOK, model.ResourceList{Entries: entries})
 		return nil
-	case mkdir:
-		if name != "" {
+	case resOpMkdir:
+		if req.name != "" {
 			s.publishMu.Lock()
-			err = root.MkdirAll(name, 0755)
+			err = root.MkdirAll(req.name, 0755)
 			s.publishMu.Unlock()
 		}
-	case put:
-		err = s.importResource(root, name, r.Body, archive)
-	case del:
-		targetPath := filepath.Join(root.Name(), name)
-		if q.Get("token") != s.resourceToken(owner, targetPath, info) {
+	case resOpPut:
+		err = s.importResource(root, req.name, r.Body, req.archive)
+	case resOpDelete:
+		targetPath := filepath.Join(root.Name(), req.name)
+		if req.token != s.resourceToken(owner, targetPath, info) {
 			return fmt.Errorf("%w: refresh before deleting a changed resource", model.ErrConflict)
 		}
 		if holder, busy := s.resourceBusy(owner, targetPath, root.Name()); busy {
 			return resourceBusyError(holder)
 		}
-		err = root.RemoveAll(name)
+		err = root.RemoveAll(req.name)
 	}
 	if err != nil {
 		return err

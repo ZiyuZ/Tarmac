@@ -381,6 +381,16 @@ func (c *Controller) handleNodeUsage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, usage)
 }
 
+type nodeTestResult struct {
+	OK          bool    `json:"ok"`
+	Arch        string  `json:"arch,omitempty"`
+	GPUCount    int     `json:"gpu_count"`
+	DiskFreeGB  float64 `json:"disk_free_gb"`
+	LatencyMS   int64   `json:"latency_ms"`
+	ResolvedSSH string  `json:"resolved_ssh,omitempty"`
+	Error       string  `json:"error,omitempty"`
+}
+
 func (c *Controller) handleTestNode(w http.ResponseWriter, r *http.Request) {
 	var req nodePayload
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -388,131 +398,99 @@ func (c *Controller) handleTestNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	start := time.Now()
-
-	type testResult struct {
-		OK          bool    `json:"ok"`
-		Arch        string  `json:"arch,omitempty"`
-		GPUCount    int     `json:"gpu_count"`
-		DiskFreeGB  float64 `json:"disk_free_gb"`
-		LatencyMS   int64   `json:"latency_ms"`
-		ResolvedSSH string  `json:"resolved_ssh,omitempty"`
-		Error       string  `json:"error,omitempty"`
+	var res nodeTestResult
+	switch {
+	case req.Kind == "" || req.Kind == model.NodeKindLocal:
+		res = c.testLocalNode(r.Context(), req)
+	case req.Kind == model.NodeKindDirect:
+		res = c.testDirectNode(r.Context(), req)
+	default:
+		res = c.testSSHNode(r.Context(), req)
 	}
+	res.LatencyMS = time.Since(start).Milliseconds()
+	writeJSON(w, http.StatusOK, res)
+}
 
-	if req.Kind == "" || req.Kind == model.NodeKindLocal {
-		det := gpu.NewDetector(req.NvidiaSMI)
-		gpus, _ := det.Detect(r.Context())
-		dir := req.WorkRoot
-		if dir == "" {
-			dir = req.DataDir
-		}
-		if dir == "" {
-			dir = c.cfg.DataDir
-		}
-		if strings.HasPrefix(dir, "~/") || dir == "~" {
-			if home, err := os.UserHomeDir(); err == nil {
-				if dir == "~" {
-					dir = home
-				} else {
-					dir = home + dir[1:]
-				}
-			}
-		}
-		probe := filepath.Clean(dir)
-		for probe != "" && probe != "/" && probe != "." {
-			if _, err := os.Stat(probe); err == nil {
-				break
-			}
-			parent := filepath.Dir(probe)
-			if parent == probe {
-				break
-			}
-			probe = parent
-		}
-		diskFree := diskFreeGB(probe)
-		writeJSON(w, http.StatusOK, testResult{
-			OK:         true,
-			Arch:       runtime.GOARCH,
-			GPUCount:   len(gpus),
-			DiskFreeGB: diskFree,
-			LatencyMS:  time.Since(start).Milliseconds(),
-		})
-		return
+func (c *Controller) testLocalNode(ctx context.Context, req nodePayload) nodeTestResult {
+	det := gpu.NewDetector(req.NvidiaSMI)
+	gpus, _ := det.Detect(ctx)
+	dir := req.WorkRoot
+	if dir == "" {
+		dir = req.DataDir
 	}
-	if req.Kind == model.NodeKindDirect {
-		workerURL := transport.NormalizeWorkerURL(req.WorkerURL)
-		if workerURL == "" {
-			writeJSON(w, http.StatusOK, testResult{
-				OK:        false,
-				LatencyMS: time.Since(start).Milliseconds(),
-				Error:     "worker_url is required",
-			})
-			return
-		}
-		tok := strings.TrimSpace(req.Token)
-		if tok == "" && req.ID != "" {
-			if existing, err := c.store.GetNode(r.Context(), req.ID); err == nil && existing.Kind == model.NodeKindDirect {
-				tok = existing.Token
+	if dir == "" {
+		dir = c.cfg.DataDir
+	}
+	if strings.HasPrefix(dir, "~/") || dir == "~" {
+		if home, err := os.UserHomeDir(); err == nil {
+			if dir == "~" {
+				dir = home
+			} else {
+				dir = home + dir[1:]
 			}
 		}
-		if tok == "" && req.Password != "" {
-			enrolled, err := transport.EnrollDirectWorker(r.Context(), workerURL, req.Password, c.controllerClientID(r.Context()), false)
-			if err != nil {
-				writeJSON(w, http.StatusOK, testResult{
-					OK:        false,
-					LatencyMS: time.Since(start).Milliseconds(),
-					Error:     err.Error(),
-				})
-				return
-			}
-			tok = enrolled.Token
+	}
+	probe := filepath.Clean(dir)
+	for probe != "" && probe != "/" && probe != "." {
+		if _, err := os.Stat(probe); err == nil {
+			break
 		}
-		if tok == "" {
-			writeJSON(w, http.StatusOK, testResult{
-				OK:        false,
-				LatencyMS: time.Since(start).Milliseconds(),
-				Error:     "token or password is required",
-			})
-			return
+		parent := filepath.Dir(probe)
+		if parent == probe {
+			break
 		}
-		client := transport.NewHTTPWorkerClient(workerURL, tok, nil)
-		health, err := c.transport.CheckHealth(r.Context(), client)
+		probe = parent
+	}
+	return nodeTestResult{
+		OK:         true,
+		Arch:       runtime.GOARCH,
+		GPUCount:   len(gpus),
+		DiskFreeGB: diskFreeGB(probe),
+	}
+}
+
+func (c *Controller) testDirectNode(ctx context.Context, req nodePayload) nodeTestResult {
+	workerURL := transport.NormalizeWorkerURL(req.WorkerURL)
+	if workerURL == "" {
+		return nodeTestResult{Error: "worker_url is required"}
+	}
+	tok := strings.TrimSpace(req.Token)
+	if tok == "" && req.ID != "" {
+		if existing, err := c.store.GetNode(ctx, req.ID); err == nil && existing.Kind == model.NodeKindDirect {
+			tok = existing.Token
+		}
+	}
+	if tok == "" && req.Password != "" {
+		enrolled, err := transport.EnrollDirectWorker(ctx, workerURL, req.Password, c.controllerClientID(ctx), false)
 		if err != nil {
-			writeJSON(w, http.StatusOK, testResult{
-				OK:        false,
-				LatencyMS: time.Since(start).Milliseconds(),
-				Error:     err.Error(),
-			})
-			return
+			return nodeTestResult{Error: err.Error()}
 		}
-		status, err := client.Status(r.Context())
-		if err != nil {
-			writeJSON(w, http.StatusOK, testResult{
-				OK:        false,
-				LatencyMS: time.Since(start).Milliseconds(),
-				Error:     err.Error(),
-			})
-			return
-		}
-		writeJSON(w, http.StatusOK, testResult{
-			OK:         true,
-			Arch:       health.Arch,
-			GPUCount:   len(status.GPUs),
-			DiskFreeGB: status.DiskFreeGB,
-			LatencyMS:  time.Since(start).Milliseconds(),
-		})
-		return
+		tok = enrolled.Token
 	}
+	if tok == "" {
+		return nodeTestResult{Error: "token or password is required"}
+	}
+	client := transport.NewHTTPWorkerClient(workerURL, tok, nil)
+	health, err := c.transport.CheckHealth(ctx, client)
+	if err != nil {
+		return nodeTestResult{Error: err.Error()}
+	}
+	status, err := client.Status(ctx)
+	if err != nil {
+		return nodeTestResult{Error: err.Error()}
+	}
+	return nodeTestResult{
+		OK:         true,
+		Arch:       health.Arch,
+		GPUCount:   len(status.GPUs),
+		DiskFreeGB: status.DiskFreeGB,
+	}
+}
 
+func (c *Controller) testSSHNode(ctx context.Context, req nodePayload) nodeTestResult {
 	if req.SSHHost == "" {
-		writeJSON(w, http.StatusOK, testResult{
-			OK:        false,
-			LatencyMS: time.Since(start).Milliseconds(),
-			Error:     "ssh_host is required",
-		})
-		return
+		return nodeTestResult{Error: "ssh_host is required"}
 	}
-
 	var sshUser string
 	if req.SSHUser != nil {
 		sshUser = *req.SSHUser
@@ -555,20 +533,16 @@ func (c *Controller) handleTestNode(w http.ResponseWriter, r *http.Request) {
 	)
 	args = append(args, target, probeCmd)
 
-	probeCtx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	probeCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 	resolvedSSH := transport.ResolveSSHConfig(probeCtx, req.SSHHost, sshUser, sshPort)
 	cmd := exec.CommandContext(probeCtx, "ssh", args...)
-	var cleanup func()
 	if req.AuthMode == model.AuthModePassword && req.Password != "" {
 		selfBin, _ := os.Executable()
 		if extraEnv, cfn, err := transport.PrepareAskpassEnv(selfBin, req.Password); err == nil {
 			cmd.Env = append(os.Environ(), extraEnv...)
-			cleanup = cfn
+			defer cfn()
 		}
-	}
-	if cleanup != nil {
-		defer cleanup()
 	}
 
 	var stdout, stderr bytes.Buffer
@@ -579,13 +553,7 @@ func (c *Controller) handleTestNode(w http.ResponseWriter, r *http.Request) {
 		if errMsg == "" {
 			errMsg = err.Error()
 		}
-		writeJSON(w, http.StatusOK, testResult{
-			OK:          false,
-			LatencyMS:   time.Since(start).Milliseconds(),
-			ResolvedSSH: resolvedSSH,
-			Error:       errMsg,
-		})
-		return
+		return nodeTestResult{ResolvedSSH: resolvedSSH, Error: errMsg}
 	}
 
 	parts := strings.Split(stdout.String(), "---")
@@ -599,17 +567,14 @@ func (c *Controller) handleTestNode(w http.ResponseWriter, r *http.Request) {
 		gpuCount, _ = strconv.Atoi(strings.TrimSpace(parts[1]))
 	}
 	if len(parts) >= 3 {
-		dfStr := strings.TrimSpace(parts[2])
-		dfStr = strings.TrimSuffix(dfStr, "G")
+		dfStr := strings.TrimSuffix(strings.TrimSpace(parts[2]), "G")
 		diskFree, _ = strconv.ParseFloat(strings.TrimSpace(dfStr), 64)
 	}
-
-	writeJSON(w, http.StatusOK, testResult{
+	return nodeTestResult{
 		OK:          true,
 		Arch:        arch,
 		GPUCount:    gpuCount,
 		DiskFreeGB:  diskFree,
-		LatencyMS:   time.Since(start).Milliseconds(),
 		ResolvedSSH: resolvedSSH,
-	})
+	}
 }

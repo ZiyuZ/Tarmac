@@ -266,3 +266,27 @@ func TestResourceRoundTrip(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestResolveResourcePaths(t *testing.T) {
+	remote, local, err := resolveResourcePaths("put", []string{"weights.pt"}, false, false)
+	if err != nil || remote != "weights.pt" || !filepath.IsAbs(local) {
+		t.Fatalf("put default remote: remote=%q local=%q err=%v", remote, local, err)
+	}
+	remote, local, err = resolveResourcePaths("put", []string{"weights.pt", "ckpts/best.pt"}, false, false)
+	if err != nil || remote != "ckpts/best.pt" || !filepath.IsAbs(local) {
+		t.Fatalf("put explicit remote: remote=%q local=%q err=%v", remote, local, err)
+	}
+	remote, local, err = resolveResourcePaths("get", []string{"ckpts/best.pt", "out"}, false, false)
+	if err != nil || remote != "ckpts/best.pt" || local != "out" {
+		t.Fatalf("get: remote=%q local=%q err=%v", remote, local, err)
+	}
+	if _, _, err := resolveResourcePaths("rm", []string{"ds"}, false, false); err == nil {
+		t.Fatal("rm without --yes should fail")
+	}
+	if _, _, err := resolveResourcePaths("mkdir", nil, true, false); err == nil {
+		t.Fatal("shared mkdir without path should fail")
+	}
+	if _, _, err := resolveResourcePaths("ls", []string{"../escape"}, false, false); err == nil {
+		t.Fatal("invalid relative path should fail")
+	}
+}
