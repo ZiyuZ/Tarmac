@@ -3,6 +3,7 @@ package worker
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -267,4 +268,67 @@ func (s *Server) resolveLogPath(caller, execID string) (string, bool, bool, bool
 		return acked.logPath, true, true, false
 	}
 	return "", false, false, false
+}
+
+// loadAckedOutputs rebuilds the execution-ID -> output-dir index from persisted
+// job directories so files and logs remain browsable after a worker restart.
+func (s *Server) loadAckedOutputs() {
+	s.scanOwnerOutputs("", s.cfg.DataDir)
+	ownersDir := filepath.Join(s.cfg.DataDir, "owners")
+	owners, err := os.ReadDir(ownersDir)
+	if err != nil {
+		return
+	}
+	for _, entry := range owners {
+		if !entry.Type().IsDir() || !model.ValidPathComponent(entry.Name()) {
+			continue
+		}
+		s.scanOwnerOutputs(entry.Name(), filepath.Join(ownersDir, entry.Name()))
+	}
+}
+
+func (s *Server) scanOwnerOutputs(owner, base string) {
+	jobsRoot, err := os.OpenRoot(filepath.Join(base, "jobs"))
+	if err != nil {
+		return
+	}
+	defer jobsRoot.Close()
+	batches, err := fs.ReadDir(jobsRoot.FS(), ".")
+	if err != nil {
+		return
+	}
+	for _, batch := range batches {
+		if !batch.Type().IsDir() {
+			continue
+		}
+		batchRoot, err := jobsRoot.OpenRoot(batch.Name())
+		if err != nil {
+			continue
+		}
+		jobs, err := fs.ReadDir(batchRoot.FS(), ".")
+		if err == nil {
+			for _, job := range jobs {
+				if !job.Type().IsDir() {
+					continue
+				}
+				jobRoot, err := batchRoot.OpenRoot(job.Name())
+				if err != nil {
+					continue
+				}
+				if execID, err := readOutputExecutionID(jobRoot); err == nil && execID != "" {
+					logPath := ""
+					if info, statErr := jobRoot.Lstat("output.log"); statErr == nil && info.Mode().IsRegular() {
+						logPath = filepath.Join(jobRoot.Name(), "output.log")
+					}
+					s.ackedDirs[execID] = ackedRecord{
+						dir:     jobRoot.Name(),
+						owner:   owner,
+						logPath: logPath,
+					}
+				}
+				jobRoot.Close()
+			}
+		}
+		batchRoot.Close()
+	}
 }

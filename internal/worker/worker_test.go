@@ -968,3 +968,136 @@ printf '%s\n%s\n%s\n%s\n%s\n%s\n' \
 		t.Fatalf("expected TARMAC_TMPDIR %q to be removed after exit, err=%v", tmpDir, err)
 	}
 }
+
+func TestFilesAndLogsSurviveWorkerRestart(t *testing.T) {
+	dataDir := t.TempDir()
+	start := func() (*Server, string, func()) {
+		srv, err := NewServer(Config{
+			ListenAddr: "127.0.0.1:0",
+			Token:      "tok-restart",
+			Password:   "pw-restart",
+			DataDir:    dataDir,
+			NvidiaSMI:  "/nonexistent/nvidia-smi",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_ = srv.Start(ctx)
+		}()
+		var addr string
+		for i := 0; i < 50; i++ {
+			if a := srv.ListenAddr(); a != "" && !strings.HasSuffix(a, ":0") {
+				addr = a
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if addr == "" {
+			cancel()
+			t.Fatal("worker failed to bind")
+		}
+		return srv, "http://" + addr, func() {
+			cancel()
+			<-done
+		}
+	}
+
+	srv1, url1, stop1 := start()
+	// Run one default-owner job and one enrolled-owner job.
+	defaultOut := filepath.Join(dataDir, "jobs", "b1", "uniform-delayed")
+	resp := doAuthReq(t, "POST", url1+"/exec", "tok-restart", model.WorkerExecRequest{
+		StorageID:   srv1.storageID(""),
+		JobID:       "j1",
+		BatchID:     "b1",
+		JobName:     "uniform-delayed",
+		ExecutionID: "exec-default-1",
+		OutputDir:   defaultOut,
+		Command:     []string{`printf 'hello-default\n'; printf 'weights' > "$TARMAC_OUTPUT_DIR/best_ckpt.pth"`},
+	})
+	resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		stop1()
+		t.Fatalf("default exec failed: %d", resp.StatusCode)
+	}
+	waitExecCompleted(t, url1, "tok-restart", "exec-default-1")
+	ack := doAuthReq(t, "POST", url1+"/ack/exec-default-1", "tok-restart", nil)
+	ack.Body.Close()
+
+	enroll := func(clientID string) string {
+		r := doAuthReq(t, "POST", url1+"/enroll", "", model.WorkerEnrollRequest{ClientID: clientID, Password: "pw-restart"})
+		defer r.Body.Close()
+		var out model.WorkerEnrollResponse
+		if err := json.NewDecoder(r.Body).Decode(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out.Token
+	}
+	aliceTok := enroll("alice")
+	bobTok := enroll("bob")
+
+	resp = doAuthReq(t, "POST", url1+"/exec", aliceTok, model.WorkerExecRequest{
+		StorageID:   srv1.storageID("alice"),
+		JobID:       "j2",
+		BatchID:     "b-alice",
+		JobName:     "run",
+		ExecutionID: "exec-alice-1",
+		OutputDir:   filepath.Join("jobs", "b-alice", "run"),
+		Command:     []string{`printf 'hello-alice\n'; printf 'ok' > "$TARMAC_OUTPUT_DIR/result.json"`},
+	})
+	resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		stop1()
+		t.Fatalf("alice exec failed: %d", resp.StatusCode)
+	}
+	waitExecCompleted(t, url1, aliceTok, "exec-alice-1")
+	ack = doAuthReq(t, "POST", url1+"/ack/exec-alice-1", aliceTok, nil)
+	ack.Body.Close()
+
+	// Stop worker 1 and start a fresh worker 2 on the same dataDir.
+	stop1()
+	_, url2, stop2 := start()
+	defer stop2()
+
+	// Default job files and logs must still be accessible.
+	fResp := doAuthReq(t, "GET", url2+"/files/exec-default-1?list=1", "tok-restart", nil)
+	defer fResp.Body.Close()
+	if fResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 listing default job files after restart, got %d", fResp.StatusCode)
+	}
+	var listing model.WorkerFilesListResponse
+	if err := json.NewDecoder(fResp.Body).Decode(&listing); err != nil {
+		t.Fatal(err)
+	}
+	foundCkpt := false
+	for _, e := range listing.Entries {
+		if e.Name == "best_ckpt.pth" {
+			foundCkpt = true
+		}
+	}
+	if !foundCkpt {
+		t.Fatalf("expected best_ckpt.pth in restarted listing, got %+v", listing.Entries)
+	}
+
+	lResp := doAuthReq(t, "GET", url2+"/logs/exec-default-1", "tok-restart", nil)
+	defer lResp.Body.Close()
+	var logs model.WorkerLogsResponse
+	if err := json.NewDecoder(lResp.Body).Decode(&logs); err != nil || !strings.Contains(logs.Data, "hello-default") {
+		t.Fatalf("expected recovered default logs, got %+v (%v)", logs, err)
+	}
+
+	// Enrolled owner isolation must still hold after restart.
+	aliceFiles := doAuthReq(t, "GET", url2+"/files/exec-alice-1?list=1", aliceTok, nil)
+	aliceFiles.Body.Close()
+	if aliceFiles.StatusCode != http.StatusOK {
+		t.Fatalf("expected alice 200 after restart, got %d", aliceFiles.StatusCode)
+	}
+	bobFiles := doAuthReq(t, "GET", url2+"/files/exec-alice-1?list=1", bobTok, nil)
+	bobFiles.Body.Close()
+	if bobFiles.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected bob 403 after restart, got %d", bobFiles.StatusCode)
+	}
+}

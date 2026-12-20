@@ -154,6 +154,7 @@ func NewServer(cfg Config) (*Server, error) {
 		ackedDirs:  make(map[string]ackedRecord),
 		syncDirs:   make(map[string]bool),
 	}
+	s.loadAckedOutputs()
 	s.mux = s.routes()
 	s.httpServer = &http.Server{
 		Handler:           s.mux,

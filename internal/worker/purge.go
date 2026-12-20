@@ -160,9 +160,7 @@ func purgeOutput(ctx context.Context, root *os.Root, rel string, req model.Worke
 
 const executionMarker = ".tarmac-execution"
 
-// A job may be interrupted before exit.json is written. An existing marker
-// must always match, including after another controller reused the same name.
-func verifyOutputOwner(dir *os.Root, ids []string) error {
+func readOutputExecutionID(dir *os.Root) (string, error) {
 	name := executionMarker
 	info, err := dir.Lstat(name)
 	if errors.Is(err, os.ErrNotExist) {
@@ -170,21 +168,30 @@ func verifyOutputOwner(dir *os.Root, ids []string) error {
 		info, err = dir.Lstat(name)
 	}
 	if err != nil || !info.Mode().IsRegular() || info.Size() > 1<<20 {
-		return errors.New("cannot verify execution identity")
+		return "", errors.New("cannot verify execution identity")
 	}
 	data, err := dir.ReadFile(name)
 	if err != nil {
-		return err
+		return "", err
 	}
-	id := string(data)
 	if name == "exit.json" {
 		var exit model.WorkerExitInfo
 		if err := json.Unmarshal(data, &exit); err != nil {
-			return err
+			return "", err
 		}
-		id = exit.ExecutionID
+		return strings.TrimSpace(exit.ExecutionID), nil
 	}
-	if !slices.Contains(ids, id) {
+	return strings.TrimSpace(string(data)), nil
+}
+
+// A job may be interrupted before exit.json is written. An existing marker
+// must always match, including after another controller reused the same name.
+func verifyOutputOwner(dir *os.Root, ids []string) error {
+	id, err := readOutputExecutionID(dir)
+	if err != nil {
+		return err
+	}
+	if id == "" || !slices.Contains(ids, id) {
 		return errors.New("output belongs to a different execution")
 	}
 	return nil
