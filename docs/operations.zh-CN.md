@@ -38,7 +38,7 @@ tarmac logs --attempt 1 --tail 40 <job_id>
 - **收集中**。进入 `collecting` 时进程已经退出。控制器还在收取结果，先查连接状态和退出码。
 - **失败**。检查 `failure_reason` 和 `sync_summary`。退出码 137 可能与强制终止有关，判断内存耗尽还需要系统日志等证据。
 
-取消单个任务用 `tarmac cancel <job_id>`，取消整批剩余任务用 `tarmac cancel --batch [--archive] <batch_id>`（或在批次「…」菜单选择「取消剩余任务」）。若返回 `cancelling`，用 `show` 等待终态。确认没有自动重试在排队后，可用 `tarmac retry <job_id>` 重试已结束的任务。多次执行共用输出目录，重试前先保存要保留的文件。
+取消单个任务用 `tarmac cancel <job_id>`，取消整批剩余任务用 `tarmac cancel --batch [--archive] <batch_id>`（或在批次「…」菜单选择「取消剩余任务」）。若返回 `cancelling`，用 `show` 等待终态。若运行中或同步中的任务代码已更新，需要立即应用新代码而不重新排队，可使用 `tarmac restart <job_id>`（或网页端的「重启」按钮）：它会停止当前执行、重新同步最新工作区代码，并优先于排队任务直接启动新一次执行，同时保留执行历史且不会阻塞下游依赖任务。确认没有自动重试在排队后，可用 `tarmac retry <job_id>` 重试已结束的任务。多次执行共用输出目录，重试前先保存要保留的文件。
 
 ## 临时任务
 

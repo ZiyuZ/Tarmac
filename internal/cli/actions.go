@@ -69,6 +69,26 @@ func cmdCancel(args []string, stdout, stderr io.Writer) error {
 	return postJobAction(client, id, "cancel", body, stdout)
 }
 
+func cmdRestart(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("restart", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() {
+		fmt.Fprintln(stderr, "Usage: tarmac restart <job_id>")
+		fmt.Fprintln(stderr, "Stop an active job, re-sync the latest workspace files, and restart it immediately without re-queuing.")
+		fs.PrintDefaults()
+	}
+	address := fs.String("address", "", "Controller URL")
+	fs.StringVar(address, "a", "", "Shorthand for --address")
+	pos, err := parseFlagsInterleaved(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 || strings.TrimSpace(pos[0]) == "" {
+		return fmt.Errorf("usage: tarmac restart <job_id>")
+	}
+	return postJobAction(newAPIClient(*address), pos[0], "restart", nil, stdout)
+}
+
 func cmdRetry(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("retry", flag.ContinueOnError)
 	fs.SetOutput(stderr)

@@ -70,6 +70,7 @@ func (c *Controller) routes() http.Handler {
 	mux.HandleFunc("PATCH /api/jobs/{id}", c.handleEditJob)
 	mux.HandleFunc("GET /api/jobs/{id}/revisions", c.handleJobRevisions)
 	mux.HandleFunc("POST /api/jobs/{id}/cancel", c.handleCancelJob)
+	mux.HandleFunc("POST /api/jobs/{id}/restart", c.handleRestartJob)
 	mux.HandleFunc("POST /api/jobs/{id}/retry", c.handleRetryJob)
 	mux.HandleFunc("POST /api/jobs/{id}/priority", c.handlePriorityJob)
 	mux.HandleFunc("POST /api/jobs/{id}/reorder", c.handleReorderJob)

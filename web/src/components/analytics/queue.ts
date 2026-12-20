@@ -22,7 +22,7 @@ export function queueOrder(jobs: Job[], batches: readonly Batch[] = []) {
   const globalPositions = new Map<string, number>();
   const positions = new Map<string, number>();
   const firstByBatch = new Map<string, number>();
-  const pending = jobs.filter(isAwaitingDispatch);
+  const pending = jobs.filter((job) => isAwaitingDispatch(job) && !job.restarting);
   pending.sort((a, b) =>
     b.priority - a.priority || a.created_at - b.created_at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
   );

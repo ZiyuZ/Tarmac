@@ -7,6 +7,7 @@ import (
 	"hash/crc32"
 	"log"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -59,7 +60,7 @@ func (c *Controller) reserveJob(ctx context.Context, candidate *model.Job, plan 
 	if err != nil {
 		return nil, err
 	}
-	if job.Status != model.JobStatusQueued || job.ExecutionID != "" || job.BatchPaused ||
+	if job.Status != model.JobStatusQueued || job.ExecutionID != "" || (!plan.restarting && job.BatchPaused) ||
 		job.Attempt != candidate.Attempt || job.ConfigRevision != candidate.ConfigRevision {
 		return nil, errors.New("job is no longer awaiting dispatch")
 	}
@@ -84,7 +85,10 @@ func (c *Controller) reserveJob(ctx context.Context, candidate *model.Job, plan 
 	if err := c.store.UpdateJob(ctx, job); err != nil {
 		return nil, err
 	}
-	c.events.Publish("job_updated", job)
+	if plan.restarting {
+		c.clearRestart(job.ID)
+	}
+	c.publishJob(job)
 	return job, nil
 }
 
@@ -153,6 +157,17 @@ func (c *Controller) dispatchJob(ctx context.Context, candidate *model.Job, plan
 		return errors.New("job is no longer awaiting execution")
 	}
 	job = current
+	if c.markRestartReady(job.ID, execID) {
+		// A restart arrived while syncing stale files. Release without launching
+		// so the next scheduler pass re-syncs fresh code immediately.
+		job.ResetForQueue()
+		job.Attempt--
+		if saveErr := c.store.UpdateJob(ctx, job); saveErr != nil {
+			return saveErr
+		}
+		c.publishJob(job)
+		return errQueueChanged
+	}
 	if err != nil {
 		job.Status = model.JobStatusFailed
 		job.FailureReason = fmt.Sprintf("sync failed: %v", err)
@@ -160,7 +175,7 @@ func (c *Controller) dispatchJob(ctx context.Context, candidate *model.Job, plan
 		if saveErr := c.saveExecutionOutcome(ctx, job); saveErr != nil {
 			return errors.Join(err, saveErr)
 		}
-		c.events.Publish("job_updated", job)
+		c.publishJob(job)
 		if job.Status.IsTerminal() {
 			c.handleJobTerminal(ctx, job)
 		}
@@ -176,15 +191,23 @@ func (c *Controller) dispatchJob(ctx context.Context, candidate *model.Job, plan
 		Mode:      syncRes.Mode,
 		SourceDir: job.WorkDir,
 	}
-	if job.BatchPaused || (job.GPUs > 0 && !placementStillValid(job, gpus, status, c.getSettings())) {
+	if (!plan.restarting && job.BatchPaused) || (job.GPUs > 0 && !placementStillValid(job, gpus, status, c.getSettings())) {
 		// No process started. Release the reservation without spending a retry.
 		job.ResetForQueue()
 		job.Attempt--
 		if err := c.store.UpdateJob(ctx, job); err != nil {
 			return err
 		}
-		c.events.Publish("job_updated", job)
-		if job.BatchPaused {
+		if plan.restarting {
+			c.setRestart(job.ID, &pendingRestart{
+				preferredNode: node.ID,
+				reservedGPUs:  slices.Clone(gpus),
+				targetDir:     plan.targetDir,
+				requestedAt:   model.NowUnix(),
+			})
+		}
+		c.publishJob(job)
+		if !plan.restarting && job.BatchPaused {
 			return errQueueChanged
 		}
 		return errors.New("GPU placement changed during sync")
@@ -246,7 +269,7 @@ func (c *Controller) dispatchJob(ctx context.Context, candidate *model.Job, plan
 		if saveErr := c.store.UpdateJob(ctx, job); saveErr != nil {
 			return errors.Join(err, saveErr)
 		}
-		c.events.Publish("job_updated", job)
+		c.publishJob(job)
 		c.handleJobTerminal(ctx, job)
 		return err
 	}
@@ -261,6 +284,6 @@ func (c *Controller) dispatchJob(ctx context.Context, candidate *model.Job, plan
 			return nil
 		}
 	}
-	c.events.Publish("job_updated", job)
+	c.publishJob(job)
 	return nil
 }

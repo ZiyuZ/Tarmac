@@ -16,6 +16,7 @@ func TestCancelAcknowledgement(t *testing.T) {
 		{"explicit route wins", "cancel", "agent-a", "chat-a", " hook:host:thread ", "hook:host:thread"},
 		{"no identity", "cancel", "", "", "", ""},
 		{"invalid override", "cancel", "agent-a", "", "hook:", ""},
+		{"restart", "restart", "", "chat-a", "", ""},
 		{"retry", "retry", "", "chat-a", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -44,13 +45,21 @@ func TestCancelAcknowledgement(t *testing.T) {
 					_, _ = w.Write([]byte(`{"id":"job1","status":"queued","command":["secret"],"env":{"TOKEN":"secret"}}`))
 					return
 				}
+				if tc.action == "restart" {
+					w.WriteHeader(http.StatusAccepted)
+					_, _ = w.Write([]byte(`{"id":"job1","job_id":"job1","status":"restarting"}`))
+					return
+				}
 				w.WriteHeader(http.StatusAccepted)
 				_, _ = w.Write([]byte(`{"job_id":"job1","status":"cancelling"}`))
 			}))
 			defer server.Close()
 			want := `{"id":"job1","status":"cancelling"}`
-			if tc.action == "retry" {
+			switch tc.action {
+			case "retry":
 				want = `{"id":"job1","status":"queued"}`
+			case "restart":
+				want = `{"id":"job1","status":"restarting"}`
 			}
 			if got := runCLI(t, "-a", server.URL, tc.action, "job1"); got != want+"\n" {
 				t.Fatalf("expected controller response, got %q", got)

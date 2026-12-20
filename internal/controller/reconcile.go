@@ -176,17 +176,27 @@ func (c *Controller) reconcileOrphanedJobs(ctx context.Context, nodeID string, a
 		if _, ok := activeExecs[ex.ExecutionID]; ok {
 			continue
 		}
+		lock := c.dispatchLock(ex.JobID)
+		lock.Lock()
 		job, err := c.store.GetJob(ctx, ex.JobID)
 		if err != nil || job.AssignedNode != nodeID || job.ExecutionID != ex.ExecutionID || job.Status.IsTerminal() {
+			lock.Unlock()
 			continue
 		}
 		st := job.Status
+		restarting := c.isRestartingExec(job.ID, ex.ExecutionID)
 		c.mu.Lock()
 		delete(c.metricCursors, job.ExecutionID)
 		c.mu.Unlock()
 		job.Status = model.JobStatusFailed
 		save := c.store.UpdateJob
-		if st == model.JobStatusCollecting {
+		if restarting {
+			job.FailureReason = "worker lost execution during restart"
+			if job.FinishedAt == 0 {
+				job.FinishedAt = model.NowUnix()
+			}
+			save = c.store.RequeueRestartedJob
+		} else if st == model.JobStatusCollecting {
 			// Preserve the recorded exit code and time. Missing results alone
 			// must never trigger a second training run.
 			job.FailureReason = "worker lost execution before final metrics were collected. Command not retried."
@@ -201,11 +211,16 @@ func (c *Controller) reconcileOrphanedJobs(ctx context.Context, nodeID string, a
 				save = c.saveExecutionOutcome
 			}
 		}
-		if err := save(ctx, job); err != nil {
+		saveErr := save(ctx, job)
+		if saveErr == nil && restarting {
+			c.markRestartReady(job.ID, ex.ExecutionID)
+		}
+		lock.Unlock()
+		if saveErr != nil {
 			continue
 		}
-		c.events.Publish("job_updated", job)
-		if job.Status == model.JobStatusFailed {
+		c.publishJob(job)
+		if !restarting && job.Status == model.JobStatusFailed {
 			c.handleJobTerminal(ctx, job)
 		}
 	}
@@ -225,7 +240,7 @@ func (c *Controller) reconcileRunningExec(ctx context.Context, client transport.
 			log.Printf("persist running execution %s during reconciliation: %v", exec.ExecutionID, err)
 			return
 		}
-		c.events.Publish("job_updated", job)
+		c.publishJob(job)
 	}
 
 	_ = c.mergeReports(ctx, client, job, offset)
@@ -255,7 +270,7 @@ func (c *Controller) reconcileCompletedExec(ctx context.Context, client transpor
 		if err := c.store.UpdateJob(ctx, job); err != nil {
 			return
 		}
-		c.events.Publish("job_updated", job)
+		c.publishJob(job)
 	}
 
 	// The worker retains unacknowledged executions. Retry on the next poll
@@ -285,17 +300,30 @@ func (c *Controller) reconcileCompletedExec(ctx context.Context, client transpor
 		}
 	}
 
-	if err := c.saveExecutionOutcome(ctx, job); err != nil {
+	lock := c.dispatchLock(job.ID)
+	lock.Lock()
+	restarting := c.isRestartingExec(job.ID, exec.ExecutionID)
+	var saveErr error
+	if restarting {
+		saveErr = c.store.RequeueRestartedJob(ctx, job)
+		if saveErr == nil {
+			c.markRestartReady(job.ID, exec.ExecutionID)
+		}
+	} else {
+		saveErr = c.saveExecutionOutcome(ctx, job)
+	}
+	lock.Unlock()
+	if saveErr != nil {
 		return
 	}
-	c.events.Publish("job_updated", job)
+	c.publishJob(job)
 
 	_ = client.Ack(ctx, exec.ExecutionID)
 	c.mu.Lock()
 	delete(c.metricCursors, exec.ExecutionID)
 	c.mu.Unlock()
 
-	if job.Status.IsTerminal() {
+	if !restarting && job.Status.IsTerminal() {
 		c.handleJobTerminal(ctx, job)
 	}
 }

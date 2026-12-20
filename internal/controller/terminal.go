@@ -60,7 +60,7 @@ func (c *Controller) markDependentBlocked(ctx context.Context, upstreamID, id st
 	if err := c.store.UpdateJob(ctx, job); err != nil {
 		return nil
 	}
-	c.events.Publish("job_updated", job)
+	c.publishJob(job)
 	return job
 }
 
@@ -79,6 +79,6 @@ func (c *Controller) stopBatchQueuedJobs(ctx context.Context, batchID string) {
 		if err := c.store.UpdateJob(ctx, j); err != nil {
 			continue
 		}
-		c.events.Publish("job_updated", j)
+		c.publishJob(j)
 	}
 }

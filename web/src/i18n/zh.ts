@@ -125,6 +125,7 @@ export const zh: TranslationKeys = {
   status: {
     queued: '等待中',
     syncing: '同步代码',
+    restarting: '重启中',
     running: '运行中',
     collecting: '收集中',
     succeeded: '已完成',
@@ -218,6 +219,10 @@ export const zh: TranslationKeys = {
     stop: '停止',
     stopTooltip: '停止任务',
     stopQuestion: '停止任务 {name}？',
+    restart: '重启',
+    restartTooltip: '同步最新代码并立即重启',
+    restartQuestion: '同步最新代码并立即重启 {name}？',
+    confirmRestart: '确认重启',
     keepQueued: '继续排队',
     retry: '重试',
     retryTooltip: '重试任务',

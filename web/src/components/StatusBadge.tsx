@@ -26,8 +26,16 @@ export function StatusDot({ status }: { status: JobStatus }) {
   );
 }
 
-export function JobStatusBadge({ status, position }: { status: JobStatus; position?: number }) {
+export function JobStatusBadge({ status, position, restarting }: { status: JobStatus; position?: number; restarting?: boolean }) {
   const { t } = useI18n();
+  if (restarting) {
+    return (
+      <Badge variant="sky">
+        <span className="h-1.5 w-1.5 rounded-full bg-sky-500 animate-pulse" />
+        {t.status.restarting}
+      </Badge>
+    );
+  }
   const s = JOB_VARIANTS[status] ?? JOB_VARIANTS.queued;
   return (
     <Badge variant={s.variant}>

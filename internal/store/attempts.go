@@ -71,3 +71,22 @@ func (s *Store) RequeueFailedJob(ctx context.Context, job *model.Job) error {
 	}
 	return err
 }
+
+// RequeueRestartedJob records the stopped attempt and resets the job for
+// immediate re-dispatch with a fresh retry budget, without exposing a terminal
+// state to dependents or notifications.
+func (s *Store) RequeueRestartedJob(ctx context.Context, job *model.Job) error {
+	if job == nil || !job.Status.IsTerminal() || job.Attempt < 1 || job.ExecutionID == "" {
+		return fmt.Errorf("%w: expected a completed execution", model.ErrInvalidInput)
+	}
+	queued := *job
+	queued.RetryBase = job.Attempt
+	queued.ResetForQueue()
+	err := s.persistJob(ctx, job, func(ctx context.Context, db executor, _ *model.Job) error {
+		return updateJob(ctx, db, &queued)
+	})
+	if err == nil {
+		*job = queued
+	}
+	return err
+}

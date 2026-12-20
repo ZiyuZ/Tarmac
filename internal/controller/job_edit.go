@@ -116,7 +116,7 @@ func (c *Controller) editJob(ctx context.Context, id string, edit store.JobEdit)
 	}
 	c.attachQueueReasons(job)
 	if changed {
-		c.events.Publish("job_updated", job)
+		c.publishJob(job)
 	}
 	return job, nil
 }

@@ -5,6 +5,15 @@ export function canCancelJob(status: JobStatus): boolean {
   return status === 'queued' || status === 'syncing' || status === 'running';
 }
 
+export function canRestartJob(job: Pick<Job, 'status' | 'execution_id'>): boolean {
+  return (
+    job.status === 'syncing' ||
+    job.status === 'running' ||
+    job.status === 'collecting' ||
+    (job.status === 'queued' && Boolean(job.execution_id))
+  );
+}
+
 export function isTerminalStatus(status: JobStatus): boolean {
   return (
     status === 'succeeded' ||

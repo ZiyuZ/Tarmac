@@ -4,9 +4,10 @@ import { api } from '../api';
 import { interpolate, useI18n } from '../i18n';
 import { stageEta, stageView } from '../stageProgress';
 import type { Batch, Job, Node } from '../types';
-import { canCancelJob, isOOMOrSigkill, isTerminalStatus } from '../utils';
+import { canCancelJob, canRestartJob, isOOMOrSigkill, isTerminalStatus } from '../utils';
 import { queueWarnings } from './analytics/queue';
 import { CancelJobButton } from './CancelJobButton';
+import { RestartJobButton } from './RestartJobButton';
 import { JobActivity } from './JobActivity';
 import type { useJobSelection } from './JobSelection';
 import { QueueMenu } from './QueueMenu';
@@ -60,7 +61,7 @@ export function BatchJobRow({
         {/* Keep whole groups together. When the row wraps to two lines, live telemetry uses the full second row while stage and ETA stay aligned with the action buttons on row 1. */}
         <div className={`flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 ${running ? '@max-[680px]/runtime:contents' : ''}`}>
           <div className="flex min-w-0 max-w-full items-center gap-2">
-            <JobStatusBadge status={job.status} position={position} />
+            <JobStatusBadge status={job.status} position={position} restarting={job.restarting} />
             <button type="button" aria-current={isSelected || undefined}
               disabled={selection.working}
               aria-pressed={!batch.purge_pending ? selection.ids?.has(job.id) : undefined}
@@ -129,6 +130,9 @@ export function BatchJobRow({
                   <QueueMenu target="job" disabled={actions.busy.size > 0}
                     canMoveWithinBatch={canMoveWithinBatch}
                     onMove={(action, scope) => actions.run(job.id, () => api.reorderJob(job.id, action, scope))} />
+                )}
+                {!batch.purge_pending && (canRestartJob(job) || job.restarting) && (
+                  <RestartJobButton compact job={job} disabled={actions.busy.has(job.id)} onRefresh={onRefresh} />
                 )}
                 {canCancelJob(job.status) && (
                   <CancelJobButton compact job={job} disabled={actions.busy.has(job.id)} onRefresh={onRefresh} />

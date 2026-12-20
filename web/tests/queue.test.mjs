@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { batchQueueActions, queueOrder, queueWarnings } from '../src/components/analytics/queue.ts';
+import { canRestartJob } from '../src/utils.ts';
 import { en } from '../src/i18n/en.ts';
 import { zh } from '../src/i18n/zh.ts';
 
@@ -122,4 +123,20 @@ test('paused batches keep global ordering for moves without inflating active wai
   assert.deepEqual([...ordered.positions], [['B1', 1]]);
   assert.deepEqual([...ordered.firstByBatch], [['A', 1], ['B', 2]]);
   assert.deepEqual(warnings([...jobs[0].queue_reasons, { code: 'offline' }]), []);
+});
+
+test('restarting jobs stay ahead of queued work without occupying wait ranks', () => {
+  const jobs = [
+    { id: 'q1', batch_id: 'B1', status: 'queued', priority: 10, created_at: 1, node_req: 'auto' },
+    { id: 'r1', batch_id: 'B1', status: 'queued', priority: -10, created_at: 2, node_req: 'auto', restarting: true },
+    { id: 'q2', batch_id: 'B1', status: 'queued', priority: 0, created_at: 3, node_req: 'auto' },
+  ];
+  const ordered = queueOrder(jobs);
+  assert.deepEqual([...ordered.positions], [['q1', 1], ['q2', 2]]);
+  assert.deepEqual(ordered.jobsByBatch.get('B1').map((j) => j.id), ['r1', 'q1', 'q2']);
+  assert.equal(canRestartJob({ status: 'running' }), true);
+  assert.equal(canRestartJob({ status: 'syncing' }), true);
+  assert.equal(canRestartJob({ status: 'queued', execution_id: 'e1' }), true);
+  assert.equal(canRestartJob({ status: 'queued' }), false);
+  assert.equal(canRestartJob({ status: 'failed' }), false);
 });

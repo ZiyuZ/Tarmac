@@ -154,7 +154,7 @@ func (c *Controller) publishQueuedJobs(restored *model.Batch, jobs ...*model.Job
 		c.events.Publish("batch_updated", restored)
 	}
 	for _, job := range jobs {
-		c.events.Publish("job_updated", job)
+		c.publishJob(job)
 	}
 }
 
@@ -224,8 +224,12 @@ func (c *Controller) cancelSingleJob(ctx context.Context, id string, batch *mode
 		return job, cancelAlreadyTerminal, http.StatusOK, nil
 	}
 	if job.Status == model.JobStatusCollecting {
+		if c.clearRestart(job.ID) {
+			c.publishJob(job)
+		}
 		return job, cancelCollecting, http.StatusConflict, nil
 	}
+	clearedRestart := c.clearRestart(job.ID)
 	settings := c.getSettings()
 	// Only record a new suppression so a failed duplicate request cannot
 	// roll back a cancellation already accepted by the worker.
@@ -248,7 +252,7 @@ func (c *Controller) cancelSingleJob(ctx context.Context, id string, batch *mode
 		if err := c.store.UpdateJob(ctx, job); err != nil {
 			return nil, cancelAlreadyTerminal, 0, err
 		}
-		c.events.Publish("job_updated", job)
+		c.publishJob(job)
 		c.handleJobTerminal(ctx, job)
 		return job, cancelCancelled, http.StatusOK, nil
 	}
@@ -266,6 +270,9 @@ func (c *Controller) cancelSingleJob(ctx context.Context, id string, batch *mode
 			_ = c.store.SetSilentCancel(context.WithoutCancel(ctx), job, false)
 		}
 		return job, cancelAlreadyTerminal, http.StatusBadGateway, err
+	}
+	if clearedRestart {
+		c.publishJob(job)
 	}
 	return job, cancelCancelling, http.StatusAccepted, nil
 }

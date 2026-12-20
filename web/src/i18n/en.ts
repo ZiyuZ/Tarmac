@@ -123,6 +123,7 @@ export const en = {
   status: {
     queued: 'queued',
     syncing: 'syncing',
+    restarting: 'restarting',
     running: 'running',
     collecting: 'collecting',
     succeeded: 'succeeded',
@@ -216,6 +217,10 @@ export const en = {
     stop: 'Stop',
     stopTooltip: 'Stop job',
     stopQuestion: 'Stop job {name}?',
+    restart: 'Restart',
+    restartTooltip: 'Restart with latest code',
+    restartQuestion: 'Restart {name} with latest code without re-queuing?',
+    confirmRestart: 'Confirm restart',
     keepQueued: 'Keep queued',
     retry: 'Retry',
     retryTooltip: 'Retry job',

@@ -59,6 +59,7 @@ type Controller struct {
 	mu              sync.RWMutex
 	listenAddr      string
 	queueReasons    map[string][]model.QueueReason
+	restarts        map[string]*pendingRestart
 	nodeStatuses    map[string]*model.WorkerStatusResponse
 	metricCursors   map[string]metricCursor // execution_id -> reports and active stage
 	lastUsageAt     map[string]int64        // node_id -> unix timestamp of last node_usage sample
@@ -102,6 +103,7 @@ func New(cfg Config, st *store.Store, tm *transport.Manager, sy *syncer.Syncer, 
 		notify:          ne,
 		events:          NewEventHub(),
 		listenAddr:      cfg.ListenAddr,
+		restarts:        make(map[string]*pendingRestart),
 		nodeStatuses:    make(map[string]*model.WorkerStatusResponse),
 		metricCursors:   make(map[string]metricCursor),
 		lastUsageAt:     make(map[string]int64),

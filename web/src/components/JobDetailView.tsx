@@ -8,10 +8,11 @@ import { api } from '../api';
 import { interpolate, useI18n } from '../i18n';
 import { useChartPrefs } from '../hooks/useChartPrefs';
 import { CancelJobButton } from './CancelJobButton';
+import { RestartJobButton } from './RestartJobButton';
 import { JobActivity } from './JobActivity';
 import { TemporaryBadge } from './TemporaryBadge';
 import type { Batch, Job, JobAttempt, Node } from '../types';
-import { canCancelJob, isOOMOrSigkill, isTerminalStatus } from '../utils';
+import { canCancelJob, canRestartJob, isOOMOrSigkill, isTerminalStatus } from '../utils';
 import { useJobLogs, useJobMetrics } from '../hooks/useJobData';
 import { FilesPanel } from './job-detail/FilesPanel';
 import { allLogs } from '../logViewer';
@@ -109,7 +110,7 @@ export function JobDetailView({ job, nodes, batch, connected, onClose, onCopyJob
                   <ArrowLeft className="size-4 pointer-coarse:size-5" />
                 </Button>
               </Hint>
-              <JobStatusBadge status={job.status} />
+              <JobStatusBadge status={job.status} restarting={job.restarting} />
               <h2 className="line-clamp-2 min-w-0 text-sm font-semibold [overflow-wrap:anywhere]">
                 {job.name}
               </h2>
@@ -155,6 +156,9 @@ export function JobDetailView({ job, nodes, batch, connected, onClose, onCopyJob
             )}
             <RunDetails job={job} purgePending={purgePending} nodes={nodes} onRefresh={onRefresh}
               selectedRevision={tab !== 'files' ? previous?.config_revision : undefined} />
+            {!purgePending && (canRestartJob(job) || job.restarting) && (
+              <RestartJobButton job={job} onRefresh={onRefresh} />
+            )}
             {canCancelJob(job.status) && (
               <CancelJobButton job={job} onRefresh={onRefresh} />
             )}
