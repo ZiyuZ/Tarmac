@@ -1,3 +1,4 @@
+import type { useRowActions } from '../hooks/useRowActions';
 import { AlertTriangle, Copy, RotateCcw } from 'lucide-react';
 import { api } from '../api';
 import { interpolate, useI18n } from '../i18n';
@@ -27,16 +28,15 @@ interface BatchJobRowProps {
   etaNow?: number;
   isSelected: boolean;
   selection: ReturnType<typeof useJobSelection>;
-  busyId: string | null;
+  actions: ReturnType<typeof useRowActions>;
   onSelectJob: (id: string) => void;
   onOpenNewJob: (batchId: string, job: Job) => void;
   onRefresh: () => void;
-  runAction: (id: string, request: Promise<unknown>) => void;
 }
 
 export function BatchJobRow({
   job, batch, node, position, canMove, canMoveWithinBatch, connected, etaNow,
-  isSelected, selection, busyId, onSelectJob, onOpenNewJob, onRefresh, runAction,
+  isSelected, selection, actions, onSelectJob, onOpenNewJob, onRefresh,
 }: BatchJobRowProps) {
   const { t } = useI18n();
   const oom = isOOMOrSigkill(job);
@@ -126,12 +126,12 @@ export function BatchJobRow({
                   </Button>
                 </Hint>
                 {canMove && (
-                  <QueueMenu target="job" disabled={busyId !== null}
+                  <QueueMenu target="job" disabled={actions.busy.size > 0}
                     canMoveWithinBatch={canMoveWithinBatch}
-                    onMove={(action, scope) => runAction(job.id, api.reorderJob(job.id, action, scope))} />
+                    onMove={(action, scope) => actions.run(job.id, () => api.reorderJob(job.id, action, scope))} />
                 )}
                 {canCancelJob(job.status) && (
-                  <CancelJobButton compact job={job} disabled={busyId === job.id} onRefresh={onRefresh} />
+                  <CancelJobButton compact job={job} disabled={actions.busy.has(job.id)} onRefresh={onRefresh} />
                 )}
                 {!batch.purge_pending && isTerminalStatus(job.status) && (
                   <Hint text={t.batches.retryTooltip}>
@@ -139,8 +139,8 @@ export function BatchJobRow({
                       size="icon-sm"
                       aria-label={t.batches.retryTooltip}
                       variant="ghost"
-                      disabled={busyId === job.id}
-                      onClick={() => runAction(job.id, api.retryJob(job.id))}
+                      disabled={actions.busy.has(job.id)}
+                      onClick={() => actions.run(job.id, () => api.retryJob(job.id))}
                     >
                       <RotateCcw className="h-3.5 w-3.5" />
                     </Button>

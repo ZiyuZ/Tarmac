@@ -1,3 +1,4 @@
+import { useRowActions } from '../hooks/useRowActions';
 import { lazy, Suspense, useState } from 'react';
 import {
   Activity,
@@ -13,10 +14,11 @@ import {
   Trash2,
 } from 'lucide-react';
 import { api } from '../api';
-import { interpolate, useI18n } from '../i18n';
+import { useI18n } from '../i18n';
 import type { Node } from '../types';
 import { formatRelativeTime } from '../utils';
 import { ClusterOverview } from './analytics/ClusterOverview';
+import { NodeResources } from './NodeResources';
 import { NodeGPU } from './NodeGPU';
 import { NodeModal } from './NodeModal';
 import { NodeStatusBadge } from './StatusBadge';
@@ -27,60 +29,10 @@ import { ConfirmPopover } from './ui/ConfirmPopover';
 import { ConfirmQuestion } from './ui/ConfirmQuestion';
 import { Card } from './ui/card';
 import { Hint } from './ui/tooltip';
-import { errMessage, useFeedback } from './ui/feedback';
+import { useFeedback } from './ui/feedback';
 import { Alert } from './ui/alert';
 
 const NodeUsagePlot = lazy(() => import('./NodeUsagePlot').then((m) => ({ default: m.NodeUsagePlot })));
-
-function ResourceMeter({ label, value, percent }: { label: string; value: string; percent?: number }) {
-  return (
-    <div className="contents flex-auto flex-wrap items-center gap-x-2 gap-y-1 @min-[540px]:flex @min-[540px]:content-end">
-      <span className="font-medium text-[var(--text-muted)]">{label}</span>
-      {percent !== undefined && (
-        <div className="h-1.5 min-w-6 flex-1 overflow-hidden rounded-full bg-[var(--border-hairline)] @min-[540px]:order-last @min-[540px]:basis-full">
-          <div
-            className="h-full rounded-full bg-[var(--meter)] transition-[width]"
-            style={{ width: `${Math.min(100, Math.max(0, percent))}%` }}
-          />
-        </div>
-      )}
-      <span className="col-start-3 ml-auto text-right font-mono tabular-nums">{value}</span>
-    </div>
-  );
-}
-
-function NodeResources({ node }: { node: Node }) {
-  const { t } = useI18n();
-  const {
-    cpu_percent: cpu,
-    mem_used_mb: used = 0,
-    mem_total_mb: memory = 0,
-    disk_free_gb: free,
-    disk_total_gb: disk = 0,
-  } = node;
-  if (cpu === undefined && !memory && free === undefined) return null;
-  return (
-    <div className="grid grid-cols-[auto_minmax(1.5rem,1fr)_auto] items-center gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-[11px] @min-[540px]:flex @min-[540px]:items-stretch @min-[540px]:gap-4">
-      {cpu !== undefined && <ResourceMeter label={t.nodes.cpu} value={`${cpu.toFixed(1)}%`} percent={cpu} />}
-      {memory > 0 && (
-        <ResourceMeter
-          label={t.nodes.ram}
-          value={`${(used / 1024).toFixed(1)} / ${(memory / 1024).toFixed(1)} GB`}
-          percent={(used / memory) * 100}
-        />
-      )}
-      {free !== undefined && (
-        <ResourceMeter
-          label={t.nodes.disk}
-          value={disk > 0
-            ? `${Math.max(0, disk - free).toFixed(1)} / ${disk.toFixed(1)} GB`
-            : interpolate(t.nodes.diskFree, { free: free.toFixed(1) })}
-          percent={disk > 0 ? ((disk - free) / disk) * 100 : undefined}
-        />
-      )}
-    </div>
-  );
-}
 
 interface NodesViewProps {
   nodes: Node[];
@@ -93,20 +45,8 @@ export function NodesView({ nodes, onRefresh, onOpenJob }: NodesViewProps) {
   const feedback = useFeedback();
   const [modalOpen, setModalOpen] = useState(false);
   const [editingNode, setEditingNode] = useState<Node | null>(null);
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const actions = useRowActions(onRefresh);
   const [expandedUsage, setExpandedUsage] = useState<Record<string, boolean>>({});
-
-  const runAction = async (id: string, fn: () => Promise<unknown>) => {
-    setBusyId(id);
-    try {
-      await fn();
-      onRefresh();
-    } catch (err) {
-      feedback.error(`${t.common.actionFailed}: ${errMessage(err)}`);
-    } finally {
-      setBusyId(null);
-    }
-  };
 
   const addNodeButton = (
     <Button
@@ -135,7 +75,7 @@ export function NodesView({ nodes, onRefresh, onOpenJob }: NodesViewProps) {
           <div className="grid grid-cols-1 gap-4 pb-2 lg:grid-cols-2">
             {nodes.map((node) => {
               const isOnline = node.status === 'online';
-              const busy = busyId === node.id;
+              const busy = actions.busy.has(node.id);
 
               return (
                 <Card key={node.id} className="@container flex min-w-0 flex-col justify-between p-3.5">
@@ -189,7 +129,7 @@ export function NodesView({ nodes, onRefresh, onOpenJob }: NodesViewProps) {
                             size="sm"
                             variant="outline"
                             disabled={busy}
-                            onClick={() => runAction(node.id, () => api.startNode(node.id))}
+                            onClick={() => actions.run(node.id, () => api.startNode(node.id))}
                             className="border-[var(--success-border)] bg-[var(--success-soft)] text-[var(--success-text)] hover:bg-emerald-500/20"
                           >
                             <Play className="h-3 w-3" />
@@ -202,7 +142,7 @@ export function NodesView({ nodes, onRefresh, onOpenJob }: NodesViewProps) {
                             name={node.id}
                             dismissLabel={t.common.cancel}
                             confirmLabel={t.common.confirmStop}
-                            onConfirm={() => runAction(node.id, () => api.stopNode(node.id))}
+                            onConfirm={() => actions.run(node.id, () => api.stopNode(node.id))}
                           >
                             <Button size="sm" variant="outline" disabled={busy}>
                               <PowerOff className="h-3 w-3" />
@@ -216,7 +156,7 @@ export function NodesView({ nodes, onRefresh, onOpenJob }: NodesViewProps) {
                             size="sm"
                             variant="outline"
                             disabled={busy}
-                            onClick={() => runAction(node.id, () => api.resumeNode(node.id))}
+                            onClick={() => actions.run(node.id, () => api.resumeNode(node.id))}
                             className="border-[var(--warning-border)] bg-[var(--warning-soft)] text-[var(--warning-text)] hover:bg-amber-500/20"
                           >
                             <Play className="h-3 w-3" />
@@ -227,7 +167,7 @@ export function NodesView({ nodes, onRefresh, onOpenJob }: NodesViewProps) {
                             size="sm"
                             variant="outline"
                             disabled={busy}
-                            onClick={() => runAction(node.id, () => api.pauseNode(node.id))}
+                            onClick={() => actions.run(node.id, () => api.pauseNode(node.id))}
                           >
                             <Pause className="h-3 w-3" />
                             {t.nodes.pause}
@@ -241,7 +181,7 @@ export function NodesView({ nodes, onRefresh, onOpenJob }: NodesViewProps) {
                               aria-label={t.nodes.setDefaultTooltip}
                               variant="ghost"
                               disabled={busy}
-                              onClick={() => runAction(node.id, () => api.setDefaultNode(node.id))}
+                              onClick={() => actions.run(node.id, () => api.setDefaultNode(node.id))}
                             >
                               <Star className="h-3.5 w-3.5" />
                             </Button>
@@ -275,7 +215,7 @@ export function NodesView({ nodes, onRefresh, onOpenJob }: NodesViewProps) {
                                 confirmLabel: t.common.delete,
                                 destructive: true,
                               });
-                              if (ok) runAction(node.id, () => api.deleteNode(node.id));
+                              if (ok) actions.run(node.id, () => api.deleteNode(node.id));
                             }}
                             className="hover:bg-[var(--danger-soft)] hover:text-[var(--danger-text)]"
                           >

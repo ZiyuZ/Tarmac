@@ -1,3 +1,4 @@
+import { useRowActions } from '../hooks/useRowActions';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
@@ -92,7 +93,7 @@ export function BatchesView({
   }, [focusBatch, setTab, setSearch, setStatus]);
   const [collapsedBatches, setCollapsedBatches] = useState<Record<string, boolean>>({});
   const [archiving, setArchiving] = useState(false);
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const actions = useRowActions(onRefresh);
   const [compareBatchId, setCompareBatchId] = useState<string | null>(null);
   const [configId, setConfigId] = useState<string | null>(null);
   const hasRunningEta = useMemo(
@@ -131,18 +132,6 @@ export function BatchesView({
     }
   };
 
-  const runAction = async (id: string, request: Promise<unknown>) => {
-    setBusyId(id);
-    try {
-      await request;
-      onRefresh();
-    } catch (err) {
-      feedback.error(`${t.common.actionFailed}: ${errMessage(err)}`);
-    } finally {
-      setBusyId(null);
-    }
-  };
-
   const activeCount = batches.filter((b) => !b.archived).length;
   const archivedCount = batches.length - activeCount;
   const showArchive = tab === 'active' && !selection.ids && completedIds.length > 0;
@@ -153,7 +142,7 @@ export function BatchesView({
     <div className="@container flex h-full min-h-0 flex-col gap-2.5">
       {/* Toolbar */}
       <div className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2.5 @min-[620px]:grid-cols-[auto_minmax(0,1fr)_auto]">
-        <Tabs value={tab} onValueChange={(v) => setTab(v as 'active' | 'archived')}>
+        <Tabs value={tab} onValueChange={(v) => { if (v === 'active' || v === 'archived') setTab(v); }}>
           <TabsList>
             <TabsTrigger value="active">
               <span>{t.batches.active}</span>
@@ -193,7 +182,7 @@ export function BatchesView({
             <Hint text={t.purge.manage}>
               <Button variant="outline" size="sm"
                 className="h-8 hover:text-[var(--danger-text)] @max-[340px]:w-8 @max-[340px]:px-0"
-                aria-label={t.purge.manage} disabled={busyId !== null}
+                aria-label={t.purge.manage} disabled={actions.busy.size > 0}
                 onClick={() => setPurgeTargets(batches.filter((b) => b.archived))}>
                 <Trash2 className="h-3.5 w-3.5" />
                 <span className="@max-[340px]:hidden">{t.purge.manage}</span>
@@ -222,7 +211,7 @@ export function BatchesView({
         {showArchive && (
           <Button variant="outline" size="sm" className="order-1 justify-self-end @max-[620px]:h-8 @max-[440px]:w-full @max-[440px]:px-2 @min-[620px]:order-2"
             aria-label={`${t.batches.archiveAll} ${completedIds.length}`}
-            disabled={archiving || busyId !== null} onClick={archiveCompleted}>
+            disabled={archiving || actions.busy.size > 0} onClick={archiveCompleted}>
             <Archive className="h-3.5 w-3.5" />
             <span className="@max-[440px]:hidden">{t.batches.archiveAll}</span>
             <span className="hidden @min-[340px]:@max-[440px]:inline">{t.batches.archive}</span>
@@ -315,7 +304,7 @@ export function BatchesView({
                       {batch.purge_pending && !selection.ids && (
                         <Hint text={purgeLabel}>
                           <Button size="icon-sm" aria-label={purgeLabel} variant="ghost"
-                            disabled={busy || busyId !== null} onClick={() => setPurgeTargets([batch])}
+                            disabled={busy || actions.busy.size > 0} onClick={() => setPurgeTargets([batch])}
                             className="text-[var(--danger-text)]">
                             <RotateCcw className="h-3.5 w-3.5" />
                           </Button>
@@ -325,28 +314,28 @@ export function BatchesView({
                         <QueueMenu
                           target="batch"
                           paused={!!batch.paused}
-                          disabled={busyId !== null}
+                          disabled={actions.busy.size > 0}
                           canSchedule={canSchedule}
                           onConfig={() => setConfigId(batch.id)}
                           onCopyName={() => feedback.copy(batch.id, t.batches.copyName)}
                           onTogglePause={
                             canSchedule
-                              ? () => runAction(batch.id, api.setBatchPaused(batch.id, !batch.paused))
+                              ? () => actions.run(batch.id, () => api.setBatchPaused(batch.id, !batch.paused))
                               : undefined
                           }
                           onMove={
                             canSchedule && canMove
-                              ? (action) => runAction(batch.id, api.reorderBatch(batch.id, action))
+                              ? (action) => actions.run(batch.id, () => api.reorderBatch(batch.id, action))
                               : undefined
                           }
                           onArchive={
                             canArchive
-                              ? () => runAction(batch.id, api.archiveBatch(batch.id))
+                              ? () => actions.run(batch.id, () => api.archiveBatch(batch.id))
                               : undefined
                           }
                           onUnarchive={
                             batch.archived && !batch.purge_pending
-                              ? () => runAction(batch.id, api.unarchiveBatch(batch.id))
+                              ? () => actions.run(batch.id, () => api.unarchiveBatch(batch.id))
                               : undefined
                           }
                           onCancelBatch={
@@ -417,7 +406,7 @@ export function BatchesView({
                               position={position} canMove={position !== undefined && positions.size > 1}
                               canMoveWithinBatch={firstByBatch.size > 1 && position !== first}
                               connected={connected} etaNow={etaNow} isSelected={selectedJobId === job.id}
-                              selection={selection} busyId={busyId} runAction={runAction}
+                              selection={selection} actions={actions}
                               onSelectJob={onSelectJob} onOpenNewJob={onOpenNewJob} onRefresh={onRefresh}
                             />
                           );
