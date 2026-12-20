@@ -91,31 +91,42 @@ func (c *Controller) archiveAttemptLog(job *model.Job) error {
 	return nil
 }
 
-func (c *Controller) collectFinalLog(ctx context.Context, client transport.WorkerClient, job *model.Job, execID string) {
-	logPath := c.logPath(job.ID)
-	if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err != nil {
-		return
+func (c *Controller) collectFinalLog(ctx context.Context, client transport.WorkerClient, job *model.Job, execID string) error {
+	path := c.logPath(job.ID)
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
 	}
-	f, err := os.Create(logPath)
+	// Readers prefer this archive over worker output. Only expose a complete file.
+	f, err := os.CreateTemp(dir, ".collect-*")
 	if err != nil {
-		return
+		return err
 	}
-	defer f.Close()
-
+	defer os.Remove(f.Name())
 	var offset int64
 	for {
-		resp, err := client.Logs(ctx, execID, logpage.Query{Offset: offset}, 65536)
-		if err != nil || resp == nil {
-			return
+		page, err := client.Logs(ctx, execID, logpage.Query{Offset: offset}, 65536)
+		if err != nil {
+			f.Close()
+			return err
 		}
-		if resp.Data != "" {
-			_, _ = f.WriteString(resp.Data)
+		if page == nil || (!page.EOF && page.NextOffset <= offset) {
+			f.Close()
+			return fmt.Errorf("incomplete log at offset %d", offset)
 		}
-		if resp.EOF || resp.NextOffset <= offset {
-			return
+		if _, err := f.WriteString(page.Data); err != nil {
+			f.Close()
+			return err
 		}
-		offset = resp.NextOffset
+		if page.EOF {
+			break
+		}
+		offset = page.NextOffset
 	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
 }
 
 func matchesAnyGlob(name string, globs []string) bool {

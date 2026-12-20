@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 
@@ -113,5 +115,53 @@ func TestLostCollectionNeverRetriesTraining(t *testing.T) {
 	saved, err := env.store.GetJob(ctx, "succeeded")
 	if err != nil || saved.Status != model.JobStatusSucceeded || saved.FailureReason != "" {
 		t.Fatalf("previously collected result changed: %+v, %v", saved, err)
+	}
+}
+
+func TestFinalLogPublishedOnlyAfterEOF(t *testing.T) {
+	c := &Controller{cfg: Config{DataDir: t.TempDir()}}
+	job := &model.Job{ID: "train"}
+	path := c.logPath(job.ID)
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("previous"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"interrupted", "stalled", "complete"} {
+		t.Run(mode, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Query().Get("offset") != "5" {
+					fmt.Fprint(w, `{"data":"first","next_offset":5}`)
+					return
+				}
+				switch mode {
+				case "interrupted":
+					http.Error(w, "read failed", 500)
+				case "stalled":
+					fmt.Fprint(w, `{"next_offset":5}`)
+				default:
+					fmt.Fprint(w, `{"data":"last","next_offset":9,"eof":true}`)
+				}
+			}))
+			defer srv.Close()
+			err := c.collectFinalLog(t.Context(), transport.NewHTTPWorkerClient(srv.URL, "token", nil), job, "exec")
+			want := "previous"
+			if mode == "complete" {
+				want = "firstlast"
+			}
+			if (err == nil) != (mode == "complete") {
+				t.Fatalf("unexpected result: %v", err)
+			}
+			got, err := os.ReadFile(path)
+			if err != nil || string(got) != want {
+				t.Fatalf("archive=%q, want %q, err=%v", got, want, err)
+			}
+			entries, err := os.ReadDir(dir)
+			if err != nil || len(entries) != 1 {
+				t.Fatalf("temporary files remain: %v, %v", entries, err)
+			}
+		})
 	}
 }

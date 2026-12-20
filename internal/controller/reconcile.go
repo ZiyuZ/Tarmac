@@ -263,7 +263,10 @@ func (c *Controller) reconcileCompletedExec(ctx context.Context, client transpor
 	}
 
 	job.Artifacts = c.collectArtifacts(ctx, client, job, exec.ExecutionID)
-	c.collectFinalLog(ctx, client, job, exec.ExecutionID)
+	if err := c.collectFinalLog(ctx, client, job, exec.ExecutionID); err != nil {
+		// Logs remain best effort. A failed archive must not hold up ACK or retries.
+		log.Printf("archive log for execution %s: %v", exec.ExecutionID, err)
+	}
 
 	if exec.Cancelled {
 		job.Status = model.JobStatusCancelled
