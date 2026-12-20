@@ -10,7 +10,6 @@ import {
   useCallback,
   useEffect,
   useMemo,
-  useRef,
   useState,
   useTransition,
   useSyncExternalStore,
@@ -28,12 +27,10 @@ import {
   Settings,
   Sun,
 } from 'lucide-react';
-import { api } from './api';
-import { isAwaitingDispatch } from './utils';
 import { useI18n } from './i18n';
-import type { Batch, Job, JobProgressEvent, Node, Notifier } from './types';
+import type { Job } from './types';
 import { useTheme } from './hooks/useTheme';
-import { useGlobalSSE } from './hooks/useSSE';
+import { useDashboard } from './hooks/useDashboard';
 import { useRoute, type NavTab } from './hooks/useRoute';
 import { CommandPalette } from './components/CommandPalette';
 import { JobDetailView } from './components/JobDetailView';
@@ -60,7 +57,6 @@ const ResourcesView = lazy(() =>
   import('./components/ResourcesView').then((m) => ({ default: m.ResourcesView })),
 );
 
-type DashboardSection = 'batches' | 'nodes' | 'notifiers';
 const SIDEBAR_KEY = 'tarmac-sidebar-collapsed';
 
 class ViewBoundary extends Component<{ route: NavTab; children: ReactNode; fallback: ReactNode }> {
@@ -103,19 +99,9 @@ export function App() {
     }
   }, [sidebarCollapsed]);
 
-  const [version, setVersion] = useState('');
-  const [batches, setBatches] = useState<Batch[]>([]);
-  const [jobs, setJobs] = useState<Job[]>([]);
-  const [nodes, setNodes] = useState<Node[]>([]);
-  const [notifiers, setNotifiers] = useState<Notifier[]>([]);
-  const [ready, setReady] = useState({
-    batches: false,
-    nodes: false,
-    notifiers: false,
-    settings: true,
-  });
-  const refreshIds = useRef({ batches: 0, nodes: 0, notifiers: 0, version: 0 });
-  const [failures, setFailures] = useState<Partial<Record<NavTab, string>>>({});
+  const {
+    version, batches, jobs, nodes, notifiers, ready, failures, connected, refreshAll, refreshNotifiers, handleJobUpdated,
+  } = useDashboard(selectedJobId, () => setSelectedJobId(null));
   const section = nav === 'resources' ? 'nodes' : nav;
   const error = failures[section];
 
@@ -124,7 +110,7 @@ export function App() {
   const [searchRequest, setSearchRequest] = useState(0);
   const [newJobOpen, setNewJobOpen] = useState(false);
   const [newJobBatchId, setNewJobBatchId] = useState<string>('');
-  const { canEdit, receive, setConnected, error: saveError } = useSystemSettings();
+  const { canEdit, error: saveError } = useSystemSettings();
   const feedback = useFeedback();
   const install = useSyncExternalStore(subscribeInstall, installState);
   useEffect(() => {
@@ -136,132 +122,6 @@ export function App() {
     setNewJobBatchId(batchId);
     setNewJobOpen(true);
   };
-
-  // A channel change can arrive while the initial dashboard request is still in flight.
-  const load = useCallback(
-    async <T,>(section: DashboardSection, request: Promise<T>, apply: (value: T) => void) => {
-      const id = ++refreshIds.current[section];
-      try {
-        const data = await request;
-        if (id !== refreshIds.current[section]) return;
-        apply(data);
-        setFailures((prev) => (prev[section] ? { ...prev, [section]: undefined } : prev));
-        setReady((prev) => (prev[section] ? prev : { ...prev, [section]: true }));
-      } catch (err) {
-        if (id === refreshIds.current[section]) {
-          setFailures((prev) => ({
-            ...prev,
-            [section]: err instanceof Error ? err.message : t.app.connectError,
-          }));
-        }
-      }
-    },
-    [t.app.connectError],
-  );
-
-  const refreshNotifiers = useCallback(
-    () => load('notifiers', api.listNotifiers(), setNotifiers),
-    [load],
-  );
-
-  const refreshAll = useCallback(async () => {
-    const id = ++refreshIds.current.version;
-    await Promise.all([
-      load('batches', Promise.all([api.listBatches(), api.listJobs()]), ([b, j]) => {
-        setBatches(b);
-        setJobs(j);
-      }),
-      load('nodes', api.listNodes(), setNodes),
-      refreshNotifiers(),
-      api
-        .getVersion()
-        .then((info) => {
-          if (id === refreshIds.current.version) setVersion(info.version);
-        })
-        .catch(() => {}),
-    ]);
-  }, [load, refreshNotifiers]);
-
-  useEffect(() => {
-    refreshAll();
-  }, [refreshAll]);
-
-  const handleNodeUpdated = useCallback((node: Node) => {
-    setNodes((prev) => {
-      const idx = prev.findIndex((n) => n.id === node.id);
-      if (idx === -1) return [...prev, node];
-      const next = [...prev];
-      next[idx] = node;
-      return next;
-    });
-  }, []);
-
-  const handleBatchUpdated = useCallback((batch: Batch) => {
-    setBatches((prev) => {
-      const idx = prev.findIndex((b) => b.id === batch.id);
-      if (idx === -1) return [batch, ...prev];
-      const next = [...prev];
-      next[idx] = batch;
-      return next;
-    });
-  }, []);
-
-  const handleJobUpdated = useCallback((job: Job) => {
-    setJobs((prev) => {
-      const idx = prev.findIndex((j) => j.id === job.id);
-      if (idx === -1) return [job, ...prev];
-      if (job.config_revision < prev[idx].config_revision) return prev;
-      const next = [...prev];
-      next[idx] = job;
-      return next;
-    });
-    setBatches((prev) => {
-      if (prev.some((b) => b.id === job.batch_id)) return prev;
-      api
-        .listBatches()
-        .then(setBatches)
-        .catch(() => {});
-      return prev;
-    });
-  }, []);
-
-  const handleJobProgress = useCallback((ev: JobProgressEvent) => {
-    setJobs((prev) =>
-      prev.map((j) =>
-        j.id === ev.job_id && ev.execution_id === j.execution_id
-          ? { ...j, progress: ev.progress }
-          : j,
-      ),
-    );
-  }, []);
-
-  const { connected } = useGlobalSSE({
-    onSettingsUpdated: receive,
-    onNotifiersChanged: refreshNotifiers,
-    onNodeUpdated: handleNodeUpdated,
-    onBatchUpdated: handleBatchUpdated,
-    onBatchDeleted: (id) => {
-      setBatches((prev) => prev.filter((batch) => batch.id !== id));
-      setJobs((prev) => prev.filter((job) => job.batch_id !== id));
-      if (jobs.some((job) => job.id === selectedJobId && job.batch_id === id)) setSelectedJobId(null);
-    },
-    onBatchesArchived: (ids) => {
-      const archived = new Set(ids);
-      setBatches((prev) => prev.map((b) => (archived.has(b.id) ? { ...b, archived: true } : b)));
-    },
-    onQueueReordered: (priorities) => {
-      setJobs((prev) => prev.map((job) =>
-        isAwaitingDispatch(job) && Object.hasOwn(priorities, job.id)
-          ? { ...job, priority: priorities[job.id] }
-          : job,
-      ));
-    },
-    onJobUpdated: handleJobUpdated,
-    onJobProgress: handleJobProgress,
-    onReconnect: refreshAll,
-  });
-
-  useEffect(() => setConnected(connected), [connected, setConnected]);
 
   const openJob = useCallback(
     (jobId: string) => {
