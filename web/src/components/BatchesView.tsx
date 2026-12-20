@@ -1,11 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle,
   Archive,
   BarChart3,
   ChevronDown,
   ChevronRight,
-  Copy,
   FolderGit2,
   Plus,
   RotateCcw,
@@ -14,31 +12,23 @@ import {
   X,
 } from 'lucide-react';
 import { statuses, useBatchFilter } from '../hooks/useBatchFilter';
-import { batchQueueActions, queueWarnings } from './analytics/queue';
+import { batchQueueActions } from './analytics/queue';
 import { api } from '../api';
 import { useControllerNow } from '../hooks/useControllerNow';
-import { stageEta, stageView } from '../stageProgress';
-import { StageBadge, StageValue } from './ui/progress';
 import { interpolate, useI18n } from '../i18n';
-import { CancelJobButton } from './CancelJobButton';
+import { BatchJobRow } from './BatchJobRow';
 import { BatchConfigDialog } from './BatchConfigDialog';
 import { QueueMenu } from './QueueMenu';
 import { TemporaryBadge } from './TemporaryBadge';
-import { JobActivity } from './JobActivity';
 import type { Batch, Job, Node, Notifier } from '../types';
-import {
-  canCancelJob,
-  formatRelativeTime,
-  isOOMOrSigkill,
-  isTerminalStatus,
-} from '../utils';
+import { formatRelativeTime } from '../utils';
 import { errMessage, useFeedback } from './ui/feedback';
 import { SavedFilters } from './SavedFilters';
 import { SelectionBar, SelectionToggle, useJobSelection } from './JobSelection';
 import { BatchCancelDialog } from './BatchCancelDialog';
 import { BatchPurgeDialog } from './BatchPurgeDialog';
 import { BatchCompareModal } from './BatchCompareModal';
-import { JobStatusBadge, PriorityBadge, StatusDot } from './StatusBadge';
+import { PriorityBadge, StatusDot } from './StatusBadge';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Card } from './ui/card';
@@ -419,123 +409,17 @@ export function BatchesView({
                         </div>
                       ) : (
                         visibleJobs.map((job) => {
-                          const isSelected = selectedJobId === job.id;
-                          const oom = isOOMOrSigkill(job);
-                          const node = job.assigned_node ? nodesById.get(job.assigned_node) : undefined;
                           const position = positions.get(job.id);
-                          const running = job.status === 'running';
-                          const stage = running ? stageView(job.progress) : undefined;
-                          const eta = running ? stageEta(job.progress, etaNow, connected) : undefined;
-                          const [queueWarning] = queueWarnings(job, t.waiting);
                           return (
-                            <div
-                              key={job.id}
-                              className={`group relative flex cursor-pointer items-center gap-2 px-2.5 py-1.5 transition-colors @min-[460px]:px-3 ${
-                                isSelected ? 'bg-[var(--accent-soft)] shadow-[inset_3px_0_var(--accent)]' : 'hover:bg-[var(--bg-hover)]/60'
-                              }`}
-                            >
-                              {!batch.purge_pending && selection.ids && (
-                                <input type="checkbox" className="relative z-10 h-4 w-4 shrink-0 cursor-pointer"
-                                  aria-label={interpolate(t.jobActions.selectJob, { job: job.name })}
-                                  disabled={selection.working} checked={selection.ids.has(job.id)}
-                                  onChange={() => selection.toggle([job])} />
-                              )}
-                              <div className="@container/runtime grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-0.5">
-                                {/* Keep whole groups together. When the row wraps to two lines, live telemetry uses the full second row while stage and ETA stay aligned with the action buttons on row 1. */}
-                                <div className={`flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 ${running ? '@max-[680px]/runtime:contents' : ''}`}>
-                                  <div className="flex min-w-0 max-w-full items-center gap-2">
-                                    <JobStatusBadge status={job.status} position={position} />
-                                    <button type="button" aria-current={isSelected || undefined}
-                                      disabled={selection.working}
-                                      aria-pressed={!batch.purge_pending ? selection.ids?.has(job.id) : undefined}
-                                      onClick={() => selection.ids && !batch.purge_pending ? selection.toggle([job]) : onSelectJob(job.id)}
-                                      className="cursor-pointer truncate text-left text-xs font-semibold text-[var(--text-primary)] after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-[var(--accent)]">
-                                      {job.name}
-                                    </button>
-                                    {running && !!batch.ttl_sec && <TemporaryBadge batch={batch} />}
-                                    {!isTerminalStatus(job.status) && job.priority !== (batch.priority ?? 0) && (
-                                      <PriorityBadge priority={job.priority} className="rounded" />
-                                    )}
-                                    {oom && (
-                                      <Badge variant="destructive" className="shrink-0 rounded px-1.5 py-0 text-[10px] @max-[420px]:px-1">
-                                        <AlertTriangle className="h-3 w-3" />
-                                        <span className="@max-[420px]:sr-only">{t.batches.oomBadge}</span>
-                                      </Badge>
-                                    )}
-                                    {job.attempt > 1 && (
-                                      <Badge variant="warning" className="shrink-0 rounded px-1.5 py-0 font-mono text-[10px] tabular-nums @max-[480px]:hidden">
-                                        {interpolate(t.batches.retryCount, {
-                                          n: job.attempt,
-                                        })}
-                                      </Badge>
-                                    )}
-                                  </div>
-
-                                  <div className="col-span-full flex min-w-0 max-w-full flex-auto items-center gap-1.5 text-[11px] text-[var(--text-muted)] empty:hidden">
-                                    <JobActivity job={job} node={node} connected={connected} />
-                                    {queueWarning ? (
-                                      <span className="truncate text-[var(--warning-text)]">{queueWarning}</span>
-                                    ) : job.status === 'collecting' && job.exit_code !== undefined ? (
-                                      <span className="truncate">{t.jobDetail.exitCode} {job.exit_code}</span>
-                                    ) : job.status === 'failed' && job.failure_reason ? (
-                                      <span className="truncate text-[var(--danger-text)]/90">
-                                        {oom ? `${t.jobDetail.exitCode} ${job.exit_code}` : job.failure_reason}
-                                      </span>
-                                    ) : null}
-                                  </div>
-                                </div>
-                                {(stage || !selection.ids) && (
-                                  <div className="relative col-start-2 row-start-1 flex items-center justify-end gap-1.5">
-                                    {stage && (
-                                      <div className="flex min-w-0 items-center gap-1.5 whitespace-nowrap tabular-nums text-[var(--text-secondary)]">
-                                        <div className="flex min-w-0 max-w-28 @min-[480px]/runtime:max-w-44 @min-[680px]/runtime:max-w-60">
-                                          <StageBadge stage={stage} />
-                                        </div>
-                                        <StageValue stage={stage} />
-                                        {eta && (
-                                          <Hint text={`${t.activity.stageFinishAt} ${eta.finishAt}`}>
-                                            <span className="hidden font-mono text-[11px] text-[var(--text-muted)] @min-[520px]/runtime:inline">
-                                              ~{eta.duration}
-                                            </span>
-                                          </Hint>
-                                        )}
-                                      </div>
-                                    )}
-                                    {!selection.ids && (
-                                      <div className="flex items-center justify-end gap-0.5 opacity-80 transition-opacity group-hover:opacity-100">
-                                        <Hint text={t.jobActions.copy}>
-                                          <Button size="icon-sm" variant="ghost" aria-label={t.jobActions.copy}
-                                            onClick={() => onOpenNewJob('', job)}>
-                                            <Copy className="h-3.5 w-3.5" />
-                                          </Button>
-                                        </Hint>
-                                        {position !== undefined && positions.size > 1 && (
-                                          <QueueMenu target="job" disabled={busyId !== null}
-                                            canMoveWithinBatch={firstByBatch.size > 1 && position !== first}
-                                            onMove={(action, scope) => runAction(job.id, api.reorderJob(job.id, action, scope))} />
-                                        )}
-                                        {canCancelJob(job.status) && (
-                                          <CancelJobButton compact job={job} disabled={busyId === job.id} onRefresh={onRefresh} />
-                                        )}
-                                        {!batch.purge_pending && isTerminalStatus(job.status) && (
-                                          <Hint text={t.batches.retryTooltip}>
-                                            <Button
-                                              size="icon-sm"
-                                              aria-label={t.batches.retryTooltip}
-                                              variant="ghost"
-                                              disabled={busyId === job.id}
-                                              onClick={() => runAction(job.id, api.retryJob(job.id))}
-                                            >
-                                              <RotateCcw className="h-3.5 w-3.5" />
-                                            </Button>
-                                          </Hint>
-                                        )}
-                                      </div>
-                                    )}
-                                  </div>
-                                )}
-                              </div>
-                            </div>
+                            <BatchJobRow
+                              key={job.id} job={job} batch={batch}
+                              node={job.assigned_node ? nodesById.get(job.assigned_node) : undefined}
+                              position={position} canMove={position !== undefined && positions.size > 1}
+                              canMoveWithinBatch={firstByBatch.size > 1 && position !== first}
+                              connected={connected} etaNow={etaNow} isSelected={selectedJobId === job.id}
+                              selection={selection} busyId={busyId} runAction={runAction}
+                              onSelectJob={onSelectJob} onOpenNewJob={onOpenNewJob} onRefresh={onRefresh}
+                            />
                           );
                         })
                       )}
