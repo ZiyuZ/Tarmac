@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 
@@ -160,12 +159,4 @@ func (c *apiClient) downloadToFile(ctx context.Context, jobID, relPath, destDir,
 	defer f.Close()
 	_, err = io.Copy(f, resp.Body)
 	return err
-}
-
-func parseInt64Default(s string, def int64) int64 {
-	v, err := strconv.ParseInt(s, 10, 64)
-	if err != nil {
-		return def
-	}
-	return v
 }

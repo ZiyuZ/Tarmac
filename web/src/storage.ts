@@ -2,7 +2,6 @@ import type { ResourceLocation, ResourceRow } from './resources';
 import type { Node, StorageJob, StorageResource, StorageSnapshot } from './types';
 import { formatBytes, isTerminalStatus } from './utils.ts';
 
-export type StorageSection = 'jobs' | StorageResource['scope'];
 export type StorageFilter = 'all' | 'active' | 'finished' | 'archived';
 export type StorageSort = 'largest' | 'smallest' | 'name';
 
