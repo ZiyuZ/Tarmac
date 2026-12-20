@@ -28,9 +28,11 @@ export function useGlobalSSE(handlers: SSEHandlers) {
 
     const connect = () => {
       if (disposed) return;
-      es = new EventSource('/api/events');
+      const source = new EventSource('/api/events');
+      es = source;
 
-      es.onopen = () => {
+      source.onopen = () => {
+        if (disposed || es !== source) return;
         setConnected(true);
         if (hadConnectedOnce) {
           handlersRef.current.onReconnect?.();
@@ -40,31 +42,37 @@ export function useGlobalSSE(handlers: SSEHandlers) {
       };
 
       const onJson = <T,>(event: string, handle: (data: T) => void) => {
-        es!.addEventListener(event, (e) => {
+        source.addEventListener(event, (e) => {
+          if (disposed || es !== source || !(e instanceof MessageEvent)) return;
+          let data: unknown;
           try {
-            handle(JSON.parse((e as MessageEvent).data) as T);
+            data = JSON.parse(e.data);
           } catch {
-            // Ignore malformed SSE payloads.
+            return;
           }
+          // Only decoding failures are recoverable here. Surface handler errors.
+          if (data !== null && typeof data === 'object') handle(data as T);
         });
       };
 
       onJson<SystemSettings>('settings_updated', (settings) => {
-        handlersRef.current.onSettingsUpdated(settings);
+        if (settings.ui && typeof settings.ui === 'object') handlersRef.current.onSettingsUpdated(settings);
       });
 
-      es.addEventListener('notifiers_changed', () => handlersRef.current.onNotifiersChanged());
+      source.addEventListener('notifiers_changed', () => handlersRef.current.onNotifiersChanged());
 
       onJson<Node>('node_updated', (data) => {
-        handlersRef.current.onNodeUpdated?.(data);
+        if (typeof data.id === 'string' && typeof data.status === 'string') handlersRef.current.onNodeUpdated?.(data);
       });
 
       onJson<unknown>('batches_archived', (ids) => {
-        if (Array.isArray(ids)) handlersRef.current.onBatchesArchived?.(ids);
+        if (Array.isArray(ids) && ids.every((id) => typeof id === 'string')) {
+          handlersRef.current.onBatchesArchived?.(ids);
+        }
       });
 
       onJson<Batch>('batch_updated', (data) => {
-        handlersRef.current.onBatchUpdated?.(data);
+        if (typeof data.id === 'string') handlersRef.current.onBatchUpdated?.(data);
       });
 
       onJson<{ id?: unknown }>('batch_deleted', (data) => {
@@ -72,24 +80,31 @@ export function useGlobalSSE(handlers: SSEHandlers) {
       });
 
       onJson<Record<string, number>>('queue_reordered', (priorities) => {
-        handlersRef.current.onQueueReordered?.(priorities);
+        if (!Array.isArray(priorities) && Object.values(priorities).every(Number.isInteger)) {
+          handlersRef.current.onQueueReordered?.(priorities);
+        }
       });
 
       onJson<Job>('job_updated', (data) => {
-        handlersRef.current.onJobUpdated?.(data);
+        if (typeof data.id === 'string' && typeof data.batch_id === 'string' && Array.isArray(data.command)) {
+          handlersRef.current.onJobUpdated?.(data);
+        }
       });
 
       onJson<JobProgressEvent>('job_progress', (data) => {
-        handlersRef.current.onJobProgress?.(data);
+        if (typeof data.job_id === 'string' && typeof data.execution_id === 'string' && data.progress) {
+          handlersRef.current.onJobProgress?.(data);
+        }
       });
 
-      es.addEventListener('resync', () => {
+      source.addEventListener('resync', () => {
         handlersRef.current.onReconnect?.();
       });
 
-      es.onerror = () => {
+      source.onerror = () => {
+        if (disposed || es !== source) return;
         setConnected(false);
-        es?.close();
+        source.close();
         es = null;
         if (!disposed) {
           reconnectTimer = window.setTimeout(() => {

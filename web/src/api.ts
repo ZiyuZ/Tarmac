@@ -61,7 +61,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!res.ok) {
     const msg =
       typeof data === 'object' && data !== null && 'error' in data
-        ? String((data as { error: unknown }).error)
+        ? String(data.error)
         : `HTTP ${res.status}`;
     throw new ApiError(res.status, msg);
   }
