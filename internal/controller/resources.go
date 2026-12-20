@@ -59,18 +59,9 @@ func (c *Controller) handleResources(w http.ResponseWriter, r *http.Request) {
 		lock := c.resourceLock(id)
 		lock.RLock()
 		defer lock.RUnlock()
-		name, _, _ := strings.Cut(q.Get("path"), "/")
-		project := q.Get("project")
-		refs, err := c.store.ListExternalResources(r.Context(), id, &project)
-		if err != nil {
+		if err := c.checkExternalResourceConflict(r.Context(), id, q.Get("project"), q.Get("path")); err != nil {
 			writeErr(w, err)
 			return
-		}
-		for _, ref := range refs {
-			if ref.Name == name {
-				writeJSONError(w, 409, "this name is already registered in the same scope")
-				return
-			}
 		}
 	}
 	q.Set("root", node.ResourceRoot)
@@ -265,21 +256,13 @@ func (c *Controller) handlePromoteResource(w http.ResponseWriter, r *http.Reques
 	lock.RLock()
 	defer lock.RUnlock()
 
-	topName, _, _ := strings.Cut(destPath, "/")
 	refProject := project
 	if scope == "shared" {
 		refProject = ""
 	}
-	refs, err := c.store.ListExternalResources(ctx, node.ID, &refProject)
-	if err != nil {
+	if err := c.checkExternalResourceConflict(ctx, node.ID, refProject, destPath); err != nil {
 		writeErr(w, err)
 		return
-	}
-	for _, ref := range refs {
-		if ref.Name == topName {
-			writeJSONError(w, http.StatusConflict, "this name is already registered in the same scope")
-			return
-		}
 	}
 
 	promoteCtx, cancel := context.WithTimeout(ctx, 15*time.Minute)
@@ -300,4 +283,18 @@ func (c *Controller) handlePromoteResource(w http.ResponseWriter, r *http.Reques
 	c.storage.invalidate(node.ID)
 	result.Node = node.ID
 	writeJSON(w, http.StatusOK, result)
+}
+
+func (c *Controller) checkExternalResourceConflict(ctx context.Context, nodeID, project, relPath string) error {
+	topName, _, _ := strings.Cut(relPath, "/")
+	refs, err := c.store.ListExternalResources(ctx, nodeID, &project)
+	if err != nil {
+		return err
+	}
+	for _, ref := range refs {
+		if ref.Name == topName {
+			return fmt.Errorf("%w: this name is already registered in the same scope", model.ErrConflict)
+		}
+	}
+	return nil
 }

@@ -29,6 +29,7 @@ import {
   Sun,
 } from 'lucide-react';
 import { api } from './api';
+import { isAwaitingDispatch } from './utils';
 import { useI18n } from './i18n';
 import type { Batch, Job, JobProgressEvent, Node, Notifier } from './types';
 import { useTheme } from './hooks/useTheme';
@@ -250,7 +251,7 @@ export function App() {
     },
     onQueueReordered: (priorities) => {
       setJobs((prev) => prev.map((job) =>
-        job.status === 'queued' && !job.execution_id && Object.hasOwn(priorities, job.id)
+        isAwaitingDispatch(job) && Object.hasOwn(priorities, job.id)
           ? { ...job, priority: priorities[job.id] }
           : job,
       ));

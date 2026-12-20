@@ -172,11 +172,6 @@ class TarmacTest(unittest.TestCase):
             assert resources.names() == ("imagenet", "labels.csv")
             assert list(resources) == ["imagenet", "labels.csv"]
             assert len(resources) == 2
-            assert set(tarmac.__all__) == {"Job", "LogHandler", "Resources", "Runtime", "__version__", "job", "resources", "runtime"}
-            assert not hasattr(tarmac, "resource")
-            assert not hasattr(job, "resource")
-            assert not hasattr(job, "resources_dir")
-            assert not hasattr(job, "project_resources_dir")
             assert not job.enabled and not runtime.enabled
             """,
             TARMAC_PROJECT_RESOURCES_DIR="/data/project files",
@@ -420,6 +415,8 @@ class InputTests(unittest.TestCase):
         )
         for legacy in ("config", "progress", "track", "metrics", "result", "message", "resource", "artifact", "log", "flush"):
             self.assertFalse(hasattr(tarmac, legacy), legacy)
+        for legacy in ("resource", "resources_dir", "project_resources_dir"):
+            self.assertFalse(hasattr(job, legacy), legacy)
 
     @patch.object(resources, "_paths", {"imagenet": Path("/datasets/imagenet")})
     def test_resource_requires_root_name(self):

@@ -61,7 +61,7 @@ func cmdResults(command string, args []string, stdout, stderr io.Writer) error {
 			q.Set("baseline", baseline)
 		}
 	case "diagnose":
-		path = "/api/jobs/" + url.PathEscape(fs.Arg(0)) + "/diagnose"
+		path = "/api/jobs/" + url.PathEscape(pos[0]) + "/diagnose"
 	}
 	if len(q) > 0 {
 		path += "?" + q.Encode()

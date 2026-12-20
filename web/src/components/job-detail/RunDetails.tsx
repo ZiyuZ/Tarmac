@@ -8,7 +8,7 @@ import { Hint } from '../ui/tooltip';
 import { History, Pencil, Terminal } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import type { Job, Node } from '../../types';
-import { formatTimestamp } from '../../utils';
+import { formatPriority, formatTimestamp } from '../../utils';
 import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover';
@@ -58,7 +58,7 @@ export function RunDetails({ job, nodes, selectedRevision, onRefresh, purgePendi
             <dt>{t.jobDetail.attempt}</dt>
             <dd className="tabular-nums">{job.attempt || '—'}</dd>
             <dt>{t.newJob.priority}</dt>
-            <dd className="font-mono tabular-nums">{job.priority > 0 ? `+${job.priority}` : job.priority}</dd>
+            <dd className="font-mono tabular-nums">{formatPriority(job.priority)}</dd>
             <dt>{t.newJob.maxRetries}</dt>
             <dd className="tabular-nums">{job.max_retries}</dd>
             {!!job.started_at && (

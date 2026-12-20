@@ -473,10 +473,9 @@ func TestCLIDirectWorkerEnrollAndReorder(t *testing.T) {
 
 	// Pause node so jobs stay queued, then test tarmac reorder --front.
 	runCLI(t, "node", "pause", "-a", serverURL, "shared-w1")
-	out1 := runCLI(t, "run", "-a", serverURL, "-b", "ro-b1", "-n", "j1", "--node", "shared-w1", "--", "echo", "j1")
+	runCLI(t, "run", "-a", serverURL, "-b", "ro-b1", "-n", "j1", "--node", "shared-w1", "--", "echo", "j1")
 	out2 := runCLI(t, "run", "-a", serverURL, "-b", "ro-b1", "-n", "j2", "--node", "shared-w1", "--", "echo", "j2")
-	var j1, j2 model.Job
-	_ = json.Unmarshal([]byte(out1), &j1)
+	var j2 model.Job
 	_ = json.Unmarshal([]byte(out2), &j2)
 
 	roOut := runCLI(t, "reorder", "-a", serverURL, "--front", j2.ID)
@@ -499,7 +498,6 @@ func TestCLIDirectWorkerEnrollAndReorder(t *testing.T) {
 	if !j2OK {
 		t.Fatalf("expected j2 to succeed on direct worker")
 	}
-	_ = j1
 }
 
 func TestCLISubmitStrictParsingAndNodeField(t *testing.T) {

@@ -9,6 +9,7 @@ import { Button } from '../ui/button';
 import { Card } from '../ui/card';
 import { errMessage } from '../ui/feedback';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
+import { Switch } from '../ui/switch';
 import { StorageDetails } from './StorageDetails';
 
 export function StorageOverview({
@@ -150,9 +151,9 @@ function StorageTarget({ node, nodeID, expanded, toggle, selectController, onOpe
                 </SelectContent>
               </Select>
               {external && (
-                <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-[var(--text-secondary)]">
-                  <input type="checkbox" checked={includeExternal} disabled={!available || !!scan}
-                    onChange={event => setIncludeExternal(event.target.checked)} />
+                <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--text-secondary)]">
+                  <Switch checked={includeExternal} disabled={!available || !!scan}
+                    onCheckedChange={setIncludeExternal} />
                   {s.externalOption}
                 </label>
               )}

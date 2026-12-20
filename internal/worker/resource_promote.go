@@ -86,27 +86,28 @@ func (s *Server) servePromoteResource(w http.ResponseWriter, r *http.Request) er
 	defer scopeRoot.Close()
 
 	destRel := filepath.FromSlash(req.DestPath)
-	destRoot := scopeRoot
-	if parent := filepath.Dir(destRel); parent != "." {
-		dir, err := resourceSubdir(scopeRoot, parent, true)
-		if err != nil {
-			return err
-		}
-		defer dir.Close()
-		destRoot = dir
-	}
-	destName := filepath.Base(destRel)
-	id, err := generateRandomToken()
-	if err != nil {
-		return err
-	}
-	tmp := ".tarmac-promote-" + id
-
 	var sizeBytes int64
 	if info.Mode().IsRegular() {
-		sizeBytes, err = promoteRegularFile(r.Context(), srcRoot, srcRel, destRoot, tmp, destName)
+		sizeBytes, err = s.publishResourceFile(scopeRoot, destRel, ".tarmac-promote-", func(w io.Writer) (int64, error) {
+			if err := r.Context().Err(); err != nil {
+				return 0, err
+			}
+			in, err := srcRoot.Open(srcRel)
+			if err != nil {
+				return 0, err
+			}
+			defer in.Close()
+			return io.Copy(w, in)
+		})
 	} else {
-		sizeBytes, err = s.promoteDirectory(r.Context(), srcRoot, srcRel, destRoot, tmp, destName)
+		sizeBytes, err = s.publishResourceDir(scopeRoot, destRel, ".tarmac-promote-", func(stage *os.Root) (int64, error) {
+			srcSub, err := srcRoot.OpenRoot(srcRel)
+			if err != nil {
+				return 0, err
+			}
+			defer srcSub.Close()
+			return copyRootTree(r.Context(), srcSub, stage, ".")
+		})
 	}
 	if err != nil {
 		return err
@@ -120,67 +121,6 @@ func (s *Server) servePromoteResource(w http.ResponseWriter, r *http.Request) er
 		SizeBytes: sizeBytes,
 	})
 	return nil
-}
-
-func promoteRegularFile(ctx context.Context, srcRoot *os.Root, srcRel string, destRoot *os.Root, tmp, dest string) (int64, error) {
-	if err := ctx.Err(); err != nil {
-		return 0, err
-	}
-	in, err := srcRoot.Open(srcRel)
-	if err != nil {
-		return 0, err
-	}
-	defer in.Close()
-
-	out, err := destRoot.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-	if err != nil {
-		return 0, err
-	}
-	defer destRoot.Remove(tmp)
-
-	n, err := io.Copy(out, in)
-	if err = errors.Join(err, out.Close()); err != nil {
-		return 0, err
-	}
-	if err := destRoot.Link(tmp, dest); err != nil {
-		return 0, err
-	}
-	return n, nil
-}
-
-func (s *Server) promoteDirectory(ctx context.Context, srcRoot *os.Root, srcRel string, destRoot *os.Root, tmp, dest string) (int64, error) {
-	srcSub, err := srcRoot.OpenRoot(srcRel)
-	if err != nil {
-		return 0, err
-	}
-	defer srcSub.Close()
-
-	if err := destRoot.Mkdir(tmp, 0o755); err != nil {
-		return 0, err
-	}
-	defer destRoot.RemoveAll(tmp)
-
-	stage, err := destRoot.OpenRoot(tmp)
-	if err != nil {
-		return 0, err
-	}
-	total, copyErr := copyRootTree(ctx, srcSub, stage, ".")
-	if err := errors.Join(copyErr, stage.Close()); err != nil {
-		return 0, err
-	}
-
-	s.publishMu.Lock()
-	defer s.publishMu.Unlock()
-	if _, err := destRoot.Lstat(dest); !errors.Is(err, fs.ErrNotExist) {
-		if err != nil {
-			return 0, err
-		}
-		return 0, fs.ErrExist
-	}
-	if err := destRoot.Rename(tmp, dest); err != nil {
-		return 0, err
-	}
-	return total, nil
 }
 
 func copyRootTree(ctx context.Context, src, dst *os.Root, rel string) (int64, error) {

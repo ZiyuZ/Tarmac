@@ -25,3 +25,13 @@ func parseFlagsInterleaved(fs *flag.FlagSet, args []string) ([]string, error) {
 	pos = append(pos, afterDash...)
 	return pos, nil
 }
+
+func flagWasSet(fs *flag.FlagSet, name string) bool {
+	var set bool
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == name {
+			set = true
+		}
+	})
+	return set
+}

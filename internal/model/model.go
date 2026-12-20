@@ -318,6 +318,22 @@ func (j *Job) CancelAcknowledged() bool {
 	return j.SilentCancel && (j.Status == JobStatusCancelled || j.Status == JobStatusBlocked)
 }
 
+// AwaitingDispatch reports whether a job is still queued in the controller
+// and has not yet been assigned to a worker execution.
+func (j *Job) AwaitingDispatch() bool {
+	return j.Status == JobStatusQueued && j.ExecutionID == ""
+}
+
+// CancelBatchResponse summarizes the outcome of POST /api/batches/{id}/cancel.
+type CancelBatchResponse struct {
+	BatchID    string   `json:"batch_id"`
+	Cancelled  int      `json:"cancelled"`
+	Cancelling int      `json:"cancelling"`
+	Collecting int      `json:"collecting,omitempty"`
+	Archived   bool     `json:"archived"`
+	Errors     []string `json:"errors,omitempty"`
+}
+
 // MetricPhase defines the reporting namespace. A missing phase denotes training.
 func MetricPhase(phase string) string {
 	if phase = strings.ToLower(strings.TrimSpace(phase)); phase == "" {

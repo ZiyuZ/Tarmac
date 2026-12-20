@@ -3,7 +3,7 @@ import { validResourceName } from '../resources';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import { canKeepCredentials, connectionTestPayload, type NodeConnection } from './nodeConnection';
-import { parseSignedInt } from '../batchConfig';
+import { errMessage, parseOptionalSignedInt } from '../utils';
 import type { EnvPair, AuthMode, Node, NodeKind, NodePayload, NodeTestResult } from '../types';
 
 export type SSHMode = 'config' | 'manual';
@@ -178,7 +178,7 @@ export function useNodeForm({ open, editingNode, onClose, onSaved }: UseNodeForm
       resource_root: resourceRoot.trim(),
       data_dir: dataDir.trim() || (isDirect ? 'data' : '~/.local/share/tarmac/data'),
       nvidia_smi: nvidiaSmi.trim() || 'nvidia-smi',
-      priority: parseSignedInt(priorityText) ?? 0,
+      priority: parseOptionalSignedInt(priorityText).value ?? 0,
       is_default: isDefault,
       tags,
       env,
@@ -220,7 +220,7 @@ export function useNodeForm({ open, editingNode, onClose, onSaved }: UseNodeForm
       if (revision !== testRevision.current) return;
       setTestResult({
         ok: false,
-        error: err instanceof Error ? err.message : 'Connection test failed',
+        error: errMessage(err, 'Connection test failed'),
       });
     } finally {
       if (revision === testRevision.current) setTesting(false);
@@ -229,10 +229,7 @@ export function useNodeForm({ open, editingNode, onClose, onSaved }: UseNodeForm
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    const priorityError =
-      priorityText.trim() !== '' && parseSignedInt(priorityText) === undefined
-        ? t.newJob.priorityInvalid
-        : '';
+    const priorityError = parseOptionalSignedInt(priorityText).valid ? '' : t.newJob.priorityInvalid;
     const error = !isEdit && !id.trim()
       ? t.nodes.nodeIdRequired
       : priorityError || connectionError(false);

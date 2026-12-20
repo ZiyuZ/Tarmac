@@ -87,8 +87,8 @@ test('progress warnings adapt to reporting cadence without guessing progress for
   const node = { ...online, last_seen_at: 5000 };
   const activity = progress =>
     jobActivity({ ...job, progress: { updated_at: 5000, ...progress } }, node, true, 5000);
-  assert.equal(activity({ label: 'Loading data' }).state, 'report');
-  assert.equal(activity({ label: 'Loading data' }).progress, undefined);
+  assert.equal(activity({}).state, 'report');
+  assert.equal(activity({}).progress, undefined);
   assert.equal(activity({ stage: 'train', current: 2, advanced_at: 4500, interval_sec: 180 }).state, 'report');
   assert.equal(activity({ stage: 'train', current: 2, advanced_at: 4460, interval_sec: 180 }).state, 'unchanged');
   assert.equal(activity({ stage: 'train', current: 2, advanced_at: 4900, interval_sec: 2 }).warnAfter, 300);

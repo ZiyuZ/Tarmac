@@ -1,46 +1,20 @@
 import type { ReactNode } from 'react';
-import { Check, Info } from 'lucide-react';
+import { Check } from 'lucide-react';
 import { useI18n } from '../../i18n';
-import { usePreviewPopover } from '../../hooks/usePreviewPopover';
-import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover';
+import { Badge } from '../ui/badge';
+import { InfoTip } from '../ui/InfoTip';
 import type { SectionKey } from '../../hooks/useSystemSettings';
+
+export { InfoTip };
 
 export function SavedPill({ saved, section }: { saved: SectionKey | null; section: SectionKey }) {
   const { t } = useI18n();
   return saved === section ? (
-    <span
-      role="status"
-      className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-[var(--success-text)] transition-opacity"
-    >
+    <Badge variant="success" role="status" className="shrink-0 gap-1">
       <Check className="h-3 w-3" />
       {t.settings.saved}
-    </span>
+    </Badge>
   ) : null;
-}
-
-export function InfoTip({ text, label }: { text: string; label: string }) {
-  const preview = usePreviewPopover();
-  return (
-    <Popover {...preview.root}>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          className="inline-flex size-6 items-center justify-center text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)] cursor-help"
-          {...preview.trigger}
-          aria-label={label}
-        >
-          <Info className="h-3.5 w-3.5" />
-        </button>
-      </PopoverTrigger>
-      <PopoverContent
-        {...preview.panel}
-        align="start"
-        className="max-w-xs text-xs whitespace-pre-line leading-relaxed"
-      >
-        {text}
-      </PopoverContent>
-    </Popover>
-  );
 }
 
 export function SectionHeader({

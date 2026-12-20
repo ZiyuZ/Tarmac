@@ -1,5 +1,5 @@
 import { formatCommand, jobCreateOptions, scriptIndex } from '../jobConfig';
-import { parseSignedInt } from '../batchConfig';
+import { errMessage, parseOptionalSignedInt } from '../utils';
 import { useJobFields } from './useJobFields';
 import { useSystemSettings } from './useSystemSettings';
 import { useState, type FormEvent } from 'react';
@@ -82,8 +82,8 @@ export function useNewJobForm({ source, onClose, batches, defaultBatchId, onCrea
       return;
     }
 
-    const parsedPriority = priorityText.trim() === '' ? undefined : parseSignedInt(priorityText);
-    if (priorityText.trim() !== '' && parsedPriority === undefined) {
+    const parsedPriority = parseOptionalSignedInt(priorityText);
+    if (!parsedPriority.valid) {
       setError(t.newJob.priorityInvalid);
       setAdvancedOpen(true);
       return;
@@ -99,7 +99,7 @@ export function useNewJobForm({ source, onClose, batches, defaultBatchId, onCrea
           ? source.command
           : ['bash', '-lc', trimmed],
         ...jobCreateOptions(options),
-        priority: parsedPriority,
+        priority: parsedPriority.value,
         max_retries: maxRetries,
         on_failure: onFailure,
         notify_on: notifyOn,
@@ -108,7 +108,7 @@ export function useNewJobForm({ source, onClose, batches, defaultBatchId, onCrea
       onCreated(created);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.newJob.submitError);
+      setError(errMessage(err, t.newJob.submitError));
     } finally {
       setSubmitting(false);
     }
@@ -118,8 +118,8 @@ export function useNewJobForm({ source, onClose, batches, defaultBatchId, onCrea
     e.preventDefault();
     setError('');
 
-    const parsedPriority = priorityText.trim() === '' ? undefined : parseSignedInt(priorityText);
-    if (priorityText.trim() !== '' && parsedPriority === undefined) {
+    const parsedPriority = parseOptionalSignedInt(priorityText);
+    if (!parsedPriority.valid) {
       setError(t.newJob.priorityInvalid);
       return;
     }
@@ -141,7 +141,7 @@ export function useNewJobForm({ source, onClose, batches, defaultBatchId, onCrea
           ttl_sec: parsed.ttl_sec ?? ttlSec,
           batch_id: parsed.batch_id ?? (batchId.trim() || undefined),
           project_dir: parsed.project_dir ?? (workDir.trim() || undefined),
-          priority: parsed.priority ?? parsedPriority,
+          priority: parsed.priority ?? parsedPriority.value,
           on_failure: parsed.on_failure ?? onFailure,
           notify_on: parsed.notify_on ?? notifyOn,
           notifier_ref: parsed.notifier_ref ?? (notifierRef.trim() || undefined),
@@ -170,7 +170,7 @@ export function useNewJobForm({ source, onClose, batches, defaultBatchId, onCrea
         ttl_sec: ttlSec,
         batch_id: batchId.trim() || undefined,
         project_dir: workDir.trim() || undefined,
-        priority: parsedPriority,
+        priority: parsedPriority.value,
         on_failure: onFailure,
         notify_on: notifyOn,
         notifier_ref: notifierRef.trim() || undefined,
@@ -186,7 +186,7 @@ export function useNewJobForm({ source, onClose, batches, defaultBatchId, onCrea
       }
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.newJob.submitError);
+      setError(errMessage(err, t.newJob.submitError));
     } finally {
       setSubmitting(false);
     }

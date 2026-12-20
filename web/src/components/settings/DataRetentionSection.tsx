@@ -6,6 +6,7 @@ import type { SectionKey, UpdateSetting } from '../../hooks/useSystemSettings';
 import { Card } from '../ui/card';
 import { Tabs, TabsList, TabsTrigger } from '../ui/tabs';
 import { NumericStepper, UnitNumberInput } from './inputs';
+import { Switch } from '../ui/switch';
 import { SavedPill, SectionHeader, SettingRow } from './shared';
 
 interface Props {
@@ -37,15 +38,13 @@ export function DataRetentionSection({ settings, disabled, saved, update }: Prop
         tip={t.settings.reportDigitsTip}
       >
         <div className="flex items-center gap-2">
-          <label className="flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
-            <input
-              type="checkbox"
+          <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
+            <Switch
               disabled={disabled}
               checked={digits === 0}
-              onChange={(e) =>
-                update('data', 'report_significant_digits', e.target.checked ? 0 : lastDigits)
+              onCheckedChange={(checked) =>
+                update('data', 'report_significant_digits', checked ? 0 : lastDigits)
               }
-              className="size-3.5 accent-[var(--accent)]"
             />
             {t.settings.originalPrecision}
           </label>

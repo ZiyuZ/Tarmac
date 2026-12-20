@@ -1,10 +1,9 @@
 import { usePreviewPopover } from '../hooks/usePreviewPopover';
-import { useEffect, useState } from 'react';
+import { useControllerNow } from '../hooks/useControllerNow';
 import { Activity, AlertTriangle, ChevronDown, Cpu, PauseCircle, Timer } from 'lucide-react';
 import { interpolate, useI18n } from '../i18n';
 import type { Job, Node } from '../types';
 import { formatAge, formatDuration } from '../utils';
-import { controllerNow } from '../clock';
 import { assignedGpuLabel } from './analytics/assignedGpus';
 import { jobActivity } from './analytics/activity';
 import { targetNode } from './analytics/queue';
@@ -26,12 +25,7 @@ export function JobActivity({ job, node, connected }: Props) {
     : gpuLabel
       ? 'min-w-16 @max-[425px]/runtime:hidden'
       : 'min-w-16 @max-[320px]/runtime:hidden';
-  const [now, setNow] = useState(controllerNow);
-  useEffect(() => {
-    if (!running) return;
-    const timer = window.setInterval(() => setNow(controllerNow()), 1000);
-    return () => window.clearInterval(timer);
-  }, [running]);
+  const now = useControllerNow(running);
 
   return (
     <>

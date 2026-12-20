@@ -51,9 +51,7 @@ export function useFeedback(): FeedbackApi {
   return ctx;
 }
 
-export function errMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
+export { errMessage } from '../../utils';
 
 export function FeedbackProvider({ children }: { children: ReactNode }) {
   const { t } = useI18n();
@@ -126,14 +124,16 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
               <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             )}
             <span className="min-w-0 flex-1 break-words">{item.message}</span>
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="icon-sm"
               aria-label={t.common.close}
               onClick={() => dismiss(item.id)}
-              className="shrink-0 rounded p-0.5 opacity-70 transition-opacity hover:opacity-100"
+              className="-mr-1 -mt-0.5 h-5 w-5 shrink-0 opacity-70 hover:opacity-100"
             >
               <X className="h-3 w-3" />
-            </button>
+            </Button>
           </div>
         ))}
       </div>

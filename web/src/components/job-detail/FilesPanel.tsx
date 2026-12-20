@@ -13,6 +13,7 @@ import { api } from '../../api';
 import { interpolate, useI18n } from '../../i18n';
 import type { Job, SyncSummary, WorkerFileEntry } from '../../types';
 import { formatBytes } from '../../utils';
+import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
 import { StorageReadout } from '../resources/StorageReadout';
 import { LoadingState } from '../ui/loading-state';
@@ -275,16 +276,16 @@ function SyncDetails({ sync, open, onToggle }: {
         {status ? (
           <span className="text-right text-[11px] text-[var(--text-muted)]">{status}</span>
         ) : (
-          <span className="flex flex-wrap justify-end gap-1.5 text-[10px] font-medium tabular-nums">
+          <span className="flex flex-wrap justify-end gap-1.5 tabular-nums">
             {uploaded.length > 0 && (
-              <span className="rounded-full bg-[var(--success-soft)] px-2 py-0.5 text-[var(--success-text)]">
+              <Badge variant="success" className="border-transparent text-[10px]">
                 {interpolate(t.jobDetail.uploadedCount, { n: uploaded.length })}
-              </span>
+              </Badge>
             )}
             {deleted.length > 0 && (
-              <span className="rounded-full bg-[var(--danger-soft)] px-2 py-0.5 text-[var(--danger-text)]">
+              <Badge variant="destructive" className="border-transparent text-[10px]">
                 {interpolate(t.jobDetail.deletedCount, { n: deleted.length })}
-              </span>
+              </Badge>
             )}
           </span>
         )}

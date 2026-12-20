@@ -33,8 +33,6 @@ func reportFixture(t *testing.T, digits int) (*Server, func(string, int)) {
 
 func TestReportPrecision(t *testing.T) {
 	s, post := reportFixture(t, 6)
-	post(`{"percent":100.0000001}`, 400)
-	post(`{"percent":-0.0000001}`, 400)
 	post(`{"phase":"val","stage":"val","current":1,"total":3,"step":12345678,
 		"metrics":{"epoch":0.25007303534910896,"loss":0.6871535181999207,"count":12345678,"lr":0.000000123456789,"offset":-0.12345678},
 		"config":{"lr":0.000000123456789},"message":"0.6871535181999207"}`, 200)
@@ -69,7 +67,7 @@ func TestReportPrecision(t *testing.T) {
 
 func TestReportMetadata(t *testing.T) {
 	s, send := reportFixture(t, 0)
-	for _, body := range []string{`{}`, `{"phase":"build"}`, `{"label":"  "}`, `{"label":5}`, `{"config":[]}`, `{"config":null}`, `{"config":false}`, `{"conclusion":"   "}`, `{"message":"ok","unknown":1}`, `{"percent":101}`, `{"config":{}} {}`} {
+	for _, body := range []string{`{}`, `{"phase":"build"}`, `{"config":[]}`, `{"config":null}`, `{"config":false}`, `{"conclusion":"   "}`, `{"message":"ok","unknown":1}`, `{"config":{}} {}`} {
 		send(body, http.StatusBadRequest)
 	}
 	send(`{"config":{},"conclusion":"first"}`, http.StatusOK)

@@ -139,3 +139,30 @@ export function formatMetric(v: number, decimals = 4, key?: string): string {
   }
   return v.toFixed(decimals);
 }
+
+export function errMessage(err: unknown, fallback?: string): string {
+  if (err instanceof Error && err.message) return err.message;
+  if (typeof err === 'string' && err) return err;
+  return fallback ?? String(err);
+}
+
+export function formatPriority(priority: number): string {
+  return priority > 0 ? `+${priority}` : String(priority);
+}
+
+export function parseSignedInt(raw: string): number | undefined {
+  const trimmed = raw.trim();
+  if (!/^[+-]?\d+$/.test(trimmed)) return undefined;
+  const value = Number.parseInt(trimmed, 10);
+  return Number.isSafeInteger(value) ? value : undefined;
+}
+
+export function parseOptionalSignedInt(raw: string): { value?: number; valid: boolean } {
+  if (raw.trim() === '') return { valid: true };
+  const value = parseSignedInt(raw);
+  return value === undefined ? { valid: false } : { value, valid: true };
+}
+
+export function isAwaitingDispatch(job: { status: JobStatus; execution_id?: string }): boolean {
+  return job.status === 'queued' && !job.execution_id;
+}

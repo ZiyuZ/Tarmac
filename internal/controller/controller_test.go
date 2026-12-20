@@ -54,7 +54,6 @@ echo "1, GPU-busy-1111, NVIDIA RTX 4090, 24564, 4564, 20000, 90"
 		t.Fatal(err)
 	}
 
-	var workerSrv *worker.Server
 	tm := transport.NewManager(transport.ManagerConfig{
 		LocalLauncher: func(lCtx context.Context, node *model.Node) (string, func() error, error) {
 			srv, err := worker.NewServer(worker.Config{
@@ -67,7 +66,6 @@ echo "1, GPU-busy-1111, NVIDIA RTX 4090, 24564, 4564, 20000, 90"
 			if err != nil {
 				return "", nil, err
 			}
-			workerSrv = srv
 			wCtx, wCancel := context.WithCancel(ctx)
 			go func() { _ = srv.Start(wCtx) }()
 
@@ -111,7 +109,6 @@ echo "1, GPU-busy-1111, NVIDIA RTX 4090, 24564, 4564, 20000, 90"
 	t.Cleanup(func() {
 		cancel()
 		<-errCh
-		_ = workerSrv
 		_ = st.Close()
 	})
 

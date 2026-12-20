@@ -11,6 +11,7 @@ import {
   DialogBody,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from './ui/dialog';
@@ -207,7 +208,7 @@ export function SelectionBar({ selection, matches }: { selection: Selection; mat
               ))}
             </ul>
           </DialogBody>
-          <div className="flex justify-end gap-2 border-t border-[var(--border-hairline)] px-5 py-3">
+          <DialogFooter>
             <Button variant="outline" disabled={working} onClick={() => setPending(null)}>
               {t.common.cancel}
             </Button>
@@ -218,7 +219,7 @@ export function SelectionBar({ selection, matches }: { selection: Selection; mat
             >
               {working ? a.working : title}
             </Button>
-          </div>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>

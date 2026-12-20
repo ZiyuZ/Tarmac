@@ -1,5 +1,4 @@
-import { useEffect, useState } from 'react';
-import { controllerNow } from '../../clock';
+import { useControllerNow } from '../../hooks/useControllerNow';
 import { usePreviewPopover } from '../../hooks/usePreviewPopover';
 import { useI18n } from '../../i18n';
 import { stageEta, stageView } from '../../stageProgress';
@@ -57,13 +56,7 @@ export function ProgressBar({ progress, connected = true }: { progress: JobProgr
     progress.total != null &&
     progress.current != null &&
     progress.current < progress.total;
-  const [now, setNow] = useState(controllerNow);
-  useEffect(() => {
-    if (!trackingEta) return;
-    setNow(controllerNow());
-    const timer = window.setInterval(() => setNow(controllerNow()), 1000);
-    return () => window.clearInterval(timer);
-  }, [trackingEta]);
+  const now = useControllerNow(trackingEta);
 
   if (!stage) return null;
   const eta = stageEta(progress, now, connected);

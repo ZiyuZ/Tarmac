@@ -20,7 +20,7 @@ import { FieldLabel, Input, Textarea } from './ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import { Switch } from './ui/switch';
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
-import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip';
+import { Hint } from './ui/tooltip';
 import { errMessage, useFeedback } from './ui/feedback';
 import { Alert } from './ui/alert';
 
@@ -281,20 +281,17 @@ export function NotifiersView({ notifiers, onRefresh, onOpenJob, onOpenBatch }: 
                         <Button size="sm" variant="outline" onClick={() => openEdit(n)}>
                           {t.notifiers.edit}
                         </Button>
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <Button
-                              size="icon-sm"
-                              aria-label={t.notifiers.deleteTooltip}
-                              variant="outline"
-                              onClick={() => handleDelete(n.name)}
-                              className="hover:bg-[var(--danger-soft)] hover:text-[var(--danger-text)]"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </Button>
-                          </TooltipTrigger>
-                          <TooltipContent>{t.notifiers.deleteTooltip}</TooltipContent>
-                        </Tooltip>
+                        <Hint text={t.notifiers.deleteTooltip}>
+                          <Button
+                            size="icon-sm"
+                            aria-label={t.notifiers.deleteTooltip}
+                            variant="outline"
+                            onClick={() => handleDelete(n.name)}
+                            className="hover:bg-[var(--danger-soft)] hover:text-[var(--danger-text)]"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        </Hint>
                       </div>
                     </div>
                   ))}

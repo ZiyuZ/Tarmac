@@ -26,7 +26,7 @@ import { LoadingState } from './ui/loading-state';
 import { ConfirmPopover } from './ui/ConfirmPopover';
 import { ConfirmQuestion } from './ui/ConfirmQuestion';
 import { Card } from './ui/card';
-import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip';
+import { Hint } from './ui/tooltip';
 import { errMessage, useFeedback } from './ui/feedback';
 import { Alert } from './ui/alert';
 
@@ -235,69 +235,60 @@ export function NodesView({ nodes, onRefresh, onOpenJob }: NodesViewProps) {
                         )}
 
                         {!node.is_default && (
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Button
-                                size="icon-sm"
-                                aria-label={t.nodes.setDefaultTooltip}
-                                variant="ghost"
-                                disabled={busy}
-                                onClick={() => runAction(node.id, () => api.setDefaultNode(node.id))}
-                              >
-                                <Star className="h-3.5 w-3.5" />
-                              </Button>
-                            </TooltipTrigger>
-                            <TooltipContent>{t.nodes.setDefaultTooltip}</TooltipContent>
-                          </Tooltip>
-                        )}
-
-                        <Tooltip>
-                          <TooltipTrigger asChild>
+                          <Hint text={t.nodes.setDefaultTooltip}>
                             <Button
                               size="icon-sm"
-                              aria-label={t.nodes.editTooltip}
-                              variant="ghost"
-                              onClick={() => {
-                                setEditingNode(node);
-                                setModalOpen(true);
-                              }}
-                            >
-                              <Edit3 className="h-3.5 w-3.5" />
-                            </Button>
-                          </TooltipTrigger>
-                          <TooltipContent>{t.nodes.editTooltip}</TooltipContent>
-                        </Tooltip>
-
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <Button
-                              size="icon-sm"
+                              aria-label={t.nodes.setDefaultTooltip}
                               variant="ghost"
                               disabled={busy}
-                              aria-label={t.common.delete}
-                              onClick={async () => {
-                                const ok = await feedback.confirm({
-                                  title: <ConfirmQuestion template={t.nodes.confirmDelete} name={node.id} />,
-                                  description: t.nodes.deleteReferences,
-                                  confirmLabel: t.common.delete,
-                                  destructive: true,
-                                });
-                                if (ok) runAction(node.id, () => api.deleteNode(node.id));
-                              }}
-                              className="hover:bg-[var(--danger-soft)] hover:text-[var(--danger-text)]"
+                              onClick={() => runAction(node.id, () => api.setDefaultNode(node.id))}
                             >
-                              <Trash2 className="h-3.5 w-3.5" />
+                              <Star className="h-3.5 w-3.5" />
                             </Button>
-                          </TooltipTrigger>
-                          <TooltipContent>{t.nodes.deleteTooltip}</TooltipContent>
-                        </Tooltip>
+                          </Hint>
+                        )}
+
+                        <Hint text={t.nodes.editTooltip}>
+                          <Button
+                            size="icon-sm"
+                            aria-label={t.nodes.editTooltip}
+                            variant="ghost"
+                            onClick={() => {
+                              setEditingNode(node);
+                              setModalOpen(true);
+                            }}
+                          >
+                            <Edit3 className="h-3.5 w-3.5" />
+                          </Button>
+                        </Hint>
+
+                        <Hint text={t.nodes.deleteTooltip}>
+                          <Button
+                            size="icon-sm"
+                            variant="ghost"
+                            disabled={busy}
+                            aria-label={t.common.delete}
+                            onClick={async () => {
+                              const ok = await feedback.confirm({
+                                title: <ConfirmQuestion template={t.nodes.confirmDelete} name={node.id} />,
+                                description: t.nodes.deleteReferences,
+                                confirmLabel: t.common.delete,
+                                destructive: true,
+                              });
+                              if (ok) runAction(node.id, () => api.deleteNode(node.id));
+                            }}
+                            className="hover:bg-[var(--danger-soft)] hover:text-[var(--danger-text)]"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        </Hint>
                       </div>
                     </div>
 
                     {node.last_error && (
-                      <div className="mt-2.5 rounded-lg [overflow-wrap:anywhere] border border-[var(--danger-border)] bg-[var(--danger-soft)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--danger-text)]">
+                      <Alert tone="danger" className="mt-2.5 [overflow-wrap:anywhere] px-2.5 py-1.5 font-mono text-[11px]">
                         {node.last_error}
-                      </div>
+                      </Alert>
                     )}
 
                     {node.tags && node.tags.length > 0 && (

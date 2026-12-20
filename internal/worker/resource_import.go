@@ -13,58 +13,92 @@ import (
 	"github.com/ZiyuZ/Tarmac/internal/model"
 )
 
-// Stage next to the destination. No resource is visible until the full HTTP
-// upload has arrived, and a failed transfer removes only its own staging data.
+// Stage next to the destination. No resource is visible until the full transfer
+// completes, and a failed write removes only its own staging data.
 func (s *Server) importResource(root *os.Root, name string, body io.Reader, archive bool) error {
-	parent := filepath.Dir(name)
-	if parent != "." {
+	if !archive {
+		_, err := s.publishResourceFile(root, name, ".tarmac-upload-", func(w io.Writer) (int64, error) {
+			return io.Copy(w, body)
+		})
+		return err
+	}
+	_, err := s.publishResourceDir(root, name, ".tarmac-upload-", func(stage *os.Root) (int64, error) {
+		return 0, unpackResources(stage, body)
+	})
+	return err
+}
+
+func prepareResourceDest(root *os.Root, name, tmpPrefix string) (destRoot *os.Root, cleanup func(), dest, tmp string, err error) {
+	destRoot = root
+	cleanup = func() {}
+	if parent := filepath.Dir(name); parent != "." {
 		dir, err := resourceSubdir(root, parent, true)
 		if err != nil {
-			return err
+			return nil, nil, "", "", err
 		}
-		defer dir.Close()
-		root = dir
+		destRoot = dir
+		cleanup = func() { _ = dir.Close() }
 	}
-	dest := filepath.Base(name)
 	id, err := generateRandomToken()
 	if err != nil {
-		return err
+		cleanup()
+		return nil, nil, "", "", err
 	}
-	tmp := ".tarmac-upload-" + id
-	if !archive {
-		f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
-		if err != nil {
-			return err
-		}
-		defer root.Remove(tmp)
-		_, err = io.Copy(f, body)
-		if err = errors.Join(err, f.Close()); err != nil {
-			return err
-		}
-		// Link publishes a completed file only if dest is still absent.
-		return root.Link(tmp, dest)
-	}
-	if err := root.Mkdir(tmp, 0755); err != nil {
-		return err
-	}
-	defer root.RemoveAll(tmp)
-	stage, err := root.OpenRoot(tmp)
+	return destRoot, cleanup, filepath.Base(name), tmpPrefix + id, nil
+}
+
+func (s *Server) publishResourceFile(root *os.Root, name, tmpPrefix string, write func(io.Writer) (int64, error)) (int64, error) {
+	destRoot, cleanup, dest, tmp, err := prepareResourceDest(root, name, tmpPrefix)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	err = unpackResources(stage, body)
+	defer cleanup()
+	f, err := destRoot.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return 0, err
+	}
+	defer destRoot.Remove(tmp)
+	n, err := write(f)
+	if err = errors.Join(err, f.Close()); err != nil {
+		return 0, err
+	}
+	// Link publishes a completed file only if dest is still absent.
+	if err := destRoot.Link(tmp, dest); err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
+func (s *Server) publishResourceDir(root *os.Root, name, tmpPrefix string, populate func(*os.Root) (int64, error)) (int64, error) {
+	destRoot, cleanup, dest, tmp, err := prepareResourceDest(root, name, tmpPrefix)
+	if err != nil {
+		return 0, err
+	}
+	defer cleanup()
+	if err := destRoot.Mkdir(tmp, 0o755); err != nil {
+		return 0, err
+	}
+	defer destRoot.RemoveAll(tmp)
+	stage, err := destRoot.OpenRoot(tmp)
+	if err != nil {
+		return 0, err
+	}
+	n, err := populate(stage)
 	if err = errors.Join(err, stage.Close()); err != nil {
-		return err
+		return 0, err
 	}
 	s.publishMu.Lock()
 	defer s.publishMu.Unlock()
-	if _, err := root.Lstat(dest); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := destRoot.Lstat(dest); !errors.Is(err, fs.ErrNotExist) {
 		if err != nil {
-			return err
+			return 0, err
 		}
-		return fs.ErrExist
+		return 0, fs.ErrExist
 	}
-	return root.Rename(tmp, dest)
+	if err := destRoot.Rename(tmp, dest); err != nil {
+		return 0, err
+	}
+	return n, nil
 }
 
 type uploadReader struct {

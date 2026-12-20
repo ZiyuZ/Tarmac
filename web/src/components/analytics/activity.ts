@@ -1,4 +1,5 @@
 import type { Job, Node } from '../../types';
+import { progressWarnAfterSec } from '../../stageProgress.ts';
 
 const staleSeconds = 15; // Three missed node updates.
 const quietSeconds = 120;
@@ -18,8 +19,7 @@ export function jobActivity(job: Job, node: Node | undefined, connected: boolean
   const complete = job.progress?.total != null && job.progress.current === job.progress.total;
   const progress = job.progress?.current == null ? undefined : age(now, job.progress.advanced_at);
   const interval = job.progress?.interval_sec;
-  // Allow three normal reporting intervals. Never warn based on job age alone.
-  const warnAfter = Math.min(3600, Math.max(300, 3 * (interval ?? 0)));
+  const warnAfter = progressWarnAfterSec(interval);
   const blocked = age(now, sample?.blocked_since);
   const elapsed = age(now, job.started_at);
   const gpuAge = age(now, node?.gpu_sampled_at);

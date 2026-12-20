@@ -7,7 +7,6 @@ import { cn } from '../../lib/utils';
 export const Dialog = DialogPrimitive.Root;
 export const DialogTrigger = DialogPrimitive.Trigger;
 export const DialogPortal = DialogPrimitive.Portal;
-export const DialogClose = DialogPrimitive.Close;
 
 export const DialogOverlay = React.forwardRef<
   React.ComponentRef<typeof DialogPrimitive.Overlay>,
@@ -103,6 +102,21 @@ export function DialogBody({
   return (
     <div
       className={cn('min-h-0 flex-1 overflow-y-auto px-5 py-4 max-sm:px-4 max-sm:py-3', className)}
+      {...props}
+    />
+  );
+}
+
+export function DialogFooter({
+  className,
+  ...props
+}: React.HTMLAttributes<HTMLDivElement>) {
+  return (
+    <div
+      className={cn(
+        'flex items-center justify-end gap-2 border-t border-[var(--border-hairline)] px-4 py-3 sm:px-5',
+        className,
+      )}
       {...props}
     />
   );

@@ -16,7 +16,7 @@ import { Button } from './ui/button';
 import { Card } from './ui/card';
 import { ConfirmQuestion } from './ui/ConfirmQuestion';
 import { errMessage, useFeedback } from './ui/feedback';
-import { InfoTip } from './settings/shared';
+import { InfoTip } from './ui/InfoTip';
 import { Input } from './ui/input';
 import { LoadingState } from './ui/loading-state';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';

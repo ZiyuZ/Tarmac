@@ -1,4 +1,5 @@
 import type { Batch, BatchConfig, BatchPatch, Notifier } from './types';
+export { parseSignedInt } from './utils.ts';
 
 export function batchConfig(batch: Batch): BatchConfig {
   return {
@@ -10,13 +11,6 @@ export function batchConfig(batch: Batch): BatchConfig {
     notifier_ref: batch.notifier_ref ?? '',
     notify_debounce_sec: batch.notify_debounce_sec,
   };
-}
-
-export function parseSignedInt(raw: string): number | undefined {
-  const trimmed = raw.trim();
-  if (!/^[+-]?\d+$/.test(trimmed)) return undefined;
-  const value = Number.parseInt(trimmed, 10);
-  return Number.isSafeInteger(value) ? value : undefined;
 }
 
 export function batchPatch(expected: BatchConfig, draft: BatchConfig): BatchPatch | undefined {

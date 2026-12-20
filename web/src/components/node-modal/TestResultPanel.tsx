@@ -1,17 +1,12 @@
 import { Check } from 'lucide-react';
 import { interpolate, useI18n } from '../../i18n';
 import type { NodeTestResult } from '../../types';
+import { Alert } from '../ui/alert';
 
 export function TestResultPanel({ testResult }: { testResult: NodeTestResult }) {
   const { t } = useI18n();
   return (
-    <div
-      className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-xs ${
-        testResult.ok
-          ? 'border-[var(--success-border)] bg-[var(--success-soft)] text-[var(--success-text)]'
-          : 'border-[var(--danger-border)] bg-[var(--danger-soft)] text-[var(--danger-text)]'
-      }`}
-    >
+    <Alert tone={testResult.ok ? 'success' : 'danger'} className="flex items-center gap-2">
       {testResult.ok ? (
         <>
           <Check className="h-3.5 w-3.5 shrink-0" />
@@ -28,6 +23,6 @@ export function TestResultPanel({ testResult }: { testResult: NodeTestResult }) 
       ) : (
         <span className="font-mono">{testResult.error || 'Connection failed'}</span>
       )}
-    </div>
+    </Alert>
   );
 }

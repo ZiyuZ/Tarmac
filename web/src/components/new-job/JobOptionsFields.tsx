@@ -3,6 +3,7 @@ import { useI18n } from '../../i18n';
 import { EnvPairsEditor } from '../EnvPairsEditor';
 import { Alert } from '../ui/alert';
 import { FieldLabel, Input } from '../ui/input';
+import { Switch } from '../ui/switch';
 
 export function WorkDirField({ form, mode }: { form: JobFields; mode: 'create' | 'batch' | 'edit' }) {
   const { t } = useI18n();
@@ -55,12 +56,10 @@ export function JobOptionsFields({ form }: { form: JobFields }) {
       </div>
       <div className="flex flex-wrap gap-x-5 gap-y-2">
         {(['cleanWorkspace', 'injectPython'] as const).map(key => (
-          <label key={key} className="flex cursor-pointer items-center gap-2 text-xs text-[var(--text-secondary)]">
-            <input
-              type="checkbox"
+          <label key={key} className="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--text-secondary)]">
+            <Switch
               checked={form[key]}
-              onChange={(e) => form.updateFields({ [key]: e.target.checked })}
-              className="size-3.5 shrink-0 accent-[var(--accent)]"
+              onCheckedChange={(checked) => form.updateFields({ [key]: checked })}
             />
             {t.newJob[key]}
           </label>

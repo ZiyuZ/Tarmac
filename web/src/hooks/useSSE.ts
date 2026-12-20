@@ -39,69 +39,48 @@ export function useGlobalSSE(handlers: SSEHandlers) {
         backoffMs = 1000;
       };
 
-      es.addEventListener('settings_updated', (e) => {
-        const settings: SystemSettings = JSON.parse((e as MessageEvent).data);
+      const onJson = <T,>(event: string, handle: (data: T) => void) => {
+        es!.addEventListener(event, (e) => {
+          try {
+            handle(JSON.parse((e as MessageEvent).data) as T);
+          } catch {
+            // Ignore malformed SSE payloads.
+          }
+        });
+      };
+
+      onJson<SystemSettings>('settings_updated', (settings) => {
         handlersRef.current.onSettingsUpdated(settings);
       });
 
       es.addEventListener('notifiers_changed', () => handlersRef.current.onNotifiersChanged());
 
-      es.addEventListener('node_updated', (e) => {
-        try {
-          const data = JSON.parse((e as MessageEvent).data) as Node;
-          handlersRef.current.onNodeUpdated?.(data);
-        } catch {
-          // ignore malformed payload
-        }
+      onJson<Node>('node_updated', (data) => {
+        handlersRef.current.onNodeUpdated?.(data);
       });
 
-      es.addEventListener('batches_archived', (e) => {
-        try {
-          const ids = JSON.parse((e as MessageEvent).data);
-          if (Array.isArray(ids)) handlersRef.current.onBatchesArchived?.(ids);
-        } catch {
-          // Ignore malformed events.
-        }
+      onJson<unknown>('batches_archived', (ids) => {
+        if (Array.isArray(ids)) handlersRef.current.onBatchesArchived?.(ids);
       });
 
-      es.addEventListener('batch_updated', (e) => {
-        try {
-          const data = JSON.parse((e as MessageEvent).data) as Batch;
-          handlersRef.current.onBatchUpdated?.(data);
-        } catch {
-          // ignore
-        }
+      onJson<Batch>('batch_updated', (data) => {
+        handlersRef.current.onBatchUpdated?.(data);
       });
 
-      es.addEventListener('batch_deleted', (e) => {
-        try {
-          const { id } = JSON.parse((e as MessageEvent).data);
-          if (typeof id === 'string') handlersRef.current.onBatchDeleted?.(id);
-        } catch {
-          // Ignore malformed events.
-        }
+      onJson<{ id?: unknown }>('batch_deleted', (data) => {
+        if (typeof data?.id === 'string') handlersRef.current.onBatchDeleted?.(data.id);
       });
 
-      es.addEventListener('queue_reordered', (e) => {
-        handlersRef.current.onQueueReordered?.(JSON.parse(e.data));
+      onJson<Record<string, number>>('queue_reordered', (priorities) => {
+        handlersRef.current.onQueueReordered?.(priorities);
       });
 
-      es.addEventListener('job_updated', (e) => {
-        try {
-          const data = JSON.parse((e as MessageEvent).data) as Job;
-          handlersRef.current.onJobUpdated?.(data);
-        } catch {
-          // ignore
-        }
+      onJson<Job>('job_updated', (data) => {
+        handlersRef.current.onJobUpdated?.(data);
       });
 
-      es.addEventListener('job_progress', (e) => {
-        try {
-          const data = JSON.parse((e as MessageEvent).data) as JobProgressEvent;
-          handlersRef.current.onJobProgress?.(data);
-        } catch {
-          // ignore
-        }
+      onJson<JobProgressEvent>('job_progress', (data) => {
+        handlersRef.current.onJobProgress?.(data);
       });
 
       es.addEventListener('resync', () => {

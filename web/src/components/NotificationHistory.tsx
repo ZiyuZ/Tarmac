@@ -291,9 +291,9 @@ export function NotificationHistory({ archived, saving, setSaving, onOpenJob, on
                           <TableCell colSpan={8} className="p-3 @max-[640px]:block">
                             <div className="space-y-2">
                               {item.error && (
-                                <div className="rounded-md border border-[var(--danger-border)] bg-[var(--danger-soft)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--danger-text)]">
+                                <Alert tone="danger" className="rounded-md px-2.5 py-1.5 font-mono text-[11px]">
                                   {item.error}
-                                </div>
+                                </Alert>
                               )}
                               {item.payload && (
                                 <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-md border border-[var(--border-hairline)] bg-[var(--code-bg)] p-2.5 font-mono text-[11px] text-[var(--text-primary)]">

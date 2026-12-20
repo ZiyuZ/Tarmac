@@ -140,7 +140,7 @@ func cmdEdit(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if prioritySet && (current.Status != model.JobStatusQueued || current.ExecutionID != "") {
+	if prioritySet && !current.AwaitingDispatch() {
 		return errors.New("--priority can only be set on a job awaiting dispatch")
 	}
 	opts.Env = flags.applyEnv(current.Env)

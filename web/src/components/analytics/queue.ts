@@ -1,5 +1,5 @@
 import type { Batch, Job } from '../../types';
-import { isTerminalStatus } from '../../utils.ts';
+import { isAwaitingDispatch, isTerminalStatus } from '../../utils.ts';
 
 export function targetNode(job: Pick<Job, 'node_req'>): string {
   return job.node_req && job.node_req !== 'auto' ? job.node_req : '';
@@ -22,7 +22,7 @@ export function queueOrder(jobs: Job[], batches: readonly Batch[] = []) {
   const globalPositions = new Map<string, number>();
   const positions = new Map<string, number>();
   const firstByBatch = new Map<string, number>();
-  const pending = jobs.filter((job) => job.status === 'queued' && !job.execution_id);
+  const pending = jobs.filter(isAwaitingDispatch);
   pending.sort((a, b) =>
     b.priority - a.priority || a.created_at - b.created_at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
   );

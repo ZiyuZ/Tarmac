@@ -1,5 +1,6 @@
 import type { JobStatus, NodeStatus } from '../types';
-import { useI18n } from '../i18n';
+import { interpolate, useI18n } from '../i18n';
+import { formatPriority } from '../utils';
 import { Badge } from './ui/badge';
 
 type BadgeVariant =
@@ -57,5 +58,18 @@ export function NodeStatusBadge({ status, paused }: { status: NodeStatus; paused
       </Badge>
       {paused && <Badge variant="warning">{t.status.paused}</Badge>}
     </span>
+  );
+}
+
+export function PriorityBadge({ priority, className }: { priority: number; className?: string }) {
+  const { t } = useI18n();
+  const variant: BadgeVariant = priority < 0 ? 'muted' : priority > 0 ? 'info' : 'default';
+  return (
+    <Badge
+      variant={variant}
+      className={`shrink-0 px-1.5 py-0 font-mono text-[10px] tabular-nums${className ? ` ${className}` : ''}`}
+    >
+      {interpolate(t.batches.priorityBadge, { n: formatPriority(priority) })}
+    </Badge>
   );
 }

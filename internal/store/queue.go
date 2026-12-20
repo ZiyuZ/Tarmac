@@ -43,7 +43,7 @@ func (s *Store) SetQueuedPriority(ctx context.Context, id string, priority int) 
 	if err != nil {
 		return nil, err
 	}
-	if job.Status != model.JobStatusQueued || job.ExecutionID != "" {
+	if !job.AwaitingDispatch() {
 		return nil, fmt.Errorf("%w: job is no longer awaiting dispatch", model.ErrConflict)
 	}
 	job.Priority, job.UpdatedAt = priority, model.NowUnix()

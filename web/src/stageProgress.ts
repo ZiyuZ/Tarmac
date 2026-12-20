@@ -51,6 +51,11 @@ export function formatFinishTime(finishAtMs: number, wallNowMs = Date.now()): st
   return `${pad2(finish.getMonth() + 1)}/${pad2(finish.getDate())} ${hhmm}`;
 }
 
+/** Allow three normal reporting intervals before warning or hiding ETA. */
+export function progressWarnAfterSec(intervalSec?: number): number {
+  return Math.min(3600, Math.max(300, 3 * (intervalSec ?? 0)));
+}
+
 export function stageEta(
   p?: JobProgress,
   nowSec?: number,
@@ -60,7 +65,7 @@ export function stageEta(
   if (!connected || !p || !p.stage_eta_sec || p.stage_eta_sec <= 0) return;
   if (p.total == null || p.current == null || p.current >= p.total) return;
 
-  const warnAfter = Math.min(3600, Math.max(300, 3 * (p.interval_sec ?? 0)));
+  const warnAfter = progressWarnAfterSec(p.interval_sec);
   let remainingSec = p.stage_eta_sec;
   if (nowSec !== undefined && p.advanced_at) {
     const age = Math.max(0, nowSec - p.advanced_at);

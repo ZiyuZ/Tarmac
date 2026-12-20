@@ -21,7 +21,7 @@ export function NodeGPU({ gpu, onOpenJob }: { gpu: GPUInfo; onOpenJob?: (jobId: 
               <button
                 type="button"
                 onClick={() => onOpenJob(gpu.assigned_job_id!)}
-                className="cursor-pointer rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
+                className="cursor-pointer rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
               >
                 <Badge variant="info" className="font-mono hover:brightness-95 transition">
                   {gpu.assigned_job_id}
