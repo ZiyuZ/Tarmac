@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/crc32"
+	"log"
 	"path/filepath"
 	"sync"
 	"time"
@@ -188,6 +189,11 @@ func (c *Controller) dispatchJob(ctx context.Context, candidate *model.Job, plan
 		}
 		return errors.New("GPU placement changed during sync")
 	}
+	// Persist the handoff before Exec. A queued job with an execution ID
+	// retains its reservation and routes cancellation to the worker even
+	// if the subsequent running-state write fails.
+	job.Status = model.JobStatusQueued
+	job.StartedAt = 0
 	if err := c.store.UpdateJob(ctx, job); err != nil {
 		return err
 	}
@@ -245,14 +251,16 @@ func (c *Controller) dispatchJob(ctx context.Context, candidate *model.Job, plan
 		return err
 	}
 
-	if execResp != nil && execResp.Status == "queued" {
-		job.Status = model.JobStatusQueued
-		job.StartedAt = 0
-	} else {
+	if execResp == nil || execResp.Status != "queued" {
 		job.Status = model.JobStatusRunning
 		job.StartedAt = model.NowUnix()
+		if err := c.store.UpdateJob(ctx, job); err != nil {
+			// Admission succeeded. The scheduler must reserve this GPU and
+			// workspace for the rest of the pass. Status polling repairs the row.
+			log.Printf("persist running execution %s after admission: %v", execID, err)
+			return nil
+		}
 	}
-	_ = c.store.UpdateJob(ctx, job)
 	c.events.Publish("job_updated", job)
 	return nil
 }

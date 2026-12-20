@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -105,5 +106,72 @@ func TestDispatchRechecksReservedGPUBeforeExecution(t *testing.T) {
 	}
 	if len(client.started) != 1 || client.started[0].StorageID != plan.storageID || client.started[0].GPUs[0] != gpu.UUID {
 		t.Fatalf("unexpected dispatch: %+v", client.started)
+	}
+}
+
+func TestAcceptedExecutionSurvivesRunningWriteFailure(t *testing.T) {
+	root := t.TempDir()
+	db, err := store.Open(filepath.Join(root, "controller.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := t.Context()
+	gpu := model.GPUInfo{UUID: "selected", MemoryTotalMB: 24000, MemoryFreeMB: 24000}
+	node := &model.Node{ID: "local", Kind: model.NodeKindLocal, DataDir: root, Enabled: true, Status: model.NodeStatusOnline, GPUSnapshot: []model.GPUInfo{gpu}}
+	if err := db.CreateNode(ctx, node); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CreateBatch(ctx, &model.Batch{ID: "batch"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"one", "two"} {
+		if err := db.CreateJob(ctx, &model.Job{ID: id, Name: id, BatchID: "batch", Command: []string{"true"}, GPUs: 1, WorkDir: t.TempDir()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.DB().Exec("CREATE TRIGGER reject_running BEFORE UPDATE ON jobs WHEN NEW.status='running' BEGIN SELECT RAISE(ABORT, 'write failed'); END"); err != nil {
+		t.Fatal(err)
+	}
+	c := New(Config{DataDir: root}, db, nil, nil, nil)
+	client := &placementClient{status: &model.WorkerStatusResponse{StorageID: "storage", GPUs: node.GPUSnapshot, GPUSampledAt: 100, WorkerTime: 101}}
+	c.transport.RegisterDirect(node, client)
+	c.nodeStatuses[node.ID] = client.status
+	events, stop := c.events.Subscribe()
+	defer stop()
+	c.scheduleQueuedJobs(ctx)
+	if len(client.started) != 1 {
+		t.Fatalf("admissions on one GPU: %d", len(client.started))
+	}
+	req := client.started[0]
+	exec := model.WorkerExecSummary{JobID: req.JobID, ExecutionID: req.ExecutionID, StartedAt: 100}
+	c.reconcileRunningExec(ctx, progressClient{}, exec, 0)
+	for len(events) > 0 {
+		ev := <-events
+		var job model.Job
+		if ev.Type == "job_updated" {
+			if err := json.Unmarshal(ev.Data, &job); err != nil {
+				t.Fatal(err)
+			}
+			if job.Status == model.JobStatusRunning {
+				t.Fatal("published uncommitted running state")
+			}
+		}
+	}
+	got, err := db.GetJob(ctx, req.JobID)
+	if err != nil || got.Status != model.JobStatusQueued || got.ExecutionID != req.ExecutionID || got.AwaitingDispatch() {
+		t.Fatalf("lost reservation: %+v %v", got, err)
+	}
+	if _, err := db.DB().Exec("DROP TRIGGER reject_running"); err != nil {
+		t.Fatal(err)
+	}
+	restarted := New(Config{DataDir: root}, db, nil, nil, nil)
+	restarted.transport.RegisterDirect(node, client)
+	restarted.nodeStatuses[node.ID] = client.status
+	restarted.reconcileRunningExec(ctx, progressClient{}, exec, 0)
+	restarted.scheduleQueuedJobs(ctx)
+	got, err = db.GetJob(ctx, req.JobID)
+	if err != nil || got.Status != model.JobStatusRunning || got.StartedAt != 100 || got.ExecutionID != req.ExecutionID || len(client.started) != 1 {
+		t.Fatalf("recovery: %+v %v admissions=%d", got, err, len(client.started))
 	}
 }

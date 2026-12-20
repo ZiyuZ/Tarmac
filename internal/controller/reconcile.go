@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 
 	"github.com/ZiyuZ/Tarmac/internal/gpu"
 	"github.com/ZiyuZ/Tarmac/internal/model"
@@ -213,12 +214,15 @@ func (c *Controller) reconcileRunningExec(ctx context.Context, client transport.
 	if err != nil || job.ExecutionID != exec.ExecutionID {
 		return
 	}
-	if job.Status == model.JobStatusQueued {
+	if job.Status == model.JobStatusQueued || job.Status == model.JobStatusSyncing {
 		job.Status = model.JobStatusRunning
 		if exec.StartedAt > 0 {
 			job.StartedAt = offset.at(exec.StartedAt)
 		}
-		_ = c.store.UpdateJob(ctx, job)
+		if err := c.store.UpdateJob(ctx, job); err != nil {
+			log.Printf("persist running execution %s during reconciliation: %v", exec.ExecutionID, err)
+			return
+		}
 		c.events.Publish("job_updated", job)
 	}
 
