@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"syscall"
@@ -35,6 +36,46 @@ import (
 
 // Version is set at build time via -ldflags "-X github.com/ZiyuZ/Tarmac/internal/cli.Version=vX.Y.Z".
 var Version = "dev"
+
+func init() {
+	if Version == "dev" {
+		if info, ok := debug.ReadBuildInfo(); ok {
+			Version = resolveBuildVersion(Version, info)
+		}
+	}
+}
+
+func resolveBuildVersion(current string, info *debug.BuildInfo) string {
+	if current != "" && current != "dev" {
+		return current
+	}
+	if info == nil {
+		return "dev"
+	}
+	if v := info.Main.Version; v != "" && v != "(devel)" {
+		return v
+	}
+	var rev string
+	var dirty bool
+	for _, s := range info.Settings {
+		switch s.Key {
+		case "vcs.revision":
+			rev = s.Value
+		case "vcs.modified":
+			dirty = s.Value == "true"
+		}
+	}
+	if rev == "" {
+		return "dev"
+	}
+	if len(rev) > 7 {
+		rev = rev[:7]
+	}
+	if dirty {
+		return "dev-" + rev + "-dirty"
+	}
+	return "dev-" + rev
+}
 
 // Run executes the tarmac CLI with the given arguments and returns an exit code.
 func Run(args []string, stdout, stderr io.Writer) int {

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime/debug"
 	"strings"
 	"testing"
 	"time"
@@ -575,5 +576,31 @@ func TestCLISubmitStrictParsingAndNodeField(t *testing.T) {
 	}
 	if reqCount != 2 {
 		t.Fatalf("expected no HTTP request on invalid JSON, got %d total requests", reqCount)
+	}
+}
+
+func TestResolveBuildVersion(t *testing.T) {
+	if got := resolveBuildVersion("v0.13.0", &debug.BuildInfo{}); got != "v0.13.0" {
+		t.Fatalf("explicit version overwritten: %q", got)
+	}
+	if got := resolveBuildVersion("dev", &debug.BuildInfo{Main: debug.Module{Version: "v0.13.0"}}); got != "v0.13.0" {
+		t.Fatalf("module version = %q", got)
+	}
+	vcs := &debug.BuildInfo{
+		Main: debug.Module{Version: "(devel)"},
+		Settings: []debug.BuildSetting{
+			{Key: "vcs.revision", Value: "bc5866d81c7a30fc959c56306e9a60cbeacf7628"},
+			{Key: "vcs.modified", Value: "false"},
+		},
+	}
+	if got := resolveBuildVersion("dev", vcs); got != "dev-bc5866d" {
+		t.Fatalf("clean vcs version = %q", got)
+	}
+	vcs.Settings[1].Value = "true"
+	if got := resolveBuildVersion("dev", vcs); got != "dev-bc5866d-dirty" {
+		t.Fatalf("dirty vcs version = %q", got)
+	}
+	if got := resolveBuildVersion("dev", &debug.BuildInfo{Main: debug.Module{Version: "(devel)"}}); got != "dev" {
+		t.Fatalf("fallback version = %q", got)
 	}
 }
