@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -25,32 +26,39 @@ func openNotifyTestStore(t *testing.T) *store.Store {
 	return st
 }
 
-func TestSmartFailureCoalescing(t *testing.T) {
-	st := openNotifyTestStore(t)
-	ctx := context.Background()
-
+func recordWebhook(t *testing.T, st *store.Store) (*httptest.Server, func() []Payload) {
+	t.Helper()
 	var mu sync.Mutex
 	var received []Payload
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var p Payload
-		if err := json.NewDecoder(r.Body).Decode(&p); err == nil {
-			mu.Lock()
-			received = append(received, p)
-			mu.Unlock()
+		if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
+			t.Errorf("decode webhook: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
 		}
-		w.WriteHeader(http.StatusOK)
+		mu.Lock()
+		received = append(received, p)
+		mu.Unlock()
 	}))
-	defer srv.Close()
-
-	if err := st.UpsertNotifier(ctx, &model.Notifier{
-		Name:    "hook",
-		Kind:    model.NotifierKindWebhook,
-		Config:  model.NotifierConfig{URL: srv.URL},
-		Enabled: true,
+	t.Cleanup(srv.Close)
+	if err := st.UpsertNotifier(t.Context(), &model.Notifier{
+		Name: "hook", Kind: model.NotifierKindWebhook, Config: model.NotifierConfig{URL: srv.URL}, Enabled: true,
 	}); err != nil {
 		t.Fatal(err)
 	}
+	return srv, func() []Payload {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(received)
+	}
+}
 
+func TestSmartFailureCoalescing(t *testing.T) {
+	st := openNotifyTestStore(t)
+	ctx := context.Background()
+
+	srv, snapshot := recordWebhook(t, st)
 	batch := &model.Batch{
 		ID:                "b-smart",
 		NotifyOn:          model.NotifySmart,
@@ -93,22 +101,18 @@ func TestSmartFailureCoalescing(t *testing.T) {
 	// Wait for debounce window to flush.
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		mu.Lock()
-		n := len(received)
-		mu.Unlock()
+		n := len(snapshot())
 		if n == 1 {
 			break
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
 
-	mu.Lock()
+	received := snapshot()
 	if len(received) != 1 {
-		mu.Unlock()
 		t.Fatalf("expected 1 coalesced failure_batch notification, got %d", len(received))
 	}
 	p := received[0]
-	mu.Unlock()
 
 	if p.EventType != "failure_batch" || p.Target != "new-chat" || p.FailedCount != 2 || len(p.Jobs) != 2 {
 		t.Fatalf("unexpected coalesced payload: %+v", p)
@@ -129,8 +133,7 @@ func TestSmartFailureCoalescing(t *testing.T) {
 		}
 		eng.OnJobTerminal(ctx, j)
 	}
-	mu.Lock()
-	defer mu.Unlock()
+	received = snapshot()
 	if len(received) != 2 || received[1].EventType != "batch_summary" || received[1].FailedCount != 0 || received[1].SucceededCount != 2 || len(received[1].Jobs) != 2 {
 		t.Fatalf("unexpected final summary: %+v", received)
 	}
@@ -140,33 +143,19 @@ func TestSummaryFollowsAttemptsAcrossConcurrentCallbacksAndRestart(t *testing.T)
 	st := openNotifyTestStore(t)
 	ctx := context.Background()
 
-	var mu sync.Mutex
-	var received []Payload
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var p Payload
-		if err := json.NewDecoder(r.Body).Decode(&p); err == nil {
-			mu.Lock()
-			received = append(received, p)
-			mu.Unlock()
-		}
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
-
-	_ = st.UpsertNotifier(ctx, &model.Notifier{
-		Name:    "hook",
-		Kind:    model.NotifierKindWebhook,
-		Config:  model.NotifierConfig{URL: srv.URL},
-		Enabled: true,
-	})
-	_ = st.CreateBatch(ctx, &model.Batch{
+	srv, snapshot := recordWebhook(t, st)
+	if err := st.CreateBatch(ctx, &model.Batch{
 		ID:          "b-cursor",
 		NotifyOn:    model.NotifySmart,
 		NotifierRef: "hook",
-	})
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	j1 := &model.Job{ID: "j1", BatchID: "b-cursor", Name: "j1", Command: []string{"true"}, Status: model.JobStatusSucceeded, FinishedAt: model.NowUnix()}
-	_ = st.CreateJob(ctx, j1)
+	if err := st.CreateJob(ctx, j1); err != nil {
+		t.Fatal(err)
+	}
 
 	eng := NewEngine(st, srv.Client())
 	defer eng.Close()
@@ -207,8 +196,7 @@ func TestSummaryFollowsAttemptsAcrossConcurrentCallbacksAndRestart(t *testing.T)
 	}
 	next.OnJobTerminal(ctx, j1)
 	next.OnJobTerminal(ctx, j1)
-	mu.Lock()
-	defer mu.Unlock()
+	received := snapshot()
 	if len(received) != 3 {
 		t.Fatalf("expected 3 batch_summary notifications, got %d", len(received))
 	}
@@ -228,21 +216,27 @@ func TestCommandNotifier(t *testing.T) {
 	ctx := context.Background()
 	outFile := filepath.Join(t.TempDir(), "notified.txt")
 
-	_ = st.UpsertNotifier(ctx, &model.Notifier{
+	if err := st.UpsertNotifier(ctx, &model.Notifier{
 		Name: "cmd",
 		Kind: model.NotifierKindCommand,
 		Config: model.NotifierConfig{
 			CommandTemplate: "echo '{{.EventType}}:{{.BatchID}}:{{.Target}}' > " + outFile,
 		},
 		Enabled: true,
-	})
-	_ = st.CreateBatch(ctx, &model.Batch{
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateBatch(ctx, &model.Batch{
 		ID:          "b-cmd",
 		NotifyOn:    model.NotifyBatchOnly,
 		NotifierRef: "cmd:thread_99",
-	})
+	}); err != nil {
+		t.Fatal(err)
+	}
 	j1 := &model.Job{ID: "j1", BatchID: "b-cmd", Name: "j1", Command: []string{"true"}, Status: model.JobStatusSucceeded, FinishedAt: model.NowUnix()}
-	_ = st.CreateJob(ctx, j1)
+	if err := st.CreateJob(ctx, j1); err != nil {
+		t.Fatal(err)
+	}
 
 	eng := NewEngine(st, nil)
 	defer eng.Close()

@@ -315,22 +315,33 @@ func TestFlockPreventsConcurrentExecInSameOutputDir(t *testing.T) {
 	waitExecCompleted(t, baseURL, "tok-flock", "exec-lock-1")
 }
 
-func waitExecCompleted(t *testing.T, baseURL, token, execID string) {
+func decodeTestResponse(t *testing.T, resp *http.Response, status int, out any) {
+	t.Helper()
+	defer resp.Body.Close()
+	if resp.StatusCode != status {
+		t.Fatalf("%s: expected HTTP %d, got %s", resp.Request.URL.Path, status, resp.Status)
+	}
+	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+		t.Fatalf("%s: %v", resp.Request.URL.Path, err)
+	}
+}
+
+func waitExecCompleted(t *testing.T, baseURL, token, execID string) model.WorkerExecSummary {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		sResp := doAuthReq(t, "GET", baseURL+"/status", token, nil)
 		var st model.WorkerStatusResponse
-		_ = json.NewDecoder(sResp.Body).Decode(&st)
-		sResp.Body.Close()
+		decodeTestResponse(t, sResp, http.StatusOK, &st)
 		for _, c := range st.Completed {
 			if c.ExecutionID == execID {
-				return
+				return c
 			}
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatalf("execution %s did not complete before cleanup", execID)
+	return model.WorkerExecSummary{}
 }
 
 func TestCancelKillsProcessGroup(t *testing.T) {
@@ -595,12 +606,11 @@ func TestWorkerQueueReorderAndCancelQueued(t *testing.T) {
 		StorageID:   srv.storageID(""),
 		ExecutionID: "q1",
 		JobID:       "j1",
-		Command:     []string{"sleep 3"},
+		Command:     []string{"exec sleep 60"},
 		OutputDir:   filepath.Join(tmp, "q1"),
 	})
 	var resp1 model.WorkerExecResponse
-	_ = json.NewDecoder(r1.Body).Decode(&resp1)
-	r1.Body.Close()
+	decodeTestResponse(t, r1, http.StatusCreated, &resp1)
 	if resp1.Status != "running" {
 		t.Fatalf("expected q1 running, got %+v", resp1)
 	}
@@ -634,8 +644,7 @@ func TestWorkerQueueReorderAndCancelQueued(t *testing.T) {
 		OutputDir:   q2Dir,
 	})
 	var resp2 model.WorkerExecResponse
-	_ = json.NewDecoder(r2.Body).Decode(&resp2)
-	r2.Body.Close()
+	decodeTestResponse(t, r2, http.StatusCreated, &resp2)
 	if resp2.Status != "queued" || resp2.QueuePosition != 0 {
 		t.Fatalf("expected q2 queued at 0, got %+v", resp2)
 	}
@@ -648,8 +657,7 @@ func TestWorkerQueueReorderAndCancelQueued(t *testing.T) {
 		OutputDir:   filepath.Join(tmp, "q3"),
 	})
 	var resp3 model.WorkerExecResponse
-	_ = json.NewDecoder(r3.Body).Decode(&resp3)
-	r3.Body.Close()
+	decodeTestResponse(t, r3, http.StatusCreated, &resp3)
 	if resp3.Status != "queued" || resp3.QueuePosition != 1 {
 		t.Fatalf("expected q3 queued at 1, got %+v", resp3)
 	}
@@ -658,9 +666,8 @@ func TestWorkerQueueReorderAndCancelQueued(t *testing.T) {
 	// Move q3 to front (position 0)
 	roResp := doAuthReq(t, "POST", baseURL+"/queue/q3/reorder", "tok-q", model.WorkerReorderRequest{Action: "front"})
 	var ro model.WorkerReorderResponse
-	_ = json.NewDecoder(roResp.Body).Decode(&ro)
-	roResp.Body.Close()
-	if roResp.StatusCode != http.StatusOK || ro.QueuePosition != 0 {
+	decodeTestResponse(t, roResp, http.StatusOK, &ro)
+	if ro.QueuePosition != 0 {
 		t.Fatalf("expected q3 at pos 0, got status=%d resp=%+v", roResp.StatusCode, ro)
 	}
 
@@ -681,32 +688,21 @@ func TestWorkerQueueReorderAndCancelQueued(t *testing.T) {
 	checkEmptyLog(true)
 	ack := doAuthReq(t, "POST", baseURL+"/ack/q2", "tok-q", nil)
 	ack.Body.Close()
+	if ack.StatusCode != http.StatusOK {
+		t.Fatal(ack.Status)
+	}
 	checkEmptyLog(true)
 
 	// Cancel running q1 -> q3 should automatically dequeue and run to completion
 	c1 := doAuthReq(t, "POST", baseURL+"/cancel/q1", "tok-q", nil)
 	c1.Body.Close()
-
-	deadline := time.Now().Add(4 * time.Second)
-	q3Done := false
-	for time.Now().Before(deadline) {
-		sResp := doAuthReq(t, "GET", baseURL+"/status", "tok-q", nil)
-		var st model.WorkerStatusResponse
-		_ = json.NewDecoder(sResp.Body).Decode(&st)
-		sResp.Body.Close()
-		for _, c := range st.Completed {
-			if c.ExecutionID == "q3" && c.ExitCode != nil && *c.ExitCode == 0 {
-				q3Done = true
-				break
-			}
-		}
-		if q3Done {
-			break
-		}
-		time.Sleep(30 * time.Millisecond)
+	if c1.StatusCode != http.StatusAccepted {
+		t.Fatal(c1.Status)
 	}
-	if !q3Done {
-		t.Fatalf("expected q3 to dequeue and succeed after q1 cancelled")
+
+	done := waitExecCompleted(t, baseURL, "tok-q", "q3")
+	if done.ExitCode == nil || *done.ExitCode != 0 {
+		t.Fatalf("expected q3 to succeed after q1 cancelled: %+v", done)
 	}
 }
 
