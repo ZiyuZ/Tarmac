@@ -11,7 +11,26 @@ import (
 	"github.com/ZiyuZ/Tarmac/internal/model"
 )
 
-// --- Jobs CRUD ---
+type executionJSON struct {
+	gpus, artifacts, progress, syncSummary string
+}
+
+func encodeExecution(j *model.Job) (data executionJSON, err error) {
+	data.gpus, err = marshalJSONOrDefault(j.AssignedGPUs, "[]")
+	if err != nil {
+		return
+	}
+	data.artifacts, err = marshalJSONOrDefault(j.Artifacts, "[]")
+	if err != nil {
+		return
+	}
+	data.progress, err = marshalJSONOrDefault(j.Progress, "{}")
+	if err != nil {
+		return
+	}
+	data.syncSummary, err = marshalJSONOrDefault(j.SyncSummary, "")
+	return
+}
 
 // JobFilter specifies optional filters for ListJobs.
 type JobFilter struct {
@@ -58,26 +77,9 @@ func insertJob(ctx context.Context, db executor, j *model.Job) error {
 	if err != nil {
 		return err
 	}
-	assignedGPUsJSON, err := marshalJSONOrDefault(j.AssignedGPUs, "[]")
+	data, err := encodeExecution(j)
 	if err != nil {
 		return err
-	}
-	artifactsJSON, err := marshalJSONOrDefault(j.Artifacts, "[]")
-	if err != nil {
-		return err
-	}
-	progressJSON, err := marshalJSONOrDefault(j.Progress, "{}")
-	if err != nil {
-		return err
-	}
-	syncSummaryJSON, err := marshalJSONOrDefault(j.SyncSummary, "")
-	if err != nil {
-		return err
-	}
-
-	var exitCode sql.NullInt64
-	if j.ExitCode != nil {
-		exitCode = sql.NullInt64{Int64: int64(*j.ExitCode), Valid: true}
 	}
 
 	_, err = db.ExecContext(ctx, `
@@ -91,9 +93,9 @@ func insertJob(ctx context.Context, db executor, j *model.Job) error {
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		j.ID, j.BatchID, j.Name, cmdJSON, j.WorkDir, boolToInt(j.CleanWorkspace), j.InjectPython, j.NodeReq, reqTagsJSON,
 		j.GPUs, j.MinVRAMMB, j.MinDiskGB, j.CollectGlob, envJSON, j.Priority, string(j.Status),
-		j.AssignedNode, assignedGPUsJSON, j.ExecutionID, j.Attempt, j.MaxRetries,
-		exitCode, j.FailureReason, j.GitCommit, boolToInt(j.GitDirty), syncSummaryJSON,
-		j.StorageID, j.OutputDir, artifactsJSON, progressJSON,
+		j.AssignedNode, data.gpus, j.ExecutionID, j.Attempt, j.MaxRetries,
+		j.ExitCode, j.FailureReason, j.GitCommit, boolToInt(j.GitDirty), data.syncSummary,
+		j.StorageID, j.OutputDir, data.artifacts, data.progress,
 		j.StartedAt, j.FinishedAt, j.CreatedAt, j.UpdatedAt, j.ConfigRevision, j.RetryBase, j.WorkspaceCleaned,
 	)
 	if err != nil {
@@ -210,26 +212,9 @@ func updateJob(ctx context.Context, db executor, j *model.Job) error {
 	}
 	j.UpdatedAt = model.NowUnix()
 
-	assignedGPUsJSON, err := marshalJSONOrDefault(j.AssignedGPUs, "[]")
+	data, err := encodeExecution(j)
 	if err != nil {
 		return err
-	}
-	artifactsJSON, err := marshalJSONOrDefault(j.Artifacts, "[]")
-	if err != nil {
-		return err
-	}
-	progressJSON, err := marshalJSONOrDefault(j.Progress, "{}")
-	if err != nil {
-		return err
-	}
-	syncSummaryJSON, err := marshalJSONOrDefault(j.SyncSummary, "")
-	if err != nil {
-		return err
-	}
-
-	var exitCode sql.NullInt64
-	if j.ExitCode != nil {
-		exitCode = sql.NullInt64{Int64: int64(*j.ExitCode), Valid: true}
 	}
 
 	res, err := db.ExecContext(ctx, `
@@ -240,10 +225,10 @@ func updateJob(ctx context.Context, db executor, j *model.Job) error {
 			progress_json = ?, started_at = ?, finished_at = ?, updated_at = ?,
 			silent_cancel = CASE WHEN ? THEN 0 WHEN ? THEN 1 ELSE silent_cancel END
 		WHERE id = ? AND config_revision = ?`,
-		j.WorkspaceCleaned, string(j.Status), j.AssignedNode, assignedGPUsJSON,
-		j.ExecutionID, j.Attempt, j.RetryBase, exitCode, j.FailureReason,
-		j.GitCommit, boolToInt(j.GitDirty), syncSummaryJSON, j.StorageID, j.OutputDir, artifactsJSON,
-		progressJSON, j.StartedAt, j.FinishedAt, j.UpdatedAt,
+		j.WorkspaceCleaned, string(j.Status), j.AssignedNode, data.gpus,
+		j.ExecutionID, j.Attempt, j.RetryBase, j.ExitCode, j.FailureReason,
+		j.GitCommit, boolToInt(j.GitDirty), data.syncSummary, j.StorageID, j.OutputDir, data.artifacts,
+		data.progress, j.StartedAt, j.FinishedAt, j.UpdatedAt,
 		j.Status == model.JobStatusQueued && j.ExecutionID == "", j.CancelAcknowledged(), j.ID, j.ConfigRevision,
 	)
 	if err != nil {

@@ -10,7 +10,18 @@ import (
 	"github.com/ZiyuZ/Tarmac/internal/model"
 )
 
-// --- Nodes CRUD ---
+func encodeNode(n *model.Node) (tags, env, gpus string, err error) {
+	tags, err = marshalJSONOrDefault(n.Tags, "[]")
+	if err != nil {
+		return
+	}
+	env, err = marshalJSONOrDefault(n.Env, "{}")
+	if err != nil {
+		return
+	}
+	gpus, err = marshalJSONOrDefault(n.GPUSnapshot, "[]")
+	return
+}
 
 // CreateNode inserts a new node.
 func (s *Store) CreateNode(ctx context.Context, n *model.Node) error {
@@ -37,15 +48,7 @@ func (s *Store) CreateNode(ctx context.Context, n *model.Node) error {
 		n.Status = model.NodeStatusOffline
 	}
 
-	tagsJSON, err := marshalJSONOrDefault(n.Tags, "[]")
-	if err != nil {
-		return err
-	}
-	envJSON, err := marshalJSONOrDefault(n.Env, "{}")
-	if err != nil {
-		return err
-	}
-	gpuJSON, err := marshalJSONOrDefault(n.GPUSnapshot, "[]")
+	tagsJSON, envJSON, gpuJSON, err := encodeNode(n)
 	if err != nil {
 		return err
 	}
@@ -116,15 +119,7 @@ func (s *Store) UpdateNode(ctx context.Context, n *model.Node) error {
 		return fmt.Errorf("%w: node id is required", model.ErrInvalidInput)
 	}
 	n.UpdatedAt = model.NowUnix()
-	tagsJSON, err := marshalJSONOrDefault(n.Tags, "[]")
-	if err != nil {
-		return err
-	}
-	envJSON, err := marshalJSONOrDefault(n.Env, "{}")
-	if err != nil {
-		return err
-	}
-	gpuJSON, err := marshalJSONOrDefault(n.GPUSnapshot, "[]")
+	tagsJSON, envJSON, gpuJSON, err := encodeNode(n)
 	if err != nil {
 		return err
 	}
