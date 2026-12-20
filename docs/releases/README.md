@@ -8,6 +8,7 @@ These notes describe each release at the time it shipped. Check intervening rele
 
 | 版本 · Version | 重点 · Highlights |
 | --- | --- |
+| [v0.13.2](v0.13.2.md) | 持久化存储快照与首次自动扫描、项目资源逐项统计、WizTree 风格空间分布树图与资源/产物分栏、资源级删除占用锁 · Persisted storage snapshots with first-visit auto-scan, per-item project resource sizing, WizTree-style treemap, separated outputs/resources panel, and per-resource deletion locking |
 | [v0.13.1](v0.13.1.md) | 批次优先级与负数输入支持、整批取消剩余任务（可选归档）、已结束批次直接删除、构建版本号自动回填与前后端审查重构 · Batch priority & negative input, batch cancel with optional archive, direct purge of finished batches, build-info version resolution, and cleanup |
 | [v0.13.0](v0.13.0.md) | Python SDK 拆分为 `runtime`/`resources`/`job`、补齐运行时环境变量与自动清理临时目录、上游依赖输出传递、`resource promote`、CLI 宿主机路径拦截与阶段倒计时 · Split SDK (`runtime`/`resources`/`job`), expanded worker env & auto-cleaned `TARMAC_TMPDIR`, upstream `TARMAC_DEPS`, `resource promote`, CLI host-path check and live stage ETA |
 | [v0.12.2](v0.12.2.md) | 按竞争节点计算等待序号、等待任务显示指派节点、双语 README 与模块截图更新 · Node-aware queue ranks, inline target node display, refreshed README and module screenshots |
