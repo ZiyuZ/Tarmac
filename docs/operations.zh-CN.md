@@ -38,7 +38,7 @@ tarmac logs --attempt 1 --tail 40 <job_id>
 - **收集中**。进入 `collecting` 时进程已经退出。控制器还在收取结果，先查连接状态和退出码。
 - **失败**。检查 `failure_reason` 和 `sync_summary`。退出码 137 可能与强制终止有关，判断内存耗尽还需要系统日志等证据。
 
-取消用 `tarmac cancel <job_id>`。若返回 `cancelling`，用 `show` 等待终态。确认没有自动重试在排队后，可用 `tarmac retry <job_id>` 重试已结束的任务。多次执行共用输出目录，重试前先保存要保留的文件。
+取消单个任务用 `tarmac cancel <job_id>`，取消整批剩余任务用 `tarmac cancel --batch [--archive] <batch_id>`（或在批次「…」菜单选择「取消剩余任务」）。若返回 `cancelling`，用 `show` 等待终态。确认没有自动重试在排队后，可用 `tarmac retry <job_id>` 重试已结束的任务。多次执行共用输出目录，重试前先保存要保留的文件。
 
 ## 临时任务
 
@@ -50,7 +50,7 @@ tarmac logs --attempt 1 --tail 40 <job_id>
 
 `tarmac archive <batch_id>` 将已结束的批次移出活动列表，保留文件和记录。用 `tarmac unarchive <batch_id>` 恢复。归档本身不会释放任务文件占用的空间。
 
-如果整批任务都已取消，可以在批次右上角的「…」菜单中直接发起永久删除预览与确认。命令行清理需要先归档。
+任何已结束的批次（无论是否归档，只要没有运行或排队中的任务且无活跃跨批依赖），都可以在批次右上角的「…」菜单或用 `tarmac purge <batch_id>` 直接发起预览与永久删除确认。
 
 1. 先将要保留的结果复制到任务目录以外。用 `tarmac purge --dry-run -t <batch_id>` 核对批次和已知文件大小。节点离线时估算可能不全。
 2. 确认要永久删除后，运行 `tarmac purge <batch_id>`，在终端输入 `yes`。可列出多个 ID。`--archived` 会选择执行时的全部归档批次。

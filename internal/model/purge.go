@@ -6,11 +6,10 @@ import (
 )
 
 type PurgeRequest struct {
-	Force         bool              `json:"force,omitempty"`
-	CancelledOnly bool              `json:"cancelled_only,omitempty"`
-	IDs           []string          `json:"ids"`
-	DryRun        bool              `json:"dry_run"`
-	Tokens        map[string]string `json:"tokens,omitempty"`
+	Force  bool              `json:"force,omitempty"`
+	IDs    []string          `json:"ids"`
+	DryRun bool              `json:"dry_run"`
+	Tokens map[string]string `json:"tokens,omitempty"`
 }
 
 type PurgeHistoryGap struct {

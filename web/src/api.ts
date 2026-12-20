@@ -7,6 +7,7 @@ import type {
   Batch,
   BatchMetricsSummary,
   BatchPatch,
+  CancelBatchResponse,
   CreateJobRequest,
   Job,
   JobMetric,
@@ -153,16 +154,16 @@ export const api = {
     }),
   getBatchMetricsSummary: (id: string) =>
     request<BatchMetricsSummary>(`/api/batches/${encodeURIComponent(id)}/metrics-summary`),
-  previewPurge: (ids: string[], signal: AbortSignal, cancelledOnly: boolean) =>
+  previewPurge: (ids: string[], signal: AbortSignal) =>
     request<PurgeResponse>('/api/batches/purge', {
       method: 'POST',
-      body: JSON.stringify({ ids, dry_run: true, cancelled_only: cancelledOnly }),
+      body: JSON.stringify({ ids, dry_run: true }),
       signal,
     }),
-  purgeBatches: (tokens: Record<string, string>, cancelledOnly: boolean, force = false) =>
+  purgeBatches: (tokens: Record<string, string>, force = false) =>
     request<PurgeResponse>('/api/batches/purge', {
       method: 'POST',
-      body: JSON.stringify({ ids: Object.keys(tokens), tokens, force, dry_run: false, cancelled_only: cancelledOnly }),
+      body: JSON.stringify({ ids: Object.keys(tokens), tokens, force, dry_run: false }),
     }),
   archiveCompleted: (ids: string[]) =>
     request<{ archived: string[]; count: number }>('/api/batches/archive-completed', {
@@ -175,6 +176,11 @@ export const api = {
     request<void>(`/api/batches/${encodeURIComponent(id)}/reorder`, {
       method: 'POST',
       body: JSON.stringify({ action }),
+    }),
+  cancelBatch: (id: string, archive = false) =>
+    request<CancelBatchResponse>(`/api/batches/${encodeURIComponent(id)}/cancel`, {
+      method: 'POST',
+      body: JSON.stringify({ source: 'web', archive }),
     }),
   archiveBatch: (id: string) =>
     request<Batch>(`/api/batches/${encodeURIComponent(id)}/archive`, { method: 'POST' }),

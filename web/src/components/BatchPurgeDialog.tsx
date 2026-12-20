@@ -22,7 +22,6 @@ export function BatchPurgeDialog({ batches, jobs, onClose, onRefresh }: Props) {
   const p = t.purge;
   const feedback = useFeedback();
   // Freeze selection at preview time. New archives must never join a confirmed purge.
-  const cancelledOnly = batches.length === 1 && !batches[0].archived;
   const [selection, setSelection] = useState(new Set<string>());
   const [ids, setIds] = useState<string[] | null>(() => batches.length === 1 ? [batches[0].id] : null);
   const [rows, setRows] = useState<PurgeResult[]>([]);
@@ -59,7 +58,7 @@ export function BatchPurgeDialog({ batches, jobs, onClose, onRefresh }: Props) {
   useEffect(() => {
     if (!ids || finished) return;
     const controller = new AbortController();
-    api.previewPurge(ids, controller.signal, cancelledOnly)
+    api.previewPurge(ids, controller.signal)
       .then(({ batches }) => {
         if (controller.signal.aborted) return;
         const returned = new Set(batches.map((row) => row.id));
@@ -73,11 +72,11 @@ export function BatchPurgeDialog({ batches, jobs, onClose, onRefresh }: Props) {
         if (!controller.signal.aborted) setError(errMessage(err));
       });
     return () => controller.abort();
-  }, [ids, finished, cancelledOnly]);
+  }, [ids, finished]);
 
   const ready = rows.filter((row): row is PurgeResult & { token: string } =>
     row.status === 'preview' && !!row.token);
-  const forceRow = !finished && !cancelledOnly && rows.length === 1 && rows[0].status === 'blocked'
+  const forceRow = !finished && rows.length === 1 && rows[0].status === 'blocked'
     && rows[0].force_token ? rows[0] : null;
   const bytes = ready.reduce((sum, row) => sum + row.bytes, 0);
   const incomplete = ready.some((row) => row.error);
@@ -92,7 +91,7 @@ export function BatchPurgeDialog({ batches, jobs, onClose, onRefresh }: Props) {
     if (!tokens || !Object.keys(tokens).length) return;
     setSending(true);
     try {
-      const { batches: results } = await api.purgeBatches(tokens, cancelledOnly, force);
+      const { batches: results } = await api.purgeBatches(tokens, force);
       if (results.length === Object.keys(tokens).length && results.every((row) => row.status === 'deleted')) {
         feedback.success(interpolate(p.deleted, { count: results.length }));
         onClose();

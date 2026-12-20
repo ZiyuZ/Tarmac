@@ -5,6 +5,7 @@ import {
   ArrowDownToLine,
   ArrowDownUp,
   ArrowUpToLine,
+  Ban,
   Copy,
   Ellipsis,
   ListStart,
@@ -33,6 +34,7 @@ type QueueMenuProps = { disabled: boolean } & (
       onCopyName?: () => void;
       onArchive?: () => void;
       onUnarchive?: () => void;
+      onCancelBatch?: () => void;
       onPurge?: () => void;
       purgePending?: boolean;
       purgeLabel?: string;
@@ -56,7 +58,7 @@ export function QueueMenu(props: QueueMenuProps) {
   };
 
   const hasSchedule = batch && !!props.canSchedule && (!!props.onTogglePause || !!onMove);
-  const hasLifecycle = batch && (!!props.onArchive || !!props.onUnarchive || !!props.onPurge);
+  const hasLifecycle = batch && (!!props.onArchive || !!props.onUnarchive || !!props.onCancelBatch || !!props.onPurge);
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -177,6 +179,18 @@ export function QueueMenu(props: QueueMenuProps) {
               >
                 <Archive className="h-3.5 w-3.5 text-[var(--text-muted)]" />
                 {t.batches.archiveTooltip}
+              </Button>
+            )}
+            {props.onCancelBatch && (
+              <Button
+                variant="ghost"
+                className="flex h-8 w-full justify-start gap-2 text-[var(--danger-text)] hover:text-[var(--danger-text)]"
+                aria-haspopup="dialog"
+                disabled={disabled}
+                onClick={closeThen(props.onCancelBatch)}
+              >
+                <Ban className="h-3.5 w-3.5" />
+                {t.batches.cancelBatch}
               </Button>
             )}
             {props.onPurge && (

@@ -274,6 +274,15 @@ export interface SubmitBatchRequest extends BatchOptions {
   jobs: JobSubmission[];
 }
 
+export interface CancelBatchResponse {
+  batch_id: string;
+  cancelled: number;
+  cancelling: number;
+  collecting?: number;
+  archived: boolean;
+  errors?: string[];
+}
+
 export interface ReportMetadata {
   config?: Record<string, unknown>;
   conclusion?: string;

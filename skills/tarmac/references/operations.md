@@ -18,6 +18,7 @@ Check that the target node is enabled, online, unpaused, and has enough free dis
 
 ```bash
 tarmac cancel <job_id>
+tarmac cancel --batch [--archive] <batch_id>        # cancel remaining jobs, optionally archive
 tarmac retry <job_id>                               # terminal jobs only
 tarmac reorder --front <job_id>                     # one job across all batches
 tarmac reorder --within-batch --front <job_id>      # keep other batches in place
@@ -73,6 +74,6 @@ Per-device browser view layout (`metricsView`, table transpose, sort) and light/
 Temporary batches (`--ephemeral` / `--ttl`) archive on success/cancel and delete automatically when due, even if global `--auto-purge-days` is `0`. Active dependents and pending notifications defer deletion.
 
 - **Preview first**: `tarmac purge --dry-run -t <batch_id> [...]`. Offline workers can make estimates incomplete. If `history_gaps` is reported, explain the recorded vs. expected attempts before proceeding.
-- **Delete with explicit authorization**: `tarmac purge --yes <batch_id> [...]` (or `--archived` only when authorized to remove **all** archived batches). CLI purge requires archived batches; the web UI also allows confirmed deletion of active all-cancelled batches from the batch `···` menu.
+- **Delete with explicit authorization**: `tarmac purge --yes <batch_id> [...]` works on any finished batch (active or archived), or `--archived` only when authorized to remove **all** archived batches.
 - **Forced delete exception**: only when a blocked preview returns `force_token` and the user explicitly approves skipping unrecorded history, run `tarmac purge --force --yes <batch_id>` for that single archive.
 - **Verify outcomes**: read `batches[].status` even on nonzero exit (`blocked` = not started, `pending` = will retry automatically, `deleted` = worker outputs and DB records fully cleared). Project resources and shared workspaces are never deleted by job purges.

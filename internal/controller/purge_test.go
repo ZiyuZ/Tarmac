@@ -87,14 +87,14 @@ func TestPurgeRestartWithPartialWorkerAcknowledgements(t *testing.T) {
 	}
 	other := filepath.Join(data, "logs/b-00.log")
 	purgeFile(t, other, "untouched")
-	preview := c.purgeBatch(ctx, "b", "", true, purgeArchived)
+	preview := c.purgeBatch(ctx, "b", "", true, purgeManual)
 	if preview.Status != "preview" || preview.Bytes <= 12 || !strings.Contains(preview.Error, "second") || preview.Token == "" {
 		t.Fatalf("preview %+v", preview)
 	}
 	if _, err := os.Stat(paths[0]); err != nil {
 		t.Fatal(err)
 	}
-	pending := c.purgeBatch(ctx, "b", preview.Token, false, purgeArchived)
+	pending := c.purgeBatch(ctx, "b", preview.Token, false, purgeManual)
 	if pending.Status != "pending" || !strings.Contains(pending.Error, "offline") {
 		t.Fatal(pending)
 	}
@@ -181,7 +181,7 @@ func TestPurgeRestartWithPartialWorkerAcknowledgements(t *testing.T) {
 func TestPurgeRequiresCurrentArchivePreview(t *testing.T) {
 	env := setupTestController(t)
 	ctx := t.Context()
-	seedArchiveBatch(t, env.store, "b", model.Job{Status: model.JobStatusSucceeded})
+	seedArchiveBatch(t, env.store, "b", model.Job{Status: model.JobStatusQueued})
 	url := env.baseURL + "/api/batches/purge"
 	preview := func() model.PurgeResult {
 		code, data := doJSONReq(t, "POST", url, model.PurgeRequest{IDs: []string{"b"}, DryRun: true})
@@ -193,6 +193,14 @@ func TestPurgeRequiresCurrentArchivePreview(t *testing.T) {
 	}
 	if row := preview(); row.Status != "blocked" || row.Token != "" {
 		t.Fatal(row)
+	}
+	job, err := env.store.GetJob(ctx, "b-0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	job.Status = model.JobStatusSucceeded
+	if err := env.store.UpdateJob(ctx, job); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := env.store.ArchiveCompletedBatches(ctx, nil, nil); err != nil {
 		t.Fatal(err)
@@ -210,7 +218,7 @@ func TestPurgeRequiresCurrentArchivePreview(t *testing.T) {
 	if code, _ := doJSONReq(t, "POST", url, model.PurgeRequest{IDs: []string{"b"}}); code != 400 {
 		t.Fatal(code)
 	}
-	result := env.ctrl.purgeBatch(ctx, "b", row.Token, false, purgeArchived)
+	result := env.ctrl.purgeBatch(ctx, "b", row.Token, false, purgeManual)
 	if result.Status != "blocked" {
 		t.Fatal(result)
 	}
@@ -302,13 +310,13 @@ func TestPurgeRejectsReusedNode(t *testing.T) {
 	if _, err := db.ArchiveCompletedBatches(ctx, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	preview := c.purgeBatch(ctx, "b", "", true, purgeArchived)
+	preview := c.purgeBatch(ctx, "b", "", true, purgeManual)
 	if preview.Status != "preview" || preview.Error != "" || preview.Bytes == 0 {
 		t.Fatal(preview)
 	}
 	replacement := t.TempDir()
 	mount(replacement)
-	if out := c.purgeBatch(ctx, "b", preview.Token, false, purgeArchived); out.Status != "pending" || !strings.Contains(out.Error, "storage changed") {
+	if out := c.purgeBatch(ctx, "b", preview.Token, false, purgeManual); out.Status != "pending" || !strings.Contains(out.Error, "storage changed") {
 		t.Fatal(out)
 	}
 	if _, err := db.GetBatch(ctx, "b"); err != nil {
@@ -334,15 +342,16 @@ func TestPurgeRejectsReusedNode(t *testing.T) {
 	}
 }
 
-func TestPurgeCancelledBatchRequiresUnchangedWholeBatch(t *testing.T) {
+func TestPurgeActiveFinishedBatchRequiresUnchangedGeneration(t *testing.T) {
 	env := setupTestController(t)
 	ctx := t.Context()
 	cancelled := model.Job{Status: model.JobStatusCancelled}
 	seedArchiveBatch(t, env.store, "all", cancelled, cancelled)
 	seedArchiveBatch(t, env.store, "mixed", cancelled, model.Job{Status: model.JobStatusSucceeded})
-	purge := func(id, token string, cancelledOnly bool) model.PurgeResult {
+	seedArchiveBatch(t, env.store, "active", cancelled, model.Job{Status: model.JobStatusQueued})
+	purge := func(id, token string) model.PurgeResult {
 		t.Helper()
-		req := model.PurgeRequest{IDs: []string{id}, DryRun: token == "", Tokens: map[string]string{id: token}, CancelledOnly: cancelledOnly}
+		req := model.PurgeRequest{IDs: []string{id}, DryRun: token == "", Tokens: map[string]string{id: token}}
 		code, data := doJSONReq(t, "POST", env.baseURL+"/api/batches/purge", req)
 		var out model.PurgeResponse
 		if code != 200 || json.Unmarshal(data, &out) != nil || len(out.Batches) != 1 {
@@ -350,15 +359,24 @@ func TestPurgeCancelledBatchRequiresUnchangedWholeBatch(t *testing.T) {
 		}
 		return out.Batches[0]
 	}
-	if r := purge("mixed", "", true); r.Status != "blocked" {
+	if r := purge("active", ""); r.Status != "blocked" {
 		t.Fatal(r)
 	}
-	if r := purge("all", "", false); r.Status != "blocked" {
+	// A finished active batch with succeeded + cancelled jobs can be purged directly.
+	mixedPreview := purge("mixed", "")
+	if mixedPreview.Status != "preview" || mixedPreview.Token == "" {
+		t.Fatal(mixedPreview)
+	}
+	if r := purge("mixed", mixedPreview.Token); r.Status != "deleted" {
 		t.Fatal(r)
 	}
+	if _, err := env.store.GetBatch(ctx, "mixed"); !errors.Is(err, model.ErrNotFound) {
+		t.Fatal(err)
+	}
+
 	log := env.ctrl.logPath("all-0")
 	purgeFile(t, log, "test")
-	first := purge("all", "", true)
+	first := purge("all", "")
 	if first.Status != "preview" || first.Token == "" || first.Bytes != 4 {
 		t.Fatal(first)
 	}
@@ -369,30 +387,27 @@ func TestPurgeCancelledBatchRequiresUnchangedWholeBatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := purge("all", first.Token, true); r.Status != "blocked" {
+	if r := purge("all", first.Token); r.Status != "blocked" {
 		t.Fatal(r)
 	}
 	retry.Status = model.JobStatusCancelled
 	if err := env.store.UpdateJob(ctx, retry); err != nil {
 		t.Fatal(err)
 	}
-	if r := purge("all", first.Token, true); r.Status != "blocked" {
+	if r := purge("all", first.Token); r.Status != "blocked" {
 		t.Fatal(r)
 	}
-	next := purge("all", "", true)
+	next := purge("all", "")
 	if next.Status != "preview" || next.Token == first.Token || next.Bytes != 4 {
 		t.Fatal(next)
 	}
-	if r := purge("all", next.Token, true); r.Status != "deleted" {
+	if r := purge("all", next.Token); r.Status != "deleted" {
 		t.Fatal(r)
 	}
 	if _, err := os.Stat(log); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("log retained", err)
 	}
 	if _, err := env.store.GetBatch(ctx, "all"); !errors.Is(err, model.ErrNotFound) {
-		t.Fatal(err)
-	}
-	if _, err := env.store.GetJob(ctx, "mixed-0"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -444,7 +459,6 @@ func TestForcePurgeLegacyHistory(t *testing.T) {
 	url := env.baseURL + "/api/batches/purge"
 	for _, req := range []model.PurgeRequest{
 		{Force: true, IDs: []string{"a", "b"}},
-		{Force: true, IDs: []string{"a"}, CancelledOnly: true},
 		{Force: true, IDs: []string{"a"}, DryRun: true},
 	} {
 		if code, _ := doJSONReq(t, "POST", url, req); code != 400 {

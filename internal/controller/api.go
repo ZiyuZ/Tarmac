@@ -65,6 +65,7 @@ func (c *Controller) routes() http.Handler {
 	mux.HandleFunc("POST /api/batches/{id}/reorder", c.handleReorderBatch)
 	mux.HandleFunc("POST /api/batches/{id}/pause", c.handlePauseBatch(true))
 	mux.HandleFunc("POST /api/batches/{id}/resume", c.handlePauseBatch(false))
+	mux.HandleFunc("POST /api/batches/{id}/cancel", c.handleCancelBatch)
 	mux.HandleFunc("POST /api/batches/{id}/archive", c.handleArchiveBatch)
 	mux.HandleFunc("POST /api/batches/{id}/unarchive", c.handleUnarchiveBatch)
 	mux.HandleFunc("POST /api/batches/submit", c.handleSubmitBatch)
@@ -989,80 +990,177 @@ func (c *Controller) handleGetJob(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, job)
 }
 
-func (c *Controller) handleCancelJob(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
+type cancelOutcome int
+
+const (
+	cancelAlreadyTerminal cancelOutcome = iota
+	cancelCancelled
+	cancelCancelling
+	cancelCollecting
+)
+
+type cancelRequest struct {
+	Source         string `json:"source"`
+	AcknowledgedBy string `json:"acknowledged_by"`
+}
+
+func decodeCancelRequest(r *http.Request, dst any, req *cancelRequest) error {
+	if r.ContentLength != 0 {
+		if err := json.NewDecoder(r.Body).Decode(dst); err != nil {
+			return err
+		}
+	}
+	if req.Source != "" && (req.Source != "web" || req.AcknowledgedBy != "") {
+		return errors.New("source must be web and cannot be combined with acknowledged_by")
+	}
+	return nil
+}
+
+func (c *Controller) cancelSingleJob(ctx context.Context, id string, batch *model.Batch, source, acknowledgedBy string) (*model.Job, cancelOutcome, int, error) {
 	lock := c.dispatchLock(id)
 	lock.Lock()
 	defer lock.Unlock()
-	job, err := c.store.GetJob(r.Context(), id)
+	job, err := c.store.GetJob(ctx, id)
 	if err != nil {
-		writeErr(w, err)
-		return
+		return nil, cancelAlreadyTerminal, 0, err
 	}
 	if job.Status.IsTerminal() {
-		writeJSON(w, http.StatusOK, job)
-		return
+		return job, cancelAlreadyTerminal, http.StatusOK, nil
 	}
-	var request struct {
-		Source         string `json:"source"`
-		AcknowledgedBy string `json:"acknowledged_by"`
-	}
-	if r.ContentLength != 0 {
-		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
-			writeJSONError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-	}
-	if request.Source != "" && (request.Source != "web" || request.AcknowledgedBy != "") {
-		writeJSONError(w, http.StatusBadRequest, "source must be web and cannot be combined with acknowledged_by")
-		return
+	if job.Status == model.JobStatusCollecting {
+		return job, cancelCollecting, http.StatusConflict, nil
 	}
 	settings := c.getSettings()
 	// Only record a new suppression so a failed duplicate request cannot
 	// roll back a cancellation already accepted by the worker.
-	silent := !job.SilentCancel && request.Source == "web" && !settings.NotifyOnWebCancel
-	if name, target := model.ParseNotifierRef(request.AcknowledgedBy); name != "" && target != "" && !job.SilentCancel {
-		batch, err := c.store.GetBatch(r.Context(), job.BatchID)
-		if err != nil {
-			writeErr(w, err)
-			return
+	silent := !job.SilentCancel && source == "web" && !settings.NotifyOnWebCancel
+	if name, target := model.ParseNotifierRef(acknowledgedBy); name != "" && target != "" && !job.SilentCancel {
+		if batch == nil {
+			batch, err = c.store.GetBatch(ctx, job.BatchID)
+			if err != nil {
+				return nil, cancelAlreadyTerminal, 0, err
+			}
 		}
 		receiver, destination := model.ParseNotifierRef(batch.NotifierRef)
 		silent = name == receiver && target == destination
 	}
 	// Worker-queued jobs, like running ones, become terminal on acknowledgement.
-	if (job.Status == model.JobStatusQueued && job.ExecutionID == "") || job.Status == model.JobStatusSyncing {
+	if job.AwaitingDispatch() || job.Status == model.JobStatusSyncing {
 		job.SilentCancel = job.SilentCancel || silent
 		job.Status = model.JobStatusCancelled
 		job.FinishedAt = model.NowUnix()
-		if err := c.store.UpdateJob(r.Context(), job); err != nil {
-			writeErr(w, err)
-			return
+		if err := c.store.UpdateJob(ctx, job); err != nil {
+			return nil, cancelAlreadyTerminal, 0, err
 		}
 		c.events.Publish("job_updated", job)
-		c.handleJobTerminal(r.Context(), job)
-		writeJSON(w, http.StatusOK, job)
-		return
+		c.handleJobTerminal(ctx, job)
+		return job, cancelCancelled, http.StatusOK, nil
 	}
 	client, ok := c.transport.Client(job.AssignedNode)
 	if !ok || job.ExecutionID == "" {
-		writeJSONError(w, http.StatusServiceUnavailable, "worker unavailable")
-		return
+		return job, cancelAlreadyTerminal, http.StatusServiceUnavailable, errors.New("worker unavailable")
 	}
 	if silent {
-		if err := c.store.SetSilentCancel(r.Context(), job, true); err != nil {
-			writeErr(w, err)
-			return
+		if err := c.store.SetSilentCancel(ctx, job, true); err != nil {
+			return nil, cancelAlreadyTerminal, 0, err
 		}
 	}
-	if err := client.Cancel(r.Context(), job.ExecutionID, settings.CancelGraceSeconds); err != nil {
+	if err := client.Cancel(ctx, job.ExecutionID, settings.CancelGraceSeconds); err != nil {
 		if silent {
-			_ = c.store.SetSilentCancel(context.WithoutCancel(r.Context()), job, false)
+			_ = c.store.SetSilentCancel(context.WithoutCancel(ctx), job, false)
 		}
-		writeJSONError(w, http.StatusBadGateway, err.Error())
+		return job, cancelAlreadyTerminal, http.StatusBadGateway, err
+	}
+	return job, cancelCancelling, http.StatusAccepted, nil
+}
+
+func (c *Controller) handleCancelJob(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var request cancelRequest
+	if err := decodeCancelRequest(r, &request, &request); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusAccepted, map[string]string{"id": job.ID, "job_id": job.ID, "status": "cancelling"})
+	job, outcome, code, err := c.cancelSingleJob(r.Context(), id, nil, request.Source, request.AcknowledgedBy)
+	if err != nil {
+		if code != 0 {
+			writeJSONError(w, code, err.Error())
+		} else {
+			writeErr(w, err)
+		}
+		return
+	}
+	switch outcome {
+	case cancelCancelling:
+		writeJSON(w, http.StatusAccepted, map[string]string{"id": job.ID, "job_id": job.ID, "status": "cancelling"})
+	case cancelCollecting:
+		writeJSONError(w, http.StatusConflict, "job is already collecting outputs")
+	default:
+		writeJSON(w, http.StatusOK, job)
+	}
+}
+
+func (c *Controller) handleCancelBatch(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var request struct {
+		cancelRequest
+		Archive bool `json:"archive"`
+	}
+	if err := decodeCancelRequest(r, &request, &request.cancelRequest); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	batch, err := c.store.GetBatch(r.Context(), id)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	jobs, err := c.store.ListJobs(r.Context(), store.JobFilter{BatchID: id})
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	// Cancel queued and syncing jobs before running ones so stopping a running
+	// job cannot free a slot and dispatch another job from the same batch.
+	var firstWave, secondWave []*model.Job
+	for _, j := range jobs {
+		if j.Status.IsTerminal() {
+			continue
+		}
+		if j.AwaitingDispatch() || j.Status == model.JobStatusSyncing {
+			firstWave = append(firstWave, j)
+		} else {
+			secondWave = append(secondWave, j)
+		}
+	}
+	resp := model.CancelBatchResponse{BatchID: id}
+	for _, wave := range [][]*model.Job{firstWave, secondWave} {
+		for _, j := range wave {
+			_, outcome, _, err := c.cancelSingleJob(r.Context(), j.ID, batch, request.Source, request.AcknowledgedBy)
+			if err != nil {
+				resp.Errors = append(resp.Errors, fmt.Sprintf("%s: %v", j.Name, err))
+				continue
+			}
+			switch outcome {
+			case cancelCancelled:
+				resp.Cancelled++
+			case cancelCancelling:
+				resp.Cancelling++
+			case cancelCollecting:
+				resp.Collecting++
+			}
+		}
+	}
+	if latest, err := c.store.GetBatch(r.Context(), id); err == nil && latest.Archived {
+		resp.Archived = true
+	} else if request.Archive && resp.Cancelling == 0 && resp.Collecting == 0 && len(resp.Errors) == 0 {
+		if archived, err := c.archiveCompletedBatches(r.Context(), []string{id}, nil); err != nil {
+			resp.Errors = append(resp.Errors, fmt.Sprintf("archive: %v", err))
+		} else if len(archived) == 1 {
+			resp.Archived = true
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (c *Controller) handleRetryJob(w http.ResponseWriter, r *http.Request) {

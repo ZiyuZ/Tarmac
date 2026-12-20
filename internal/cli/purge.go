@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"slices"
 	"strings"
 	"time"
 
@@ -31,7 +30,7 @@ func runPurge(args []string, terminal io.Reader, stdout, stderr io.Writer) error
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "Usage:", usage)
-		fmt.Fprintln(stderr, "Permanently delete archived batches and their job files on the controller and workers.")
+		fmt.Fprintln(stderr, "Permanently delete finished or archived batches and their job files on the controller and workers.")
 		fs.PrintDefaults()
 	}
 	var address string
@@ -45,23 +44,10 @@ func runPurge(args []string, terminal io.Reader, stdout, stderr io.Writer) error
 	fs.BoolVar(&force, "force", false, "Accept incomplete history for one blocked archive. Unrecorded files may remain")
 	fs.BoolVar(&yes, "yes", false, "Confirm permanent deletion without an interactive prompt")
 
-	// Parse flags on either side of IDs. A trailing --dry-run must never be
-	// mistaken for another batch to delete.
-	var ids, positional []string
-	if i := slices.Index(args, "--"); i >= 0 {
-		args, positional = args[:i], args[i+1:]
+	ids, err := parseFlagsInterleaved(fs, args)
+	if err != nil {
+		return err
 	}
-	for len(args) > 0 {
-		if err := fs.Parse(args); err != nil {
-			return err
-		}
-		if fs.NArg() == 0 {
-			break
-		}
-		ids = append(ids, fs.Arg(0))
-		args = fs.Args()[1:]
-	}
-	ids = append(ids, positional...)
 	if all && len(ids) != 0 || !all && len(ids) == 0 || dryRun && yes {
 		return fmt.Errorf("usage: %s", usage)
 	}

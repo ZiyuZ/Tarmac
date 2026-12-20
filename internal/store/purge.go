@@ -31,9 +31,6 @@ const historyMismatch = `j.attempt <> ` + recordedAttempts
 
 const purgeEligible = `
     EXISTS (SELECT 1 FROM jobs WHERE batch_id = batches.id)
-    AND (archived = 1 OR NOT EXISTS (
-        SELECT 1 FROM jobs WHERE batch_id = batches.id AND status <> 'cancelled'
-    ))
     AND NOT EXISTS (
         SELECT 1 FROM jobs j WHERE j.batch_id = batches.id
           AND j.status NOT IN ('succeeded','failed','cancelled','blocked')
@@ -48,7 +45,7 @@ const purgeEligible = `
 // Check history when claiming, not when resuming a confirmed purge. Even
 // forced claims must keep every recorded output until a worker acknowledges it.
 const purgeClaimable = purgeEligible + `
-    AND (purge_pending = 1 OR (archived = 1 AND ?) OR NOT EXISTS (
+    AND (purge_pending = 1 OR ? OR NOT EXISTS (
         SELECT 1 FROM jobs j WHERE j.batch_id = batches.id AND ` + historyMismatch + `
     ))`
 
@@ -87,7 +84,7 @@ func (s *Store) purgeConflict(ctx context.Context, id string) error {
 	if len(gaps) > 0 {
 		return gaps
 	}
-	return fmt.Errorf("%w: batch must be archived or entirely cancelled, have only finished jobs and no active dependents", model.ErrConflict)
+	return fmt.Errorf("%w: batch must be non-empty, have only finished jobs and no active dependents", model.ErrConflict)
 }
 
 func (s *Store) PurgeCandidate(ctx context.Context, id string, force bool) (*model.Batch, error) {
@@ -117,7 +114,7 @@ func (s *Store) claimPurge(ctx context.Context, id, token string, force, automat
 	res, err := s.db.ExecContext(ctx, `UPDATE batches SET purge_pending = 1, archived = 1,
         archived_at = CASE WHEN archived = 1 THEN archived_at ELSE ? END
         WHERE id = ? AND archive_token = ?
-          AND (NOT ? OR NOT EXISTS (SELECT 1 FROM notification_logs WHERE batch_id=batches.id AND status='pending'))
+          AND (NOT ? OR (archived = 1 AND NOT EXISTS (SELECT 1 FROM notification_logs WHERE batch_id=batches.id AND status='pending')))
           AND `+purgeClaimable, model.NowUnix(), id, token, automatic, force)
 	if err != nil {
 		return err

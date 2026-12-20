@@ -38,16 +38,13 @@ func (c *Controller) handlePurge(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, 400, "preview the batch first and include its tokens")
 		return
 	}
-	mode := purgeArchived
+	mode := purgeManual
 	if req.Force {
-		if req.DryRun || req.CancelledOnly || len(req.IDs) != 1 {
-			writeJSONError(w, 400, "force requires confirmation of one archived batch")
+		if req.DryRun || len(req.IDs) != 1 {
+			writeJSONError(w, 400, "force requires confirmation of one batch")
 			return
 		}
 		mode = purgeForced
-	}
-	if req.CancelledOnly {
-		mode = purgeCancelled
 	}
 	var out model.PurgeResponse
 	for _, id := range req.IDs {
@@ -62,8 +59,7 @@ func (c *Controller) handlePurge(w http.ResponseWriter, r *http.Request) {
 type purgeMode int
 
 const (
-	purgeArchived purgeMode = iota
-	purgeCancelled
+	purgeManual purgeMode = iota
 	purgeAutomatic
 	purgeForced
 )
@@ -77,7 +73,7 @@ func (c *Controller) purgeBatch(ctx context.Context, id, token string, dry bool,
 	c.purgeMu.Lock()
 	defer c.purgeMu.Unlock()
 	force := mode == purgeForced
-	checkException := force || (dry && mode == purgeArchived)
+	checkException := force || (dry && mode == purgeManual)
 	b, err := c.store.PurgeCandidate(ctx, id, false)
 	var gaps store.PurgeHistoryError
 	if errors.As(err, &gaps) {
@@ -93,8 +89,7 @@ func (c *Controller) purgeBatch(ctx context.Context, id, token string, dry bool,
 		result.Error = err.Error()
 		return result
 	}
-	wantArchived := mode != purgeCancelled
-	if b.Archived != wantArchived || b.ArchiveToken == "" || (!dry && b.ArchiveToken != token) {
+	if (mode == purgeAutomatic && !b.Archived) || b.ArchiveToken == "" || (!dry && b.ArchiveToken != token) {
 		result.Error = "batch changed or preview has expired"
 		return result
 	}

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { isTerminalStatus } from '../utils';
+import { canCancelJob, isTerminalStatus } from '../utils';
 import { queueOrder, targetNode } from '../components/analytics/queue';
 import type { Batch, Job, JobStatus } from '../types';
 
@@ -86,8 +86,12 @@ export function useBatchFilter(batches: Batch[], jobs: Job[], labels: Record<Job
         if (!visibleJobs.length && !(batchMatches && status === 'all')) return [];
         const counts = countJobs(visibleJobs);
         const busy = allJobs.some((j) => !isTerminalStatus(j.status));
-        const allCancelled = allJobs.length > 0 && allJobs.every((j) => j.status === 'cancelled');
-        return [{ batch, visibleJobs, counts, busy, allCancelled }];
+        const hasJobs = allJobs.length > 0;
+        const cancellable = allJobs.filter((j) => canCancelJob(j.status)).length;
+        const runningOrCollecting = allJobs.filter(
+          (j) => j.status === 'running' || j.status === 'collecting' || (j.status === 'queued' && !!j.execution_id),
+        ).length;
+        return [{ batch, visibleJobs, counts, busy, hasJobs, cancellable, runningOrCollecting }];
       }),
     [matches, status],
   );

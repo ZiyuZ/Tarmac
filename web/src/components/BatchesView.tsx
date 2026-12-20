@@ -16,7 +16,7 @@ import {
 import { statuses, useBatchFilter } from '../hooks/useBatchFilter';
 import { batchQueueActions, queueWarnings } from './analytics/queue';
 import { api } from '../api';
-import { controllerNow } from '../clock';
+import { useControllerNow } from '../hooks/useControllerNow';
 import { stageEta, stageView } from '../stageProgress';
 import { StageBadge, StageValue } from './ui/progress';
 import { interpolate, useI18n } from '../i18n';
@@ -35,15 +35,16 @@ import {
 import { errMessage, useFeedback } from './ui/feedback';
 import { SavedFilters } from './SavedFilters';
 import { SelectionBar, SelectionToggle, useJobSelection } from './JobSelection';
+import { BatchCancelDialog } from './BatchCancelDialog';
 import { BatchPurgeDialog } from './BatchPurgeDialog';
 import { BatchCompareModal } from './BatchCompareModal';
-import { JobStatusBadge, StatusDot } from './StatusBadge';
+import { JobStatusBadge, PriorityBadge, StatusDot } from './StatusBadge';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Card } from './ui/card';
 import { Input } from './ui/input';
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
-import { Hint, Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip';
+import { Hint } from './ui/tooltip';
 
 interface BatchesViewProps {
   batches: Batch[];
@@ -79,6 +80,7 @@ export function BatchesView({
     tab, setTab, search, setSearch, status, setStatus, totals, completedIds,
     filteredBatches, positions, firstByBatch, filtering, reset,
   } = useBatchFilter(batches, jobs, t.status);
+  const [cancelTarget, setCancelTarget] = useState<{ batch: Batch; cancellable: number; runningOrCollecting: number } | null>(null);
   const [purgeTargets, setPurgeTargets] = useState<Batch[] | null>(null);
   const selectableJobs = useMemo(() => {
     const pending = new Set(batches.filter((b) => b.purge_pending).map((b) => b.id));
@@ -107,13 +109,7 @@ export function BatchesView({
     () => connected && jobs.some((j) => j.status === 'running' && (j.progress?.stage_eta_sec ?? 0) > 0),
     [connected, jobs],
   );
-  const [etaNow, setEtaNow] = useState(controllerNow);
-  useEffect(() => {
-    if (!hasRunningEta) return;
-    setEtaNow(controllerNow());
-    const timer = window.setInterval(() => setEtaNow(controllerNow()), 1000);
-    return () => window.clearInterval(timer);
-  }, [hasRunningEta]);
+  const etaNow = useControllerNow(hasRunningEta);
 
   const configBatch = batches.find((batch) => batch.id === configId);
   const [filteredCollapsed, setFilteredCollapsed] = useState<Record<string, boolean>>({});
@@ -264,7 +260,7 @@ export function BatchesView({
           </Card>
         ) : (
           <div className="space-y-3 pb-2">
-            {filteredBatches.map(({ batch, visibleJobs, counts, busy, allCancelled }) => {
+            {filteredBatches.map(({ batch, visibleJobs, counts, busy, hasJobs, cancellable, runningOrCollecting }) => {
               const first = firstByBatch.get(batch.id);
               const { canAppend, canSchedule, canMove, canArchive } = batchQueueActions(batch, busy, firstByBatch);
               const purgeLabel = batch.purge_pending ? t.purge.retry : t.purge.remove;
@@ -301,14 +297,7 @@ export function BatchesView({
                         </Badge>
                       )}
                       {!!batch.priority && !batch.archived && (
-                        <Badge
-                          variant={batch.priority < 0 ? 'muted' : 'info'}
-                          className="shrink-0 px-1.5 py-0 font-mono text-[10px] tabular-nums"
-                        >
-                          {interpolate(t.batches.priorityBadge, {
-                            n: batch.priority > 0 ? `+${batch.priority}` : batch.priority,
-                          })}
-                        </Badge>
+                        <PriorityBadge priority={batch.priority} />
                       )}
                     </div>
                     <div className="flex items-center gap-0.5 @min-[460px]:gap-1 @min-[820px]:order-last">
@@ -370,8 +359,13 @@ export function BatchesView({
                               ? () => runAction(batch.id, api.unarchiveBatch(batch.id))
                               : undefined
                           }
+                          onCancelBatch={
+                            !batch.archived && !batch.purge_pending && cancellable > 0
+                              ? () => setCancelTarget({ batch, cancellable, runningOrCollecting })
+                              : undefined
+                          }
                           onPurge={
-                            (batch.archived || allCancelled) && !busy
+                            hasJobs && !busy
                               ? () => setPurgeTargets([batch])
                               : undefined
                           }
@@ -460,14 +454,7 @@ export function BatchesView({
                                     </button>
                                     {running && !!batch.ttl_sec && <TemporaryBadge batch={batch} />}
                                     {!isTerminalStatus(job.status) && job.priority !== (batch.priority ?? 0) && (
-                                      <Badge
-                                        variant={job.priority < 0 ? 'muted' : job.priority > 0 ? 'info' : 'default'}
-                                        className="shrink-0 rounded px-1.5 py-0 font-mono text-[10px] tabular-nums"
-                                      >
-                                        {interpolate(t.batches.priorityBadge, {
-                                          n: job.priority > 0 ? `+${job.priority}` : job.priority,
-                                        })}
-                                      </Badge>
+                                      <PriorityBadge priority={job.priority} className="rounded" />
                                     )}
                                     {oom && (
                                       <Badge variant="destructive" className="shrink-0 rounded px-1.5 py-0 text-[10px] @max-[420px]:px-1">
@@ -516,39 +503,33 @@ export function BatchesView({
                                     )}
                                     {!selection.ids && (
                                       <div className="flex items-center justify-end gap-0.5 opacity-80 transition-opacity group-hover:opacity-100">
-                                  <Tooltip>
-                                    <TooltipTrigger asChild>
-                                      <Button size="icon-sm" variant="ghost" aria-label={t.jobActions.copy}
-                                        onClick={() => onOpenNewJob('', job)}>
-                                        <Copy className="h-3.5 w-3.5" />
-                                      </Button>
-                                    </TooltipTrigger>
-                                    <TooltipContent>{t.jobActions.copy}</TooltipContent>
-                                  </Tooltip>
-                                  {position !== undefined && positions.size > 1 && (
-                                    <QueueMenu target="job" disabled={busyId !== null}
-                                      canMoveWithinBatch={firstByBatch.size > 1 && position !== first}
-                                      onMove={(action, scope) => runAction(job.id, api.reorderJob(job.id, action, scope))} />
-                                  )}
-                                  {canCancelJob(job.status) && (
-                                    <CancelJobButton compact job={job} disabled={busyId === job.id} onRefresh={onRefresh} />
-                                  )}
-                                  {!batch.purge_pending && isTerminalStatus(job.status) && (
-                                    <Tooltip>
-                                      <TooltipTrigger asChild>
-                                        <Button
-                                          size="icon-sm"
-                                          aria-label={t.batches.retryTooltip}
-                                          variant="ghost"
-                                          disabled={busyId === job.id}
-                                          onClick={() => runAction(job.id, api.retryJob(job.id))}
-                                        >
-                                          <RotateCcw className="h-3.5 w-3.5" />
-                                        </Button>
-                                      </TooltipTrigger>
-                                        <TooltipContent>{t.batches.retryTooltip}</TooltipContent>
-                                      </Tooltip>
-                                    )}
+                                        <Hint text={t.jobActions.copy}>
+                                          <Button size="icon-sm" variant="ghost" aria-label={t.jobActions.copy}
+                                            onClick={() => onOpenNewJob('', job)}>
+                                            <Copy className="h-3.5 w-3.5" />
+                                          </Button>
+                                        </Hint>
+                                        {position !== undefined && positions.size > 1 && (
+                                          <QueueMenu target="job" disabled={busyId !== null}
+                                            canMoveWithinBatch={firstByBatch.size > 1 && position !== first}
+                                            onMove={(action, scope) => runAction(job.id, api.reorderJob(job.id, action, scope))} />
+                                        )}
+                                        {canCancelJob(job.status) && (
+                                          <CancelJobButton compact job={job} disabled={busyId === job.id} onRefresh={onRefresh} />
+                                        )}
+                                        {!batch.purge_pending && isTerminalStatus(job.status) && (
+                                          <Hint text={t.batches.retryTooltip}>
+                                            <Button
+                                              size="icon-sm"
+                                              aria-label={t.batches.retryTooltip}
+                                              variant="ghost"
+                                              disabled={busyId === job.id}
+                                              onClick={() => runAction(job.id, api.retryJob(job.id))}
+                                            >
+                                              <RotateCcw className="h-3.5 w-3.5" />
+                                            </Button>
+                                          </Hint>
+                                        )}
                                       </div>
                                     )}
                                   </div>
@@ -570,6 +551,15 @@ export function BatchesView({
       {configBatch && (
         <BatchConfigDialog key={configBatch.id} batch={configBatch} notifiers={notifiers}
           onClose={() => setConfigId(null)} onRefresh={onRefresh} />
+      )}
+      {cancelTarget && (
+        <BatchCancelDialog
+          batch={cancelTarget.batch}
+          cancellable={cancelTarget.cancellable}
+          runningOrCollecting={cancelTarget.runningOrCollecting}
+          onClose={() => setCancelTarget(null)}
+          onRefresh={onRefresh}
+        />
       )}
       {purgeTargets && (
         <BatchPurgeDialog batches={purgeTargets} jobs={jobs} onClose={() => setPurgeTargets(null)} onRefresh={onRefresh} />

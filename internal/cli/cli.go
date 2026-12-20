@@ -112,9 +112,9 @@ parsedGlobal:
 	case "pull":
 		err = cmdPull(rest, stdout, stderr)
 	case "cancel":
-		err = cmdSimpleJobAction("cancel", rest, stdout, stderr)
+		err = cmdCancel(rest, stdout, stderr)
 	case "retry":
-		err = cmdSimpleJobAction("retry", rest, stdout, stderr)
+		err = cmdRetry(rest, stdout, stderr)
 	case "reorder":
 		err = cmdReorder(rest, stdout, stderr)
 	case "pause", "resume", "archive", "unarchive":
@@ -397,12 +397,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	var prioritySet bool
-	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "priority" {
-			prioritySet = true
-		}
-	})
+	prioritySet := flagWasSet(fs, "priority")
 	cmdArgs := fs.Args()
 	if len(cmdArgs) > 0 && cmdArgs[0] == "--" {
 		cmdArgs = cmdArgs[1:]
@@ -539,12 +534,7 @@ Set work_dir: "" to skip project sync for a job.`, "tarmac submit --notify-self 
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	var prioritySet bool
-	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "priority" {
-			prioritySet = true
-		}
-	})
+	prioritySet := flagWasSet(fs, "priority")
 	if fs.NArg() != 1 {
 		return fmt.Errorf("usage: tarmac submit [--notify-self | --notify name:target] [--notify-on policy] [--text] <file|->")
 	}
@@ -976,8 +966,63 @@ func cmdPull(args []string, stdout, stderr io.Writer) error {
 	return nil
 }
 
-func cmdSimpleJobAction(action string, args []string, stdout, stderr io.Writer) error {
-	fs := flag.NewFlagSet(action, flag.ContinueOnError)
+func cmdCancel(args []string, stdout, stderr io.Writer) error {
+	const usage = `tarmac cancel <job_id>
+       tarmac cancel --batch [--archive] <batch_id>`
+	fs := flag.NewFlagSet("cancel", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() {
+		fmt.Fprintln(stderr, "Usage:", usage)
+		fs.PrintDefaults()
+	}
+	address := fs.String("address", "", "Controller URL")
+	fs.StringVar(address, "a", "", "Shorthand for --address")
+	batch := fs.Bool("batch", false, "Cancel all remaining non-terminal jobs in a batch")
+	archive := fs.Bool("archive", false, "Archive the batch once all jobs are cancelled (requires --batch)")
+	textOut := fs.Bool("text", false, "Human-readable text output (default: JSON)")
+	fs.BoolVar(textOut, "t", false, "Shorthand for --text")
+	pos, err := parseFlagsInterleaved(fs, args)
+	if err != nil {
+		return err
+	}
+	if *archive && !*batch {
+		return fmt.Errorf("--archive requires --batch")
+	}
+	if len(pos) != 1 || strings.TrimSpace(pos[0]) == "" {
+		return fmt.Errorf("usage: %s", usage)
+	}
+	id := pos[0]
+	client := newAPIClient(*address)
+	if *batch {
+		body := map[string]any{"archive": *archive}
+		if ref, err := selfRef(); err == nil {
+			body["acknowledged_by"] = ref
+		}
+		var resp model.CancelBatchResponse
+		_, raw, err := client.doJSON(context.Background(), http.MethodPost, "/api/batches/"+url.PathEscape(id)+"/cancel", body, &resp)
+		if err != nil {
+			return err
+		}
+		if *textOut {
+			suffix := ""
+			if resp.Archived {
+				suffix = " (archived)"
+			}
+			fmt.Fprintf(stdout, "Batch %s: cancelled %d, stopping %d%s\n", resp.BatchID, resp.Cancelled, resp.Cancelling, suffix)
+			return nil
+		}
+		_, err = fmt.Fprintln(stdout, strings.TrimSpace(string(raw)))
+		return err
+	}
+	var body any
+	if ref, err := selfRef(); err == nil {
+		body = map[string]string{"acknowledged_by": ref}
+	}
+	return postJobAction(client, id, "cancel", body, stdout)
+}
+
+func cmdRetry(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("retry", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	address := fs.String("address", "", "Controller URL")
 	fs.StringVar(address, "a", "", "Shorthand for --address")
@@ -986,23 +1031,19 @@ func cmdSimpleJobAction(action string, args []string, stdout, stderr io.Writer) 
 		return err
 	}
 	if len(pos) != 1 {
-		return fmt.Errorf("usage: tarmac %s <job_id>", action)
+		return fmt.Errorf("usage: tarmac retry <job_id>")
 	}
-	id := pos[0]
-	client := newAPIClient(*address)
-	var body any
-	if action == "cancel" {
-		if ref, err := selfRef(); err == nil {
-			body = map[string]string{"acknowledged_by": ref}
-		}
-	}
+	return postJobAction(newAPIClient(*address), pos[0], "retry", nil, stdout)
+}
+
+func postJobAction(client *apiClient, id, action string, body any, stdout io.Writer) error {
 	var receipt jobReceipt
-	_, _, err = client.doJSON(context.Background(), http.MethodPost, fmt.Sprintf("/api/jobs/%s/%s", url.PathEscape(id), action), body, &receipt)
+	_, _, err := client.doJSON(context.Background(), http.MethodPost, fmt.Sprintf("/api/jobs/%s/%s", url.PathEscape(id), action), body, &receipt)
 	if err != nil {
 		return err
 	}
 	// An accepted asynchronous cancellation only carries job_id and status.
-	if receipt.ID == "" && receipt.Status == "cancelling" {
+	if action == "cancel" && receipt.ID == "" && receipt.Status == "cancelling" {
 		receipt.ID = id
 	}
 	if receipt.ID != id || receipt.Status == "" {
