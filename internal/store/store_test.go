@@ -478,3 +478,36 @@ func TestBatchPauseMigrationAndRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestListAssignedExecutions(t *testing.T) {
+	db := openTestStore(t)
+	ctx := t.Context()
+	if err := db.CreateBatch(ctx, &model.Batch{ID: "b"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, j := range []model.Job{
+		{ID: "running", Status: model.JobStatusRunning},
+		{ID: "syncing", Status: model.JobStatusSyncing},
+		{ID: "queued", Status: model.JobStatusQueued},
+		{ID: "collecting", Status: model.JobStatusCollecting},
+		{ID: "done", Status: model.JobStatusSucceeded},
+		{ID: "other", Status: model.JobStatusRunning, AssignedNode: "other"},
+		{ID: "waiting", Status: model.JobStatusQueued},
+	} {
+		j.BatchID, j.Name, j.Command = "b", j.ID, []string{"true"}
+		if j.AssignedNode == "" {
+			j.AssignedNode = "n"
+		}
+		if j.ID != "waiting" {
+			j.ExecutionID = "exec-" + j.ID
+		}
+		if err := db.CreateJob(ctx, &j); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := db.ListAssignedExecutions(ctx, "n")
+	want := []AssignedExecution{{"queued", "exec-queued"}, {"syncing", "exec-syncing"}, {"running", "exec-running"}, {"collecting", "exec-collecting"}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("assignments=%v, err=%v", got, err)
+	}
+}

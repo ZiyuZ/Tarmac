@@ -156,6 +156,33 @@ func (s *Store) GetJobByBatchAndName(ctx context.Context, batchID, name string) 
 	return j, nil
 }
 
+// ListAssignedExecutions returns only the identities needed to check a
+// worker heartbeat. Load the job and its dependencies only if it went missing.
+func (s *Store) ListAssignedExecutions(ctx context.Context, nodeID string) ([]AssignedExecution, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, execution_id FROM jobs
+ WHERE assigned_node = ? AND execution_id <> ''
+ AND status IN ('queued','syncing','running','collecting')
+ ORDER BY CASE status WHEN 'queued' THEN 1 WHEN 'syncing' THEN 2 WHEN 'running' THEN 3 ELSE 4 END,
+ priority DESC, created_at, id`, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AssignedExecution
+	for rows.Next() {
+		var ex AssignedExecution
+		if err := rows.Scan(&ex.JobID, &ex.ExecutionID); err != nil {
+			return nil, err
+		}
+		out = append(out, ex)
+	}
+	return out, rows.Err()
+}
+
+type AssignedExecution struct {
+	JobID, ExecutionID string
+}
+
 // ListJobs returns jobs matching the filter, ordered by priority DESC, created_at ASC.
 func (s *Store) ListJobs(ctx context.Context, filter JobFilter) ([]*model.Job, error) {
 	query := `SELECT ` + jobSelectCols + ` FROM jobs`

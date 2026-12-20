@@ -9,7 +9,6 @@ import (
 	"github.com/ZiyuZ/Tarmac/internal/gpu"
 	"github.com/ZiyuZ/Tarmac/internal/model"
 	"github.com/ZiyuZ/Tarmac/internal/notify"
-	"github.com/ZiyuZ/Tarmac/internal/store"
 	"github.com/ZiyuZ/Tarmac/internal/transport"
 )
 
@@ -166,45 +165,48 @@ func (c *Controller) reconcileNodes(ctx context.Context) {
 
 // Only a successful status response can tell us an execution has disappeared.
 func (c *Controller) reconcileOrphanedJobs(ctx context.Context, nodeID string, activeExecs map[string]struct{}) {
-	for _, st := range []model.JobStatus{model.JobStatusQueued, model.JobStatusSyncing, model.JobStatusRunning, model.JobStatusCollecting} {
-		jobs, err := c.store.ListJobs(ctx, store.JobFilter{Status: st})
-		if err != nil {
+	assigned, err := c.store.ListAssignedExecutions(ctx, nodeID)
+	if err != nil {
+		if ctx.Err() == nil {
+			log.Printf("check executions on %s: %v", nodeID, err)
+		}
+		return
+	}
+	for _, ex := range assigned {
+		if _, ok := activeExecs[ex.ExecutionID]; ok {
 			continue
 		}
-		for _, job := range jobs {
-			if job.AssignedNode != nodeID || job.ExecutionID == "" {
-				continue
-			}
-			if _, ok := activeExecs[job.ExecutionID]; ok {
-				continue
-			}
-			c.mu.Lock()
-			delete(c.metricCursors, job.ExecutionID)
-			c.mu.Unlock()
-			job.Status = model.JobStatusFailed
-			save := c.store.UpdateJob
-			if st == model.JobStatusCollecting {
-				// Preserve the recorded exit code and time. Missing results alone
-				// must never trigger a second training run.
-				job.FailureReason = "worker lost execution before final metrics were collected. Command not retried."
+		job, err := c.store.GetJob(ctx, ex.JobID)
+		if err != nil || job.AssignedNode != nodeID || job.ExecutionID != ex.ExecutionID || job.Status.IsTerminal() {
+			continue
+		}
+		st := job.Status
+		c.mu.Lock()
+		delete(c.metricCursors, job.ExecutionID)
+		c.mu.Unlock()
+		job.Status = model.JobStatusFailed
+		save := c.store.UpdateJob
+		if st == model.JobStatusCollecting {
+			// Preserve the recorded exit code and time. Missing results alone
+			// must never trigger a second training run.
+			job.FailureReason = "worker lost execution before final metrics were collected. Command not retried."
+		} else {
+			job.FailureReason = "worker lost execution (restarted or crashed)"
+			job.FinishedAt = model.NowUnix()
+			if st == model.JobStatusQueued || st == model.JobStatusSyncing {
+				// Keep the lost reservation in history without charging a run.
+				job.RetryBase++
+				save = c.store.RequeueFailedJob
 			} else {
-				job.FailureReason = "worker lost execution (restarted or crashed)"
-				job.FinishedAt = model.NowUnix()
-				if st == model.JobStatusQueued || st == model.JobStatusSyncing {
-					// Keep the lost reservation in history without charging a run.
-					job.RetryBase++
-					save = c.store.RequeueFailedJob
-				} else {
-					save = c.saveExecutionOutcome
-				}
+				save = c.saveExecutionOutcome
 			}
-			if err := save(ctx, job); err != nil {
-				continue
-			}
-			c.events.Publish("job_updated", job)
-			if job.Status == model.JobStatusFailed {
-				c.handleJobTerminal(ctx, job)
-			}
+		}
+		if err := save(ctx, job); err != nil {
+			continue
+		}
+		c.events.Publish("job_updated", job)
+		if job.Status == model.JobStatusFailed {
+			c.handleJobTerminal(ctx, job)
 		}
 	}
 }
