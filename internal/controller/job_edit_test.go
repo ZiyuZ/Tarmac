@@ -217,3 +217,26 @@ func TestJobConfigRoundTrip(t *testing.T) {
 		t.Fatalf("no-op: %d %s", code, body)
 	}
 }
+
+func TestEditPreservesPublishedQueueReasons(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(t.TempDir() + "/test.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	j := &model.Job{ID: "edit", Name: "edit", BatchID: "b", Command: []string{"old"}}
+	if _, err := db.SubmitJobs(ctx, &model.Batch{ID: "b"}, []store.JobSubmission{{Job: j}}); err != nil {
+		t.Fatal(err)
+	}
+	c := New(Config{}, db, nil, nil, nil)
+	snapshot := map[string][]model.QueueReason{"edit": {{Code: "offline"}}, "other": {{Code: "paused"}}}
+	c.queueReasons = snapshot
+	edited, err := c.editJob(ctx, j.ID, store.JobEdit{ExpectedRevision: 1, ExpectedAttempt: new(0), JobOptions: model.JobOptions{Command: []string{"new"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot["edit"]) != 1 || len(edited.QueueReasons) != 0 || len(c.queueReasons["other"]) != 1 {
+		t.Fatalf("snapshot=%v, current=%v, edited=%v", snapshot, c.queueReasons, edited.QueueReasons)
+	}
+}

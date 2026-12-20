@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"maps"
 	"net/http"
 	"path/filepath"
 
@@ -106,7 +107,11 @@ func (c *Controller) editJob(ctx context.Context, id string, edit store.JobEdit)
 	if changed {
 		c.queueRevision++
 		c.mu.Lock()
-		delete(c.queueReasons, id)
+		// The scheduler still reads the published snapshot after unlocking.
+		if _, ok := c.queueReasons[id]; ok {
+			c.queueReasons = maps.Clone(c.queueReasons)
+			delete(c.queueReasons, id)
+		}
 		c.mu.Unlock()
 	}
 	c.attachQueueReasons(job)
