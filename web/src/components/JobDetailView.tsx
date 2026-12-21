@@ -110,7 +110,7 @@ export function JobDetailView({ job, nodes, batch, connected, onClose, onCopyJob
                   <ArrowLeft className="size-4 pointer-coarse:size-5" />
                 </Button>
               </Hint>
-              <JobStatusBadge status={job.status} restarting={job.restarting} />
+              <JobStatusBadge status={job.status} restarting={job.restarting} requeuing={job.requeuing} />
               <h2 className="line-clamp-2 min-w-0 text-sm font-semibold [overflow-wrap:anywhere]">
                 {job.name}
               </h2>

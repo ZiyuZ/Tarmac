@@ -131,6 +131,8 @@ parsedGlobal:
 		err = cmdPull(rest, stdout, stderr)
 	case "cancel":
 		err = cmdCancel(rest, stdout, stderr)
+	case "requeue":
+		err = cmdRequeue(rest, stdout, stderr)
 	case "restart":
 		err = cmdRestart(rest, stdout, stderr)
 	case "retry":
@@ -211,6 +213,7 @@ Commands:
   logs       View logs, follow a job or list its executions
   pull       Download job artifacts or output files
   cancel     Cancel a queued or running job
+  requeue    Stop an active job and return it to the queue (yield slot)
   restart    Stop a running job, sync latest code, and restart it immediately
   retry      Retry a finished job
   reorder    Move a queued job globally or within its batch, or move a whole batch

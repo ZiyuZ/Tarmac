@@ -100,9 +100,9 @@ func (c *Controller) scheduleQueuedJobs(ctx context.Context) {
 		return nodes[i].ID < nodes[j].ID
 	})
 
-	// Schedule restarting jobs ahead of the normal queue without altering
-	// persisted priorities.
-	queued, restartMap := c.prioritizeRestarts(queued)
+	// Schedule restarting jobs ahead of the normal queue, and defer yielded
+	// (requeued) jobs behind other queued jobs of the same or higher priority.
+	queued, restartMap := c.orderQueuedForSchedule(queued)
 
 	reasons := make(map[string][]model.QueueReason)
 	for _, job := range queued {
@@ -111,12 +111,13 @@ func (c *Controller) scheduleQueuedJobs(ctx context.Context) {
 			continue
 		}
 		pr := restartMap[job.ID]
+		isRestart := pr != nil && !pr.yield
 		dependency, blocked := pendingDependency(job, jobByID)
 		if blocked {
 			c.blockDependent(ctx, dependency, job.ID)
 			continue
 		}
-		if job.BatchPaused && pr == nil {
+		if job.BatchPaused && !isRestart {
 			reasons[job.ID] = []model.QueueReason{{Code: "batch_paused"}}
 			continue
 		}
@@ -126,24 +127,25 @@ func (c *Controller) scheduleQueuedJobs(ctx context.Context) {
 		}
 
 		candidateNodes := nodes
-		if pr != nil && pr.preferredNode != "" {
+		if isRestart && pr.preferredNode != "" {
 			candidateNodes = preferNode(nodes, pr.preferredNode)
 		}
 		plan, why := c.matchNode(job, candidateNodes, activeProjects, reservedGPUs)
 		if plan == nil {
 			reasons[job.ID] = why
-			if pr != nil {
+			if isRestart {
 				c.holdRestartSlot(pr, nodes, activeProjects, reservedGPUs)
 			}
 			continue
 		}
 
 		plan.queueRevision = revision
-		plan.restarting = pr != nil
+		plan.restarting = isRestart
 		if err := c.dispatchJob(ctx, job, plan); errors.Is(err, errQueueChanged) {
 			return
 		} else if err == nil {
 			node := plan.node
+			c.clearYieldsForNode(node.ID)
 			if plan.targetDir != "" {
 				activeProjects[workspace{node.ID, plan.targetDir}] = true
 			}
@@ -177,30 +179,52 @@ func (c *Controller) scheduleQueuedJobs(ctx context.Context) {
 	}
 }
 
-func (c *Controller) prioritizeRestarts(queued []*model.Job) ([]*model.Job, map[string]*pendingRestart) {
-	var restarting, normal []*model.Job
-	restartMap := make(map[string]*pendingRestart)
+func (c *Controller) orderQueuedForSchedule(queued []*model.Job) ([]*model.Job, map[string]*pendingRestart) {
+	var restarting, rest []*model.Job
+	transitions := make(map[string]*pendingRestart)
+	hasYield := false
 	for _, job := range queued {
 		if job.ExecutionID == "" {
-			if pr := c.readyRestart(job.ID); pr != nil {
-				restartMap[job.ID] = pr
-				restarting = append(restarting, job)
-				continue
+			if pr := c.readyTransition(job.ID); pr != nil {
+				transitions[job.ID] = pr
+				if !pr.yield {
+					restarting = append(restarting, job)
+					continue
+				}
+				hasYield = true
 			}
 		}
-		normal = append(normal, job)
+		rest = append(rest, job)
 	}
-	if len(restarting) == 0 {
+	if len(restarting) == 0 && !hasYield {
 		return queued, nil
 	}
-	sort.SliceStable(restarting, func(i, j int) bool {
-		a, b := restartMap[restarting[i].ID], restartMap[restarting[j].ID]
-		if a.requestedAt != b.requestedAt {
-			return a.requestedAt < b.requestedAt
-		}
-		return restarting[i].ID < restarting[j].ID
-	})
-	return append(restarting, normal...), restartMap
+	if len(restarting) > 1 {
+		sort.SliceStable(restarting, func(i, j int) bool {
+			a, b := transitions[restarting[i].ID], transitions[restarting[j].ID]
+			if a.requestedAt != b.requestedAt {
+				return a.requestedAt < b.requestedAt
+			}
+			return restarting[i].ID < restarting[j].ID
+		})
+	}
+	if hasYield {
+		// Within each priority tier, place yielded jobs after non-yielded jobs
+		// so equal-priority waiting work can take the freed slot first.
+		sort.SliceStable(rest, func(i, j int) bool {
+			a, b := rest[i], rest[j]
+			if a.Priority != b.Priority {
+				return a.Priority > b.Priority
+			}
+			ay := transitions[a.ID] != nil && transitions[a.ID].yield
+			by := transitions[b.ID] != nil && transitions[b.ID].yield
+			if ay != by {
+				return !ay
+			}
+			return false
+		})
+	}
+	return append(restarting, rest...), transitions
 }
 
 func preferNode(nodes []*model.Node, preferredID string) []*model.Node {
@@ -246,7 +270,7 @@ func (c *Controller) attachQueueReasons(jobs ...*model.Job) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	for _, j := range jobs {
-		_, j.Restarting = c.restarts[j.ID]
+		c.applyPendingTransitionLocked(j)
 		if j.Status != model.JobStatusQueued {
 			continue
 		}

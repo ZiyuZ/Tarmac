@@ -24,7 +24,7 @@ Replace angle brackets with actual IDs or paths. Most query and control commands
 | 执行历史 · Attempts | `tarmac logs --list-attempts <job_id>` |
 | 结果与比较 · Results and comparison | `tarmac result <job_id>`, `tarmac compare <batch_id>` |
 | 拉取文件 · Retrieve files | `tarmac pull -o ./out <job_id>` |
-| 取消、重启或重试 · Cancel, restart or retry | `tarmac cancel <job_id>`, `tarmac restart <job_id>`, `tarmac retry <job_id>` |
+| 取消、重排、重启或重试 · Cancel, requeue, restart or retry | `tarmac cancel <job_id>`, `tarmac requeue <job_id>`, `tarmac restart <job_id>`, `tarmac retry <job_id>` |
 | 节点管理 · Manage nodes | `tarmac node start\|stop\|pause\|resume\|default\|rm <node_id>` |
 | 通知渠道 · Notifiers | `tarmac notifier ls -t`, `tarmac notifier test <name>`, `tarmac notifier rm <name>` |
 | 控制器配置 · Controller settings | `tarmac settings`, `tarmac settings --default-max-retries 2 --report-digits 6` |

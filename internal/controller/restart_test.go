@@ -482,3 +482,204 @@ func TestRestartWhileSyncingAbortsStaleLaunch(t *testing.T) {
 		t.Fatalf("expected job running attempt 1 after re-sync, got %+v starts=%d", got, len(fw.started))
 	}
 }
+
+func TestRequeueYieldsToEqualPriorityPreservesDependentsAndBeatsLowerPriority(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "controller.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	c := New(Config{DataDir: dir}, st, nil, nil, nil)
+	defer c.notify.Close()
+	api := httptest.NewServer(c.Handler())
+	defer api.Close()
+
+	node := &model.Node{ID: "n1", Kind: model.NodeKindLocal, DataDir: dir, Enabled: true, Status: model.NodeStatusOnline}
+	if err := st.CreateNode(ctx, node); err != nil {
+		t.Fatal(err)
+	}
+	fw := &restartFakeWorker{
+		storageID: "stor-local",
+		gpus:      []model.GPUInfo{{Index: 0, UUID: "gpu-0", MemoryTotalMB: 24000, MemoryFreeMB: 24000}},
+	}
+	c.transport.RegisterDirect(node, fw)
+
+	if err := st.CreateBatch(ctx, &model.Batch{ID: "b1", NotifyOn: model.NotifyEveryJob}); err != nil {
+		t.Fatal(err)
+	}
+	jobA := &model.Job{ID: "job-a", BatchID: "b1", Name: "first", Command: []string{"true"}, GPUs: 1, Priority: 0, CreatedAt: 100}
+	if err := st.CreateJob(ctx, jobA); err != nil {
+		t.Fatal(err)
+	}
+	dep := &model.Job{ID: "job-dep", BatchID: "b1", Name: "eval", Command: []string{"true"}, GPUs: 1, Priority: 0, CreatedAt: 101}
+	if err := st.CreateJob(ctx, dep); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AddJobDep(ctx, dep.ID, jobA.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	c.Tick(ctx)
+	gotA, _ := st.GetJob(ctx, jobA.ID)
+	if gotA.Status != model.JobStatusRunning || gotA.Attempt != 1 {
+		t.Fatalf("expected jobA running attempt 1, got %+v", gotA)
+	}
+	exec1 := gotA.ExecutionID
+
+	// Add an equal-priority job created LATER and a lower-priority job created EARLIER.
+	jobSame := &model.Job{ID: "job-same", BatchID: "b1", Name: "same", Command: []string{"true"}, GPUs: 1, Priority: 0, CreatedAt: 200}
+	jobLow := &model.Job{ID: "job-low", BatchID: "b1", Name: "low", Command: []string{"true"}, GPUs: 1, Priority: -10, CreatedAt: 50}
+	for _, j := range []*model.Job{jobSame, jobLow} {
+		if err := st.CreateJob(ctx, j); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	code, body := doJSONReq(t, http.MethodPost, api.URL+"/api/jobs/"+jobA.ID+"/requeue", nil)
+	if code != http.StatusAccepted {
+		t.Fatalf("expected 202 from requeue, got %d: %s", code, body)
+	}
+	code, body = doJSONReq(t, http.MethodGet, api.URL+"/api/jobs/"+jobA.ID, nil)
+	if code != http.StatusOK {
+		t.Fatalf("get job failed: %d %s", code, body)
+	}
+	var view model.Job
+	if err := json.Unmarshal(body, &view); err != nil || !view.Requeuing || view.Restarting {
+		t.Fatalf("expected requeuing=true restarting=false, got %+v (%v)", view, err)
+	}
+
+	// Simulate GPU VRAM still busy for one tick after jobA exits; yield must persist
+	// until another job actually takes the slot.
+	fw.mu.Lock()
+	fw.gpus = []model.GPUInfo{{Index: 0, UUID: "gpu-0", MemoryTotalMB: 24000, MemoryUsedMB: 20000, MemoryFreeMB: 4000}}
+	fw.mu.Unlock()
+	fw.completeCancelled(exec1)
+	c.Tick(ctx)
+
+	gotA, _ = st.GetJob(ctx, jobA.ID)
+	gotSame, _ := st.GetJob(ctx, jobSame.ID)
+	if gotA.Status != model.JobStatusQueued || gotSame.Status != model.JobStatusQueued {
+		t.Fatalf("expected both queued during VRAM cooldown, got A=%s same=%s", gotA.Status, gotSame.Status)
+	}
+
+	// VRAM clears: equal-priority jobSame (created later) must beat yielded jobA!
+	fw.mu.Lock()
+	fw.gpus = []model.GPUInfo{{Index: 0, UUID: "gpu-0", MemoryTotalMB: 24000, MemoryUsedMB: 0, MemoryFreeMB: 24000}}
+	fw.mu.Unlock()
+	c.Tick(ctx)
+
+	gotA, _ = st.GetJob(ctx, jobA.ID)
+	gotSame, _ = st.GetJob(ctx, jobSame.ID)
+	gotDep, _ := st.GetJob(ctx, dep.ID)
+	if gotSame.Status != model.JobStatusRunning {
+		t.Fatalf("expected equal-priority jobSame to take yielded GPU, got %+v", gotSame)
+	}
+	if gotA.Status != model.JobStatusQueued || gotA.Priority != 0 || gotA.RetryBase != 1 {
+		t.Fatalf("expected jobA back in queue with priority 0 and retry_base 1, got %+v", gotA)
+	}
+	if gotDep.Status != model.JobStatusQueued {
+		t.Fatalf("downstream dependent must stay queued across requeue, got %+v", gotDep)
+	}
+	notifs, _ := st.ListNotificationLogs(ctx, store.NotificationFilter{})
+	if len(notifs) != 0 {
+		t.Fatalf("expected no notification on requeue, got %+v", notifs)
+	}
+
+	// Once jobSame succeeds, jobA (P0) must still run before jobLow (P-10).
+	fw.mu.Lock()
+	sameExec := gotSame.ExecutionID
+	fw.running = nil
+	fw.completed = append(fw.completed, model.WorkerExecSummary{
+		ExecutionID: sameExec,
+		JobID:       jobSame.ID,
+		ExitCode:    new(0),
+		StartedAt:   model.NowUnix() - 1,
+		FinishedAt:  model.NowUnix(),
+	})
+	fw.mu.Unlock()
+	c.Tick(ctx)
+
+	gotA, _ = st.GetJob(ctx, jobA.ID)
+	gotLow, _ := st.GetJob(ctx, jobLow.ID)
+	if gotA.Status != model.JobStatusRunning || gotA.Attempt != 2 {
+		t.Fatalf("expected jobA (P0) to resume attempt 2 before jobLow (P-10), got %+v", gotA)
+	}
+	if gotLow.Status != model.JobStatusQueued {
+		t.Fatalf("expected jobLow still queued, got %+v", gotLow)
+	}
+}
+
+func TestRequeueRespectsPausedBatchAndCancelOverride(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "controller.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	c := New(Config{DataDir: dir}, st, nil, nil, nil)
+	defer c.notify.Close()
+	api := httptest.NewServer(c.Handler())
+	defer api.Close()
+
+	node := &model.Node{ID: "n1", Kind: model.NodeKindLocal, DataDir: dir, Enabled: true, Status: model.NodeStatusOnline}
+	if err := st.CreateNode(ctx, node); err != nil {
+		t.Fatal(err)
+	}
+	fw := &restartFakeWorker{storageID: "stor-local"}
+	c.transport.RegisterDirect(node, fw)
+
+	if err := st.CreateBatch(ctx, &model.Batch{ID: "b1"}); err != nil {
+		t.Fatal(err)
+	}
+	job := &model.Job{ID: "j1", BatchID: "b1", Name: "run", Command: []string{"true"}}
+	if err := st.CreateJob(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := doJSONReq(t, http.MethodPost, api.URL+"/api/jobs/j1/requeue", nil); code != http.StatusConflict {
+		t.Fatalf("expected 409 for already-queued job, got %d", code)
+	}
+
+	c.Tick(ctx)
+	if _, err := st.SetBatchPaused(ctx, "b1", true); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := st.GetJob(ctx, job.ID)
+	exec1 := got.ExecutionID
+
+	if code, body := doJSONReq(t, http.MethodPost, api.URL+"/api/jobs/j1/requeue", nil); code != http.StatusAccepted {
+		t.Fatalf("requeue failed: %d %s", code, body)
+	}
+	fw.completeCancelled(exec1)
+	c.Tick(ctx)
+
+	got, _ = st.GetJob(ctx, job.ID)
+	if got.Status != model.JobStatusQueued || got.ExecutionID != "" {
+		t.Fatalf("requeued job in paused batch must remain queued, got %+v", got)
+	}
+
+	// Resume batch, let attempt 2 start, request requeue then override with cancel.
+	if _, err := st.SetBatchPaused(ctx, "b1", false); err != nil {
+		t.Fatal(err)
+	}
+	c.Tick(ctx)
+	got, _ = st.GetJob(ctx, job.ID)
+	exec2 := got.ExecutionID
+	if code, _ := doJSONReq(t, http.MethodPost, api.URL+"/api/jobs/j1/requeue", nil); code != http.StatusAccepted {
+		t.Fatalf("requeue attempt 2 failed: %d", code)
+	}
+	if code, _ := doJSONReq(t, http.MethodPost, api.URL+"/api/jobs/j1/cancel", nil); code != http.StatusAccepted {
+		t.Fatalf("cancel override failed: %d", code)
+	}
+	fw.completeCancelled(exec2)
+	c.Tick(ctx)
+
+	got, _ = st.GetJob(ctx, job.ID)
+	if got.Status != model.JobStatusCancelled {
+		t.Fatalf("expected cancel to override pending requeue, got %+v", got)
+	}
+}

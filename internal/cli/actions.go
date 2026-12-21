@@ -69,6 +69,26 @@ func cmdCancel(args []string, stdout, stderr io.Writer) error {
 	return postJobAction(client, id, "cancel", body, stdout)
 }
 
+func cmdRequeue(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("requeue", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() {
+		fmt.Fprintln(stderr, "Usage: tarmac requeue <job_id>")
+		fmt.Fprintln(stderr, "Stop an active job and return it to the queue so higher- or equal-priority queued jobs can run first.")
+		fs.PrintDefaults()
+	}
+	address := fs.String("address", "", "Controller URL")
+	fs.StringVar(address, "a", "", "Shorthand for --address")
+	pos, err := parseFlagsInterleaved(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 || strings.TrimSpace(pos[0]) == "" {
+		return fmt.Errorf("usage: tarmac requeue <job_id>")
+	}
+	return postJobAction(newAPIClient(*address), pos[0], "requeue", nil, stdout)
+}
+
 func cmdRestart(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("restart", flag.ContinueOnError)
 	fs.SetOutput(stderr)

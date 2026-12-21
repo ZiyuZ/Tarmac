@@ -85,9 +85,7 @@ func (c *Controller) reserveJob(ctx context.Context, candidate *model.Job, plan 
 	if err := c.store.UpdateJob(ctx, job); err != nil {
 		return nil, err
 	}
-	if plan.restarting {
-		c.clearRestart(job.ID)
-	}
+	c.clearRestart(job.ID)
 	c.publishJob(job)
 	return job, nil
 }

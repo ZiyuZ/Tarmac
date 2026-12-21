@@ -61,7 +61,7 @@ export function BatchJobRow({
         {/* Keep whole groups together. When the row wraps to two lines, live telemetry uses the full second row while stage and ETA stay aligned with the action buttons on row 1. */}
         <div className={`flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 ${running ? '@max-[680px]/runtime:contents' : ''}`}>
           <div className="flex min-w-0 max-w-full items-center gap-2">
-            <JobStatusBadge status={job.status} position={position} restarting={job.restarting} />
+            <JobStatusBadge status={job.status} position={position} restarting={job.restarting} requeuing={job.requeuing} />
             <button type="button" aria-current={isSelected || undefined}
               disabled={selection.working}
               aria-pressed={!batch.purge_pending ? selection.ids?.has(job.id) : undefined}

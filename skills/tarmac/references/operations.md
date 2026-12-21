@@ -19,6 +19,7 @@ Check that the target node is enabled, online, unpaused, and has enough free dis
 ```bash
 tarmac cancel <job_id>
 tarmac cancel --batch [--archive] <batch_id>        # cancel remaining jobs, optionally archive
+tarmac requeue <job_id>                             # stop active job and return to queue (yield to waiting jobs)
 tarmac restart <job_id>                             # stop active job, re-sync latest code, restart immediately without re-queuing
 tarmac retry <job_id>                               # terminal jobs only
 tarmac reorder --front <job_id>                     # one job across all batches

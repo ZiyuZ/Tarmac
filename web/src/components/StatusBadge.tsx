@@ -26,13 +26,21 @@ export function StatusDot({ status }: { status: JobStatus }) {
   );
 }
 
-export function JobStatusBadge({ status, position, restarting }: { status: JobStatus; position?: number; restarting?: boolean }) {
+export function JobStatusBadge({ status, position, restarting, requeuing }: { status: JobStatus; position?: number; restarting?: boolean; requeuing?: boolean }) {
   const { t } = useI18n();
   if (restarting) {
     return (
       <Badge variant="sky">
         <span className="h-1.5 w-1.5 rounded-full bg-sky-500 animate-pulse" />
         {t.status.restarting}
+      </Badge>
+    );
+  }
+  if (requeuing) {
+    return (
+      <Badge variant="warning">
+        <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" />
+        {t.status.requeuing}
       </Badge>
     );
   }

@@ -290,6 +290,7 @@ type Job struct {
 	Priority         int               `json:"priority"`
 	Status           JobStatus         `json:"status"`
 	Restarting       bool              `json:"restarting,omitempty"`
+	Requeuing        bool              `json:"requeuing,omitempty"`
 	SilentCancel     bool              `json:"-"`
 	QueueReasons     []QueueReason     `json:"queue_reasons,omitempty"`
 	AssignedNode     string            `json:"assigned_node,omitempty"`

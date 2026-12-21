@@ -1,7 +1,7 @@
 import type { EnvPair, Job, JobConfig, JobPatch } from './types';
 
 export function canEditJob(job: Job) {
-  return job.status === 'failed' || (job.status === 'queued' && !job.execution_id && !job.assigned_node && !job.restarting);
+  return job.status === 'failed' || (job.status === 'queued' && !job.execution_id && !job.assigned_node && !job.restarting && !job.requeuing);
 }
 
 export function editConflict(original: Job, live: Job) {

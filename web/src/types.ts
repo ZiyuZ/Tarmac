@@ -220,6 +220,7 @@ export interface Job extends Omit<JobConfig, 'node'> {
   priority: number;
   status: JobStatus;
   restarting?: boolean;
+  requeuing?: boolean;
   queue_reasons?: { code: string; node?: string; detail?: string }[];
   assigned_node?: string;
   assigned_gpus: string[];

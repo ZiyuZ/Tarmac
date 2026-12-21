@@ -212,6 +212,11 @@ export const api = {
       `/api/jobs/${encodeURIComponent(id)}/cancel`,
       { method: 'POST', body: JSON.stringify({ source: 'web' }) },
     ),
+  requeueJob: (id: string) =>
+    request<{ id: string; job_id: string; status: string }>(
+      `/api/jobs/${encodeURIComponent(id)}/requeue`,
+      { method: 'POST' },
+    ),
   restartJob: (id: string) =>
     request<{ id: string; job_id: string; status: string }>(
       `/api/jobs/${encodeURIComponent(id)}/restart`,
