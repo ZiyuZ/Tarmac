@@ -65,6 +65,7 @@ tarmac settings --auto-archive-hours 72             # 0 (off), 24, 72, 168
 tarmac settings --auto-purge-days 0                 # 0 (off), 7, 30, 90
 tarmac settings --cancel-grace-seconds 5            # 1–120
 tarmac settings --external-gpu-busy-percent 50      # 0 (off) or 1–100
+tarmac settings --restrict-writes=true              # Linux Landlock: allow writes only to output, temp, and managed resource dirs
 tarmac settings --sample-interval 30                # 5, 10, 30, 60
 tarmac settings --usage-retention-hours 72          # 1–168
 ```

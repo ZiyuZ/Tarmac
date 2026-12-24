@@ -437,6 +437,7 @@ export interface SystemSettings {
   notify_ttl_minutes: number;
   default_notify_debounce_sec: number;
   artifact_max_mb: number;
+  restrict_writes: boolean;
 }
 
 export interface StorageJob {

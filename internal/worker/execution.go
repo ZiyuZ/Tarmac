@@ -224,11 +224,6 @@ func (s *Server) startExecutionLocked(ex *execution) (*os.File, error) {
 	if info, err := os.Stat(ex.metricsPath); err == nil {
 		ex.metricsStart = info.Size()
 	}
-	cmd := buildSubprocessCmd(req.Command)
-	if req.WorkDir != "" {
-		cmd.Dir = req.WorkDir
-	}
-	configureProcessGroup(cmd)
 	tmpDir, err := s.prepareTmpDir(ex.owner)
 	if err != nil {
 		_ = logFile.Close()
@@ -236,6 +231,16 @@ func (s *Server) startExecutionLocked(ex *execution) (*os.File, error) {
 		return nil, fmt.Errorf("prepare tmp dir: %w", err)
 	}
 	ex.tmpDir = tmpDir
+	var runtimeCacheDir string
+	if req.RestrictWrites {
+		runtimeCacheDir, err = s.prepareRuntimeCacheDir(ex.owner)
+		if err != nil {
+			ex.cleanupTmp()
+			_ = logFile.Close()
+			releaseLockFile(lockFile)
+			return nil, fmt.Errorf("prepare runtime cache dir: %w", err)
+		}
+	}
 	if req.InjectPython {
 		dir, err := preparePython()
 		if err != nil {
@@ -246,7 +251,16 @@ func (s *Server) startExecutionLocked(ex *execution) (*os.File, error) {
 		}
 		ex.pythonDir = dir
 	}
-	cmd.Env = buildEnv(req, s.listenAddr, ex.pythonDir, ex.tmpDir, ex.reportToken)
+	var writableDirs []string
+	if req.RestrictWrites {
+		writableDirs = collectWritableDirs(req, ex.tmpDir, runtimeCacheDir)
+	}
+	cmd := buildJobCmd(req, writableDirs)
+	if req.WorkDir != "" {
+		cmd.Dir = req.WorkDir
+	}
+	configureProcessGroup(cmd)
+	cmd.Env = buildEnv(req, s.listenAddr, ex.pythonDir, ex.tmpDir, runtimeCacheDir, ex.reportToken)
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 

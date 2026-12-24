@@ -48,6 +48,66 @@ func (s *Server) prepareTmpDir(owner string) (string, error) {
 	return os.MkdirTemp(root, "exec-*")
 }
 
+func (s *Server) prepareRuntimeCacheDir(owner string) (string, error) {
+	base := s.cfg.DataDir
+	if owner != "" {
+		base = filepath.Join(base, "owners", owner)
+	}
+	root := filepath.Join(base, "cache", "runtime")
+	for _, sub := range []string{"triton", "cuda", "inductor"} {
+		if err := os.MkdirAll(filepath.Join(root, sub), 0o700); err != nil {
+			return "", err
+		}
+	}
+	return root, nil
+}
+
+func collectWritableDirs(req model.WorkerExecRequest, tmpDir, runtimeCacheDir string) []string {
+	dirs := []string{
+		req.OutputDir,
+		req.ArtifactsDir,
+		tmpDir,
+		runtimeCacheDir,
+		req.Env["TARMAC_PROJECT_RESOURCES_DIR"],
+		req.Env["TARMAC_RESOURCES_DIR"],
+	}
+	// Allow uv / Python virtualenv directories when present so `uv run` works out of the box.
+	if req.WorkDir != "" {
+		venvDir := filepath.Join(req.WorkDir, ".venv")
+		if info, err := os.Stat(venvDir); err == nil && info.IsDir() {
+			dirs = append(dirs, venvDir)
+		}
+	}
+	uvCache := req.Env["UV_CACHE_DIR"]
+	if uvCache == "" {
+		uvCache = os.Getenv("UV_CACHE_DIR")
+	}
+	if uvCache == "" {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			uvCache = filepath.Join(home, ".cache", "uv")
+		}
+	}
+	if uvCache != "" {
+		if info, err := os.Stat(uvCache); err == nil && info.IsDir() {
+			dirs = append(dirs, uvCache)
+		}
+	}
+	out := make([]string, 0, len(dirs))
+	seen := make(map[string]struct{}, len(dirs))
+	for _, d := range dirs {
+		if d == "" {
+			continue
+		}
+		clean := filepath.Clean(d)
+		if _, ok := seen[clean]; ok {
+			continue
+		}
+		seen[clean] = struct{}{}
+		out = append(out, clean)
+	}
+	return out
+}
+
 func (ex *execution) cleanupTmp() {
 	if ex.tmpDir != "" {
 		_ = os.RemoveAll(ex.tmpDir)
@@ -62,7 +122,7 @@ func randomReportToken() string {
 	return hex.EncodeToString(b[:])
 }
 
-func buildEnv(req model.WorkerExecRequest, listenAddr, pythonDir, tmpDir, reportToken string) []string {
+func buildEnv(req model.WorkerExecRequest, listenAddr, pythonDir, tmpDir, runtimeCacheDir, reportToken string) []string {
 	envMap := make(map[string]string)
 	for _, entry := range os.Environ() {
 		if k, v, ok := strings.Cut(entry, "="); ok {
@@ -70,8 +130,21 @@ func buildEnv(req model.WorkerExecRequest, listenAddr, pythonDir, tmpDir, report
 		}
 	}
 
-	// Default PYTHONUNBUFFERED=1 (user env can override).
+	// Default PYTHONUNBUFFERED=1 and keep implicit temp/bytecode/matplotlib caches
+	// inside Tarmac's auto-cleaned tmpDir (user/job env can still override).
 	envMap["PYTHONUNBUFFERED"] = "1"
+	if tmpDir != "" {
+		envMap["TMPDIR"] = tmpDir
+		envMap["TEMP"] = tmpDir
+		envMap["TMP"] = tmpDir
+		envMap["PYTHONPYCACHEPREFIX"] = filepath.Join(tmpDir, "pycache")
+		envMap["MPLCONFIGDIR"] = filepath.Join(tmpDir, "matplotlib")
+	}
+	if runtimeCacheDir != "" {
+		envMap["TRITON_CACHE_DIR"] = filepath.Join(runtimeCacheDir, "triton")
+		envMap["CUDA_CACHE_PATH"] = filepath.Join(runtimeCacheDir, "cuda")
+		envMap["TORCHINDUCTOR_CACHE_DIR"] = filepath.Join(runtimeCacheDir, "inductor")
+	}
 	for k, v := range req.Env {
 		envMap[k] = v
 	}

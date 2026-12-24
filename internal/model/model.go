@@ -193,6 +193,7 @@ type Settings struct {
 	CancelGraceSeconds       int    `json:"cancel_grace_seconds"`
 	ExternalGPUBusyPercent   int    `json:"external_gpu_busy_percent"`
 	ArtifactMaxMB            int    `json:"artifact_max_mb"`
+	RestrictWrites           bool   `json:"restrict_writes"`
 
 	UI UISettings `json:"ui"`
 }
@@ -538,6 +539,7 @@ type WorkerExecRequest struct {
 	Project                 string             `json:"project,omitempty"`
 	StorageID               string             `json:"storage_id"`
 	InjectPython            bool               `json:"inject_python,omitempty"`
+	RestrictWrites          bool               `json:"restrict_writes,omitempty"`
 
 	ExecutionID  string            `json:"execution_id"`
 	JobID        string            `json:"job_id"`

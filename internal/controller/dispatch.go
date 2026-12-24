@@ -229,8 +229,10 @@ func (c *Controller) dispatchJob(ctx context.Context, candidate *model.Job, plan
 
 	depOutputs := c.resolveDepOutputs(ctx, job, node.ID)
 
+	settings := c.getSettings()
 	request := model.WorkerExecRequest{
-		ReportSignificantDigits: c.getSettings().ReportSignificantDigits,
+		ReportSignificantDigits: settings.ReportSignificantDigits,
+		RestrictWrites:          settings.RestrictWrites,
 
 		ResourceRoot: node.ResourceRoot,
 		Project:      plan.project,

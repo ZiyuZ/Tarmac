@@ -27,6 +27,7 @@ func defaultSettings() model.Settings {
 		CancelGraceSeconds:       5,
 		ExternalGPUBusyPercent:   gpu.DefaultExternalBusyPercent,
 		ArtifactMaxMB:            100,
+		RestrictWrites:           false,
 	}
 }
 
@@ -96,6 +97,9 @@ func loadSettings(st *store.Store) model.Settings {
 			cfg.ArtifactMaxMB = v
 		}
 	}
+	if v, err := strconv.ParseBool(kv["restrict_writes"]); err == nil {
+		cfg.RestrictWrites = v
+	}
 	return cfg
 }
 
@@ -146,6 +150,7 @@ func (c *Controller) handleUpdateSettings(w http.ResponseWriter, r *http.Request
 		CancelGraceSeconds       *int    `json:"cancel_grace_seconds"`
 		ExternalGPUBusyPercent   *int    `json:"external_gpu_busy_percent"`
 		ArtifactMaxMB            *int    `json:"artifact_max_mb"`
+		RestrictWrites           *bool   `json:"restrict_writes"`
 
 		UI json.RawMessage `json:"ui"`
 	}
@@ -259,6 +264,10 @@ func (c *Controller) handleUpdateSettings(w http.ResponseWriter, r *http.Request
 		}
 		cur.ExternalGPUBusyPercent = *req.ExternalGPUBusyPercent
 		changes["external_gpu_busy_percent"] = strconv.Itoa(cur.ExternalGPUBusyPercent)
+	}
+	if req.RestrictWrites != nil {
+		cur.RestrictWrites = *req.RestrictWrites
+		changes["restrict_writes"] = strconv.FormatBool(cur.RestrictWrites)
 	}
 	if req.ArtifactMaxMB != nil {
 		if *req.ArtifactMaxMB < 1 || *req.ArtifactMaxMB > 2048 {

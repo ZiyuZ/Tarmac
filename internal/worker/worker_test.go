@@ -880,7 +880,7 @@ func TestLocalReportAddress(t *testing.T) {
 		"[::]:7701":      "[::1]:7701",
 		"192.0.2.1:7701": "192.0.2.1:7701",
 	} {
-		env := buildEnv(model.WorkerExecRequest{ExecutionID: "sample"}, bind, "", "", "tok123")
+		env := buildEnv(model.WorkerExecRequest{ExecutionID: "sample"}, bind, "", "", "", "tok123")
 		want := "TARMAC_REPORT_URL=http://" + dest + "/report/sample?token=tok123"
 		if !slices.Contains(env, want) {
 			t.Errorf("bind %q missing %q", bind, want)

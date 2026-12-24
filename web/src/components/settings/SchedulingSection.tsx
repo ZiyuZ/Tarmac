@@ -3,6 +3,7 @@ import { interpolate, useI18n } from '../../i18n';
 import type { BatchFailurePolicy, SystemSettings } from '../../types';
 import type { SectionKey, UpdateSetting } from '../../hooks/useSystemSettings';
 import { Card } from '../ui/card';
+import { Switch } from '../ui/switch';
 import { Tabs, TabsList, TabsTrigger } from '../ui/tabs';
 import { NumericStepper, UnitNumberInput } from './inputs';
 import { SavedPill, SectionHeader, SettingRow } from './shared';
@@ -86,6 +87,19 @@ export function SchedulingSection({ settings, disabled, saved, update }: Props) 
           unit="%"
           disabled={disabled}
           onCommit={(v) => update('scheduling', 'external_gpu_busy_percent', v)}
+        />
+      </SettingRow>
+
+      <SettingRow
+        label={t.settings.restrictWritesLabel}
+        desc={t.settings.restrictWritesDesc}
+        tip={t.settings.restrictWritesTip}
+      >
+        <Switch
+          aria-label={t.settings.restrictWritesLabel}
+          checked={settings.restrict_writes}
+          disabled={disabled}
+          onCheckedChange={(value) => update('scheduling', 'restrict_writes', value)}
         />
       </SettingRow>
     </Card>

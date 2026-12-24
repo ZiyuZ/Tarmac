@@ -26,6 +26,7 @@ func cmdSettings(args []string, stdout, stderr io.Writer) error {
 	autoPurge := fs.Int("auto-purge-days", 0, "Auto-delete archived batches after days (0=off, 7, 30, 90)")
 	cancelGrace := fs.Int("cancel-grace-seconds", 0, "Grace period in seconds before SIGKILL on cancel (1–120)")
 	externalGPU := fs.Int("external-gpu-busy-percent", 0, "External GPU VRAM busy threshold percent (0=off, 1–100)")
+	restrictWrites := fs.Bool("restrict-writes", false, "Restrict Linux job writes to output, temp, and resource directories (true|false)")
 	sampleInterval := fs.Int("sample-interval", 0, "Resource sampling interval in seconds (5, 10, 30, 60)")
 	usageRetention := fs.Int("usage-retention-hours", 0, "Node usage history retention in hours (1–168)")
 
@@ -63,6 +64,8 @@ func cmdSettings(args []string, stdout, stderr io.Writer) error {
 			patch["cancel_grace_seconds"] = *cancelGrace
 		case "external-gpu-busy-percent":
 			patch["external_gpu_busy_percent"] = *externalGPU
+		case "restrict-writes":
+			patch["restrict_writes"] = *restrictWrites
 		case "sample-interval":
 			patch["sample_interval_sec"] = *sampleInterval
 		case "usage-retention-hours":
