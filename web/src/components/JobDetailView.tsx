@@ -12,7 +12,7 @@ import { RestartJobButton } from './RestartJobButton';
 import { JobActivity } from './JobActivity';
 import { TemporaryBadge } from './TemporaryBadge';
 import type { Batch, Job, JobAttempt, Node } from '../types';
-import { canCancelJob, canRestartJob, isOOMOrSigkill, isTerminalStatus } from '../utils';
+import { canCancelJob, canRestartJob, isOOMOrSigkill, isTerminalStatus, isWriteRestricted } from '../utils';
 import { useJobLogs, useJobMetrics } from '../hooks/useJobData';
 import { FilesPanel } from './job-detail/FilesPanel';
 import { allLogs } from '../logViewer';
@@ -85,6 +85,7 @@ export function JobDetailView({ job, nodes, batch, connected, onClose, onCopyJob
   const [metricSlot, setMetricSlot] = useState<HTMLDivElement | null>(null);
 
   const oom = isOOMOrSigkill(job);
+  const writeRestricted = isWriteRestricted(job);
 
   useEffect(() => {
     if (tab === 'messages' && messageEntries.length === 0) {
@@ -194,7 +195,7 @@ export function JobDetailView({ job, nodes, batch, connected, onClose, onCopyJob
         )}
       </div>
 
-      {/* Failure / OOM Banner */}
+      {/* Failure / OOM / Write Restriction Banner */}
       {(job.failure_reason || oom) && (
         <div
           className={`flex shrink-0 items-start gap-2.5 border-b border-[var(--border-hairline)] px-3 py-2 @min-[520px]:px-4 text-xs ${
@@ -204,15 +205,29 @@ export function JobDetailView({ job, nodes, batch, connected, onClose, onCopyJob
           }`}
         >
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-          <div className="min-w-0">
-            {oom && (
-              <span className="mr-2 rounded bg-[var(--critical-bg)] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--critical-text)]">
-                {t.jobDetail.oomBanner}
+          <div className="min-w-0 space-y-1">
+            <div>
+              {oom && (
+                <span className="mr-2 rounded bg-[var(--critical-bg)] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--critical-text)]">
+                  {t.jobDetail.oomBanner}
+                </span>
+              )}
+              {writeRestricted && (
+                <span className="mr-2 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-[var(--warning-text)]">
+                  {t.jobDetail.writeRestrictedBanner}
+                </span>
+              )}
+              <span className="font-mono break-all">
+                {oom || writeRestricted
+                  ? (job.exit_code !== undefined ? `${t.jobDetail.exitCode} ${job.exit_code}` : job.failure_reason)
+                  : job.failure_reason}
               </span>
+            </div>
+            {writeRestricted && (
+              <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                {t.jobDetail.writeRestrictedHint}
+              </p>
             )}
-            <span className="font-mono break-all">
-              {oom ? `${t.jobDetail.exitCode} ${job.exit_code}` : job.failure_reason}
-            </span>
           </div>
         </div>
       )}

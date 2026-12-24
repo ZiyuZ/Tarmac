@@ -210,4 +210,31 @@ func TestLandlockBlocksEscapesAndCustomPath(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(outsideDir, "via-venv.txt")); !os.IsNotExist(err) {
 		t.Fatalf(".venv symlink escape succeeded: %s exists", escapeViaVenv)
 	}
+
+	// Verify a failing blocked write sets WriteRestricted=true on the worker summary.
+	failReq := model.WorkerExecRequest{
+		StorageID:      srv.storageID(""),
+		ExecutionID:    "exec-escape-fail",
+		JobID:          "job-escape-fail",
+		BatchID:        "batch-escape",
+		JobName:        "escape-fail",
+		Project:        "escape-proj",
+		RestrictWrites: true,
+		WorkDir:        "workspaces/escape-proj",
+		OutputDir:      "jobs/batch-escape/job-escape-fail",
+		Command:        []string{`echo bad > "$WORK_LEAK"`},
+		Env:            map[string]string{"WORK_LEAK": filepath.Join(workDir, "blocked.txt")},
+	}
+	resp2 := doAuthReq(t, http.MethodPost, baseURL+"/exec", tok, failReq)
+	resp2.Body.Close()
+	if resp2.StatusCode != http.StatusCreated {
+		t.Fatalf("POST /exec fail case status = %d, want 201", resp2.StatusCode)
+	}
+	failSummary := waitExecCompleted(t, baseURL, tok, "exec-escape-fail")
+	if failSummary.ExitCode == nil || *failSummary.ExitCode == 0 {
+		t.Fatalf("expected non-zero exit code, got %+v", failSummary)
+	}
+	if !failSummary.WriteRestricted {
+		t.Fatalf("expected WriteRestricted=true on permission-denied failure, got %+v", failSummary)
+	}
 }

@@ -87,6 +87,10 @@ export function isOOMOrSigkill(job: Job): boolean {
   return job.status === 'failed' && job.exit_code === 137;
 }
 
+export function isWriteRestricted(job: Job): boolean {
+  return job.status === 'failed' && Boolean(job.failure_reason?.includes('write restricted:'));
+}
+
 // Strip ANSI escape codes and process carriage returns (\r) cleanly for tqdm/rich progress bars.
 // eslint-disable-next-line no-control-regex
 const ANSI_REGEX = /[\u001b\u009b][[()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-ORZcf-nqry=><~]|\x1b\][^\x07]*(?:\x07|\x1b\\)/g;

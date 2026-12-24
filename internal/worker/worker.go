@@ -395,6 +395,7 @@ func (ex *execution) summaryLocked() model.WorkerExecSummary {
 		s.ExitCode = &code
 		s.Signal = ex.exitInfo.Signal
 		s.OOMSuspect = ex.exitInfo.OOMSuspected
+		s.WriteRestricted = ex.exitInfo.WriteRestricted
 		s.Cancelled = ex.exitInfo.Cancelled
 	}
 	return s

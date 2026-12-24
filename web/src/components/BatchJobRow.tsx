@@ -4,7 +4,7 @@ import { api } from '../api';
 import { interpolate, useI18n } from '../i18n';
 import { stageEta, stageView } from '../stageProgress';
 import type { Batch, Job, Node } from '../types';
-import { canCancelJob, canRestartJob, isOOMOrSigkill, isTerminalStatus } from '../utils';
+import { canCancelJob, canRestartJob, isOOMOrSigkill, isTerminalStatus, isWriteRestricted } from '../utils';
 import { queueWarnings } from './analytics/queue';
 import { CancelJobButton } from './CancelJobButton';
 import { JobActionsMenu } from './JobActionsMenu';
@@ -42,6 +42,7 @@ export function BatchJobRow({
 }: BatchJobRowProps) {
   const { t } = useI18n();
   const oom = isOOMOrSigkill(job);
+  const writeRestricted = isWriteRestricted(job);
   const running = job.status === 'running';
   const stage = running ? stageView(job.progress) : undefined;
   const eta = running ? stageEta(job.progress, etaNow, connected) : undefined;
@@ -80,6 +81,12 @@ export function BatchJobRow({
                 <span className="@max-[420px]:sr-only">{t.batches.oomBadge}</span>
               </Badge>
             )}
+            {writeRestricted && (
+              <Badge variant="warning" className="shrink-0 rounded px-1.5 py-0 text-[10px] @max-[420px]:px-1">
+                <AlertTriangle className="h-3 w-3" />
+                <span className="@max-[420px]:sr-only">{t.batches.writeRestrictedBadge}</span>
+              </Badge>
+            )}
             {job.attempt > 1 && (
               <Badge variant="warning" className="shrink-0 rounded px-1.5 py-0 font-mono text-[10px] tabular-nums @max-[480px]:hidden">
                 {interpolate(t.batches.retryCount, {
@@ -97,7 +104,11 @@ export function BatchJobRow({
               <span className="truncate">{t.jobDetail.exitCode} {job.exit_code}</span>
             ) : job.status === 'failed' && job.failure_reason ? (
               <span className="truncate text-[var(--danger-text)]/90">
-                {oom ? `${t.jobDetail.exitCode} ${job.exit_code}` : job.failure_reason}
+                {oom
+                  ? `${t.jobDetail.exitCode} ${job.exit_code}`
+                  : writeRestricted
+                    ? t.batches.writeRestrictedReason
+                    : job.failure_reason}
               </span>
             ) : null}
             {stage && (

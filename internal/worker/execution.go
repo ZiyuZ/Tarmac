@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"github.com/ZiyuZ/Tarmac/internal/model"
 )
@@ -366,14 +367,16 @@ func (s *Server) waitExecution(ex *execution, logFile *os.File) {
 	ex.mu.Lock()
 	cancelled := ex.cancelled
 	oomSuspected := isOOMExit(cancelled, exitCode, sigName)
+	writeRestricted := ex.req.RestrictWrites && !cancelled && !oomSuspected && exitCode != 0 && logHasPermissionDenied(ex.logPath)
 	info := &model.WorkerExitInfo{
-		ExecutionID:  ex.req.ExecutionID,
-		ExitCode:     exitCode,
-		Signal:       sigName,
-		OOMSuspected: oomSuspected,
-		Cancelled:    cancelled,
-		Error:        errMsg,
-		FinishedAt:   finishedAt,
+		ExecutionID:     ex.req.ExecutionID,
+		ExitCode:        exitCode,
+		Signal:          sigName,
+		OOMSuspected:    oomSuspected,
+		WriteRestricted: writeRestricted,
+		Cancelled:       cancelled,
+		Error:           errMsg,
+		FinishedAt:      finishedAt,
 	}
 	ex.exitInfo = info
 	ex.finishedAt = finishedAt
@@ -391,4 +394,30 @@ func (s *Server) waitExecution(ex *execution, logFile *os.File) {
 	ex.mu.Unlock()
 
 	s.drainQueue()
+}
+
+// logHasPermissionDenied scans the tail of the job log for permission-denied
+// errors typical of a Landlock write-restriction block.
+func logHasPermissionDenied(logPath string) bool {
+	f, err := os.Open(logPath)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || info.Size() == 0 {
+		return false
+	}
+	const maxTail = 32 * 1024
+	start := info.Size() - maxTail
+	if start < 0 {
+		start = 0
+	}
+	buf := make([]byte, info.Size()-start)
+	n, err := f.ReadAt(buf, start)
+	if n == 0 && err != nil {
+		return false
+	}
+	lower := strings.ToLower(string(buf[:n]))
+	return strings.Contains(lower, "permission denied") || strings.Contains(lower, "read-only file system")
 }

@@ -28,14 +28,16 @@ type JobSummary struct {
 	Status       model.JobStatus `json:"status"`
 	Attempt      int             `json:"attempt"`
 	ExecutionID  string          `json:"execution_id"`
-	AssignedNode string          `json:"assigned_node,omitempty"`
-	ExitCode     *int            `json:"exit_code,omitempty"`
+	AssignedNode    string          `json:"assigned_node,omitempty"`
+	ExitCode        *int            `json:"exit_code,omitempty"`
+	WriteRestricted bool            `json:"write_restricted,omitempty"`
 }
 
 func summarize(job *model.Job) JobSummary {
 	s := JobSummary{
 		ID: job.ID, Name: job.Name, Status: job.Status, Attempt: job.Attempt,
 		ExecutionID: job.ExecutionID, AssignedNode: job.AssignedNode,
+		WriteRestricted: job.Status == model.JobStatusFailed && model.IsWriteRestrictedFailure(job.FailureReason),
 	}
 	if job.ExitCode != nil {
 		s.ExitCode = new(*job.ExitCode)
@@ -178,10 +180,14 @@ func (e *Engine) sendJob(ctx context.Context, batch *model.Batch, job *model.Job
 	if job.Attempt > 1 {
 		msg += fmt.Sprintf(" attempt %d", job.Attempt)
 	}
+	summary := summarize(job)
 	if job.Status == model.JobStatusFailed {
 		msg += " failed"
 		if job.ExitCode != nil {
 			msg += fmt.Sprintf(" (exit code %d)", *job.ExitCode)
+		}
+		if summary.WriteRestricted {
+			msg += fmt.Sprintf(" (%s)", model.WriteRestrictedReason)
 		}
 	} else {
 		msg += fmt.Sprintf(" finished: %s", job.Status)
@@ -191,7 +197,7 @@ func (e *Engine) sendJob(ctx context.Context, batch *model.Batch, job *model.Job
 	}
 	e.send(ctx, batch, Payload{
 		EventType:     "job_done",
-		Jobs:          []JobSummary{summarize(job)},
+		Jobs:          []JobSummary{summary},
 		Timestamp:     job.FinishedAt,
 		Message:       msg,
 		BatchComplete: last,
@@ -292,10 +298,25 @@ func (e *Engine) send(ctx context.Context, batch *model.Batch, p Payload) {
 		if len(p.Jobs) == 1 && p.Jobs[0].Attempt > 1 {
 			p.Message += fmt.Sprintf(" Job %s attempt %d.", p.Jobs[0].ID, p.Jobs[0].Attempt)
 		}
+		if hasWriteRestricted(p.Jobs) {
+			p.Message += fmt.Sprintf(" (%s)", model.WriteRestrictedReason)
+		}
 	} else if p.EventType == "failure_batch" {
 		p.Message = fmt.Sprintf("Batch %s: %d job(s) failed", batch.ID, len(p.Jobs))
+		if hasWriteRestricted(p.Jobs) {
+			p.Message += fmt.Sprintf(" (%s)", model.WriteRestrictedReason)
+		}
 	}
 	_ = e.deliverAndLog(ctx, name, p)
+}
+
+func hasWriteRestricted(jobs []JobSummary) bool {
+	for _, j := range jobs {
+		if j.WriteRestricted {
+			return true
+		}
+	}
+	return false
 }
 
 func (payload *Payload) countJobs() {

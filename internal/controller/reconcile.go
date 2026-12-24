@@ -295,6 +295,12 @@ func (c *Controller) reconcileCompletedExec(ctx context.Context, client transpor
 		job.FailureReason = "execution failed"
 		if exec.OOMSuspect {
 			job.FailureReason = "exit 137 (suspected OOM/SIGKILL)"
+		} else if exec.WriteRestricted {
+			if exec.ExitCode != nil {
+				job.FailureReason = fmt.Sprintf("exit %d (%s)", *exec.ExitCode, model.WriteRestrictedReason)
+			} else {
+				job.FailureReason = model.WriteRestrictedReason
+			}
 		} else if exec.ExitCode != nil {
 			job.FailureReason = fmt.Sprintf("exit %d", *exec.ExitCode)
 		}

@@ -506,8 +506,9 @@ type WorkerExecSummary struct {
 	FinishedAt    int64              `json:"finished_at,omitempty"`
 	ExitCode      *int               `json:"exit_code,omitempty"`
 	Signal        string             `json:"signal,omitempty"`
-	OOMSuspect    bool               `json:"oom_suspected,omitempty"`
-	Cancelled     bool               `json:"cancelled,omitempty"`
+	OOMSuspect      bool               `json:"oom_suspected,omitempty"`
+	WriteRestricted bool               `json:"write_restricted,omitempty"`
+	Cancelled       bool               `json:"cancelled,omitempty"`
 	OutputDir     string             `json:"output_dir"`
 }
 
@@ -598,13 +599,24 @@ type WorkerReportRequest struct {
 	Metrics    map[string]float64 `json:"metrics,omitempty"`
 }
 
+// WriteRestrictedReason is the canonical failure reason suffix emitted when a
+// job exits non-zero with a permission-denied error under write restriction.
+const WriteRestrictedReason = "write restricted: only output, temp, and managed resource dirs are writable"
+
+// IsWriteRestrictedFailure reports whether a failure reason indicates a job
+// failed due to Tarmac's write restriction sandbox.
+func IsWriteRestrictedFailure(reason string) bool {
+	return reason != "" && (reason == WriteRestrictedReason || strings.Contains(reason, "write restricted:"))
+}
+
 // WorkerExitInfo is persisted to exit.json upon subprocess completion.
 type WorkerExitInfo struct {
 	ExecutionID  string `json:"execution_id"`
 	ExitCode     int    `json:"exit_code"`
 	Signal       string `json:"signal,omitempty"`
-	OOMSuspected bool   `json:"oom_suspected"`
-	Cancelled    bool   `json:"cancelled"`
+	OOMSuspected    bool   `json:"oom_suspected"`
+	WriteRestricted bool   `json:"write_restricted,omitempty"`
+	Cancelled       bool   `json:"cancelled"`
 	Error        string `json:"error,omitempty"`
 	FinishedAt   int64  `json:"finished_at"`
 }

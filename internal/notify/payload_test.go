@@ -124,3 +124,54 @@ func TestDeliveryErrorsOmitReceiverSecrets(t *testing.T) {
 		})
 	}
 }
+
+func TestWriteRestrictedFailureExplainedInNotification(t *testing.T) {
+	st := openNotifyTestStore(t)
+	ctx := t.Context()
+	file := filepath.Join(t.TempDir(), "received")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+		}
+		if err := os.WriteFile(file, body, 0600); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer srv.Close()
+
+	n := &model.Notifier{Name: "receiver", Kind: model.NotifierKindWebhook, Enabled: true, Config: model.NotifierConfig{URL: srv.URL}}
+	if err := st.UpsertNotifier(ctx, n); err != nil {
+		t.Fatal(err)
+	}
+	batch := &model.Batch{ID: "batch", NotifyOn: model.NotifyFailureOnly, NotifierRef: n.Name}
+	if err := st.CreateBatch(ctx, batch); err != nil {
+		t.Fatal(err)
+	}
+	job := &model.Job{
+		ID: "j1", BatchID: batch.ID, Name: "train", Status: model.JobStatusFailed,
+		Command: []string{"python", "train.py"},
+		ExitCode: new(1), FailureReason: "exit 1 (" + model.WriteRestrictedReason + ")",
+	}
+	if err := st.CreateJob(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	e := NewEngine(st, nil)
+	defer e.Close()
+	e.OnJobTerminal(ctx, job)
+
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatalf("read delivered payload: %v", err)
+	}
+	var payload Payload
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		t.Fatalf("unmarshal payload: %v", err)
+	}
+	if !strings.Contains(payload.Message, model.WriteRestrictedReason) {
+		t.Fatalf("expected message to include write restriction reason, got %q", payload.Message)
+	}
+	if len(payload.Jobs) != 1 || !payload.Jobs[0].WriteRestricted {
+		t.Fatalf("expected JobSummary.WriteRestricted=true, got %+v", payload.Jobs)
+	}
+}
