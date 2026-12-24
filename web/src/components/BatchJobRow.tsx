@@ -58,7 +58,7 @@ export function BatchJobRow({
           onChange={() => selection.toggle([job])} />
       )}
       <div className="@container/runtime grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-0.5">
-        {/* Keep whole groups together. When the row wraps to two lines, live telemetry uses the full second row while stage and ETA stay aligned with the action buttons on row 1. */}
+        {/* Keep whole groups together. At medium widths telemetry drops to row 2 while stage stays with the actions; on narrow viewports stage also moves to row 2 so row 1 keeps room for status, name, and actions without overlap. */}
         <div className={`flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 ${running ? '@max-[680px]/runtime:contents' : ''}`}>
           <div className="flex min-w-0 max-w-full items-center gap-2">
             <JobStatusBadge status={job.status} position={position} restarting={job.restarting} requeuing={job.requeuing} />
@@ -88,7 +88,7 @@ export function BatchJobRow({
             )}
           </div>
 
-          <div className="col-span-full flex min-w-0 max-w-full flex-auto items-center gap-1.5 text-[11px] text-[var(--text-muted)] empty:hidden">
+          <div className="col-span-full flex min-w-0 max-w-full flex-auto flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] text-[var(--text-muted)] empty:hidden">
             <JobActivity job={job} node={node} connected={connected} />
             {queueWarning ? (
               <span className="truncate text-[var(--warning-text)]">{queueWarning}</span>
@@ -99,19 +99,27 @@ export function BatchJobRow({
                 {oom ? `${t.jobDetail.exitCode} ${job.exit_code}` : job.failure_reason}
               </span>
             ) : null}
+            {stage && (
+              <div className="relative ml-auto flex min-w-0 max-w-full items-center gap-1.5 pl-1 whitespace-nowrap tabular-nums text-[var(--text-secondary)] @min-[540px]/runtime:hidden">
+                <div className="flex min-w-0 max-w-36">
+                  <StageBadge stage={stage} />
+                </div>
+                <StageValue stage={stage} />
+              </div>
+            )}
           </div>
         </div>
         {(stage || !selection.ids) && (
           <div className="relative col-start-2 row-start-1 flex items-center justify-end gap-1.5">
             {stage && (
-              <div className="flex min-w-0 items-center gap-1.5 whitespace-nowrap tabular-nums text-[var(--text-secondary)]">
-                <div className="flex min-w-0 max-w-28 @min-[480px]/runtime:max-w-44 @min-[680px]/runtime:max-w-60">
+              <div className="hidden min-w-0 items-center gap-1.5 whitespace-nowrap tabular-nums text-[var(--text-secondary)] @min-[540px]/runtime:flex">
+                <div className="flex min-w-0 max-w-36 @min-[680px]/runtime:max-w-60">
                   <StageBadge stage={stage} />
                 </div>
                 <StageValue stage={stage} />
                 {eta && (
                   <Hint text={`${t.activity.stageFinishAt} ${eta.finishAt}`}>
-                    <span className="hidden font-mono text-[11px] text-[var(--text-muted)] @min-[520px]/runtime:inline">
+                    <span className="hidden font-mono text-[11px] text-[var(--text-muted)] @min-[600px]/runtime:inline">
                       ~{eta.duration}
                     </span>
                   </Hint>
