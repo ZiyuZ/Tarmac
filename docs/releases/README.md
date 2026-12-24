@@ -8,6 +8,7 @@ These notes describe each release at the time it shipped. Check intervening rele
 
 | 版本 · Version | 重点 · Highlights |
 | --- | --- |
+| [v0.13.4](v0.13.4.md) | 单任务立即重启（同步最新代码）、停止并重新排队（避让同/高优先级）、Worker 重启后自动恢复任务文件与日志、窄屏任务行防遮挡与操作收纳菜单 · Immediate job restart with fresh code sync, stop-and-requeue (yield), worker output/log recovery across restarts, and narrow-screen job row layout and actions menu |
 | [v0.13.3](v0.13.3.md) | 控制器调度与日志归档可靠性修复、前端行级并发操作与 SSE 处理加固、后端与前端核心模块拆分及清理 · Controller dispatch and log archival fixes, per-row UI action tracking and SSE hardening, and Go/web modularization and cleanup |
 | [v0.13.2](v0.13.2.md) | 持久化存储快照与首次自动扫描、项目资源逐项统计、WizTree 风格空间分布树图与资源/产物分栏、资源级删除占用锁 · Persisted storage snapshots with first-visit auto-scan, per-item project resource sizing, WizTree-style treemap, separated outputs/resources panel, and per-resource deletion locking |
 | [v0.13.1](v0.13.1.md) | 批次优先级与负数输入支持、整批取消剩余任务（可选归档）、已结束批次直接删除、构建版本号自动回填与前后端审查重构 · Batch priority & negative input, batch cancel with optional archive, direct purge of finished batches, build-info version resolution, and cleanup |
