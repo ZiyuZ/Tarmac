@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	"github.com/ZiyuZ/Tarmac/internal/model"
 )
@@ -254,8 +255,18 @@ func (s *Server) startExecutionLocked(ex *execution) (*os.File, error) {
 	var writableDirs []string
 	if req.RestrictWrites {
 		writableDirs = collectWritableDirs(req, ex.tmpDir, runtimeCacheDir)
+		if runtime.GOOS != "linux" {
+			_, _ = fmt.Fprintln(logFile, "[tarmac] warning: write restriction is only supported on Linux; running unrestricted")
+		}
 	}
-	cmd := buildJobCmd(req, writableDirs)
+	cmd, err := buildJobCmd(req, writableDirs)
+	if err != nil {
+		ex.cleanupPython()
+		ex.cleanupTmp()
+		_ = logFile.Close()
+		releaseLockFile(lockFile)
+		return nil, fmt.Errorf("build job command: %w", err)
+	}
 	if req.WorkDir != "" {
 		cmd.Dir = req.WorkDir
 	}

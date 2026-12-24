@@ -62,6 +62,17 @@ func (s *Server) prepareRuntimeCacheDir(owner string) (string, error) {
 	return root, nil
 }
 
+func isRealDir(path string) bool {
+	if path == "" || !filepath.IsAbs(path) {
+		return false
+	}
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 {
+		return false
+	}
+	return info.IsDir()
+}
+
 func collectWritableDirs(req model.WorkerExecRequest, tmpDir, runtimeCacheDir string) []string {
 	dirs := []string{
 		req.OutputDir,
@@ -71,31 +82,34 @@ func collectWritableDirs(req model.WorkerExecRequest, tmpDir, runtimeCacheDir st
 		req.Env["TARMAC_PROJECT_RESOURCES_DIR"],
 		req.Env["TARMAC_RESOURCES_DIR"],
 	}
-	// Allow uv / Python virtualenv directories when present so `uv run` works out of the box.
+	// Allow a real (non-symlink) project .venv directory inside WorkDir so `uv run` works out of the box.
 	if req.WorkDir != "" {
 		venvDir := filepath.Join(req.WorkDir, ".venv")
-		if info, err := os.Stat(venvDir); err == nil && info.IsDir() {
-			dirs = append(dirs, venvDir)
+		if isRealDir(venvDir) {
+			if resolvedWork, err1 := filepath.EvalSymlinks(req.WorkDir); err1 == nil {
+				if resolvedVenv, err2 := filepath.EvalSymlinks(venvDir); err2 == nil {
+					if rel, err3 := filepath.Rel(resolvedWork, resolvedVenv); err3 == nil && filepath.IsLocal(rel) {
+						dirs = append(dirs, resolvedVenv)
+					}
+				}
+			}
 		}
 	}
-	uvCache := req.Env["UV_CACHE_DIR"]
-	if uvCache == "" {
-		uvCache = os.Getenv("UV_CACHE_DIR")
-	}
+	// Only trust the worker host's own UV_CACHE_DIR (never job-controlled req.Env)
+	// so a job cannot grant itself write access to arbitrary paths.
+	uvCache := os.Getenv("UV_CACHE_DIR")
 	if uvCache == "" {
 		if home, err := os.UserHomeDir(); err == nil && home != "" {
 			uvCache = filepath.Join(home, ".cache", "uv")
 		}
 	}
-	if uvCache != "" {
-		if info, err := os.Stat(uvCache); err == nil && info.IsDir() {
-			dirs = append(dirs, uvCache)
-		}
+	if isRealDir(uvCache) {
+		dirs = append(dirs, uvCache)
 	}
 	out := make([]string, 0, len(dirs))
 	seen := make(map[string]struct{}, len(dirs))
 	for _, d := range dirs {
-		if d == "" {
+		if d == "" || !filepath.IsAbs(d) {
 			continue
 		}
 		clean := filepath.Clean(d)

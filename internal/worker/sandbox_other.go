@@ -12,8 +12,8 @@ import (
 // SandboxExecArg is the internal re-exec marker (Linux Landlock only).
 const SandboxExecArg = "__sandbox-exec"
 
-func buildJobCmd(req model.WorkerExecRequest, _ []string) *exec.Cmd {
-	return buildSubprocessCmd(req.Command)
+func buildJobCmd(req model.WorkerExecRequest, _ []string) (*exec.Cmd, error) {
+	return buildSubprocessCmd(req.Command), nil
 }
 
 // RunSandboxExec is only supported on Linux.

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"unsafe"
 
 	"github.com/ZiyuZ/Tarmac/internal/model"
@@ -18,15 +19,26 @@ import (
 // write restrictions to a job subprocess without restricting the worker itself.
 const SandboxExecArg = "__sandbox-exec"
 
-func buildJobCmd(req model.WorkerExecRequest, writableDirs []string) *exec.Cmd {
+func buildJobCmd(req model.WorkerExecRequest, writableDirs []string) (*exec.Cmd, error) {
+	sub := buildSubprocessCmd(req.Command)
 	if !req.RestrictWrites {
-		return buildSubprocessCmd(req.Command)
+		return sub, nil
 	}
 	exe, err := os.Executable()
 	if err != nil {
-		return buildSubprocessCmd(req.Command)
+		return nil, fmt.Errorf("resolve worker executable for write sandbox: %w", err)
 	}
-	sub := buildSubprocessCmd(req.Command)
+	targetBin := sub.Path
+	if targetBin == "" && len(sub.Args) > 0 {
+		targetBin = sub.Args[0]
+	}
+	if !filepath.IsAbs(targetBin) {
+		resolved, lookErr := exec.LookPath(targetBin)
+		if lookErr != nil {
+			return nil, fmt.Errorf("resolve shell %q for write sandbox: %w", targetBin, lookErr)
+		}
+		targetBin = resolved
+	}
 	args := make([]string, 0, 1+len(writableDirs)*2+1+len(sub.Args))
 	args = append(args, SandboxExecArg)
 	for _, dir := range writableDirs {
@@ -34,14 +46,21 @@ func buildJobCmd(req model.WorkerExecRequest, writableDirs []string) *exec.Cmd {
 			args = append(args, "--rw", dir)
 		}
 	}
-	args = append(args, "--")
-	args = append(args, sub.Args...)
-	return exec.Command(exe, args...)
+	args = append(args, "--", targetBin)
+	if len(sub.Args) > 1 {
+		args = append(args, sub.Args[1:]...)
+	}
+	return exec.Command(exe, args...), nil
 }
 
 // RunSandboxExec applies Landlock write restrictions from --rw flags and
 // replaces the current process with the target command after "--".
 func RunSandboxExec(args []string) error {
+	// Landlock and NO_NEW_PRIVS are per-OS-thread credentials; pin this goroutine
+	// to a single OS thread so unix.Exec runs on the exact thread we restricted.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
 	var rwDirs []string
 	var cmdArgs []string
 	for i := 0; i < len(args); i++ {
@@ -68,9 +87,13 @@ func RunSandboxExec(args []string) error {
 		}
 	}
 
-	bin, err := exec.LookPath(cmdArgs[0])
-	if err != nil {
-		return fmt.Errorf("sandbox exec: lookpath %q: %w", cmdArgs[0], err)
+	bin := cmdArgs[0]
+	if !filepath.IsAbs(bin) {
+		var err error
+		bin, err = exec.LookPath(bin)
+		if err != nil {
+			return fmt.Errorf("sandbox exec: lookpath %q: %w", cmdArgs[0], err)
+		}
 	}
 	return unix.Exec(bin, cmdArgs, os.Environ())
 }
@@ -182,7 +205,7 @@ func applyLandlock(rwDirs []string) error {
 }
 
 func addLandlockPath(rulesetFD int, path string, dirAccess, fileMask uint64) error {
-	fd, err := unix.Open(path, unix.O_PATH|unix.O_CLOEXEC, 0)
+	fd, err := unix.Open(path, unix.O_PATH|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
 	if err != nil {
 		return err
 	}

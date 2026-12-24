@@ -142,3 +142,72 @@ func TestLandlockRestrictWrites(t *testing.T) {
 		t.Fatalf("expected unrestricted file to exist: %v", err)
 	}
 }
+
+func TestLandlockBlocksEscapesAndCustomPath(t *testing.T) {
+	if !landlockAvailable() {
+		t.Skip("Linux Landlock is not available on this kernel")
+	}
+
+	const tok = "sandbox-escape-tok"
+	srv, baseURL := startTestServer(t, tok, time.Second)
+	dataDir := srv.cfg.DataDir
+
+	workDir := filepath.Join(dataDir, "workspaces", "escape-proj")
+	if err := os.MkdirAll(workDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outsideDir := t.TempDir()
+	// Attempt symlink escape via WorkDir/.venv -> outsideDir.
+	if err := os.Symlink(outsideDir, filepath.Join(workDir, ".venv")); err != nil {
+		t.Fatal(err)
+	}
+
+	escapeViaUV := filepath.Join(outsideDir, "via-uv.txt")
+	escapeViaVenv := filepath.Join(workDir, ".venv", "via-venv.txt")
+
+	script := strings.Join([]string{
+		`set -e`,
+		`echo ok > "$TARMAC_OUTPUT_DIR/ok.txt"`,
+		`if (echo bad > "$ESCAPE_UV") 2>/dev/null; then exit 21; fi`,
+		`if (echo bad > "$ESCAPE_VENV") 2>/dev/null; then exit 22; fi`,
+	}, "\n")
+
+	execReq := model.WorkerExecRequest{
+		StorageID:      srv.storageID(""),
+		ExecutionID:    "exec-escape-1",
+		JobID:          "job-escape-1",
+		BatchID:        "batch-escape",
+		JobName:        "escape-check",
+		Project:        "escape-proj",
+		RestrictWrites: true,
+		WorkDir:        "workspaces/escape-proj",
+		OutputDir:      "jobs/batch-escape/job-escape-1",
+		Command:        []string{script},
+		Env: map[string]string{
+			"UV_CACHE_DIR": outsideDir,
+			"PATH":         "/nonexistent-dir-only",
+			"ESCAPE_UV":    escapeViaUV,
+			"ESCAPE_VENV":  escapeViaVenv,
+		},
+	}
+
+	resp := doAuthReq(t, http.MethodPost, baseURL+"/exec", tok, execReq)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("POST /exec status = %d, want 201", resp.StatusCode)
+	}
+
+	summary := waitExecCompleted(t, baseURL, tok, "exec-escape-1")
+	if summary.ExitCode == nil || *summary.ExitCode != 0 {
+		logResp := doAuthReq(t, http.MethodGet, baseURL+"/logs/exec-escape-1", tok, nil)
+		logBody, _ := io.ReadAll(logResp.Body)
+		logResp.Body.Close()
+		t.Fatalf("escape check job failed: summary=%+v logs=%s", summary, string(logBody))
+	}
+	if _, err := os.Stat(escapeViaUV); !os.IsNotExist(err) {
+		t.Fatalf("UV_CACHE_DIR escape succeeded: %s exists", escapeViaUV)
+	}
+	if _, err := os.Stat(filepath.Join(outsideDir, "via-venv.txt")); !os.IsNotExist(err) {
+		t.Fatalf(".venv symlink escape succeeded: %s exists", escapeViaVenv)
+	}
+}
