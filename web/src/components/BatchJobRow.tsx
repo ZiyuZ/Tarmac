@@ -7,6 +7,7 @@ import type { Batch, Job, Node } from '../types';
 import { canCancelJob, canRestartJob, isOOMOrSigkill, isTerminalStatus } from '../utils';
 import { queueWarnings } from './analytics/queue';
 import { CancelJobButton } from './CancelJobButton';
+import { JobActionsMenu } from './JobActionsMenu';
 import { RestartJobButton } from './RestartJobButton';
 import { JobActivity } from './JobActivity';
 import type { useJobSelection } from './JobSelection';
@@ -127,38 +128,50 @@ export function BatchJobRow({
               </div>
             )}
             {!selection.ids && (
-              <div className="flex items-center justify-end gap-0.5 opacity-80 transition-opacity group-hover:opacity-100">
-                <Hint text={t.jobActions.copy}>
-                  <Button size="icon-sm" variant="ghost" aria-label={t.jobActions.copy}
-                    onClick={() => onOpenNewJob('', job)}>
-                    <Copy className="h-3.5 w-3.5" />
-                  </Button>
-                </Hint>
-                {canMove && (
-                  <QueueMenu target="job" disabled={actions.busy.size > 0}
+              <>
+                <div className="@min-[440px]/runtime:hidden">
+                  <JobActionsMenu
+                    job={job}
+                    batch={batch}
+                    canMove={canMove}
                     canMoveWithinBatch={canMoveWithinBatch}
-                    onMove={(action, scope) => actions.run(job.id, () => api.reorderJob(job.id, action, scope))} />
-                )}
-                {!batch.purge_pending && (canRestartJob(job) || job.restarting) && (
-                  <RestartJobButton compact job={job} disabled={actions.busy.has(job.id)} onRefresh={onRefresh} />
-                )}
-                {canCancelJob(job.status) && (
-                  <CancelJobButton compact job={job} disabled={actions.busy.has(job.id)} onRefresh={onRefresh} />
-                )}
-                {!batch.purge_pending && isTerminalStatus(job.status) && (
-                  <Hint text={t.batches.retryTooltip}>
-                    <Button
-                      size="icon-sm"
-                      aria-label={t.batches.retryTooltip}
-                      variant="ghost"
-                      disabled={actions.busy.has(job.id)}
-                      onClick={() => actions.run(job.id, () => api.retryJob(job.id))}
-                    >
-                      <RotateCcw className="h-3.5 w-3.5" />
+                    actions={actions}
+                    onOpenNewJob={onOpenNewJob}
+                  />
+                </div>
+                <div className="hidden items-center justify-end gap-0.5 opacity-80 transition-opacity group-hover:opacity-100 @min-[440px]/runtime:flex">
+                  <Hint text={t.jobActions.copy}>
+                    <Button size="icon-sm" variant="ghost" aria-label={t.jobActions.copy}
+                      onClick={() => onOpenNewJob('', job)}>
+                      <Copy className="h-3.5 w-3.5" />
                     </Button>
                   </Hint>
-                )}
-              </div>
+                  {canMove && (
+                    <QueueMenu target="job" disabled={actions.busy.size > 0}
+                      canMoveWithinBatch={canMoveWithinBatch}
+                      onMove={(action, scope) => actions.run(job.id, () => api.reorderJob(job.id, action, scope))} />
+                  )}
+                  {!batch.purge_pending && (canRestartJob(job) || job.restarting) && (
+                    <RestartJobButton compact job={job} disabled={actions.busy.has(job.id)} onRefresh={onRefresh} />
+                  )}
+                  {canCancelJob(job.status) && (
+                    <CancelJobButton compact job={job} disabled={actions.busy.has(job.id)} onRefresh={onRefresh} />
+                  )}
+                  {!batch.purge_pending && isTerminalStatus(job.status) && (
+                    <Hint text={t.batches.retryTooltip}>
+                      <Button
+                        size="icon-sm"
+                        aria-label={t.batches.retryTooltip}
+                        variant="ghost"
+                        disabled={actions.busy.has(job.id)}
+                        onClick={() => actions.run(job.id, () => api.retryJob(job.id))}
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                      </Button>
+                    </Hint>
+                  )}
+                </div>
+              </>
             )}
           </div>
         )}
