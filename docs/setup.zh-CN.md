@@ -8,7 +8,7 @@ Linux 安装脚本会将可执行文件放到 `~/.local/bin`。如果终端找�
 
 在提交任务的机器上运行 `tarmac server`，打开[控制台](http://127.0.0.1:7700)的「节点」页面。本机节点直接在这台机器上执行命令。
 
-- **SSH**。添加 Linux 或 WSL2 主机，测试连接并启动节点。Tarmac 会部署 Worker 并维护隧道。请确认远端用户能运行项目所需的命令。
+- **SSH**。先为运行控制器的账户配置 SSH 密钥或 SSH Agent。添加 Linux 或 WSL2 主机，测试连接并启动节点。Tarmac 会部署 Worker 并维护隧道。请确认远端用户能运行项目所需的命令。
 - **直连**。在可信网络的执行机器上安装 Tarmac，将下列命令中的地址和密码换成实际值后执行 `tarmac service install worker --listen <private-ip>:7701 --password <secret>`。在「节点」页面填写地址和注册密码。
 
 控制器重启后会自动重连已启动的节点。暂停只影响调度，停止会关闭自动重连。
@@ -50,6 +50,8 @@ just build
 
 默认数据库位于 `~/.local/share/tarmac/tarmac.db`。若设置了 `TARMAC_DATA_DIR`、`--data-dir` 或 `--db`，请按运行中服务的实际路径备份。使用 SQLite 在线备份，或停服后备份完整数据目录及单独存放的数据库。
 
+**升级至 v0.16.0** 时，控制器会将 v19、v20 数据库迁移到 v21。更早的数据库请先通过 v0.14.1 升级。迁移会删除保存的 SSH 密码，请提前为 SSH 节点配置密钥。回退时需要恢复升级前的数据库备份。
+
 1. 运行 `tarmac update --check` 并阅读[发布说明](releases/README.md)。升级前检查运行中的任务和剩余重试次数，备份控制器数据库。
 2. 运行 `tarmac update`。若控制器以后台服务运行，执行 `tarmac service restart server` 重启。
 3. 用 `tarmac node ls -t` 检查重连状态。若使用 Agent，再执行 `tarmac skill install` 刷新指南。
@@ -58,7 +60,7 @@ just build
 
 Worker 协议号独立于程序版本。协议号相同的控制器和 Worker 可以跨版本连接。
 
-- **托管节点（本机和 SSH）**。Worker 需要升级且协议号相同时，控制器暂停向该节点派发新任务，等节点上运行中和已排队的任务完成并收齐结果后再重启 Worker。协议号不同或未声明时，控制器立即重启 Worker，中断的任务按原有重试策略处理。
+- **托管节点（本机和 SSH）**。更新构建版本或从协议 3 升级到协议 4 时，控制器暂停向该节点派发新任务，等已有任务完成并收齐结果后再替换 Worker。如果控制器无法核实旧进程身份，请等节点空闲后手动停止旧 Worker。
 - **直连节点**。协议号不同或未声明时，请在节点主机上升级并重启 Worker。
 
 `tarmac version` 显示本机可执行文件的版本，`GET /api/version` 返回正在运行的控制器版本。

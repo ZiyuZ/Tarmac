@@ -8,7 +8,7 @@ The Linux installer places `tarmac` in `~/.local/bin`. If your shell cannot find
 
 Start `tarmac server` on the machine where you submit jobs. Open [the dashboard](http://127.0.0.1:7700) and select **Nodes**. The local worker runs commands on that same machine.
 
-- **SSH**. Add a Linux or WSL2 host, test the connection and start the node. Tarmac deploys the worker and manages the tunnel. Check that the remote user can run your project commands.
+- **SSH**. Set up an SSH key or agent for the controller account. Add a Linux or WSL2 host, test the connection and start the node. Tarmac deploys the worker and manages the tunnel. Check that the remote user can run your project commands.
 - **Direct**. On a trusted network, install Tarmac on the worker host. Run `tarmac service install worker --listen <private-ip>:7701 --password <secret>` with your own values. Add the address and enrollment password under **Nodes**.
 
 Use `tarmac node ls -t` to check node IDs and availability. To keep the controller running in the background, stop the foreground server and run `tarmac service install server`.
@@ -50,6 +50,8 @@ The installers and `tarmac update` only upgrade from one `vX.Y.Z` release to a n
 
 The default database is `~/.local/share/tarmac/tarmac.db`. Check the running service for `TARMAC_DATA_DIR`, `--data-dir` or `--db` overrides. Use a SQLite online backup or stop the controller and back up the complete data directory and any external database.
 
+**Upgrading to v0.16.0** requires schema v19 or v20 for migration to v21. Upgrade older databases through v0.14.1 first. Configure key-based access for SSH nodes before the migration removes saved SSH passwords. To roll back, restore the pre-upgrade database.
+
 1. Run `tarmac update --check` and read the [release notes](releases/README.md). Check active jobs and their retry limits, then back up the controller database.
 2. Run `tarmac update`. Restart the controller with `tarmac service restart server` if it runs as a service.
 3. Check reconnections with `tarmac node ls -t`. If you use an agent, refresh its guide with `tarmac skill install`.
@@ -58,7 +60,7 @@ Updating the CLI leaves project files untouched. For [Python reporting](reportin
 
 The worker protocol has its own version number. Different Tarmac releases can connect when their protocol numbers match.
 
-- **Managed workers (local and SSH)**. When an update is needed and the protocol matches, the controller stops dispatching new jobs to that worker. It waits for the worker's running and queued jobs to finish and collects their results before restarting the worker. A different or missing protocol number triggers an immediate restart. Interrupted jobs follow their retry policy.
+- **Managed workers (local and SSH)**. During a build update or the transition from protocol 3 to 4, the controller stops sending new jobs and collects outstanding results before replacing the worker. If the controller cannot verify the old process, stop it manually once idle.
 - **Direct workers**. If the protocol differs or is missing, upgrade and restart the worker on its host.
 
 Check the local executable with `tarmac version` and the running controller with `GET /api/version`.
