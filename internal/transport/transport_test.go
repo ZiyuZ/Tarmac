@@ -110,6 +110,8 @@ func TestManagedUpgradePolicy(t *testing.T) {
 		{"current", model.WorkerProtocolVersion, "v2", 1, false, false},
 		{"matching protocol, busy", model.WorkerProtocolVersion, "v1", 1, false, true},
 		{"matching protocol, idle", model.WorkerProtocolVersion, "v1", 0, true, false},
+		{"v3 running", 3, "v1", 1, false, true},
+		{"v3 idle", 3, "v1", 0, true, false},
 		{"missing protocol", 0, "v2", 1, true, false},
 		{"different protocol", model.WorkerProtocolVersion + 1, "v2", 1, true, false},
 	} {

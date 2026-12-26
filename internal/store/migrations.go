@@ -26,18 +26,41 @@ func initOrValidateSchema(db *sql.DB, dsn string) error {
 			return fmt.Errorf("inspect database %s: %w", dbLoc, err)
 		}
 		if tables != 0 {
-			return fmt.Errorf("incompatible database schema at %s (unversioned): remove this file and restart tarmac server", dbLoc)
+			return fmt.Errorf("incompatible database schema at %s (unversioned): check the database path or restore a compatible backup", dbLoc)
 		}
 		if _, err := tx.Exec(schemaSQL); err != nil {
 			return fmt.Errorf("init schema: %w", err)
 		}
-	case currentSchemaVersion - 1:
+	case 19: // v0.14.1 was the last published release. v20 shipped in development builds.
+		if _, err := tx.Exec(`
+			ALTER TABLE jobs ADD COLUMN failure_kind TEXT NOT NULL DEFAULT '';
+			ALTER TABLE job_attempts ADD COLUMN failure_kind TEXT NOT NULL DEFAULT '';
+			DROP INDEX IF EXISTS idx_jobs_batch;
+			CREATE INDEX IF NOT EXISTS idx_jobs_batch_order ON jobs(batch_id, priority DESC, created_at, id);`); err != nil {
+			return fmt.Errorf("upgrade schema v19 in %s: %w", dbLoc, err)
+		}
+		fallthrough
+	case 20:
 		if _, err := tx.Exec(migrateV20ToV21); err != nil {
 			return fmt.Errorf("upgrade schema v%d -> v%d in %s: %w", version, currentSchemaVersion, dbLoc, err)
 		}
 	case currentSchemaVersion:
 	default:
-		return fmt.Errorf("unsupported database schema version %d at %s (expected %d or %d): remove this file and restart tarmac server", version, dbLoc, currentSchemaVersion-1, currentSchemaVersion)
+		return fmt.Errorf("unsupported database schema version %d at %s (expected v19–v21): check the database path or upgrade through v0.14.1", version, dbLoc)
+	}
+
+	// Early v21 builds retained a NOT NULL token without a default, blocking
+	// new resource registrations. Remove it and the obsolete SSH secret.
+	for _, col := range [][2]string{{"external_resources", "token"}, {"nodes", "password_enc"}} {
+		var exists bool
+		if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name=?)", col[0], col[1]).Scan(&exists); err != nil {
+			return err
+		}
+		if exists {
+			if _, err := tx.Exec("ALTER TABLE " + col[0] + " DROP COLUMN " + col[1]); err != nil {
+				return fmt.Errorf("remove legacy %s.%s: %w", col[0], col[1], err)
+			}
+		}
 	}
 
 	if version != currentSchemaVersion {

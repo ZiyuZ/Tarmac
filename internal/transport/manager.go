@@ -211,7 +211,7 @@ func (m *Manager) startLocalNode(ctx context.Context, node *model.Node) (WorkerC
 				m.mu.Unlock()
 				return client, nil
 			}
-			if err := stopManagedWorker(ctx, client, checkProtocol(h) != nil); err != nil {
+			if err := m.replaceWorker(ctx, mn, h); err != nil {
 				return nil, err
 			}
 		}
@@ -333,7 +333,7 @@ func (m *Manager) startSSHNode(ctx context.Context, node *model.Node) (WorkerCli
 			attached = true
 			return client, nil
 		}
-		if err := stopManagedWorker(ctx, client, checkProtocol(h) != nil); err != nil {
+		if err := m.replaceWorker(ctx, mn, h); err != nil {
 			return nil, err
 		}
 	}
@@ -367,12 +367,53 @@ func (m *Manager) startSSHNode(ctx context.Context, node *model.Node) (WorkerCli
 	return client, nil
 }
 
-// stopManagedWorker asks the authenticated worker to shut down cleanly via HTTP
-// and waits briefly for its listener to close.
+// Protocol 3 predates /shutdown. Only signal a verified idle managed
+// process. Direct workers are always upgraded by their operator.
+func (m *Manager) replaceWorker(ctx context.Context, mn *managedNode, h *model.WorkerHealthResponse) error {
+	if h.ProtocolVersion != 3 {
+		return stopManagedWorker(ctx, mn.client, checkProtocol(h) != nil)
+	}
+	last, err := mn.client.Health(ctx)
+	if err != nil {
+		return err
+	}
+	if last.PID != h.PID || last.ProtocolVersion != 3 || last.Owner != "" || last.RunningCount+last.QueuedCount+last.CompletedCount != 0 {
+		return errors.New("old worker changed or still has work")
+	}
+	n := mn.node
+	addr := fmt.Sprintf("127.0.0.1:%d", n.WorkerPort)
+	if n.Kind == model.NodeKindSSH {
+		_, err = m.runSSHCommand(ctx, n, fmt.Sprintf(`set -e
+p=%d
+test "$(readlink /proc/$p/exe)" = "$HOME/.local/share/tarmac/tarmac"
+test "$(tr '\000' '\n' </proc/$p/cmdline | sed -n '2,4p' | paste -sd ' ')" = "worker --listen %s"
+kill -TERM "$p"`, h.PID, addr))
+	} else {
+		args, readErr := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", h.PID))
+		if readErr != nil || !bytes.HasPrefix(args, []byte(m.cfg.SelfBinary+"\x00worker\x00--listen\x00"+addr+"\x00--token\x00"+n.Token+"\x00")) {
+			return fmt.Errorf("cannot verify the idle protocol 3 worker (PID %d), stop it manually to finish upgrading", h.PID)
+		}
+		proc, findErr := os.FindProcess(h.PID)
+		if findErr != nil {
+			return findErr
+		}
+		defer proc.Release()
+		err = proc.Kill()
+	}
+	if err != nil {
+		return fmt.Errorf("stop idle protocol 3 worker: %w", err)
+	}
+	return waitWorkerExit(ctx, mn.client)
+}
+
 func stopManagedWorker(ctx context.Context, client WorkerClient, force bool) error {
 	if err := client.Shutdown(ctx, force); err != nil {
 		return fmt.Errorf("shutdown managed worker: %w", err)
 	}
+	return waitWorkerExit(ctx, client)
+}
+
+func waitWorkerExit(ctx context.Context, client WorkerClient) error {
 	deadline := time.NewTimer(5 * time.Second)
 	defer deadline.Stop()
 	ticker := time.NewTicker(100 * time.Millisecond)
@@ -599,6 +640,15 @@ func checkProtocol(h *model.WorkerHealthResponse) error {
 func (m *Manager) inspectManagedWorker(mn *managedNode, h *model.WorkerHealthResponse, binaryChanged bool) (bool, error) {
 	if h.Owner != "" || h.PID <= 1 {
 		return false, errors.New("cannot verify managed worker ownership")
+	}
+	// Protocol 3 shares the status, reports, logs and ACK endpoints. Never
+	// submit new jobs to it or reconcile a queue that v4 cannot represent.
+	if h.ProtocolVersion == 3 {
+		if h.QueuedCount != 0 {
+			return false, errors.New("waiting for the old worker queue to drain before upgrade")
+		}
+		mn.draining = h.RunningCount > 0 || h.CompletedCount > 0
+		return !mn.draining, nil
 	}
 	if checkProtocol(h) != nil {
 		return true, nil

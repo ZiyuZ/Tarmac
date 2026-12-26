@@ -29,7 +29,7 @@ func TestSchemaFreshV20MigrationAndOldRejection(t *testing.T) {
 		t.Fatalf("fresh version=%d err=%v", ver, err)
 	}
 
-	// 2. Old schema version (< v20) is rejected.
+	// 2. Old schema version (< v19) is rejected.
 	oldPath := filepath.Join(t.TempDir(), "old.db")
 	raw, err := sql.Open("sqlite", oldPath)
 	if err != nil {
@@ -55,7 +55,7 @@ func TestSchemaFreshV20MigrationAndOldRejection(t *testing.T) {
 		CREATE TABLE jobs (id TEXT PRIMARY KEY, batch_id TEXT NOT NULL, name TEXT NOT NULL, command_json TEXT NOT NULL, storage_id TEXT NOT NULL DEFAULT '', git_diff TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
 		CREATE TABLE job_attempts (job_id TEXT NOT NULL, attempt INTEGER NOT NULL, execution_id TEXT NOT NULL DEFAULT '', storage_id TEXT NOT NULL DEFAULT '', PRIMARY KEY (job_id, attempt));
 		CREATE TABLE notification_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, batch_id TEXT NOT NULL DEFAULT '', job_id TEXT NOT NULL DEFAULT '', notifier_name TEXT NOT NULL DEFAULT '', event_type TEXT NOT NULL, status TEXT NOT NULL, payload TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '', archived INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
-		CREATE TABLE external_resources (node_id TEXT NOT NULL, project TEXT NOT NULL, name TEXT NOT NULL, path TEXT NOT NULL, token TEXT NOT NULL DEFAULT '', PRIMARY KEY (node_id, project, name));
+		CREATE TABLE external_resources (node_id TEXT NOT NULL, project TEXT NOT NULL, name TEXT NOT NULL, path TEXT NOT NULL, token TEXT NOT NULL, PRIMARY KEY (node_id, project, name));
 		CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL);
 		INSERT INTO settings (key, value, updated_at) VALUES ('ui', '{}', 100);
 		INSERT INTO batches (id, created_at, updated_at) VALUES ('b-v20', 100, 100);
@@ -80,6 +80,9 @@ func TestSchemaFreshV20MigrationAndOldRejection(t *testing.T) {
 	refs, err := upgraded.ListExternalResources(ctx, "n1", nil)
 	if err != nil || len(refs) != 1 || refs[0].Path != "/data/ds" {
 		t.Fatalf("migrated external resources: %+v err=%v", refs, err)
+	}
+	if err := upgraded.SaveExternalResource(ctx, "n1", refs[0]); err != nil {
+		t.Fatal(err)
 	}
 }
 

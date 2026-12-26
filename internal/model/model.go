@@ -417,6 +417,7 @@ const SyncDeleteManifestName = ".tarmac-delete-manifest.json"
 
 // WorkerHealthResponse is returned by GET /health.
 type WorkerHealthResponse struct {
+	QueuedCount     int    `json:"queued_count,omitempty"` // Only reported by protocol 3 during upgrade.
 	ProtocolVersion int    `json:"protocol_version"`
 	CompletedCount  int    `json:"completed_count"`
 	Version         string `json:"version"`
