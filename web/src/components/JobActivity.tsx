@@ -82,6 +82,7 @@ function ActivityPopover({
     if (a.state === 'unchanged' && a.progress !== undefined) {
       return interpolate(t.unchanged, { minutes: Math.floor(a.progress / 60) });
     }
+    if (a.state === 'vramHigh' && a.vram) return `${t.vramHigh} ${duration(a.vram.seconds)}`;
     if (a.state === 'idle') return lastReport ?? t.idle;
     if (a.state === 'quiet') return `${t.quiet} ${duration(a.quietFor ?? 0)}`;
     return t[a.state];
@@ -89,6 +90,9 @@ function ActivityPopover({
   const label = activityLabel();
   const showLoad = active && a.gpu !== undefined;
   const details = [
+    ...(a.state === 'vramHigh' && a.vram
+      ? [[`GPU ${a.vram.gpu} · ≥ ${a.vram.percent}%`, `${a.vram.used_mb} / ${a.vram.total_mb} MiB`]]
+      : []),
     ...(a.gpu !== undefined && !showLoad ? [[t.gpu, `${a.gpu}%`]] : []),
     [t.lastProgress, a.progress === undefined ? t.progressUnknown : ago(a.progress)],
     ...(a.interval ? [[t.interval, duration(a.interval)]] : []),

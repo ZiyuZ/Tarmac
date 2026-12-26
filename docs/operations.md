@@ -25,6 +25,14 @@ Check `queue_reasons`. With automatic placement, each candidate can have a diffe
 | `gpu_probe`, `vram_capacity` | Check `nvidia-smi` and probe errors. An online worker may lack valid memory samples. |
 | `gpu_count`, `gpu_busy`, `external`, `vram`, `vram_limit` | Check card count, reservations, external memory usage and free memory per card. |
 
+## Job VRAM guard
+
+The guard is on by default. Changes under **Settings → Scheduling & Execution** apply to newly dispatched GPU jobs. The worker reuses existing GPU samples. When any assigned GPU uses at least **90%** of its memory for **30 seconds**, the worker kills the job. Set the limit from 1 to 100% and the duration from 5 to 3600 seconds. Each GPU has its own timer. A dip or missing sample resets the timer. Check job activity or `tarmac diagnose <job_id>` for time above the limit.
+
+The threshold counts all memory in use on the GPU. Other applications and framework preallocation can trigger it. The external GPU busy threshold applies independently before dispatch.
+
+A trip fails the job with `failure_kind=vram_guard` and skips automatic retries. Configured recipients receive an alert without waiting for smart debounce or batch completion, including under `batch_only`. The `none` policy stays silent. By default the guard pauses dispatch for the batch, overriding `stop_batch`. Other running jobs continue and downstream dependencies still follow normal blocking rules. Disabling **Pause batch on trigger** restores the usual batch failure policy. After reducing the training batch size or resolving memory growth, use `tarmac retry <job_id>` and, if paused, `tarmac resume <batch_id>`.
+
 ## Progress stops or a job fails
 
 ```sh

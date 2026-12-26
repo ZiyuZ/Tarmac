@@ -13,22 +13,27 @@ import (
 func (c *Controller) handlePauseBatch(paused bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
-		lock := c.batchDispatchLock(id)
-		lock.Lock()
-		c.queueMu.Lock()
-		batch, err := c.store.SetBatchPaused(r.Context(), id, paused)
-		if err == nil {
-			c.queueRevision++
-			c.events.Publish("batch_updated", batch)
-		}
-		c.queueMu.Unlock()
-		lock.Unlock()
+		batch, err := c.setBatchPaused(r.Context(), id, paused)
 		if err != nil {
 			writeErr(w, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, batch)
 	}
+}
+
+func (c *Controller) setBatchPaused(ctx context.Context, id string, paused bool) (*model.Batch, error) {
+	lock := c.batchDispatchLock(id)
+	lock.Lock()
+	defer lock.Unlock()
+	c.queueMu.Lock()
+	defer c.queueMu.Unlock()
+	batch, err := c.store.SetBatchPaused(ctx, id, paused)
+	if err == nil {
+		c.queueRevision++
+		c.events.Publish("batch_updated", batch)
+	}
+	return batch, err
 }
 
 func (c *Controller) handleReorderBatch(w http.ResponseWriter, r *http.Request) {

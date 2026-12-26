@@ -44,6 +44,7 @@ export function jobActivity(job: Job, node: Node | undefined, connected: boolean
     if (now === undefined) return 'unknown';
     if (heartbeat === undefined || heartbeat >= staleSeconds) return 'stale';
     if (sampled !== undefined && sampled >= staleSeconds) return 'staleSample';
+    if (sample?.vram_over_limit && !node.gpu_probe_error && gpuAge !== undefined && gpuAge < staleSeconds) return 'vramHigh';
     if (sample?.stopped) return 'stopped';
     if (blocked !== undefined && blocked >= 30) return 'blocked';
     if (!complete && progress !== undefined && progress >= warnAfter) return 'unchanged';
@@ -71,6 +72,7 @@ export function jobActivity(job: Job, node: Node | undefined, connected: boolean
     quietFor,
     sampled,
     gpu,
+    vram: sample?.vram_over_limit,
     processSampled: sample?.process_sampled,
   } as const;
 }

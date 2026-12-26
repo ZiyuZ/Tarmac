@@ -195,7 +195,8 @@ type Settings struct {
 	ArtifactMaxMB            int    `json:"artifact_max_mb"`
 	RestrictWrites           bool   `json:"restrict_writes"`
 
-	UI UISettings `json:"ui"`
+	VRAMGuard VRAMGuard  `json:"vram_guard"`
+	UI        UISettings `json:"ui"`
 }
 
 // Batch represents a group of related jobs.
@@ -491,6 +492,8 @@ type ExecutionActivity struct {
 	ProcessSampled bool  `json:"process_sampled,omitempty"`
 	Stopped        bool  `json:"stopped,omitempty"`
 	BlockedSince   int64 `json:"blocked_since,omitempty"`
+
+	VRAMOverLimit *VRAMTrip `json:"vram_over_limit,omitempty"`
 }
 
 // WorkerExecSummary describes a queued, running, or completed-unacked execution on the worker.
@@ -508,6 +511,7 @@ type WorkerExecSummary struct {
 	FinishedAt      int64              `json:"finished_at,omitempty"`
 	ExitCode        *int               `json:"exit_code,omitempty"`
 	Signal          string             `json:"signal,omitempty"`
+	VRAMTrip        *VRAMTrip          `json:"vram_trip,omitempty"`
 	OOMSuspect      bool               `json:"oom_suspected,omitempty"`
 	WriteRestricted bool               `json:"write_restricted,omitempty"`
 	Cancelled       bool               `json:"cancelled,omitempty"`
@@ -536,6 +540,7 @@ type WorkerStatusResponse struct {
 
 // WorkerExecRequest is the payload for POST /exec.
 type WorkerExecRequest struct {
+	VRAMGuard               *VRAMGuard         `json:"vram_guard,omitempty"`
 	ReportSignificantDigits int                `json:"report_significant_digits"`
 	References              []ExternalResource `json:"references,omitempty"`
 	ResourceRoot            string             `json:"resource_root,omitempty"`
@@ -607,6 +612,7 @@ type FailureKind string
 
 const (
 	FailureExit             FailureKind = "exit_code"
+	FailureVRAMGuard        FailureKind = "vram_guard"
 	FailureOOM              FailureKind = "oom_suspected"
 	FailureWriteRestriction FailureKind = "write_restriction_suspected"
 	FailureSync             FailureKind = "sync_failed"
@@ -618,14 +624,15 @@ const (
 
 // WorkerExitInfo is persisted to exit.json upon subprocess completion.
 type WorkerExitInfo struct {
-	ExecutionID     string `json:"execution_id"`
-	ExitCode        int    `json:"exit_code"`
-	Signal          string `json:"signal,omitempty"`
-	OOMSuspected    bool   `json:"oom_suspected"`
-	WriteRestricted bool   `json:"write_restricted,omitempty"`
-	Cancelled       bool   `json:"cancelled"`
-	Error           string `json:"error,omitempty"`
-	FinishedAt      int64  `json:"finished_at"`
+	ExecutionID     string    `json:"execution_id"`
+	ExitCode        int       `json:"exit_code"`
+	Signal          string    `json:"signal,omitempty"`
+	VRAMTrip        *VRAMTrip `json:"vram_trip,omitempty"`
+	OOMSuspected    bool      `json:"oom_suspected"`
+	WriteRestricted bool      `json:"write_restricted,omitempty"`
+	Cancelled       bool      `json:"cancelled"`
+	Error           string    `json:"error,omitempty"`
+	FinishedAt      int64     `json:"finished_at"`
 }
 
 // SyncFileMeta describes a single file's metadata for incremental workspace sync.

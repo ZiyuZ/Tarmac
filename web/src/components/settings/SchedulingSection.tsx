@@ -17,6 +17,7 @@ interface Props {
 
 export function SchedulingSection({ settings, disabled, saved, update }: Props) {
   const { t } = useI18n();
+  const guard = settings.vram_guard;
   const onFailureDescription = [
     t.policies.continue + ' · ' + t.settings.onFailureDesc_continue,
     t.policies.stop_batch + ' · ' + t.settings.onFailureDesc_stop_batch,
@@ -89,6 +90,49 @@ export function SchedulingSection({ settings, disabled, saved, update }: Props) 
           onCommit={(v) => update('scheduling', 'external_gpu_busy_percent', v)}
         />
       </SettingRow>
+
+      <SettingRow label={t.settings.vramGuard} desc={t.settings.vramGuardDesc} tip={t.settings.vramGuardTip}>
+        <Switch
+          aria-label={t.settings.vramGuard}
+          checked={guard.enabled}
+          disabled={disabled}
+          onCheckedChange={(enabled) => update('scheduling', 'vram_guard', { enabled })}
+        />
+      </SettingRow>
+      {guard.enabled && (
+        <div className="divide-y divide-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 pl-3">
+          <SettingRow label={t.settings.vramPercent} desc={t.settings.vramPercentDesc}>
+            <UnitNumberInput
+              label={t.settings.vramPercent}
+              value={guard.percent}
+              min={1}
+              max={100}
+              unit="%"
+              disabled={disabled}
+              onCommit={(percent) => update('scheduling', 'vram_guard', { percent })}
+            />
+          </SettingRow>
+          <SettingRow label={t.settings.vramSeconds}>
+            <UnitNumberInput
+              label={t.settings.vramSeconds}
+              value={guard.seconds}
+              min={5}
+              max={3600}
+              unit={t.policies.secUnit}
+              disabled={disabled}
+              onCommit={(seconds) => update('scheduling', 'vram_guard', { seconds })}
+            />
+          </SettingRow>
+          <SettingRow label={t.settings.vramPause} desc={t.settings.vramPauseDesc}>
+            <Switch
+              aria-label={t.settings.vramPause}
+              checked={guard.pause_batch}
+              disabled={disabled}
+              onCheckedChange={(pause_batch) => update('scheduling', 'vram_guard', { pause_batch })}
+            />
+          </SettingRow>
+        </div>
+      )}
 
       <SettingRow
         label={t.settings.restrictWritesLabel}

@@ -68,8 +68,6 @@ func terminateProcessTree(pgid int) {
 	}
 }
 
-func killProcessTree(pgid int) {
-	if pgid > 0 {
-		_ = exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(pgid)).Run()
-	}
+func killProcessTree(pgid int) bool {
+	return pgid > 0 && exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(pgid)).Run() == nil
 }

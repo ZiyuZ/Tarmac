@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -25,6 +26,7 @@ func defaultSettings() model.Settings {
 		NotifyTTLMinutes:         notify.DefaultTTLMinutes,
 		DefaultNotifyDebounceSec: 30,
 		CancelGraceSeconds:       5,
+		VRAMGuard:                model.VRAMGuard{Enabled: true, Percent: 90, Seconds: 30, PauseBatch: true},
 		ExternalGPUBusyPercent:   gpu.DefaultExternalBusyPercent,
 		ArtifactMaxMB:            100,
 		RestrictWrites:           false,
@@ -87,6 +89,12 @@ func loadSettings(st *store.Store) model.Settings {
 	if raw, ok := kv["cancel_grace_seconds"]; ok {
 		if v, err := strconv.Atoi(raw); err == nil && v >= 1 && v <= 120 {
 			cfg.CancelGraceSeconds = v
+		}
+	}
+	if raw, ok := kv["vram_guard"]; ok {
+		guard := cfg.VRAMGuard
+		if json.Unmarshal([]byte(raw), &guard) == nil && guard.Validate() == nil {
+			cfg.VRAMGuard = guard
 		}
 	}
 	if percent, err := strconv.Atoi(kv["external_gpu_busy_percent"]); err == nil && percent >= 0 && percent <= 100 {
@@ -152,7 +160,8 @@ func (c *Controller) handleUpdateSettings(w http.ResponseWriter, r *http.Request
 		ArtifactMaxMB            *int    `json:"artifact_max_mb"`
 		RestrictWrites           *bool   `json:"restrict_writes"`
 
-		UI json.RawMessage `json:"ui"`
+		VRAMGuard json.RawMessage `json:"vram_guard"`
+		UI        json.RawMessage `json:"ui"`
 	}
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
@@ -264,6 +273,20 @@ func (c *Controller) handleUpdateSettings(w http.ResponseWriter, r *http.Request
 		}
 		cur.ExternalGPUBusyPercent = *req.ExternalGPUBusyPercent
 		changes["external_gpu_busy_percent"] = strconv.Itoa(cur.ExternalGPUBusyPercent)
+	}
+	if req.VRAMGuard != nil {
+		decoder := json.NewDecoder(bytes.NewReader(req.VRAMGuard))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&cur.VRAMGuard); err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if err := cur.VRAMGuard.Validate(); err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		encoded, _ := json.Marshal(cur.VRAMGuard)
+		changes["vram_guard"] = string(encoded)
 	}
 	if req.RestrictWrites != nil {
 		cur.RestrictWrites = *req.RestrictWrites

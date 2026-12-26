@@ -285,6 +285,9 @@ func (c *Controller) finishDispatch(ctx context.Context, job *model.Job, plan *p
 		ArtifactsDir: filepath.Join(outputDir, "artifacts"),
 		DepOutputs:   depOutputs,
 	}
+	if len(gpus) > 0 && settings.VRAMGuard.Enabled {
+		request.VRAMGuard = &settings.VRAMGuard
+	}
 	// Snapshot the selected node's references after sync, without persisting
 	// machine-specific paths in the submitted job or carrying them into retries.
 	var execResp *model.WorkerExecResponse

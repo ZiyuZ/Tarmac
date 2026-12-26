@@ -38,7 +38,7 @@ func (s *Server) handleCancel(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ex.mu.Lock()
-	if ex.done {
+	if ex.done || ex.vramTrip != nil {
 		ex.mu.Unlock()
 		s.mu.Unlock()
 		writeJSON(w, http.StatusOK, map[string]any{"status": "already_completed"})

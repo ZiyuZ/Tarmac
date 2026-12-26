@@ -77,8 +77,6 @@ func terminateProcessTree(pgid int) {
 	}
 }
 
-func killProcessTree(pgid int) {
-	if pgid > 0 {
-		_ = syscall.Kill(-pgid, syscall.SIGKILL)
-	}
+func killProcessTree(pgid int) bool {
+	return pgid > 0 && syscall.Kill(-pgid, syscall.SIGKILL) == nil
 }

@@ -537,7 +537,7 @@ func TestSettingsAPI(t *testing.T) {
 		s.NotifyTTLMinutes != 30 || s.NotifyOnWebCancel ||
 		s.DefaultNotifyDebounceSec != 30 ||
 		s.CancelGraceSeconds != 5 ||
-		s.ExternalGPUBusyPercent != 50 ||
+		s.ExternalGPUBusyPercent != 50 || !s.VRAMGuard.Enabled ||
 		s.ArtifactMaxMB != 100 {
 		t.Fatalf("unexpected default settings: %s (err=%v)", string(data), err)
 	}

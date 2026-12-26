@@ -23,6 +23,10 @@ func (s *Server) handleExec(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "execution_id, job_id, command, and output_dir are required")
 		return
 	}
+	if guard := req.VRAMGuard; guard != nil && guard.Enabled && guard.Validate() != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid VRAM guard")
+		return
+	}
 	if !model.ValidReportDigits(req.ReportSignificantDigits) {
 		writeJSONError(w, http.StatusBadRequest, "report_significant_digits must be 0 or between 3 and 12")
 		return
@@ -350,6 +354,13 @@ func (s *Server) drainQueue() {
 
 func (s *Server) waitExecution(ex *execution, logFile *os.File) {
 	err := ex.cmd.Wait()
+	ex.mu.Lock()
+	ex.cmd = nil
+	trip := ex.vramTrip
+	ex.mu.Unlock()
+	if trip != nil {
+		_, _ = fmt.Fprintln(logFile, "\n[tarmac]", trip.Reason())
+	}
 	ex.cleanupPython()
 	ex.cleanupTmp()
 	_ = logFile.Close()
@@ -365,13 +376,14 @@ func (s *Server) waitExecution(ex *execution, logFile *os.File) {
 	}
 
 	ex.mu.Lock()
-	cancelled := ex.cancelled
-	oomSuspected := isOOMExit(cancelled, exitCode, sigName)
-	writeRestricted := ex.req.RestrictWrites && !cancelled && !oomSuspected && exitCode != 0 && logHasPermissionDenied(ex.logPath)
+	cancelled := ex.cancelled && trip == nil
+	oomSuspected := trip == nil && isOOMExit(cancelled, exitCode, sigName)
+	writeRestricted := trip == nil && ex.req.RestrictWrites && !cancelled && !oomSuspected && exitCode != 0 && logHasPermissionDenied(ex.logPath)
 	info := &model.WorkerExitInfo{
 		ExecutionID:     ex.req.ExecutionID,
 		ExitCode:        exitCode,
 		Signal:          sigName,
+		VRAMTrip:        trip,
 		OOMSuspected:    oomSuspected,
 		WriteRestricted: writeRestricted,
 		Cancelled:       cancelled,

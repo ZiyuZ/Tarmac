@@ -15,7 +15,7 @@ type ServiceKey = Exclude<keyof SystemSettings, 'ui'>;
 export type UpdateSetting = <K extends ServiceKey>(
   section: SectionKey,
   key: K,
-  value: SystemSettings[K],
+  value: NonNullable<SettingsPatch[K]>,
 ) => void;
 
 function useControllerSettings() {

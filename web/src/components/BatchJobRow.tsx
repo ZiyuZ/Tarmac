@@ -37,7 +37,8 @@ export function BatchJobRow({
   const { t } = useI18n();
   const oom = isOOMOrSigkill(job);
   const writeRestricted = isWriteRestricted(job);
-  const failureBadge = oom ? t.batches.oomBadge : writeRestricted ? t.batches.writeRestrictedBadge : undefined;
+  const guard = job.failure_kind === 'vram_guard';
+  const failureBadge = guard ? t.batches.vramGuardBadge : oom ? t.batches.oomBadge : writeRestricted ? t.batches.writeRestrictedBadge : undefined;
   const running = job.status === 'running';
   const stage = running ? stageView(job.progress) : undefined;
   const etaNow = useControllerNow(connected && running && (job.progress?.stage_eta_sec ?? 0) > 0);
@@ -72,7 +73,7 @@ export function BatchJobRow({
               <PriorityBadge priority={job.priority} className="rounded" />
             )}
             {failureBadge && (
-              <Badge variant={oom ? 'destructive' : 'warning'} className="shrink-0 rounded px-1.5 py-0 text-[10px] @max-[420px]:px-1">
+              <Badge variant={oom || guard ? 'destructive' : 'warning'} className="shrink-0 rounded px-1.5 py-0 text-[10px] @max-[420px]:px-1">
                 <AlertTriangle className="h-3 w-3" />
                 <span className="@max-[420px]:sr-only">{failureBadge}</span>
               </Badge>

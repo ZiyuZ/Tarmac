@@ -11,6 +11,7 @@ tarmac node ls                   # detailed node capacity
 Check that the target node is enabled, online, unpaused, and has enough free disk. For a queued job, inspect `queue_reasons` via `tarmac diagnose <job_id>`.
 
 - **GPU selection**: evaluated per card. The scheduler skips unassigned cards whose external VRAM exceeds `external_gpu_busy_percent` (default `50`, `0` disables). Cards without valid telemetry report `vram_capacity_pending`. Use `--min-vram 16384` for a per-card free-VRAM floor instead of altering cluster policy for one job.
+- **Job VRAM guard** defaults to 90% of one assigned GPU for 30 seconds on new GPU dispatches. It stops the job without automatic retries and pauses the batch by default. Usage includes other applications on that GPU.
 - **Telemetry errors**: a node with `gpu_probe_error` stays online for CPU jobs and running work, while new GPU jobs wait for fresh samples.
 - **Reconnection & upgrades**: pausing preserves worker connections and holds new dispatches; explicitly stopped nodes stay stopped until `tarmac node start <node_id>`. Worker compatibility uses `protocol_version` (independent of release number). Managed local/SSH workers with matching protocol drain before restarting on upgrade; direct workers are upgraded on their own host. After upgrading the CLI, refresh this guide with `tarmac skill install`.
 

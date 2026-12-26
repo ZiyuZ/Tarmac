@@ -60,6 +60,9 @@ func (d *diagnosis) inspect(n *model.Node, j *model.Job) {
 	sample, ok := n.ExecutionActivity[j.ExecutionID]
 	if ok {
 		d.Activity = &sample
+		if sample.VRAMOverLimit != nil && n.GPUProbeError == "" {
+			d.Observations = append(d.Observations, "vram_over_limit")
+		}
 		if d.Progress == nil || sample.ReportAt > d.Progress.UpdatedAt {
 			d.ReportAge = ageSec(d.At, sample.ReportAt)
 		}
@@ -116,7 +119,9 @@ func (c *Controller) handleDiagnose(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	} else if job.ExecutionID != "" {
-		if job.Status == model.JobStatusFailed && job.ExitCode != nil && *job.ExitCode == 137 {
+		if job.FailureKind == model.FailureVRAMGuard {
+			d.Observations = append(d.Observations, "vram_guard")
+		} else if job.Status == model.JobStatusFailed && job.ExitCode != nil && *job.ExitCode == 137 {
 			d.Observations = append(d.Observations, "possible_oom_or_sigkill")
 		}
 	}

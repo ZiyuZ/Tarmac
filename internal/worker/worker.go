@@ -74,6 +74,9 @@ type execution struct {
 	done          bool
 	cancelled     bool
 	exitInfo      *model.WorkerExitInfo
+	vramTrip      *model.VRAMTrip
+	vramSince     map[string]time.Time
+	vramSample    time.Time
 	activity      model.ExecutionActivity
 	previousTicks uint64
 	doneCh        chan struct{}
@@ -192,7 +195,7 @@ func (s *Server) Start(ctx context.Context) error {
 		timeout = 5 * time.Second
 	}
 	go s.monitorActivity(probeCtx)
-	go s.gpuCache.run(probeCtx, 2*time.Second, timeout, s.detector.Detect)
+	go s.gpuCache.run(probeCtx, 2*time.Second, timeout, s.probeGPUs)
 	errCh := make(chan error, 1)
 	go func() {
 		if err := s.httpServer.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -394,6 +397,7 @@ func (ex *execution) summaryLocked() model.WorkerExecSummary {
 		code := ex.exitInfo.ExitCode
 		s.ExitCode = &code
 		s.Signal = ex.exitInfo.Signal
+		s.VRAMTrip = ex.exitInfo.VRAMTrip
 		s.OOMSuspect = ex.exitInfo.OOMSuspected
 		s.WriteRestricted = ex.exitInfo.WriteRestricted
 		s.Cancelled = ex.exitInfo.Cancelled

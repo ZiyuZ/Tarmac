@@ -37,6 +37,7 @@ export interface ExecutionActivity {
   process_sampled?: boolean;
   stopped?: boolean;
   blocked_since?: number;
+  vram_over_limit?: { gpu: number; used_mb: number; total_mb: number; percent: number; seconds: number };
 }
 
 export interface Node {
@@ -210,7 +211,7 @@ export interface JobPatch extends Partial<JobConfig> {
   expected_attempt: number;
 }
 
-export type FailureKind = 'exit_code' | 'oom_suspected' | 'write_restriction_suspected' | 'sync_failed'
+export type FailureKind = 'exit_code' | 'vram_guard' | 'oom_suspected' | 'write_restriction_suspected' | 'sync_failed'
   | 'admission_failed' | 'worker_lost' | 'dependency_failed';
 
 export interface Job extends Omit<JobConfig, 'node'> {
@@ -426,7 +427,10 @@ export interface UISettings {
   filters: SavedFilter[];
 }
 
-export type SettingsPatch = Partial<Omit<SystemSettings, 'ui'>> & { ui?: Partial<UISettings> };
+export type SettingsPatch = Partial<Omit<SystemSettings, 'ui' | 'vram_guard'>> & {
+  ui?: Partial<UISettings>;
+  vram_guard?: Partial<SystemSettings['vram_guard']>;
+};
 
 export interface SystemSettings {
   report_significant_digits: number;
@@ -439,6 +443,7 @@ export interface SystemSettings {
   default_on_failure: BatchFailurePolicy;
   cancel_grace_seconds: number;
   external_gpu_busy_percent: number;
+  vram_guard: { enabled: boolean; percent: number; seconds: number; pause_batch: boolean };
   default_notify_on: NotifyPolicy;
   notify_on_web_cancel: boolean;
   notify_ttl_minutes: number;
