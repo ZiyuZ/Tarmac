@@ -79,7 +79,7 @@ func cmdResults(command string, args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	if command == "diagnose" {
-		for _, key := range []string{"job_id", "status", "attempt", "node", "node_status", "node_error", "gpu_probe_error", "heartbeat_age_sec", "progress", "report_age_sec", "progress_age_sec", "queue_reasons", "activity", "observations", "exit_code", "failure_reason", "recent_errors", "log_error"} {
+		for _, key := range []string{"job_id", "status", "attempt", "node", "node_status", "node_error", "gpu_probe_error", "heartbeat_age_sec", "progress", "report_age_sec", "progress_age_sec", "queue_reasons", "activity", "observations", "exit_code", "failure_kind", "failure_reason", "recent_errors", "log_error"} {
 			printField(stdout, data, key)
 		}
 		return nil
@@ -97,7 +97,7 @@ func cmdResults(command string, args []string, stdout, stderr io.Writer) error {
 	}
 	for _, row := range rows {
 		fmt.Fprintln(stdout)
-		for _, key := range []string{"job_name", "job_id", "status", "node", "attempt", "duration_sec", "exit_code", "failure_reason", "config", "phase_metrics", "best", "best_observation", "conclusion", "artifacts"} {
+		for _, key := range []string{"job_name", "job_id", "status", "node", "attempt", "duration_sec", "exit_code", "failure_kind", "failure_reason", "config", "phase_metrics", "best", "best_observation", "conclusion", "artifacts"} {
 			printField(stdout, row, key)
 		}
 	}

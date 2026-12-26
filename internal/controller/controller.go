@@ -62,9 +62,6 @@ type Controller struct {
 	restarts        map[string]*pendingRestart
 	nodeStatuses    map[string]*model.WorkerStatusResponse
 	metricCursors   map[string]metricCursor // execution_id -> reports and active stage
-	lastUsageAt     map[string]int64        // node_id -> unix timestamp of last node_usage sample
-	lastNodeEventAt map[string]int64        // node_id -> unix timestamp of last node_updated SSE event
-	lastNodeState   map[string]string       // node_id -> state key for throttling idle SSE events
 	settings        model.Settings
 }
 
@@ -96,20 +93,17 @@ func New(cfg Config, st *store.Store, tm *transport.Manager, sy *syncer.Syncer, 
 	}
 
 	c := &Controller{
-		cfg:             cfg,
-		store:           st,
-		transport:       tm,
-		syncer:          sy,
-		notify:          ne,
-		events:          NewEventHub(),
-		listenAddr:      cfg.ListenAddr,
-		restarts:        make(map[string]*pendingRestart),
-		nodeStatuses:    make(map[string]*model.WorkerStatusResponse),
-		metricCursors:   make(map[string]metricCursor),
-		lastUsageAt:     make(map[string]int64),
-		lastNodeEventAt: make(map[string]int64),
-		lastNodeState:   make(map[string]string),
-		settings:        loadSettings(st),
+		cfg:           cfg,
+		store:         st,
+		transport:     tm,
+		syncer:        sy,
+		notify:        ne,
+		events:        NewEventHub(),
+		listenAddr:    cfg.ListenAddr,
+		restarts:      make(map[string]*pendingRestart),
+		nodeStatuses:  make(map[string]*model.WorkerStatusResponse),
+		metricCursors: make(map[string]metricCursor),
+		settings:      loadSettings(st),
 	}
 	c.storage.attachStore(st)
 	c.notify.SetTTLMinutes(c.settings.NotifyTTLMinutes)
@@ -164,11 +158,19 @@ func (c *Controller) Start(ctx context.Context) error {
 		close(errCh)
 	}()
 
+	loop := newNodeLoop(8)
+	defer func() {
+		cancelConnections()
+		loop.wait()
+		c.notify.Close()
+	}()
+	ctx = notify.BackgroundDelivery(ctx)
+	budget := min(200*time.Millisecond, c.cfg.PollInterval/2)
 	ticker := time.NewTicker(c.cfg.PollInterval)
 	defer ticker.Stop()
 
 	// Run an initial tick immediately.
-	c.Tick(ctx)
+	c.cycle(ctx, loop, budget)
 
 	for {
 		select {
@@ -176,21 +178,20 @@ func (c *Controller) Start(ctx context.Context) error {
 			shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			_ = c.httpServer.Shutdown(shutCtx)
-			c.notify.Close()
 			return ctx.Err()
 		case err := <-errCh:
-			c.notify.Close()
 			return err
 		case <-ticker.C:
-			c.Tick(ctx)
+			c.cycle(ctx, loop, budget)
 		}
 	}
 }
 
 // Tick executes one reconciliation + scheduling cycle.
 func (c *Controller) Tick(ctx context.Context) {
-	c.reconcileNodes(ctx)
-	c.scheduleQueuedJobs(ctx)
+	loop := newNodeLoop(8)
+	c.cycle(ctx, loop, 0)
+	loop.wait()
 }
 
 // controllerClientID returns a stable identifier for this Controller used when enrolling with Direct Workers.

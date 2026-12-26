@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ZiyuZ/Tarmac/internal/model"
+	"github.com/ZiyuZ/Tarmac/internal/transport"
 )
 
 // Keep a reference snapshot valid through worker admission and serialize edits
@@ -56,11 +57,12 @@ func (c *Controller) reserveJob(ctx context.Context, candidate *model.Job, plan 
 	if plan.queueRevision != c.queueRevision {
 		return nil, errQueueChanged
 	}
+	plan.nodeRevision = c.connection(node.ID).revision
 	job, err := c.store.GetJob(ctx, candidate.ID)
 	if err != nil {
 		return nil, err
 	}
-	if job.Status != model.JobStatusQueued || job.ExecutionID != "" || (!plan.restarting && job.BatchPaused) ||
+	if !job.AwaitingDispatch() || (!plan.restarting && job.BatchPaused) ||
 		job.Attempt != candidate.Attempt || job.ConfigRevision != candidate.ConfigRevision {
 		return nil, errors.New("job is no longer awaiting dispatch")
 	}
@@ -68,6 +70,7 @@ func (c *Controller) reserveJob(ctx context.Context, candidate *model.Job, plan 
 		return nil, fmt.Errorf("archive previous execution log: %w", err)
 	}
 	job.Status = model.JobStatusSyncing
+	job.FailureKind = ""
 	job.FailureReason = ""
 	job.AssignedNode = node.ID
 	job.AssignedGPUs = plan.gpus
@@ -79,6 +82,7 @@ func (c *Controller) reserveJob(ctx context.Context, candidate *model.Job, plan 
 	job.StartedAt = model.NowUnix()
 	if job.NeedsWorkspaceReset() && node.Kind == model.NodeKindLocal && job.WorkDir != "" {
 		job.Status = model.JobStatusFailed
+		job.FailureKind = model.FailureSync
 		job.FailureReason = "clean_workspace cannot be used when local node shares the source work_dir"
 		job.FinishedAt = model.NowUnix()
 	}
@@ -121,7 +125,11 @@ func (c *Controller) resolveDepOutputs(ctx context.Context, job *model.Job, node
 }
 
 func (c *Controller) dispatchJob(ctx context.Context, candidate *model.Job, plan *placement) error {
-	node, gpus := plan.node, plan.gpus
+	return c.startDispatch(ctx, candidate, plan, nil)
+}
+
+func (c *Controller) startDispatch(ctx context.Context, candidate *model.Job, plan *placement, loop *nodeLoop) error {
+	node := plan.node
 	client, ok := c.transport.Client(node.ID)
 	if !ok || c.transport.Draining(node.ID) {
 		return fmt.Errorf("worker unavailable for dispatch on node %s", node.ID)
@@ -133,6 +141,21 @@ func (c *Controller) dispatchJob(ctx context.Context, candidate *model.Job, plan
 	if err != nil {
 		return err
 	}
+	if loop != nil {
+		loop.start(ctx, node.ID, false, func() {
+			if err := c.finishDispatch(ctx, job, plan, client); err == nil {
+				c.clearYieldsForNode(node.ID)
+			} else if ctx.Err() == nil && !errors.Is(err, errQueueChanged) {
+				log.Printf("dispatch %s on %s: %v", job.ID, node.ID, err)
+			}
+		})
+		return nil
+	}
+	return c.finishDispatch(ctx, job, plan, client)
+}
+
+func (c *Controller) finishDispatch(ctx context.Context, job *model.Job, plan *placement, client transport.WorkerClient) error {
+	node, gpus := plan.node, plan.gpus
 	execID, outputDir := job.ExecutionID, job.OutputDir
 	syncRes, err := c.syncer.SyncWithReset(ctx, client, node, job.WorkDir, plan.targetDir, job.NeedsWorkspaceReset())
 	var status *model.WorkerStatusResponse
@@ -166,8 +189,16 @@ func (c *Controller) dispatchJob(ctx context.Context, candidate *model.Job, plan
 		c.publishJob(job)
 		return errQueueChanged
 	}
-	if err != nil {
+	// A pause, edit or stop that completed before this handoff invalidates
+	// the transfer. Keep the retry budget, even if stopping broke the sync.
+	c.queueMu.Lock()
+	changed := plan.nodeRevision != c.connection(node.ID).revision
+	c.queueMu.Unlock()
+	currentClient, connected := c.transport.Client(node.ID)
+	invalidated := changed || !connected || currentClient != client || (!plan.restarting && job.BatchPaused)
+	if err != nil && !invalidated {
 		job.Status = model.JobStatusFailed
+		job.FailureKind = model.FailureSync
 		job.FailureReason = fmt.Sprintf("sync failed: %v", err)
 		job.FinishedAt = model.NowUnix()
 		if saveErr := c.saveExecutionOutcome(ctx, job); saveErr != nil {
@@ -179,17 +210,10 @@ func (c *Controller) dispatchJob(ctx context.Context, candidate *model.Job, plan
 		}
 		return err
 	}
-	job.WorkspaceCleaned = job.CleanWorkspace
-	job.GitCommit = syncRes.Git.Commit
-	job.GitDirty = syncRes.Git.Dirty
-	job.SyncSummary = &model.SyncSummary{
-		TargetDir: syncRes.TargetDir,
-		Uploaded:  syncRes.Uploaded,
-		Deleted:   syncRes.Deleted,
-		Mode:      syncRes.Mode,
-		SourceDir: job.WorkDir,
+	if err == nil {
+		job.WorkspaceCleaned = job.CleanWorkspace
 	}
-	if (!plan.restarting && job.BatchPaused) || (job.GPUs > 0 && !placementStillValid(job, gpus, status, c.getSettings())) {
+	if invalidated || (job.GPUs > 0 && !placementStillValid(job, gpus, status, c.getSettings())) {
 		// No process started. Release the reservation without spending a retry.
 		job.ResetForQueue()
 		job.Attempt--
@@ -205,10 +229,19 @@ func (c *Controller) dispatchJob(ctx context.Context, candidate *model.Job, plan
 			})
 		}
 		c.publishJob(job)
-		if !plan.restarting && job.BatchPaused {
+		if invalidated {
 			return errQueueChanged
 		}
 		return errors.New("GPU placement changed during sync")
+	}
+	job.GitCommit = syncRes.Git.Commit
+	job.GitDirty = syncRes.Git.Dirty
+	job.SyncSummary = &model.SyncSummary{
+		TargetDir: syncRes.TargetDir,
+		Uploaded:  syncRes.Uploaded,
+		Deleted:   syncRes.Deleted,
+		Mode:      syncRes.Mode,
+		SourceDir: job.WorkDir,
 	}
 	// Persist the handoff before Exec. A queued job with an execution ID
 	// retains its reservation and routes cancellation to the worker even
@@ -264,6 +297,7 @@ func (c *Controller) dispatchJob(ctx context.Context, candidate *model.Job, plan
 	resources.RUnlock()
 	if err != nil {
 		job.Status = model.JobStatusFailed
+		job.FailureKind = model.FailureAdmission
 		job.FailureReason = fmt.Sprintf("worker exec failed: %v", err)
 		job.FinishedAt = model.NowUnix()
 		if saveErr := c.store.UpdateJob(ctx, job); saveErr != nil {

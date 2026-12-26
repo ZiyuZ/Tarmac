@@ -118,6 +118,9 @@ func writeJobSummary(stdout io.Writer, j *model.Job) error {
 	if j.ExitCode != nil {
 		job["exit_code"] = j.ExitCode
 	}
+	if j.FailureKind != "" {
+		job["failure_kind"] = j.FailureKind
+	}
 	if j.FailureReason != "" {
 		job["failure_reason"] = j.FailureReason
 	}

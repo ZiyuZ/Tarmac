@@ -49,7 +49,7 @@ printf '%s\0' "$@" >> "$0.args"
 			if _, _, err := newAPIClient(addr).doJSON(t.Context(), http.MethodGet, "/api/notifications", nil, &logs); err != nil {
 				t.Fatal(err)
 			}
-			if len(logs) > 0 && logs[0].BatchID == batch {
+			if len(logs) > 0 && logs[0].BatchID == batch && logs[0].Status != "pending" {
 				break
 			}
 			if time.Now().After(deadline) {

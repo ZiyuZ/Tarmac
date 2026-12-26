@@ -254,18 +254,19 @@ type QueueReason struct {
 // JobAttempt is an immutable outcome of one dispatch, including failures
 // before the worker started the command. A missing exit code is not success.
 type JobAttempt struct {
-	ConfigRevision int       `json:"config_revision,omitempty"`
-	StorageID      string    `json:"-"`
-	OutputRemoved  bool      `json:"-"`
-	OutputDir      string    `json:"-"`
-	Attempt        int       `json:"attempt"`
-	ExecutionID    string    `json:"execution_id,omitempty"`
-	Status         JobStatus `json:"status,omitempty"`
-	AssignedNode   string    `json:"assigned_node,omitempty"`
-	ExitCode       *int      `json:"exit_code,omitempty"`
-	FailureReason  string    `json:"failure_reason,omitempty"`
-	StartedAt      int64     `json:"started_at,omitempty"`
-	FinishedAt     int64     `json:"finished_at,omitempty"`
+	ConfigRevision int         `json:"config_revision,omitempty"`
+	StorageID      string      `json:"-"`
+	OutputRemoved  bool        `json:"-"`
+	OutputDir      string      `json:"-"`
+	Attempt        int         `json:"attempt"`
+	ExecutionID    string      `json:"execution_id,omitempty"`
+	Status         JobStatus   `json:"status,omitempty"`
+	AssignedNode   string      `json:"assigned_node,omitempty"`
+	ExitCode       *int        `json:"exit_code,omitempty"`
+	FailureKind    FailureKind `json:"failure_kind,omitempty"`
+	FailureReason  string      `json:"failure_reason,omitempty"`
+	StartedAt      int64       `json:"started_at,omitempty"`
+	FinishedAt     int64       `json:"finished_at,omitempty"`
 }
 
 // Job represents a single execution task within a batch.
@@ -301,6 +302,7 @@ type Job struct {
 	MaxRetries       int               `json:"max_retries"`
 	RetryBase        int               `json:"-"` // Attempts excluded from the current automatic retry budget.
 	ExitCode         *int              `json:"exit_code,omitempty"`
+	FailureKind      FailureKind       `json:"failure_kind,omitempty"`
 	FailureReason    string            `json:"failure_reason,omitempty"`
 	GitCommit        string            `json:"git_commit,omitempty"`
 	GitDirty         bool              `json:"git_dirty"`
@@ -493,23 +495,23 @@ type ExecutionActivity struct {
 
 // WorkerExecSummary describes a queued, running, or completed-unacked execution on the worker.
 type WorkerExecSummary struct {
-	Activity      *ExecutionActivity `json:"activity,omitempty"`
-	ExecutionID   string             `json:"execution_id"`
-	JobID         string             `json:"job_id"`
-	BatchID       string             `json:"batch_id"`
-	JobName       string             `json:"job_name"`
-	Owner         string             `json:"owner,omitempty"`
-	GPUs          []string           `json:"gpus,omitempty"`
-	Status        string             `json:"status"` // "queued" | "running" | "completed"
-	QueuePosition int                `json:"queue_position,omitempty"`
-	StartedAt     int64              `json:"started_at"`
-	FinishedAt    int64              `json:"finished_at,omitempty"`
-	ExitCode      *int               `json:"exit_code,omitempty"`
-	Signal        string             `json:"signal,omitempty"`
+	Activity        *ExecutionActivity `json:"activity,omitempty"`
+	ExecutionID     string             `json:"execution_id"`
+	JobID           string             `json:"job_id"`
+	BatchID         string             `json:"batch_id"`
+	JobName         string             `json:"job_name"`
+	Owner           string             `json:"owner,omitempty"`
+	GPUs            []string           `json:"gpus,omitempty"`
+	Status          string             `json:"status"` // "queued" | "running" | "completed"
+	QueuePosition   int                `json:"queue_position,omitempty"`
+	StartedAt       int64              `json:"started_at"`
+	FinishedAt      int64              `json:"finished_at,omitempty"`
+	ExitCode        *int               `json:"exit_code,omitempty"`
+	Signal          string             `json:"signal,omitempty"`
 	OOMSuspect      bool               `json:"oom_suspected,omitempty"`
 	WriteRestricted bool               `json:"write_restricted,omitempty"`
 	Cancelled       bool               `json:"cancelled,omitempty"`
-	OutputDir     string             `json:"output_dir"`
+	OutputDir       string             `json:"output_dir"`
 }
 
 // WorkerStatusResponse is returned by GET /status.
@@ -599,26 +601,31 @@ type WorkerReportRequest struct {
 	Metrics    map[string]float64 `json:"metrics,omitempty"`
 }
 
-// WriteRestrictedReason is the canonical failure reason suffix emitted when a
-// job exits non-zero with a permission-denied error under write restriction.
-const WriteRestrictedReason = "write restricted: only output, temp, and managed resource dirs are writable"
+// FailureKind is stable across localized explanations. Log evidence alone
+// cannot distinguish a sandbox denial from ordinary filesystem permissions.
+type FailureKind string
 
-// IsWriteRestrictedFailure reports whether a failure reason indicates a job
-// failed due to Tarmac's write restriction sandbox.
-func IsWriteRestrictedFailure(reason string) bool {
-	return reason != "" && (reason == WriteRestrictedReason || strings.Contains(reason, "write restricted:"))
-}
+const (
+	FailureExit             FailureKind = "exit_code"
+	FailureOOM              FailureKind = "oom_suspected"
+	FailureWriteRestriction FailureKind = "write_restriction_suspected"
+	FailureSync             FailureKind = "sync_failed"
+	FailureAdmission        FailureKind = "admission_failed"
+	FailureWorkerLost       FailureKind = "worker_lost"
+	FailureDependency       FailureKind = "dependency_failed"
+	WriteRestrictedReason               = "possible write restriction: check filesystem permissions and allowed output, temp and resource directories"
+)
 
 // WorkerExitInfo is persisted to exit.json upon subprocess completion.
 type WorkerExitInfo struct {
-	ExecutionID  string `json:"execution_id"`
-	ExitCode     int    `json:"exit_code"`
-	Signal       string `json:"signal,omitempty"`
+	ExecutionID     string `json:"execution_id"`
+	ExitCode        int    `json:"exit_code"`
+	Signal          string `json:"signal,omitempty"`
 	OOMSuspected    bool   `json:"oom_suspected"`
 	WriteRestricted bool   `json:"write_restricted,omitempty"`
 	Cancelled       bool   `json:"cancelled"`
-	Error        string `json:"error,omitempty"`
-	FinishedAt   int64  `json:"finished_at"`
+	Error           string `json:"error,omitempty"`
+	FinishedAt      int64  `json:"finished_at"`
 }
 
 // SyncFileMeta describes a single file's metadata for incremental workspace sync.

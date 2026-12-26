@@ -22,22 +22,24 @@ import (
 // JobSummary is shared by callbacks and stored delivery receipts. Batch
 // deduplication uses the ID, status, attempt and execution ID, even when zero.
 type JobSummary struct {
-	BatchID      string          `json:"batch_id,omitempty"` // Included in a multi-batch digest.
-	ID           string          `json:"id"`
-	Name         string          `json:"name"`
-	Status       model.JobStatus `json:"status"`
-	Attempt      int             `json:"attempt"`
-	ExecutionID  string          `json:"execution_id"`
-	AssignedNode    string          `json:"assigned_node,omitempty"`
-	ExitCode        *int            `json:"exit_code,omitempty"`
-	WriteRestricted bool            `json:"write_restricted,omitempty"`
+	BatchID         string            `json:"batch_id,omitempty"` // Included in a multi-batch digest.
+	ID              string            `json:"id"`
+	Name            string            `json:"name"`
+	Status          model.JobStatus   `json:"status"`
+	Attempt         int               `json:"attempt"`
+	ExecutionID     string            `json:"execution_id"`
+	AssignedNode    string            `json:"assigned_node,omitempty"`
+	ExitCode        *int              `json:"exit_code,omitempty"`
+	FailureKind     model.FailureKind `json:"failure_kind,omitempty"`
+	WriteRestricted bool              `json:"write_restricted,omitempty"`
 }
 
 func summarize(job *model.Job) JobSummary {
 	s := JobSummary{
 		ID: job.ID, Name: job.Name, Status: job.Status, Attempt: job.Attempt,
 		ExecutionID: job.ExecutionID, AssignedNode: job.AssignedNode,
-		WriteRestricted: job.Status == model.JobStatusFailed && model.IsWriteRestrictedFailure(job.FailureReason),
+		FailureKind:     job.FailureKind,
+		WriteRestricted: job.Status == model.JobStatusFailed && job.FailureKind == model.FailureWriteRestriction,
 	}
 	if job.ExitCode != nil {
 		s.ExitCode = new(*job.ExitCode)
@@ -68,6 +70,7 @@ type Engine struct {
 	store      *store.Store
 	httpClient *http.Client
 
+	outbox     chan delivery
 	ttlSeconds atomic.Int64
 	mu         sync.Mutex
 	pending    map[string]*batchPending
@@ -82,6 +85,7 @@ func NewEngine(st *store.Store, httpClient *http.Client) *Engine {
 	e := &Engine{
 		store:      st,
 		httpClient: httpClient,
+		outbox:     make(chan delivery, 64),
 		pending:    make(map[string]*batchPending),
 		deliveries: make(map[string]chan struct{}),
 	}
@@ -185,9 +189,6 @@ func (e *Engine) sendJob(ctx context.Context, batch *model.Batch, job *model.Job
 		msg += " failed"
 		if job.ExitCode != nil {
 			msg += fmt.Sprintf(" (exit code %d)", *job.ExitCode)
-		}
-		if summary.WriteRestricted {
-			msg += fmt.Sprintf(" (%s)", model.WriteRestrictedReason)
 		}
 	} else {
 		msg += fmt.Sprintf(" finished: %s", job.Status)
@@ -298,25 +299,20 @@ func (e *Engine) send(ctx context.Context, batch *model.Batch, p Payload) {
 		if len(p.Jobs) == 1 && p.Jobs[0].Attempt > 1 {
 			p.Message += fmt.Sprintf(" Job %s attempt %d.", p.Jobs[0].ID, p.Jobs[0].Attempt)
 		}
-		if hasWriteRestricted(p.Jobs) {
-			p.Message += fmt.Sprintf(" (%s)", model.WriteRestrictedReason)
-		}
 	} else if p.EventType == "failure_batch" {
 		p.Message = fmt.Sprintf("Batch %s: %d job(s) failed", batch.ID, len(p.Jobs))
-		if hasWriteRestricted(p.Jobs) {
-			p.Message += fmt.Sprintf(" (%s)", model.WriteRestrictedReason)
-		}
 	}
+	p.explainFailures()
 	_ = e.deliverAndLog(ctx, name, p)
 }
 
-func hasWriteRestricted(jobs []JobSummary) bool {
-	for _, j := range jobs {
+func (p *Payload) explainFailures() {
+	for _, j := range p.Jobs {
 		if j.WriteRestricted {
-			return true
+			p.Message += " (" + model.WriteRestrictedReason + ")"
+			return
 		}
 	}
-	return false
 }
 
 func (payload *Payload) countJobs() {
@@ -363,7 +359,21 @@ func (e *Engine) deliverAndLog(ctx context.Context, name string, payload Payload
 	// A delivery timeout must not also suppress its failure record.
 	logCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
-	return errors.Join(err, e.store.InsertNotificationLog(logCtx, entry))
+	background := entry.Status == "queued"
+	if background {
+		entry.Status = "pending"
+	}
+	if saveErr := e.store.InsertNotificationLog(logCtx, entry); saveErr != nil {
+		return errors.Join(err, saveErr)
+	}
+	if background && entry.ID != 0 {
+		// A full channel or shutdown leaves a durable pending receipt for retry.
+		select {
+		case e.outbox <- delivery{name, queued{entry.ID, payload}}:
+		default:
+		}
+	}
+	return err
 }
 
 func (e *Engine) deliver(ctx context.Context, name string, payload Payload, body []byte) error {

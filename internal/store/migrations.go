@@ -5,14 +5,14 @@ import (
 	"fmt"
 )
 
-const currentSchemaVersion = 19
+const currentSchemaVersion = 20
 
 var requiredSchemaColumns = map[string][]string{
 	"external_resources": {"node_id", "project", "name", "path", "token"},
 	"nodes":              {"id", "kind", "auto_connect", "resource_root", "worker_url", "cpu_percent", "mem_used_mb", "disk_free_gb", "os_info", "hostname"},
 	"batches":            {"id", "priority", "on_failure", "notify_on", "summary_cursor_at", "archived_at", "archive_token", "purge_pending", "purge_error", "paused", "ttl_sec", "expires_at"},
-	"jobs":               {"storage_id", "id", "batch_id", "name", "sync_summary_json", "status", "clean_workspace", "workspace_cleaned", "inject_python", "attempt", "execution_id", "silent_cancel", "config_revision", "retry_base", "max_retries"},
-	"job_attempts":       {"storage_id", "job_id", "output_dir", "output_removed", "attempt", "execution_id", "status", "assigned_node", "exit_code", "failure_reason", "started_at", "finished_at", "config_revision"},
+	"jobs":               {"failure_kind", "storage_id", "id", "batch_id", "name", "sync_summary_json", "status", "clean_workspace", "workspace_cleaned", "inject_python", "attempt", "execution_id", "silent_cancel", "config_revision", "retry_base", "max_retries"},
+	"job_attempts":       {"failure_kind", "storage_id", "job_id", "output_dir", "output_removed", "attempt", "execution_id", "status", "assigned_node", "exit_code", "failure_reason", "started_at", "finished_at", "config_revision"},
 	"job_revisions":      {"job_id", "revision", "changed_at", "config_json"},
 	"job_deps":           {"job_id", "depends_on_job_id"},
 	"job_metrics":        {"id", "job_id", "execution_id", "report_index", "phase", "message", "metrics_json", "config_json", "conclusion"},
@@ -44,7 +44,7 @@ func initOrValidateSchema(db *sql.DB, dsn string) error {
 		if tables != 0 {
 			return fmt.Errorf("incompatible database schema at %s (unversioned): please remove or rename this file and restart tarmac server", dbLoc)
 		}
-		if _, err := tx.Exec(schemaSQL + purgeSchema + storageSchema + nodeConnectionSchema + batchPauseSchema + resourceSchema + externalResourceSchema + jobRevisionSchema + retrySchema + workspaceSchema + batchRetentionSchema + batchPrioritySchema + storageSnapshotsSchema); err != nil {
+		if _, err := tx.Exec(schemaSQL + purgeSchema + storageSchema + nodeConnectionSchema + batchPauseSchema + resourceSchema + externalResourceSchema + jobRevisionSchema + retrySchema + workspaceSchema + batchRetentionSchema + batchPrioritySchema + storageSnapshotsSchema + schemaV20); err != nil {
 			return fmt.Errorf("init schema: %w", err)
 		}
 	case 1:
@@ -152,6 +152,24 @@ func initOrValidateSchema(db *sql.DB, dsn string) error {
 	case 18:
 		if _, err := tx.Exec(storageSnapshotsSchema); err != nil {
 			return fmt.Errorf("upgrade storage snapshots in %s: %w", dbLoc, err)
+		}
+		fallthrough
+	case 19:
+		if _, err := tx.Exec(schemaV20); err != nil {
+			return fmt.Errorf("upgrade failure categories in %s: %w", dbLoc, err)
+		}
+		for _, table := range []string{"jobs", "job_attempts"} {
+			if _, err := tx.Exec(`UPDATE ` + table + ` SET failure_kind=CASE
+				WHEN failure_reason LIKE '%write restricted: only output, temp, and managed resource dirs are writable%' THEN 'write_restriction_suspected'
+				WHEN failure_reason LIKE 'exit 137 (suspected OOM%' THEN 'oom_suspected'
+				WHEN failure_reason LIKE 'exit %' THEN 'exit_code'
+				WHEN failure_reason LIKE 'worker lost execution%' THEN 'worker_lost'
+				WHEN failure_reason LIKE 'sync failed:%' OR failure_reason LIKE 'clean_workspace cannot%' THEN 'sync_failed'
+				WHEN failure_reason LIKE 'worker exec failed:%' THEN 'admission_failed'
+				WHEN failure_reason='upstream job failed/cancelled' THEN 'dependency_failed'
+				ELSE '' END WHERE status IN ('failed','blocked')`); err != nil {
+				return fmt.Errorf("classify historical failures: %w", err)
+			}
 		}
 	case currentSchemaVersion:
 	default:

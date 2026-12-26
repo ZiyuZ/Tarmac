@@ -149,6 +149,9 @@ func (c *Controller) handleCreateNode(w http.ResponseWriter, r *http.Request) {
 		WorkerPort:   req.WorkerPort,
 		Status:       model.NodeStatusOffline,
 	}
+	nc := c.connection(n.ID)
+	nc.Lock()
+	defer nc.Unlock()
 	if err := c.store.CreateNode(r.Context(), n); err != nil {
 		writeErr(w, err)
 		return
@@ -245,7 +248,7 @@ func (c *Controller) handleUpdateNode(w http.ResponseWriter, r *http.Request) {
 	if req.WorkerPort > 0 {
 		existing.WorkerPort = req.WorkerPort
 	}
-	if err := c.store.UpdateNode(r.Context(), existing); err != nil {
+	if err := c.updateNodeIntent(r.Context(), nc, existing); err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -260,20 +263,73 @@ func (c *Controller) handleUpdateNode(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, existing)
 }
 
+// The caller holds nc. Invalidate placements that were computed before
+// this edit, including any transfer still running on this particular node.
+func (c *Controller) updateNodeIntent(ctx context.Context, nc *nodeConnection, node *model.Node) error {
+	c.queueMu.Lock()
+	defer c.queueMu.Unlock()
+	if err := c.store.UpdateNode(ctx, node); err != nil {
+		return err
+	}
+	nc.revision++
+	c.queueRevision++
+	return nil
+}
+
+func (c *Controller) assignedJobIDs(ctx context.Context, id string) ([]string, error) {
+	assigned, err := c.store.ListAssignedExecutions(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, len(assigned))
+	for i, ex := range assigned {
+		ids[i] = ex.JobID
+	}
+	return ids, nil
+}
+
 func (c *Controller) handleDeleteNode(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	nc := c.connection(id)
-	nc.interrupt()
-	nc.Lock()
+	reject := func(ids []string, err error) {
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"error":   "Finish or cancel assigned jobs before deleting this node: " + strings.Join(ids, ", "),
+			"job_ids": ids,
+		})
+	}
+	if !nc.TryLock() {
+		// A rejected delete must not abort a reconnect needed by an active job.
+		if ids, err := c.assignedJobIDs(r.Context(), id); err != nil || len(ids) > 0 {
+			reject(ids, err)
+			return
+		}
+		nc.interrupt()
+		nc.Lock()
+	}
 	defer nc.Unlock()
-	nc.reset()
-	c.transport.StopNode(id, true)
-	c.clearNodeStatus(id)
-	if err := c.store.DeleteNode(r.Context(), id); err != nil {
-		writeErr(w, err)
+	// reserveJob uses the same lock. Recheck after waiting for a connection.
+	c.queueMu.Lock()
+	ids, err := c.assignedJobIDs(r.Context(), id)
+	if err == nil && len(ids) == 0 {
+		err = c.store.DeleteNode(r.Context(), id)
+		if err == nil {
+			c.queueRevision++
+		}
+	}
+	c.queueMu.Unlock()
+	if err != nil || len(ids) > 0 {
+		reject(ids, err)
 		return
 	}
+	nc.reset()
+	c.transport.StopNode(id, true)
+	c.clearNodeStatus(id, nc)
 	c.storage.invalidate(id)
+	c.events.Publish("node_deleted", map[string]string{"id": id})
 	writeJSON(w, http.StatusOK, map[string]string{"deleted": id})
 }
 
@@ -308,13 +364,13 @@ func (c *Controller) handleStopNode(w http.ResponseWriter, r *http.Request) {
 	node.AutoConnect = false
 	node.Status = model.NodeStatusOffline
 	node.LastError = ""
-	if err := c.store.UpdateNode(r.Context(), node); err != nil {
+	if err := c.updateNodeIntent(r.Context(), nc, node); err != nil {
 		writeErr(w, err)
 		return
 	}
 	nc.reset()
 	c.transport.StopNode(id, true)
-	c.clearNodeStatus(id)
+	c.clearNodeStatus(id, nc)
 	c.publishNode(node)
 	writeJSON(w, http.StatusOK, node)
 }
@@ -331,7 +387,7 @@ func (c *Controller) handlePauseNode(paused bool) http.HandlerFunc {
 			return
 		}
 		node.Paused = paused
-		if err := c.store.UpdateNode(r.Context(), node); err != nil {
+		if err := c.updateNodeIntent(r.Context(), nc, node); err != nil {
 			writeErr(w, err)
 			return
 		}

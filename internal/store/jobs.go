@@ -34,8 +34,9 @@ func encodeExecution(j *model.Job) (data executionJSON, err error) {
 
 // JobFilter specifies optional filters for ListJobs.
 type JobFilter struct {
-	BatchID string
-	Status  model.JobStatus
+	BatchID  string
+	Status   model.JobStatus
+	Archived *bool
 }
 
 // CreateJob inserts a new job.
@@ -87,14 +88,14 @@ func insertJob(ctx context.Context, db executor, j *model.Job) error {
 			id, batch_id, name, command_json, work_dir, clean_workspace, inject_python, node_req, require_tags_json,
 			gpus, min_vram_mb, min_disk_gb, collect_glob, env_json, priority, status,
 			assigned_node, assigned_gpus_json, execution_id, attempt, max_retries,
-			exit_code, failure_reason, git_commit, git_dirty, sync_summary_json,
+			exit_code, failure_reason, failure_kind, git_commit, git_dirty, sync_summary_json,
 			storage_id, output_dir, artifacts_json, progress_json,
 			started_at, finished_at, created_at, updated_at, config_revision, retry_base, workspace_cleaned
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		j.ID, j.BatchID, j.Name, cmdJSON, j.WorkDir, boolToInt(j.CleanWorkspace), j.InjectPython, j.NodeReq, reqTagsJSON,
 		j.GPUs, j.MinVRAMMB, j.MinDiskGB, j.CollectGlob, envJSON, j.Priority, string(j.Status),
 		j.AssignedNode, data.gpus, j.ExecutionID, j.Attempt, j.MaxRetries,
-		j.ExitCode, j.FailureReason, j.GitCommit, boolToInt(j.GitDirty), data.syncSummary,
+		j.ExitCode, j.FailureReason, j.FailureKind, j.GitCommit, boolToInt(j.GitDirty), data.syncSummary,
 		j.StorageID, j.OutputDir, data.artifacts, data.progress,
 		j.StartedAt, j.FinishedAt, j.CreatedAt, j.UpdatedAt, j.ConfigRevision, j.RetryBase, j.WorkspaceCleaned,
 	)
@@ -111,10 +112,11 @@ const jobSelectCols = `
 	id, batch_id, name, command_json, work_dir, clean_workspace, inject_python, node_req, require_tags_json,
 	gpus, min_vram_mb, min_disk_gb, collect_glob, env_json, priority, status,
 	assigned_node, assigned_gpus_json, execution_id, attempt, max_retries,
-	exit_code, failure_reason, git_commit, git_dirty, sync_summary_json,
+	exit_code, failure_reason, failure_kind, git_commit, git_dirty, sync_summary_json,
 	storage_id, output_dir, artifacts_json, progress_json,
 	started_at, finished_at, created_at, updated_at, silent_cancel, config_revision, retry_base, workspace_cleaned,
-	CASE WHEN status IN ('queued','syncing') THEN (SELECT paused FROM batches WHERE id = jobs.batch_id) ELSE 0 END`
+	CASE WHEN status IN ('queued','syncing') THEN (SELECT paused FROM batches WHERE id = jobs.batch_id) ELSE 0 END,
+	(SELECT json_group_array(depends_on_job_id ORDER BY depends_on_job_id) FROM job_deps WHERE job_id = jobs.id)`
 
 // GetJob fetches a job by ID (including its DependsOn list).
 func (s *Store) GetJob(ctx context.Context, id string) (*model.Job, error) {
@@ -127,15 +129,7 @@ func getJob(ctx context.Context, db querier, id string) (*model.Job, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("%w: job %s", model.ErrNotFound, id)
 	}
-	if err != nil {
-		return nil, err
-	}
-	deps, err := listJobDeps(ctx, db, j.ID)
-	if err != nil {
-		return nil, err
-	}
-	j.DependsOn = deps
-	return j, nil
+	return j, err
 }
 
 // GetJobByBatchAndName fetches a job by batch ID and name.
@@ -145,15 +139,7 @@ func (s *Store) GetJobByBatchAndName(ctx context.Context, batchID, name string) 
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("%w: job %s/%s", model.ErrNotFound, batchID, name)
 	}
-	if err != nil {
-		return nil, err
-	}
-	deps, err := s.ListJobDeps(ctx, j.ID)
-	if err != nil {
-		return nil, err
-	}
-	j.DependsOn = deps
-	return j, nil
+	return j, err
 }
 
 // ListAssignedExecutions returns only the identities needed to check a
@@ -185,12 +171,20 @@ type AssignedExecution struct {
 
 // ListJobs returns jobs matching the filter, ordered by priority DESC, created_at ASC.
 func (s *Store) ListJobs(ctx context.Context, filter JobFilter) ([]*model.Job, error) {
+	return listJobs(ctx, s.db, filter)
+}
+
+func listJobs(ctx context.Context, db querier, filter JobFilter) ([]*model.Job, error) {
 	query := `SELECT ` + jobSelectCols + ` FROM jobs`
 	var conds []string
 	var args []any
 	if filter.BatchID != "" {
 		conds = append(conds, "batch_id = ?")
 		args = append(args, filter.BatchID)
+	}
+	if filter.Archived != nil {
+		conds = append(conds, "batch_id IN (SELECT id FROM batches WHERE archived=?)")
+		args = append(args, *filter.Archived)
 	}
 	if filter.Status != "" {
 		conds = append(conds, "status = ?")
@@ -199,15 +193,17 @@ func (s *Store) ListJobs(ctx context.Context, filter JobFilter) ([]*model.Job, e
 	if len(conds) > 0 {
 		query += " WHERE " + strings.Join(conds, " AND ")
 	}
-	query += jobOrder
+	return queryJobs(ctx, db, query+jobOrder, args...)
+}
 
-	rows, err := s.db.QueryContext(ctx, query, args...)
+func queryJobs(ctx context.Context, db querier, query string, args ...any) ([]*model.Job, error) {
+	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	var jobs []*model.Job
+	jobs := []*model.Job{}
 	for rows.Next() {
 		j, err := scanJob(rows)
 		if err != nil {
@@ -217,13 +213,6 @@ func (s *Store) ListJobs(ctx context.Context, filter JobFilter) ([]*model.Job, e
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
-	}
-	for _, j := range jobs {
-		deps, err := s.ListJobDeps(ctx, j.ID)
-		if err != nil {
-			return nil, err
-		}
-		j.DependsOn = deps
 	}
 	return jobs, nil
 }
@@ -247,13 +236,13 @@ func updateJob(ctx context.Context, db executor, j *model.Job) error {
 	res, err := db.ExecContext(ctx, `
 		UPDATE jobs SET
 			workspace_cleaned = ?, status = ?, assigned_node = ?, assigned_gpus_json = ?,
-			execution_id = ?, attempt = ?, retry_base = ?, exit_code = ?, failure_reason = ?,
+			execution_id = ?, attempt = ?, retry_base = ?, exit_code = ?, failure_reason = ?, failure_kind = ?,
 			git_commit = ?, git_dirty = ?, sync_summary_json = ?, storage_id = ?, output_dir = ?, artifacts_json = ?,
 			progress_json = ?, started_at = ?, finished_at = ?, updated_at = ?,
 			silent_cancel = CASE WHEN ? THEN 0 WHEN ? THEN 1 ELSE silent_cancel END
 		WHERE id = ? AND config_revision = ?`,
 		j.WorkspaceCleaned, string(j.Status), j.AssignedNode, data.gpus,
-		j.ExecutionID, j.Attempt, j.RetryBase, j.ExitCode, j.FailureReason,
+		j.ExecutionID, j.Attempt, j.RetryBase, j.ExitCode, j.FailureReason, j.FailureKind,
 		j.GitCommit, boolToInt(j.GitDirty), data.syncSummary, j.StorageID, j.OutputDir, data.artifacts,
 		data.progress, j.StartedAt, j.FinishedAt, j.UpdatedAt,
 		j.Status == model.JobStatusQueued && j.ExecutionID == "", j.CancelAcknowledged(), j.ID, j.ConfigRevision,
@@ -295,7 +284,7 @@ func readProgress(raw string, status model.JobStatus) *model.JobProgress {
 func scanJob(row scanner) (*model.Job, error) {
 	var j model.Job
 	var cmdJSON, reqTagsJSON, envJSON, assignedGPUsJSON, artifactsJSON, progressJSON, syncSummaryJSON string
-	var status string
+	var status, depsJSON string
 	var exitCode sql.NullInt64
 	var cleanWorkspace, gitDirty int
 
@@ -303,11 +292,14 @@ func scanJob(row scanner) (*model.Job, error) {
 		&j.ID, &j.BatchID, &j.Name, &cmdJSON, &j.WorkDir, &cleanWorkspace, &j.InjectPython, &j.NodeReq, &reqTagsJSON,
 		&j.GPUs, &j.MinVRAMMB, &j.MinDiskGB, &j.CollectGlob, &envJSON, &j.Priority, &status,
 		&j.AssignedNode, &assignedGPUsJSON, &j.ExecutionID, &j.Attempt, &j.MaxRetries,
-		&exitCode, &j.FailureReason, &j.GitCommit, &gitDirty, &syncSummaryJSON,
+		&exitCode, &j.FailureReason, &j.FailureKind, &j.GitCommit, &gitDirty, &syncSummaryJSON,
 		&j.StorageID, &j.OutputDir, &artifactsJSON, &progressJSON,
-		&j.StartedAt, &j.FinishedAt, &j.CreatedAt, &j.UpdatedAt, &j.SilentCancel, &j.ConfigRevision, &j.RetryBase, &j.WorkspaceCleaned, &j.BatchPaused,
+		&j.StartedAt, &j.FinishedAt, &j.CreatedAt, &j.UpdatedAt, &j.SilentCancel, &j.ConfigRevision, &j.RetryBase, &j.WorkspaceCleaned, &j.BatchPaused, &depsJSON,
 	)
 	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal([]byte(depsJSON), &j.DependsOn); err != nil {
 		return nil, err
 	}
 	j.Status = model.JobStatus(status)

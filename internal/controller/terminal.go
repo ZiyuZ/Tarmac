@@ -46,7 +46,7 @@ func (c *Controller) markDependentBlocked(ctx context.Context, upstreamID, id st
 	c.queueMu.Lock()
 	defer c.queueMu.Unlock()
 	job, err := c.store.GetJob(ctx, id)
-	if err != nil || job.Status != model.JobStatusQueued || job.ExecutionID != "" || !slices.Contains(job.DependsOn, upstreamID) {
+	if err != nil || !job.AwaitingDispatch() || !slices.Contains(job.DependsOn, upstreamID) {
 		return nil
 	}
 	upstream, err := c.store.GetJob(ctx, upstreamID)
@@ -55,6 +55,7 @@ func (c *Controller) markDependentBlocked(ctx context.Context, upstreamID, id st
 	}
 	job.SilentCancel = upstream.CancelAcknowledged() && upstream.BatchID == job.BatchID
 	job.Status = model.JobStatusBlocked
+	job.FailureKind = model.FailureDependency
 	job.FailureReason = "upstream job failed/cancelled"
 	job.FinishedAt = model.NowUnix()
 	if err := c.store.UpdateJob(ctx, job); err != nil {
@@ -73,7 +74,13 @@ func (c *Controller) stopBatchQueuedJobs(ctx context.Context, batchID string) {
 	}
 	now := model.NowUnix()
 	for _, j := range jobs {
+		// Worker-queued executions already own reservations. Only the
+		// worker can confirm their cancellation during a concurrent handoff.
+		if !j.AwaitingDispatch() {
+			continue
+		}
 		j.Status = model.JobStatusCancelled
+		j.FailureKind = ""
 		j.FailureReason = "batch stopped on failure"
 		j.FinishedAt = now
 		if err := c.store.UpdateJob(ctx, j); err != nil {

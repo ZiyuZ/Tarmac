@@ -22,6 +22,18 @@ func (e *Engine) SetTTLMinutes(minutes int) {
 }
 
 type recoveryKey struct{}
+type backgroundKey struct{}
+
+// BackgroundDelivery lets the scheduler persist a receipt and leave network
+// I/O to the existing retry consumer. Explicit probes still report synchronously.
+func BackgroundDelivery(ctx context.Context) context.Context {
+	return context.WithValue(ctx, backgroundKey{}, true)
+}
+
+type delivery struct {
+	name string
+	item queued
+}
 
 // FromReconnectedWorker identifies notifications produced while processing
 // a worker's backlog, including dependent jobs blocked by those completions.
@@ -66,6 +78,9 @@ func (e *Engine) firstDelivery(ctx context.Context, name string, p Payload, body
 			return "pending", err
 		}
 	}
+	if ctx.Value(backgroundKey{}) == true {
+		return "queued", nil
+	}
 	err := e.deliver(ctx, name, p, body)
 	return deliveryStatus(err), err
 }
@@ -77,11 +92,17 @@ func (e *Engine) StartRetries(parent context.Context) func() {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+		ticker := time.NewTicker(retryInterval)
+		defer ticker.Stop()
 		for ctx.Err() == nil {
 			select {
 			case <-ctx.Done():
 				return
-			case <-time.After(retryInterval):
+			case next := <-e.outbox:
+				if err := e.retryGroup(ctx, next.name, []queued{next.item}); err != nil && ctx.Err() == nil {
+					log.Printf("notification delivery: %v", err)
+				}
+			case <-ticker.C:
 				if err := e.retryPending(ctx); err != nil && ctx.Err() == nil {
 					log.Printf("notification retry: %v", err)
 				}
@@ -156,6 +177,7 @@ func (e *Engine) retryGroup(ctx context.Context, name string, items []queued) er
 			p.Jobs = slices.DeleteFunc(p.Jobs, func(j JobSummary) bool { return !current[j.ID] })
 			p.countJobs()
 			p.Message = fmt.Sprintf("Batch %s: %d job(s) finished (%d succeeded, %d failed/blocked)", p.BatchID, len(p.Jobs), p.SucceededCount, p.FailedCount)
+			p.explainFailures()
 		}
 		ids = append(ids, item.id)
 		payloads = append(payloads, p)
@@ -230,5 +252,6 @@ func digest(events []Payload) Payload {
 		}
 	}
 	d.Message = msg.String()
+	d.explainFailures()
 	return d
 }

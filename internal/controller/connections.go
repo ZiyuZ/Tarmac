@@ -20,10 +20,12 @@ var (
 // up scheduling, other nodes, or a request to stop reconnecting.
 type nodeConnection struct {
 	sync.Mutex
-	next     time.Time
-	delay    time.Duration
-	cancelMu sync.Mutex
-	cancel   context.CancelFunc
+	revision  uint64 // Configuration only. Writers hold both the connection and queue locks.
+	telemetry nodeTelemetry
+	next      time.Time
+	delay     time.Duration
+	cancelMu  sync.Mutex
+	cancel    context.CancelFunc
 }
 
 func (c *Controller) connection(id string) *nodeConnection {
@@ -109,11 +111,10 @@ func (c *Controller) connectNode(ctx context.Context, node *model.Node, nc *node
 	return err
 }
 
-func (c *Controller) clearNodeStatus(id string) {
+// Caller holds nc to serialize telemetry and connection changes.
+func (c *Controller) clearNodeStatus(id string, nc *nodeConnection) {
+	nc.telemetry = nodeTelemetry{}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.nodeStatuses, id)
-	delete(c.lastNodeState, id)
-	delete(c.lastNodeEventAt, id)
-	delete(c.lastUsageAt, id)
 }

@@ -9,7 +9,7 @@ import (
 	"github.com/ZiyuZ/Tarmac/internal/model"
 )
 
-const dropStorageSnapshots = `DROP TABLE storage_snapshots;`
+const dropStorageSnapshots = `ALTER TABLE jobs DROP COLUMN failure_kind; ALTER TABLE job_attempts DROP COLUMN failure_kind; DROP TABLE storage_snapshots;`
 const dropBatchPriority = dropStorageSnapshots + `ALTER TABLE batches DROP COLUMN priority;`
 const dropRetention = dropBatchPriority + `ALTER TABLE batches DROP COLUMN ttl_sec;
 ALTER TABLE batches DROP COLUMN expires_at;`

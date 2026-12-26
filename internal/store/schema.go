@@ -1,5 +1,12 @@
 package store
 
+const schemaV20 = `
+ALTER TABLE jobs ADD COLUMN failure_kind TEXT NOT NULL DEFAULT '';
+ALTER TABLE job_attempts ADD COLUMN failure_kind TEXT NOT NULL DEFAULT '';
+DROP INDEX IF EXISTS idx_jobs_batch;
+CREATE INDEX IF NOT EXISTS idx_jobs_batch_order ON jobs(batch_id, priority DESC, created_at, id);
+`
+
 const metricSourceIndex = `CREATE UNIQUE INDEX IF NOT EXISTS idx_job_metric_source
     ON job_metrics(job_id, execution_id, report_index);`
 

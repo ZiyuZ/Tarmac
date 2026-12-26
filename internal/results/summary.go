@@ -82,6 +82,7 @@ type Row struct {
 	ExecutionID  string               `json:"execution_id,omitempty"`
 	Duration     *int64               `json:"duration_sec,omitempty"`
 	ExitCode     *int                 `json:"exit_code,omitempty"`
+	FailureKind  model.FailureKind    `json:"failure_kind,omitempty"`
 	Failure      string               `json:"failure_reason,omitempty"`
 	Artifacts    []model.ArtifactInfo `json:"artifacts,omitempty"`
 	Config       json.RawMessage      `json:"config,omitempty"`
@@ -125,7 +126,7 @@ func Summarize(j *model.Job, reports []*model.JobMetric, objective *Objective, n
 	row := Row{
 		JobID: j.ID, JobName: j.Name, Status: j.Status, Node: j.AssignedNode, PhaseMetrics: Samples{},
 		BatchID: j.BatchID, Attempt: j.Attempt, ExecutionID: j.ExecutionID,
-		ExitCode: j.ExitCode, Failure: j.FailureReason, Artifacts: j.Artifacts, Best: Samples{},
+		ExitCode: j.ExitCode, FailureKind: j.FailureKind, Failure: j.FailureReason, Artifacts: j.Artifacts, Best: Samples{},
 	}
 	end := j.FinishedAt
 	if end == 0 && !j.Status.IsTerminal() {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 
 	"github.com/ZiyuZ/Tarmac/internal/model"
 	"github.com/ZiyuZ/Tarmac/internal/store"
@@ -159,9 +160,45 @@ func (c *Controller) publishQueuedJobs(restored *model.Batch, jobs ...*model.Job
 }
 
 func (c *Controller) handleListJobs(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	if mode := q.Get("archive"); mode != "" {
+		search := store.ArchiveSearch{Query: q.Get("q"), Labels: q["label"]}
+		var result any
+		var err error
+		switch mode {
+		case "counts":
+			result, err = c.store.ArchiveCounts(r.Context(), search)
+		case "selection", "palette":
+			result, err = c.store.ArchiveEntries(r.Context(), search, mode == "palette")
+		case "page":
+			offset, parseErr := strconv.Atoi(q.Get("offset"))
+			if parseErr != nil || offset < 0 || q.Get("batch_id") == "" {
+				writeJSONError(w, http.StatusBadRequest, "expected a batch_id and non-negative offset")
+				return
+			}
+			result, err = c.store.ArchivePage(r.Context(), search, q.Get("batch_id"), model.JobStatus(q.Get("status")), offset)
+		default:
+			writeJSONError(w, http.StatusBadRequest, "unknown archive view")
+			return
+		}
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, result)
+		return
+	}
 	filter := store.JobFilter{
-		BatchID: r.URL.Query().Get("batch_id"),
-		Status:  model.JobStatus(r.URL.Query().Get("status")),
+		BatchID: q.Get("batch_id"),
+		Status:  model.JobStatus(q.Get("status")),
+	}
+	if raw := q.Get("archived"); raw != "" {
+		archived, err := strconv.ParseBool(raw)
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, "archived must be a boolean")
+			return
+		}
+		filter.Archived = &archived
 	}
 	jobs, err := c.store.ListJobs(r.Context(), filter)
 	if err != nil {

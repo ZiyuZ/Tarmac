@@ -270,7 +270,7 @@ func TestAcknowledgedWorkerCancelPreservesOtherResults(t *testing.T) {
 	}
 	// The poller persists terminal status before delivering its summary.
 	logs := cancelReceipts(t, env)
-	for deadline := time.Now().Add(5 * time.Second); len(logs) == 0 && time.Now().Before(deadline); {
+	for deadline := time.Now().Add(5 * time.Second); (len(logs) == 0 || logs[0].Status == "pending") && time.Now().Before(deadline); {
 		time.Sleep(20 * time.Millisecond)
 		logs = cancelReceipts(t, env)
 	}

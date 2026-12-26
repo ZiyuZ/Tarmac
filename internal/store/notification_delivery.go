@@ -19,7 +19,7 @@ func (s *Store) UnreportedJobs(ctx context.Context, batchID string) ([]*model.Jo
 			FROM notification_logs l CROSS JOIN json_each(l.payload, '$.jobs') item
 			WHERE l.batch_id = ? AND l.event_type IN ('job_done', 'failure_batch', 'batch_summary')
 		)
-		SELECT j.id, j.name, j.status, j.attempt, j.execution_id, j.assigned_node, j.exit_code, j.failure_reason, j.finished_at, j.silent_cancel
+		SELECT j.id, j.name, j.status, j.attempt, j.execution_id, j.assigned_node, j.exit_code, j.failure_reason, j.failure_kind, j.finished_at, j.silent_cancel
 		FROM jobs j LEFT JOIN covered c USING (id, attempt, execution_id, status)
 		WHERE j.batch_id = ? AND c.id IS NULL
 		ORDER BY j.created_at, j.id`, batchID, batchID)
@@ -30,7 +30,7 @@ func (s *Store) UnreportedJobs(ctx context.Context, batchID string) ([]*model.Jo
 	var jobs []*model.Job
 	for rows.Next() {
 		j := &model.Job{BatchID: batchID}
-		if err := rows.Scan(&j.ID, &j.Name, &j.Status, &j.Attempt, &j.ExecutionID, &j.AssignedNode, &j.ExitCode, &j.FailureReason, &j.FinishedAt, &j.SilentCancel); err != nil {
+		if err := rows.Scan(&j.ID, &j.Name, &j.Status, &j.Attempt, &j.ExecutionID, &j.AssignedNode, &j.ExitCode, &j.FailureReason, &j.FailureKind, &j.FinishedAt, &j.SilentCancel); err != nil {
 			return nil, err
 		}
 		if !j.CancelAcknowledged() {

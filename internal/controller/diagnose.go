@@ -32,6 +32,7 @@ type diagnosis struct {
 	ProgressAge   *int64                   `json:"progress_age_sec,omitempty"`
 	Activity      *model.ExecutionActivity `json:"activity,omitempty"`
 	Observations  []string                 `json:"observations,omitempty"`
+	FailureKind   model.FailureKind        `json:"failure_kind,omitempty"`
 	Failure       string                   `json:"failure_reason,omitempty"`
 	ExitCode      *int                     `json:"exit_code,omitempty"`
 	Errors        string                   `json:"recent_errors,omitempty"`
@@ -91,7 +92,7 @@ func (c *Controller) handleDiagnose(w http.ResponseWriter, r *http.Request) {
 		JobID: job.ID, BatchID: job.BatchID, Status: job.Status,
 		Attempt: job.Attempt, ExecutionID: job.ExecutionID, At: model.NowUnix(),
 		Node: job.AssignedNode, Queue: job.QueueReasons, Progress: job.Progress,
-		Failure: job.FailureReason, ExitCode: job.ExitCode,
+		FailureKind: job.FailureKind, Failure: job.FailureReason, ExitCode: job.ExitCode,
 	}
 	if job.SyncSummary != nil {
 		d.SyncMode = job.SyncSummary.Mode

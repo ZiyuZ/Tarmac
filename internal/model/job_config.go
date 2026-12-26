@@ -110,6 +110,7 @@ func (job *Job) ResetForQueue() {
 	job.StorageID = ""
 	job.Artifacts = nil
 	job.ExitCode = nil
+	job.FailureKind = ""
 	job.FailureReason = ""
 	job.StartedAt = 0
 	job.Progress = nil

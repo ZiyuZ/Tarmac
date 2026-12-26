@@ -150,8 +150,8 @@ func TestWriteRestrictedFailureExplainedInNotification(t *testing.T) {
 	}
 	job := &model.Job{
 		ID: "j1", BatchID: batch.ID, Name: "train", Status: model.JobStatusFailed,
-		Command: []string{"python", "train.py"},
-		ExitCode: new(1), FailureReason: "exit 1 (" + model.WriteRestrictedReason + ")",
+		Command:  []string{"python", "train.py"},
+		ExitCode: new(1), FailureKind: model.FailureWriteRestriction, FailureReason: "exit 1 (" + model.WriteRestrictedReason + ")",
 	}
 	if err := st.CreateJob(ctx, job); err != nil {
 		t.Fatal(err)
