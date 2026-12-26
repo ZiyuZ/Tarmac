@@ -82,9 +82,8 @@ export function configColumns(rows: BatchMetricsSummaryRow[]) {
 export function comparisonCsv(
   rows: BatchMetricsSummaryRow[],
   fields: (ComparisonColumn | ConfigColumn)[],
-  transposed: boolean,
 ) {
-  const data = [
+  return [
     ['job_id', 'job_name', 'status', 'node', ...fields.map((field) => field.name)],
     ...rows.map((row) => [
       row.job_id,
@@ -94,5 +93,4 @@ export function comparisonCsv(
       ...fields.map((field) => ('value' in field ? field.value(row) : field.sample(row)?.value)),
     ]),
   ];
-  return transposed ? data[0].map((_, i) => data.map((row) => row[i])) : data;
 }

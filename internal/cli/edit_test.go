@@ -38,34 +38,39 @@ func TestEditJob(t *testing.T) {
 			if err := json.Unmarshal([]byte(tc.want), &want); err != nil {
 				t.Fatal(err)
 			}
-			want["expected_status"] = "failed"
-			want["expected_revision"] = 4.0
-			want["expected_attempt"] = 2.0
+			needsGet := tc.name == "environment" || tc.name == "text"
+			if needsGet {
+				want["expected_status"] = "failed"
+				want["expected_revision"] = 4.0
+				want["expected_attempt"] = 2.0
+			}
 			var calls atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.RequestURI != "/api/jobs/j" {
 					t.Errorf("wrong path %s", r.RequestURI)
 				}
-				switch calls.Add(1) {
-				case 1:
+				n := calls.Add(1)
+				if needsGet && n == 1 {
 					if r.Method != "GET" {
 						t.Errorf("expected GET, got %s", r.Method)
 					}
 					fmt.Fprint(w, `{"id":"j","status":"failed","config_revision":4,"attempt":2,"env":{"KEEP":"secret","DELETE":"old"}}`)
-				case 2:
-					var patch map[string]any
-					if err := json.NewDecoder(r.Body).Decode(&patch); err != nil || !reflect.DeepEqual(patch, want) || r.Method != "PATCH" {
-						t.Errorf("got %s %v, want PATCH %v (%v)", r.Method, patch, want, err)
-					}
-					fmt.Fprint(w, `{"id":"j","config_revision":5,"status":"queued","attempt":2,"command":["secret"],"env":{"TOKEN":"secret"}}`)
-				default:
-					t.Error("unexpected extra request")
+					return
 				}
+				var patch map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&patch); err != nil || !reflect.DeepEqual(patch, want) || r.Method != "PATCH" {
+					t.Errorf("got %s %v, want PATCH %v (%v)", r.Method, patch, want, err)
+				}
+				fmt.Fprint(w, `{"id":"j","config_revision":5,"status":"queued","attempt":2,"command":["secret"],"env":{"TOKEN":"secret"}}`)
 			}))
 			defer server.Close()
 			out := runCLI(t, append([]string{"-a", server.URL, "edit"}, tc.args...)...)
-			if calls.Load() != 2 || strings.Contains(out, "secret") {
-				t.Fatalf("unexpected edit output %q", out)
+			wantCalls := int32(1)
+			if needsGet {
+				wantCalls = 2
+			}
+			if calls.Load() != wantCalls || strings.Contains(out, "secret") {
+				t.Fatalf("unexpected edit output %q (calls=%d)", out, calls.Load())
 			}
 			if tc.name == "text" {
 				if !strings.Contains(out, "revision 5") {

@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/ZiyuZ/Tarmac/internal/model"
-	"github.com/ZiyuZ/Tarmac/internal/purgefs"
+	"github.com/ZiyuZ/Tarmac/internal/safefs"
 	"github.com/ZiyuZ/Tarmac/internal/store"
 )
 
@@ -34,167 +34,95 @@ func (c *Controller) handlePurge(w http.ResponseWriter, r *http.Request) {
 		}
 		seen[id] = true
 	}
-	if !req.DryRun && len(req.Tokens) == 0 {
-		writeJSONError(w, 400, "preview the batch first and include its tokens")
-		return
-	}
-	mode := purgeManual
-	if req.Force {
-		if req.DryRun || len(req.IDs) != 1 {
-			writeJSONError(w, 400, "force requires confirmation of one batch")
-			return
-		}
-		mode = purgeForced
-	}
 	var out model.PurgeResponse
 	for _, id := range req.IDs {
 		if r.Context().Err() != nil {
 			return
 		}
-		out.Batches = append(out.Batches, c.purgeBatch(r.Context(), id, req.Tokens[id], req.DryRun, mode))
+		out.Batches = append(out.Batches, c.purgeBatch(r.Context(), id, req.DryRun, false))
 	}
 	writeJSON(w, 200, out)
 }
 
-type purgeMode int
-
-const (
-	purgeManual purgeMode = iota
-	purgeAutomatic
-	purgeForced
-)
-
-// The archive token binds confirmation to the exact previewed batch, even
-// if an ID has been restored, reused or archived again in the meantime.
-func (c *Controller) purgeBatch(ctx context.Context, id, token string, dry bool, mode purgeMode) model.PurgeResult {
+func (c *Controller) purgeBatch(ctx context.Context, id string, dry, automatic bool) model.PurgeResult {
 	result := model.PurgeResult{ID: id, Status: "blocked"}
-	// Serialize replays with the final commit. A delayed replay must never
-	// remove the files of a new batch which reused the deleted batch's name.
-	c.purgeMu.Lock()
-	defer c.purgeMu.Unlock()
-	force := mode == purgeForced
-	checkException := force || (dry && mode == purgeManual)
-	b, err := c.store.PurgeCandidate(ctx, id, false)
-	var gaps store.PurgeHistoryError
-	if errors.As(err, &gaps) {
-		result.HistoryGaps = gaps
-		result.Error = gaps.Error()
-		if !checkException {
-			return result
-		}
-		// A history exception never waives the lifecycle or dependency checks.
-		b, err = c.store.PurgeCandidate(ctx, id, true)
+	if !dry {
+		lock := c.purgeLock(id)
+		lock.Lock()
+		defer lock.Unlock()
 	}
+	b, err := c.store.PurgeCandidate(ctx, id)
 	if err != nil {
 		result.Error = err.Error()
 		return result
 	}
-	if (mode == purgeAutomatic && !b.Archived) || b.ArchiveToken == "" || (!dry && b.ArchiveToken != token) {
-		result.Error = "batch changed or preview has expired"
+	if automatic && !b.Archived {
+		result.Error = "batch is not archived"
 		return result
 	}
 	plan, err := c.purgePlan(ctx, id)
 	if err != nil {
-		if len(gaps) > 0 {
-			err = errors.Join(gaps, err)
-		}
 		result.Error = err.Error()
-		return result
-	}
-	// Only a separate, single-archive confirmation can accept incomplete
-	// history. Check every known directory before offering or claiming it.
-	if !b.PurgePending && (len(gaps) > 0 || plan.sharedLegacyOutput) {
-		if len(gaps) == 0 {
-			result.Error = "retries share an output directory without complete storage history"
-		}
-		if !checkException {
-			return result
-		}
-		result.Bytes, err = c.cleanStorage(ctx, plan, true)
-		if err != nil {
-			result.Error = err.Error()
-			return result
-		}
-		if dry {
-			result.ForceToken = b.ArchiveToken
-			return result
-		}
-		result.Error = ""
-		result.HistoryGaps = nil
-	} else if force {
-		result.Error = "force is only available for incomplete archive history"
 		return result
 	}
 	if dry {
 		result.Status = "preview"
-		result.Token = b.ArchiveToken
-	} else {
-		if !b.PurgePending {
-			// Serialize policy changes with the claim only, never with worker I/O.
-			c.settingsWriteMu.Lock()
-			if mode == purgeAutomatic && !purgeDue(b, c.getSettings().AutoPurgeDays, model.NowUnix()) {
-				c.settingsWriteMu.Unlock()
-				result.Error = "retention period has not elapsed"
-				return result
-			}
-			if mode == purgeAutomatic {
-				err = c.store.ClaimAutomaticPurge(ctx, id, token)
-			} else {
-				err = c.store.ClaimPurge(ctx, id, token, force)
-			}
-			c.settingsWriteMu.Unlock()
-			if err != nil {
-				result.Error = err.Error()
-				return result
-			}
-			b.PurgePending = true
-			if !b.Archived {
-				b.Archived = true
-				b.ArchivedAt = model.NowUnix()
-			}
-			c.events.Publish("batch_updated", b)
-		}
-		result.Status = "pending"
-	}
-	result.Bytes, err = c.cleanStorage(ctx, plan, dry)
-	if dry {
+		result.Bytes, err = c.cleanStorage(ctx, plan, true)
 		if err != nil {
 			result.Error = err.Error()
 		}
 		return result
 	}
+	if !b.PurgePending {
+		c.settingsWriteMu.Lock()
+		if automatic && !purgeDue(b, c.getSettings().AutoPurgeDays, model.NowUnix()) {
+			c.settingsWriteMu.Unlock()
+			result.Error = "retention period has not elapsed"
+			return result
+		}
+		err = c.store.ClaimPurge(ctx, id, automatic)
+		c.settingsWriteMu.Unlock()
+		if err != nil {
+			result.Error = err.Error()
+			return result
+		}
+		b.PurgePending = true
+		if !b.Archived {
+			b.Archived = true
+			b.ArchivedAt = model.NowUnix()
+		}
+		c.events.Publish("batch_updated", b)
+	}
+	result.Status = "pending"
+	result.Bytes, err = c.cleanStorage(ctx, plan, false)
 	if err == nil {
-		err = c.store.FinishPurge(ctx, id, token)
+		err = c.store.FinishPurge(ctx, id)
 	}
 	if err != nil {
 		result.Error = err.Error()
 		if b.PurgeError != result.Error {
-			if saveErr := c.store.RecordPurgeError(context.WithoutCancel(ctx), id, token, result.Error); saveErr != nil {
-				log.Printf("cannot record purge failure for %s: %v", id, saveErr)
-			} else {
+			if saveErr := c.store.RecordPurgeError(context.WithoutCancel(ctx), id, result.Error); saveErr == nil {
 				b.PurgeError = result.Error
 				c.events.Publish("batch_updated", b)
 			}
 		}
 		return result
 	}
-	c.storage.forgetBatch(id)
+	c.forgetStorageBatch(ctx, id)
 	result.Status = "deleted"
 	c.events.Publish("batch_deleted", map[string]string{"id": id})
 	return result
 }
 
 type outputTarget struct {
-	needsBinding bool
-	jobID        string
-	node         string
-	req          model.WorkerPurgeRequest
+	jobID string
+	node  string
+	req   model.WorkerPurgeRequest
 }
 
 type purgePlan struct {
-	sharedLegacyOutput bool
-	jobs               []*model.Job
-	outputs            []outputTarget
+	jobs    []*model.Job
+	outputs []outputTarget
 }
 
 func (c *Controller) purgePlan(ctx context.Context, id string) (purgePlan, error) {
@@ -210,6 +138,7 @@ func (c *Controller) purgePlan(ctx context.Context, id string) (purgePlan, error
 		return plan, errors.New("empty batch")
 	}
 	plan.jobs = jobs
+	type loc struct{ node, dir string }
 	for _, j := range jobs {
 		if !j.Status.IsTerminal() || !model.ValidPathComponent(j.ID) || !model.ValidPathComponent(j.Name) {
 			return plan, fmt.Errorf("job %s is unfinished or has an unsafe path", j.ID)
@@ -218,65 +147,25 @@ func (c *Controller) purgePlan(ctx context.Context, id string) (purgePlan, error
 		if err != nil {
 			return plan, err
 		}
-		if (j.ExecutionID != "" || j.Attempt > 0) && len(attempts) == 0 {
-			return plan, fmt.Errorf("job %s has incomplete execution history", j.ID)
-		}
-		// Old retries can refer to the same directory before and after
-		// storage IDs were introduced. Never merge different known stores.
-		type location struct{ node, dir string }
-		stores := map[location]string{}
-		ambiguous := map[location]bool{}
+		seen := make(map[loc]bool)
 		for _, a := range attempts {
-			if a.OutputRemoved || a.StorageID == "" {
+			if a.OutputRemoved || a.AssignedNode == "" || a.OutputDir == "" {
 				continue
 			}
-			loc := location{a.AssignedNode, a.OutputDir}
-			if prior := stores[loc]; prior != "" && prior != a.StorageID {
-				ambiguous[loc] = true
-			}
-			stores[loc] = a.StorageID
-		}
-		type key struct {
-			location
-			storageID string
-		}
-		targets := map[key]int{}
-		for _, a := range attempts {
-			if a.OutputRemoved {
+			k := loc{a.AssignedNode, a.OutputDir}
+			if seen[k] {
 				continue
 			}
-			if a.AssignedNode == "" || a.ExecutionID == "" {
-				return plan, fmt.Errorf("job %s has an unknown worker or execution", j.ID)
-			}
-			if a.OutputDir == "" {
-				return plan, fmt.Errorf("job %s has an unknown output location on %s", j.ID, a.AssignedNode)
-			}
-			loc := location{a.AssignedNode, a.OutputDir}
-			k := key{loc, a.StorageID}
-			if a.StorageID == "" {
-				if ambiguous[loc] {
-					return plan, fmt.Errorf("job %s has conflicting output storage identities", j.ID)
-				}
-				k.storageID = stores[loc]
-			}
-			index, ok := targets[k]
-			if !ok {
-				index = len(plan.outputs)
-				targets[k] = index
-				plan.outputs = append(plan.outputs, outputTarget{
-					jobID: j.ID, node: a.AssignedNode,
-					req: model.WorkerPurgeRequest{
-						StorageID: k.storageID, BatchID: id, JobName: j.Name, OutputDir: a.OutputDir,
-					},
-				})
-			}
-			target := &plan.outputs[index]
-			target.needsBinding = target.needsBinding || a.StorageID == ""
-			req := &target.req
-			if target.needsBinding && len(req.ExecutionIDs) > 0 {
-				plan.sharedLegacyOutput = true
-			}
-			req.ExecutionIDs = append(req.ExecutionIDs, a.ExecutionID)
+			seen[k] = true
+			plan.outputs = append(plan.outputs, outputTarget{
+				jobID: j.ID,
+				node:  a.AssignedNode,
+				req: model.WorkerPurgeRequest{
+					BatchID:   id,
+					JobName:   j.Name,
+					OutputDir: a.OutputDir,
+				},
+			})
 		}
 	}
 	return plan, nil
@@ -288,39 +177,12 @@ func (c *Controller) cleanOutput(ctx context.Context, target outputTarget, dry b
 		return 0, errors.New("worker offline")
 	}
 	req := target.req
-	// Without a recorded storage ID, first prove ownership using the execution
-	// marker. Persist the identity before deleting that evidence.
-	if dry || target.needsBinding {
-		probe := req
-		probe.DryRun = true
-		if target.needsBinding {
-			// Require an execution marker even if another attempt has a storage ID.
-			probe.StorageID = ""
-		}
-		out, err := client.PurgeOutput(ctx, probe)
-		if err != nil {
-			return 0, err
-		}
-		if out.StorageID == "" || (req.StorageID != "" && req.StorageID != out.StorageID) {
-			return 0, errors.New("worker did not verify storage")
-		}
-		if dry {
-			return out.Bytes, nil
-		}
-		req.StorageID = out.StorageID
-		if err := c.store.BindOutputStorage(ctx, target.jobID, target.node, req.OutputDir, req.StorageID); err != nil {
-			return 0, err
-		}
-	}
-	req.DryRun = false
+	req.DryRun = dry
 	out, err := client.PurgeOutput(ctx, req)
-	if err != nil {
-		return 0, err
+	if err != nil || dry {
+		return out.Bytes, err
 	}
-	if !out.Removed || out.StorageID != req.StorageID {
-		return 0, errors.New("worker did not confirm removal on the expected storage")
-	}
-	return out.Bytes, c.store.ConfirmOutputRemoval(ctx, target.jobID, target.node, req.OutputDir, req.StorageID)
+	return out.Bytes, c.store.ConfirmOutputRemoval(ctx, target.jobID, target.node, req.OutputDir)
 }
 
 func (c *Controller) cleanStorage(ctx context.Context, plan purgePlan, dry bool) (int64, error) {
@@ -344,7 +206,6 @@ func (c *Controller) cleanStorage(ctx context.Context, plan purgePlan, dry bool)
 			}
 		}
 	}
-	// Preserve collected artifacts and logs until every worker has confirmed.
 	local, err := c.cleanControllerFiles(ctx, plan.jobs, dry)
 	return size + local, errors.Join(append(failures, err)...)
 }
@@ -365,15 +226,15 @@ func (c *Controller) cleanControllerFiles(ctx context.Context, jobs []*model.Job
 		paths = append(paths, attempts[j.ID]...)
 	}
 	var size int64
-	for _, path := range paths {
-		n, err := purgefs.Process(ctx, root, path, dry)
+	for _, p := range paths {
+		n, err := safefs.Process(ctx, root, p, dry)
 		size += n
 		if err != nil {
 			return size, err
 		}
 	}
 	if !dry && len(jobs) > 0 {
-		return size, purgefs.RemoveEmptyParent(root, filepath.Join("artifacts", jobs[0].BatchID, jobs[0].ID))
+		return size, safefs.RemoveEmptyParent(root, filepath.Join("artifacts", jobs[0].BatchID, jobs[0].ID))
 	}
 	return size, nil
 }
@@ -406,7 +267,7 @@ func (c *Controller) resumePurges(ctx context.Context) {
 			return
 		}
 		if purgeDue(b, days, model.NowUnix()) {
-			c.purgeBatch(ctx, b.ID, b.ArchiveToken, false, purgeAutomatic)
+			c.purgeBatch(ctx, b.ID, false, true)
 		}
 	}
 }
@@ -429,10 +290,21 @@ func (c *Controller) startPurgeLoop(ctx context.Context) func() {
 	return func() { cancel(); wg.Wait() }
 }
 
-// Index prior attempts once per scan or cleanup. The same job can own a
-// current log and any number of archived attempt directories.
+func parseAttemptLogDir(name string) (jobID string, attempt int, ok bool) {
+	id, tail, found := strings.Cut(name, ".attempt-")
+	if !found || id == "" {
+		return "", 0, false
+	}
+	raw, suffix, found := strings.Cut(tail, "-")
+	n, err := strconv.Atoi(raw)
+	if !found || err != nil || n < 1 || suffix == "" {
+		return "", 0, false
+	}
+	return id, n, true
+}
+
 func attemptLogs(root *os.Root) (map[string][]string, error) {
-	info, err := purgefs.Inspect(root, "logs")
+	info, err := safefs.Inspect(root, "logs")
 	if err != nil || info == nil {
 		return nil, err
 	}
@@ -442,15 +314,9 @@ func attemptLogs(root *os.Root) (map[string][]string, error) {
 	}
 	paths := make(map[string][]string)
 	for _, entry := range entries {
-		id, tail, ok := strings.Cut(entry.Name(), ".attempt-")
-		if !ok {
-			continue
+		if id, _, ok := parseAttemptLogDir(entry.Name()); ok {
+			paths[id] = append(paths[id], filepath.Join("logs", entry.Name()))
 		}
-		attempt, suffix, ok := strings.Cut(tail, "-")
-		if n, err := strconv.Atoi(attempt); err != nil || n < 1 || !ok || suffix == "" {
-			continue
-		}
-		paths[id] = append(paths[id], filepath.Join("logs", entry.Name()))
 	}
 	return paths, nil
 }

@@ -4,8 +4,19 @@ import { Bookmark, Trash2 } from 'lucide-react';
 import type { SavedFilter as Filter } from '../types';
 import { interpolate, useI18n } from '../i18n';
 import { Button } from './ui/button';
-import { useSystemSettings } from '../hooks/useSystemSettings';
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
+
+const STORAGE_KEY = 'tarmac-saved-filters';
+
+function loadFilters(): Filter[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? (parsed as Filter[]) : [];
+  } catch {
+    return [];
+  }
+}
 
 export function SavedFilters({
   current,
@@ -15,13 +26,19 @@ export function SavedFilters({
   apply: (filter: Filter) => void;
 }) {
   const { t } = useI18n();
-  const { settings, canEdit, updateUI } = useSystemSettings();
-  const filters = settings?.ui.filters ?? [];
+  const [filters, setFilters] = useState<Filter[]>(loadFilters);
   const [open, setOpen] = useState(false);
   const exists = filters.some(
     (f) => f.search === current.search && f.tab === current.tab && f.status === current.status,
   );
-  const write = (filters: Filter[]) => updateUI({ filters }, 'appearance');
+  const write = (next: Filter[]) => {
+    setFilters(next);
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      /* ignore */
+    }
+  };
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <Hint text={t.jobActions.saved}>
@@ -38,7 +55,7 @@ export function SavedFilters({
           size="sm"
           variant="outline"
           className="w-full"
-          disabled={exists || !canEdit}
+          disabled={exists}
           onClick={() => write([current, ...filters])}
         >
           {exists ? t.jobActions.stored : t.jobActions.save}
@@ -71,7 +88,6 @@ export function SavedFilters({
                   <Button
                     variant="ghost"
                     size="icon-sm"
-                    disabled={!canEdit}
                     aria-label={interpolate(t.jobActions.remove, { label })}
                     onClick={() => write(filters.filter((item) => item !== f))}
                   >

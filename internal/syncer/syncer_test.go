@@ -137,7 +137,7 @@ func TestPureGoIncrementalSync(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s := New("")
+	s := New()
 	localNode := &model.Node{ID: "local", Kind: model.NodeKindLocal}
 
 	// 0. Same path -> skips sync.

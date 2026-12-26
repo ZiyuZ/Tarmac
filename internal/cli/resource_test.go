@@ -28,20 +28,16 @@ func TestResourceScopeAndRemoval(t *testing.T) {
 	if err := os.WriteFile(".tarmac.toml", []byte("project = 'my model'"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	const listing = `{"entries":[{"name":"data","is_dir":true,"token":"skip"},{"name":"a + b","size":4096,"token":"v1+/="}]}`
+	const listing = `{"entries":[{"name":"data","is_dir":true},{"name":"a + b","size":4096}]}`
 	var deleted atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
-		if r.URL.Path == "/api/nodes/gpu/resources/external" {
-			fmt.Fprint(w, `{"entries":[{"project":"reference-only","name":"data","path":"/mnt/data"}]}`)
-			return
-		}
 		if r.URL.Path != "/api/nodes/gpu/resources" {
 			t.Errorf("bad path %s", r.URL)
 		}
 		switch r.Method + " " + query.Get("scope") {
 		case "GET projects":
-			fmt.Fprint(w, `{"entries":[{"name":"my-model","is_dir":true}]}`)
+			fmt.Fprint(w, `{"entries":[{"name":"my-model","is_dir":true},{"name":"reference-only","is_dir":true}]}`)
 			return
 		case "GET project":
 			if query.Get("project") != "my-model" || query.Get("path") != "set/v1" {
@@ -50,8 +46,9 @@ func TestResourceScopeAndRemoval(t *testing.T) {
 			fmt.Fprint(w, listing)
 			return
 		case "DELETE project":
-			if query.Get("project") != "my-model" || query.Get("path") != "set/v1/a + b" || query.Get("token") != "v1+/=" {
-				t.Errorf("bad deletion %s", r.URL)
+			if query.Get("project") != "my-model" || query.Get("path") != "set/v1/a + b" {
+				http.Error(w, `{"error":"not found"}`, http.StatusNotFound)
+				return
 			}
 			deleted.Add(1)
 		case "PUT shared":

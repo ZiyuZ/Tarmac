@@ -54,7 +54,7 @@ export function useGlobalSSE(handlers: SSEHandlers) {
       };
 
       onJson<SystemSettings>('settings_updated', (settings) => {
-        if (settings.ui && typeof settings.ui === 'object') handlersRef.current.onSettingsUpdated(settings);
+        if (typeof settings.default_max_retries === 'number') handlersRef.current.onSettingsUpdated(settings);
       });
 
       source.addEventListener('notifiers_changed', () => handlersRef.current.onNotifiersChanged());

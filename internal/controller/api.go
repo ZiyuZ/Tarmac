@@ -37,7 +37,6 @@ func (c *Controller) routes() http.Handler {
 	mux.HandleFunc("POST /api/nodes/{id}/default", c.handleSetDefaultNode)
 	mux.HandleFunc("GET /api/nodes/{id}/usage", c.handleNodeUsage)
 	mux.HandleFunc("GET /api/nodes/{id}/resources/resolve", c.handleResolveResources)
-	mux.HandleFunc("POST /api/nodes/{id}/resources/external/delete-preview", c.handleExternalResources)
 	for _, method := range []string{"GET", "PUT", "DELETE"} {
 		mux.HandleFunc(method+" /api/nodes/{id}/resources", c.handleResources)
 		mux.HandleFunc(method+" /api/nodes/{id}/resources/external", c.handleExternalResources)

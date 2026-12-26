@@ -8,11 +8,10 @@ import {
   type ReactNode,
 } from 'react';
 import { api } from '../api';
-import type { SettingsPatch, SystemSettings, UISettings } from '../types';
+import type { SettingsPatch, SystemSettings } from '../types';
 
-export type SectionKey = 'appearance' | 'charts' | 'scheduling' | 'data' | 'monitoring' | 'notifications' | 'danger';
-type ServiceKey = Exclude<keyof SystemSettings, 'ui'>;
-export type UpdateSetting = <K extends ServiceKey>(
+export type SectionKey = 'scheduling' | 'data' | 'monitoring' | 'notifications' | 'danger';
+export type UpdateSetting = <K extends keyof SystemSettings>(
   section: SectionKey,
   key: K,
   value: NonNullable<SettingsPatch[K]>,
@@ -28,6 +27,7 @@ function useControllerSettings() {
   const revision = useRef(0);
   const fadeTimer = useRef<number>(undefined);
   const canEdit = connected && verified && !!settings && !fetchFailed;
+
   const receive = useCallback((snapshot: SystemSettings) => {
     revision.current++;
     setSettings(snapshot);
@@ -35,8 +35,6 @@ function useControllerSettings() {
     setFetchFailed(false);
   }, []);
 
-  // Re-read after every subscription. A slower GET must not overwrite a
-  // newer settings event received while it was in flight.
   const reload = useCallback(async () => {
     const start = ++revision.current;
     try {
@@ -46,9 +44,8 @@ function useControllerSettings() {
       if (start === revision.current) setFetchFailed(true);
     }
   }, [receive]);
+
   useEffect(() => {
-    // A network change may leave an old SSE connection open. Verify the
-    // controller itself because loopback can still work without internet.
     const verify = () => {
       setVerified(false);
       void reload();
@@ -66,10 +63,9 @@ function useControllerSettings() {
       window.removeEventListener('online', verify);
     };
   }, [connected, reload]);
+
   useEffect(() => () => window.clearTimeout(fadeTimer.current), []);
 
-  // Serialize partial writes, including rapid changes from the chart controls.
-  // Apply only confirmed snapshots, so a rejected edit needs no rollback.
   const queue = useRef(Promise.resolve());
   const save = useCallback(
     (section: SectionKey, patch: SettingsPatch) => {
@@ -92,13 +88,9 @@ function useControllerSettings() {
     },
     [canEdit, receive, reload],
   );
+
   const updateSetting: UpdateSetting = (section, key, value) => save(section, { [key]: value });
-  const updateUI = useCallback(
-    (ui: Partial<UISettings>, section: SectionKey = 'charts') => {
-      save(section, { ui });
-    },
-    [save],
-  );
+
   return {
     settings,
     savedSection,
@@ -110,7 +102,6 @@ function useControllerSettings() {
     receive,
     reload,
     updateSetting,
-    updateUI,
   };
 }
 

@@ -1,8 +1,6 @@
 package cli
 
 import (
-	"bytes"
-	"encoding/xml"
 	"flag"
 	"fmt"
 	"io"
@@ -18,9 +16,9 @@ type serviceSpec struct {
 	Role    string            // "server" | "worker"
 	ExePath string            // resolved tarmac binary path
 	Args    []string          // subcommand + args
-	Env     map[string]string // sensitive or runtime env vars (e.g. TARMAC_WORKER_PASSWORD)
+	Env     map[string]string // sensitive or runtime env vars
 	System  bool              // Linux systemd system-level unit (/etc/systemd/system)
-	WorkDir string            // working directory (usually dataDir)
+	WorkDir string
 }
 
 func cmdService(args []string, stdout, stderr io.Writer) error {
@@ -28,21 +26,17 @@ func cmdService(args []string, stdout, stderr io.Writer) error {
 		printServiceUsage(stdout)
 		return nil
 	}
-	sub := args[0]
-	rest := args[1:]
-
+	sub, rest := args[0], args[1:]
 	switch sub {
 	case "-h", "--help", "help":
 		printServiceUsage(stdout)
 		return nil
 	case "install":
 		return cmdServiceInstall(rest, stdout, stderr)
-	case "uninstall":
-		return cmdServiceSimple("uninstall", rest, stdout, stderr)
+	case "uninstall", "restart", "start", "stop", "logs":
+		return cmdServiceSimple(sub, rest, stdout, stderr)
 	case "status":
 		return cmdServiceStatus(rest, stdout, stderr)
-	case "restart", "start", "stop", "logs":
-		return cmdServiceSimple(sub, rest, stdout, stderr)
 	default:
 		return fmt.Errorf("unknown service subcommand: %s (usage: tarmac service <install|uninstall|status|start|stop|restart|logs> <server|worker>)", sub)
 	}
@@ -59,11 +53,10 @@ func printServiceUsage(w io.Writer) {
   tarmac service logs <server|worker> [-f] [-n N]  Show service logs (Linux journalctl)
 
 Notes:
-  - Worker services require --password (or TARMAC_WORKER_PASSWORD); the internal admin
-    token is always auto-generated on start and clients enroll via password.
+  - Worker services require --password (or TARMAC_WORKER_PASSWORD).
   - Linux/WSL2 uses systemd user services by default (~/.config/systemd/user); pass --system
     for system-wide /etc/systemd/system units.
-  - macOS uses LaunchAgents (~/Library/LaunchAgents); Windows uses Task Scheduler (schtasks).`)
+  - Windows uses Task Scheduler (schtasks).`)
 }
 
 func parseServiceRole(raw string) (string, error) {
@@ -106,16 +99,10 @@ func buildServiceInstallSpec(role string, args []string, exePath string, stderr 
 			cmdArgs = append(cmdArgs, "--db", *dbPath)
 		}
 		return &serviceSpec{
-			Role:    "server",
-			ExePath: exePath,
-			Args:    cmdArgs,
-			Env:     map[string]string{},
-			System:  *system,
-			WorkDir: *dataDir,
+			Role: "server", ExePath: exePath, Args: cmdArgs, Env: map[string]string{}, System: *system, WorkDir: *dataDir,
 		}, nil
 	}
 
-	// role == "worker"
 	listen := fs.String("listen", "0.0.0.0:7701", "Worker listen address")
 	fs.StringVar(listen, "l", "0.0.0.0:7701", "Shorthand for --listen")
 	defPassword := os.Getenv("TARMAC_WORKER_PASSWORD")
@@ -132,12 +119,7 @@ func buildServiceInstallSpec(role string, args []string, exePath string, stderr 
 		return nil, fmt.Errorf("--password (or TARMAC_WORKER_PASSWORD) is required when installing tarmac worker as a service")
 	}
 
-	cmdArgs := []string{
-		"worker",
-		"--listen", *listen,
-		"--data-dir", *dataDir,
-		"--max-cpu-jobs", strconv.Itoa(*maxCPUJobs),
-	}
+	cmdArgs := []string{"worker", "--listen", *listen, "--data-dir", *dataDir, "--max-cpu-jobs", strconv.Itoa(*maxCPUJobs)}
 	if *diskPath != "" {
 		cmdArgs = append(cmdArgs, "--disk-path", *diskPath)
 	}
@@ -145,12 +127,8 @@ func buildServiceInstallSpec(role string, args []string, exePath string, stderr 
 		cmdArgs = append(cmdArgs, "--nvidia-smi", *nvidiaSMI)
 	}
 	return &serviceSpec{
-		Role:    "worker",
-		ExePath: exePath,
-		Args:    cmdArgs,
-		Env: map[string]string{
-			"TARMAC_WORKER_PASSWORD": *password,
-		},
+		Role: "worker", ExePath: exePath, Args: cmdArgs,
+		Env:     map[string]string{"TARMAC_WORKER_PASSWORD": *password},
 		System:  *system,
 		WorkDir: *dataDir,
 	}, nil
@@ -176,12 +154,9 @@ func cmdServiceInstall(args []string, stdout, stderr io.Writer) error {
 	if spec.WorkDir != "" {
 		_ = os.MkdirAll(spec.WorkDir, 0o755)
 	}
-
 	switch runtime.GOOS {
 	case "linux":
 		return installSystemdService(spec, stdout)
-	case "darwin":
-		return installLaunchdService(spec, stdout)
 	case "windows":
 		return installWindowsService(spec, stdout)
 	default:
@@ -201,6 +176,8 @@ func cmdServiceSimple(action string, args []string, stdout, stderr io.Writer) er
 	fs := flag.NewFlagSet("service "+action, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	system := fs.Bool("system", false, "Target system-wide systemd service (Linux)")
+	dataDir := fs.String("data-dir", defaultDataDir(), "Service data directory (Windows uninstall)")
+	fs.StringVar(dataDir, "d", defaultDataDir(), "Shorthand for --data-dir")
 	follow := fs.Bool("f", false, "Follow logs (logs only)")
 	lines := fs.Int("n", 100, "Number of log lines (logs only)")
 	if err := fs.Parse(args[1:]); err != nil {
@@ -209,7 +186,7 @@ func cmdServiceSimple(action string, args []string, stdout, stderr io.Writer) er
 
 	if action == "logs" {
 		if runtime.GOOS != "linux" {
-			return fmt.Errorf("service logs is only supported on Linux (journalctl); on %s check the service's own log output", runtime.GOOS)
+			return fmt.Errorf("service logs is only supported on Linux (journalctl)")
 		}
 		jargs := []string{"-u", systemdUnitName(role), "-n", fmt.Sprint(*lines), "--no-pager"}
 		if !*system {
@@ -225,42 +202,36 @@ func cmdServiceSimple(action string, args []string, stdout, stderr io.Writer) er
 
 	switch runtime.GOOS {
 	case "linux":
-		if action == "start" || action == "stop" {
+		switch action {
+		case "start", "stop":
 			unitName := systemdUnitName(role)
 			if _, err := runSystemctl(*system, action, unitName); err != nil {
 				return err
 			}
 			fmt.Fprintf(stdout, "%s %s\n", map[string]string{"start": "Started", "stop": "Stopped"}[action], unitName)
 			return nil
-		}
-		if action == "uninstall" {
+		case "uninstall":
 			return uninstallSystemdService(role, *system, stdout)
+		default:
+			return restartSystemdService(role, *system, stdout)
 		}
-		return restartSystemdService(role, *system, stdout)
-	case "darwin":
-		if action == "start" || action == "stop" {
-			return startStopLaunchdService(role, action, stdout)
-		}
-		if action == "uninstall" {
-			return uninstallLaunchdService(role, stdout)
-		}
-		return restartLaunchdService(role, stdout)
 	case "windows":
-		if action == "start" || action == "stop" {
+		switch action {
+		case "start", "stop":
 			return startStopWindowsService(role, action, stdout)
+		case "uninstall":
+			return uninstallWindowsService(role, *dataDir, stdout)
+		default:
+			return restartWindowsService(role, stdout)
 		}
-		if action == "uninstall" {
-			return uninstallWindowsService(role, stdout)
-		}
-		return restartWindowsService(role, stdout)
 	default:
 		return fmt.Errorf("service management is not supported on %s", runtime.GOOS)
 	}
 }
 
 func cmdServiceStatus(args []string, stdout, stderr io.Writer) error {
-	var roles []string
-	var flagArgs []string
+	roles := []string{"server", "worker"}
+	flagArgs := args
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		role, err := parseServiceRole(args[0])
 		if err != nil {
@@ -268,26 +239,17 @@ func cmdServiceStatus(args []string, stdout, stderr io.Writer) error {
 		}
 		roles = []string{role}
 		flagArgs = args[1:]
-	} else {
-		roles = []string{"server", "worker"}
-		flagArgs = args
 	}
-
 	fs := flag.NewFlagSet("service status", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	system := fs.Bool("system", false, "Target system-wide systemd service (Linux)")
 	if err := fs.Parse(flagArgs); err != nil {
 		return err
 	}
-
 	for _, role := range roles {
 		switch runtime.GOOS {
 		case "linux":
 			if err := statusSystemdService(role, *system, stdout); err != nil {
-				return err
-			}
-		case "darwin":
-			if err := statusLaunchdService(role, stdout); err != nil {
 				return err
 			}
 		case "windows":
@@ -303,9 +265,7 @@ func cmdServiceStatus(args []string, stdout, stderr io.Writer) error {
 
 // --- Linux (systemd) ---
 
-func systemdUnitName(role string) string {
-	return fmt.Sprintf("tarmac-%s.service", role)
-}
+func systemdUnitName(role string) string { return fmt.Sprintf("tarmac-%s.service", role) }
 
 func systemdPaths(role string, system bool) (unitPath, envPath string, err error) {
 	if system {
@@ -326,13 +286,7 @@ func renderSystemdUnit(spec *serviceSpec, envPath string) string {
 	if spec.Role == "worker" {
 		desc = "Tarmac Worker Daemon"
 	}
-	b.WriteString("[Unit]\n")
-	b.WriteString("Description=" + desc + "\n")
-	b.WriteString("After=network-online.target\n")
-	b.WriteString("Wants=network-online.target\n\n")
-
-	b.WriteString("[Service]\n")
-	b.WriteString("Type=simple\n")
+	b.WriteString("[Unit]\nDescription=" + desc + "\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=simple\n")
 	if envPath != "" && len(spec.Env) > 0 {
 		b.WriteString("EnvironmentFile=" + envPath + "\n")
 	}
@@ -346,14 +300,9 @@ func renderSystemdUnit(spec *serviceSpec, envPath string) string {
 	}
 	b.WriteString("ExecStart=" + strings.Join(execParts, " ") + "\n")
 	if spec.Role == "server" {
-		// The controller reconnects to the local worker on its recorded port.
-		// Killing the whole service cgroup would also interrupt running jobs.
 		b.WriteString("KillMode=process\n")
 	}
-	b.WriteString("Restart=on-failure\n")
-	b.WriteString("RestartSec=3\n\n")
-
-	b.WriteString("[Install]\n")
+	b.WriteString("Restart=on-failure\nRestartSec=3\n\n[Install]\n")
 	if spec.System {
 		b.WriteString("WantedBy=multi-user.target\n")
 	} else {
@@ -374,10 +323,7 @@ func quoteSystemdArg(s string) string {
 func renderEnvFile(env map[string]string) string {
 	var b strings.Builder
 	for k, v := range env {
-		b.WriteString(k)
-		b.WriteByte('=')
-		b.WriteString(v)
-		b.WriteByte('\n')
+		b.WriteString(k + "=" + v + "\n")
 	}
 	return b.String()
 }
@@ -390,8 +336,7 @@ func runSystemctl(system bool, args ...string) (string, error) {
 	if !system {
 		full = append([]string{"--user"}, args...)
 	}
-	cmd := exec.Command("systemctl", full...)
-	out, err := cmd.CombinedOutput()
+	out, err := exec.Command("systemctl", full...).CombinedOutput()
 	if err != nil {
 		msg := strings.TrimSpace(string(out))
 		if msg == "" {
@@ -418,11 +363,9 @@ func installSystemdService(spec *serviceSpec, stdout io.Writer) error {
 			return fmt.Errorf("write env file %s: %w", envPath, err)
 		}
 	}
-	unit := renderSystemdUnit(spec, envPath)
-	if err := os.WriteFile(unitPath, []byte(unit), 0o644); err != nil {
+	if err := os.WriteFile(unitPath, []byte(renderSystemdUnit(spec, envPath)), 0o644); err != nil {
 		return fmt.Errorf("write unit file %s: %w", unitPath, err)
 	}
-
 	unitName := systemdUnitName(spec.Role)
 	if _, err := runSystemctl(spec.System, "daemon-reload"); err != nil {
 		return err
@@ -461,115 +404,13 @@ func statusSystemdService(role string, system bool, stdout io.Writer) error {
 	unitName := systemdUnitName(role)
 	out, err := runSystemctl(system, "is-active", unitName)
 	if err != nil {
-		state := out
-		if state == "" {
-			state = "inactive"
+		if out == "" {
+			out = "inactive"
 		}
-		fmt.Fprintf(stdout, "%s: %s\n", unitName, state)
+		fmt.Fprintf(stdout, "%s: %s\n", unitName, out)
 		return nil
 	}
 	fmt.Fprintf(stdout, "%s: %s\n", unitName, out)
-	return nil
-}
-
-// --- macOS (launchd) ---
-
-func launchdLabel(role string) string {
-	return "io.tarmac." + role
-}
-
-func launchdPlistPath(role string) (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		return "", fmt.Errorf("cannot determine home directory: %w", err)
-	}
-	return filepath.Join(home, "Library", "LaunchAgents", launchdLabel(role)+".plist"), nil
-}
-
-func xmlEscape(s string) string {
-	var buf bytes.Buffer
-	_ = xml.EscapeText(&buf, []byte(s))
-	return buf.String()
-}
-
-func renderLaunchdPlist(spec *serviceSpec) string {
-	label := launchdLabel(spec.Role)
-	var b strings.Builder
-	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>` + "\n")
-	b.WriteString(`<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">` + "\n")
-	b.WriteString(`<plist version="1.0"><dict>` + "\n")
-	b.WriteString("  <key>Label</key><string>" + xmlEscape(label) + "</string>\n")
-	b.WriteString("  <key>ProgramArguments</key><array>\n")
-	b.WriteString("    <string>" + xmlEscape(spec.ExePath) + "</string>\n")
-	for _, a := range spec.Args {
-		b.WriteString("    <string>" + xmlEscape(a) + "</string>\n")
-	}
-	b.WriteString("  </array>\n")
-	if len(spec.Env) > 0 {
-		b.WriteString("  <key>EnvironmentVariables</key><dict>\n")
-		for k, v := range spec.Env {
-			b.WriteString("    <key>" + xmlEscape(k) + "</key><string>" + xmlEscape(v) + "</string>\n")
-		}
-		b.WriteString("  </dict>\n")
-	}
-	if spec.WorkDir != "" {
-		b.WriteString("  <key>WorkingDirectory</key><string>" + xmlEscape(spec.WorkDir) + "</string>\n")
-	}
-	b.WriteString("  <key>RunAtLoad</key><true/>\n")
-	b.WriteString("  <key>KeepAlive</key><true/>\n")
-	b.WriteString("</dict></plist>\n")
-	return b.String()
-}
-
-func installLaunchdService(spec *serviceSpec, stdout io.Writer) error {
-	plistPath, err := launchdPlistPath(spec.Role)
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(plistPath), 0o755); err != nil {
-		return err
-	}
-	if err := os.WriteFile(plistPath, []byte(renderLaunchdPlist(spec)), 0o600); err != nil {
-		return err
-	}
-	domain := fmt.Sprintf("gui/%d", os.Getuid())
-	_ = exec.Command("launchctl", "bootout", domain, plistPath).Run()
-	if out, err := exec.Command("launchctl", "bootstrap", domain, plistPath).CombinedOutput(); err != nil {
-		return fmt.Errorf("launchctl bootstrap: %s", strings.TrimSpace(string(out)))
-	}
-	fmt.Fprintf(stdout, "Installed and started %s (%s)\n", launchdLabel(spec.Role), plistPath)
-	return nil
-}
-
-func uninstallLaunchdService(role string, stdout io.Writer) error {
-	plistPath, err := launchdPlistPath(role)
-	if err != nil {
-		return err
-	}
-	domain := fmt.Sprintf("gui/%d", os.Getuid())
-	_ = exec.Command("launchctl", "bootout", domain, plistPath).Run()
-	_ = os.Remove(plistPath)
-	fmt.Fprintf(stdout, "Uninstalled %s\n", launchdLabel(role))
-	return nil
-}
-
-func restartLaunchdService(role string, stdout io.Writer) error {
-	target := fmt.Sprintf("gui/%d/%s", os.Getuid(), launchdLabel(role))
-	if out, err := exec.Command("launchctl", "kickstart", "-k", target).CombinedOutput(); err != nil {
-		return fmt.Errorf("launchctl kickstart: %s", strings.TrimSpace(string(out)))
-	}
-	fmt.Fprintf(stdout, "Restarted %s\n", launchdLabel(role))
-	return nil
-}
-
-func statusLaunchdService(role string, stdout io.Writer) error {
-	label := launchdLabel(role)
-	target := fmt.Sprintf("gui/%d/%s", os.Getuid(), label)
-	if err := exec.Command("launchctl", "print", target).Run(); err != nil {
-		fmt.Fprintf(stdout, "%s: inactive\n", label)
-		return nil
-	}
-	fmt.Fprintf(stdout, "%s: active\n", label)
 	return nil
 }
 
@@ -606,7 +447,6 @@ func installWindowsService(spec *serviceSpec, stdout io.Writer) error {
 	if err := os.WriteFile(scriptPath, []byte(b.String()), 0o600); err != nil {
 		return err
 	}
-
 	if out, err := exec.Command("schtasks", "/Create", "/F", "/SC", "ONLOGON", "/TN", taskName, "/TR", `"`+scriptPath+`"`).CombinedOutput(); err != nil {
 		return fmt.Errorf("schtasks create: %s", strings.TrimSpace(string(out)))
 	}
@@ -615,11 +455,14 @@ func installWindowsService(spec *serviceSpec, stdout io.Writer) error {
 	return nil
 }
 
-func uninstallWindowsService(role string, stdout io.Writer) error {
+func uninstallWindowsService(role, dataDir string, stdout io.Writer) error {
 	taskName := windowsTaskName(role)
 	_ = exec.Command("schtasks", "/End", "/TN", taskName).Run()
 	if out, err := exec.Command("schtasks", "/Delete", "/F", "/TN", taskName).CombinedOutput(); err != nil {
 		return fmt.Errorf("schtasks delete: %s", strings.TrimSpace(string(out)))
+	}
+	if dataDir != "" {
+		_ = os.Remove(filepath.Join(dataDir, fmt.Sprintf("run-%s.cmd", role)))
 	}
 	_ = os.Remove(filepath.Join(defaultDataDir(), fmt.Sprintf("run-%s.cmd", role)))
 	fmt.Fprintf(stdout, "Uninstalled Windows task %s\n", taskName)
@@ -627,8 +470,7 @@ func uninstallWindowsService(role string, stdout io.Writer) error {
 }
 
 func escapeCmdValue(v string) string {
-	r := strings.NewReplacer("%", "%%", "^", "^^", "&", "^&", "|", "^|", "<", "^<", ">", "^>", "\"", "^\"")
-	return r.Replace(v)
+	return strings.NewReplacer("%", "%%", "^", "^^", "&", "^&", "|", "^|", "<", "^<", ">", "^>", "\"", "^\"").Replace(v)
 }
 
 func restartWindowsService(role string, stdout io.Writer) error {
@@ -638,6 +480,20 @@ func restartWindowsService(role string, stdout io.Writer) error {
 		return fmt.Errorf("schtasks run: %s", strings.TrimSpace(string(out)))
 	}
 	fmt.Fprintf(stdout, "Restarted Windows task %s\n", taskName)
+	return nil
+}
+
+func startStopWindowsService(role, action string, stdout io.Writer) error {
+	taskName := windowsTaskName(role)
+	flag := "/Run"
+	verb := "Started"
+	if action == "stop" {
+		flag, verb = "/End", "Stopped"
+	}
+	if out, err := exec.Command("schtasks", flag, "/TN", taskName).CombinedOutput(); err != nil {
+		return fmt.Errorf("schtasks %s: %s", action, strings.TrimSpace(string(out)))
+	}
+	fmt.Fprintf(stdout, "%s Windows task %s\n", verb, taskName)
 	return nil
 }
 
@@ -659,7 +515,6 @@ func statusWindowsService(role string, stdout io.Writer) error {
 	return nil
 }
 
-// detectInstalledServices returns suggested restart commands for any locally registered Tarmac services.
 func detectInstalledServices() []string {
 	var hints []string
 	roles := []string{"server", "worker"}
@@ -677,14 +532,6 @@ func detectInstalledServices() []string {
 				}
 			}
 		}
-	case "darwin":
-		for _, role := range roles {
-			if plistPath, err := launchdPlistPath(role); err == nil {
-				if _, statErr := os.Stat(plistPath); statErr == nil {
-					hints = append(hints, "tarmac service restart "+role)
-				}
-			}
-		}
 	case "windows":
 		for _, role := range roles {
 			if err := exec.Command("schtasks", "/Query", "/TN", windowsTaskName(role)).Run(); err == nil {
@@ -693,38 +540,4 @@ func detectInstalledServices() []string {
 		}
 	}
 	return hints
-}
-
-func startStopLaunchdService(role, action string, stdout io.Writer) error {
-	label := launchdLabel(role)
-	if action == "stop" {
-		target := fmt.Sprintf("gui/%d/%s", os.Getuid(), label)
-		if out, err := exec.Command("launchctl", "kill", "SIGTERM", target).CombinedOutput(); err != nil {
-			return fmt.Errorf("launchctl kill: %s", strings.TrimSpace(string(out)))
-		}
-		fmt.Fprintf(stdout, "Stopped %s (launchd may respawn it if KeepAlive is set; use uninstall to remove)\n", label)
-		return nil
-	}
-	target := fmt.Sprintf("gui/%d/%s", os.Getuid(), label)
-	if out, err := exec.Command("launchctl", "kickstart", target).CombinedOutput(); err != nil {
-		return fmt.Errorf("launchctl kickstart: %s", strings.TrimSpace(string(out)))
-	}
-	fmt.Fprintf(stdout, "Started %s\n", label)
-	return nil
-}
-
-func startStopWindowsService(role, action string, stdout io.Writer) error {
-	taskName := windowsTaskName(role)
-	if action == "stop" {
-		if out, err := exec.Command("schtasks", "/End", "/TN", taskName).CombinedOutput(); err != nil {
-			return fmt.Errorf("schtasks end: %s", strings.TrimSpace(string(out)))
-		}
-		fmt.Fprintf(stdout, "Stopped Windows task %s\n", taskName)
-		return nil
-	}
-	if out, err := exec.Command("schtasks", "/Run", "/TN", taskName).CombinedOutput(); err != nil {
-		return fmt.Errorf("schtasks run: %s", strings.TrimSpace(string(out)))
-	}
-	fmt.Fprintf(stdout, "Started Windows task %s\n", taskName)
-	return nil
 }

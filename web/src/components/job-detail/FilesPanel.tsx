@@ -15,7 +15,6 @@ import type { Job, SyncSummary, WorkerFileEntry } from '../../types';
 import { formatBytes } from '../../utils';
 import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
-import { StorageReadout } from '../resources/StorageReadout';
 import { LoadingState } from '../ui/loading-state';
 import { Hint } from '../ui/tooltip';
 
@@ -71,7 +70,6 @@ export function FilesPanel({
 
   return (
     <div className="min-h-0 flex-1 space-y-4 overflow-y-auto [overflow-wrap:anywhere]">
-      <StorageReadout scope="job" id={job.id} />
       {job.sync_summary?.mode && (
         <SyncDetails sync={job.sync_summary} open={syncOpen} onToggle={onToggleSync} />
       )}

@@ -12,7 +12,6 @@ import (
 
 // --- Notifiers CRUD ---
 
-// UpsertNotifier creates or updates a notifier preset.
 func (s *Store) UpsertNotifier(ctx context.Context, n *model.Notifier) error {
 	if n == nil || n.Name == "" || n.Kind == "" {
 		return fmt.Errorf("%w: notifier name and kind are required", model.ErrInvalidInput)
@@ -36,12 +35,11 @@ func (s *Store) UpsertNotifier(ctx context.Context, n *model.Notifier) error {
 			config_json = excluded.config_json,
 			enabled = excluded.enabled,
 			updated_at = excluded.updated_at`,
-		n.Name, string(n.Kind), string(cfgStr), boolToInt(n.Enabled), n.CreatedAt, n.UpdatedAt,
+		n.Name, string(n.Kind), string(cfgStr), n.Enabled, n.CreatedAt, n.UpdatedAt,
 	)
 	return err
 }
 
-// GetNotifier fetches a notifier by name.
 func (s *Store) GetNotifier(ctx context.Context, name string) (*model.Notifier, error) {
 	return getNotifier(ctx, s.db, name)
 }
@@ -57,7 +55,6 @@ func getNotifier(ctx context.Context, db querier, name string) (*model.Notifier,
 	return n, err
 }
 
-// ListNotifiers returns all configured notifiers ordered by name ASC.
 func (s *Store) ListNotifiers(ctx context.Context) ([]*model.Notifier, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT name, kind, config_json, enabled, created_at, updated_at
@@ -78,17 +75,14 @@ func (s *Store) ListNotifiers(ctx context.Context) ([]*model.Notifier, error) {
 	return out, rows.Err()
 }
 
-// DeleteNotifier deletes a notifier by name.
 func (s *Store) DeleteNotifier(ctx context.Context, name string) error {
 	res, err := s.db.ExecContext(ctx, `DELETE FROM notifiers WHERE name = ?`, name)
 	if err != nil {
 		return err
 	}
-	affected, err := res.RowsAffected()
-	if err != nil {
+	if affected, err := res.RowsAffected(); err != nil {
 		return err
-	}
-	if affected == 0 {
+	} else if affected == 0 {
 		return fmt.Errorf("%w: notifier %s", model.ErrNotFound, name)
 	}
 	return nil
@@ -97,22 +91,26 @@ func (s *Store) DeleteNotifier(ctx context.Context, name string) error {
 func scanNotifier(row scanner) (*model.Notifier, error) {
 	var n model.Notifier
 	var kind, cfgJSON string
-	var enabled int
-	if err := row.Scan(&n.Name, &kind, &cfgJSON, &enabled, &n.CreatedAt, &n.UpdatedAt); err != nil {
+	if err := row.Scan(&n.Name, &kind, &cfgJSON, &n.Enabled, &n.CreatedAt, &n.UpdatedAt); err != nil {
 		return nil, err
 	}
 	n.Kind = model.NotifierKind(kind)
-	n.Enabled = enabled != 0
 	if err := json.Unmarshal([]byte(cfgJSON), &n.Config); err != nil {
 		return nil, fmt.Errorf("decode notifier %q: %w", n.Name, err)
 	}
 	return &n, nil
 }
 
-// --- Notification Logs CRUD ---
+// --- Notification Logs & Receipts ---
 
-// InsertNotificationLog records a notification delivery attempt.
-func (s *Store) InsertNotificationLog(ctx context.Context, l *model.NotificationLog) error {
+type NotificationReceipt struct {
+	JobID       string
+	Attempt     int
+	ExecutionID string
+	Status      model.JobStatus
+}
+
+func (s *Store) InsertNotificationLog(ctx context.Context, l *model.NotificationLog, receipts ...NotificationReceipt) error {
 	if l == nil || l.EventType == "" || l.Status == "" {
 		return fmt.Errorf("%w: event_type and status are required", model.ErrInvalidInput)
 	}
@@ -124,8 +122,6 @@ func (s *Store) InsertNotificationLog(ctx context.Context, l *model.Notification
 		return err
 	}
 	defer tx.Rollback()
-	// A notification can finish in flight after the archive was purged.
-	// Keep test notifications independent of the batch namespace.
 	if l.BatchID != "" && l.EventType != "test" {
 		var present bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM batches WHERE id = ?)`, l.BatchID).Scan(&present); err != nil || !present {
@@ -133,29 +129,78 @@ func (s *Store) InsertNotificationLog(ctx context.Context, l *model.Notification
 		}
 	}
 	res, err := tx.ExecContext(ctx, `
-		INSERT INTO notification_logs (batch_id, job_id, notifier_name, event_type, status, payload, error, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		l.BatchID, l.JobID, l.NotifierName, l.EventType, l.Status, l.Payload, l.Error, l.CreatedAt,
+		INSERT INTO notification_logs (batch_id, job_id, notifier_name, target, event_type, status, attempts, next_retry_at, payload, error, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		l.BatchID, l.JobID, l.NotifierName, l.Target, l.EventType, l.Status, l.Attempts, l.NextRetryAt, l.Payload, l.Error, l.CreatedAt,
 	)
 	if err != nil {
 		return err
 	}
-	// This timestamp is informational. Only the per-attempt receipts above
-	// determine what to include in the next summary.
-	if l.EventType == "batch_summary" && l.Status == "sent" {
-		if _, err := tx.ExecContext(ctx, `UPDATE batches SET summary_cursor_at = ? WHERE id = ?`, l.CreatedAt, l.BatchID); err != nil {
-			return err
-		}
-	}
 	id, err := res.LastInsertId()
 	if err != nil {
 		return err
+	}
+	for _, r := range receipts {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO notification_receipts (log_id, batch_id, job_id, attempt, execution_id, status)
+			VALUES (?, ?, ?, ?, ?, ?)`,
+			id, l.BatchID, r.JobID, r.Attempt, r.ExecutionID, string(r.Status),
+		); err != nil {
+			return err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
 	l.ID = id
 	return nil
+}
+
+func (s *Store) UnreportedJobs(ctx context.Context, batchID string) ([]*model.Job, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT j.id, j.name, j.status, j.attempt, j.execution_id, j.assigned_node, j.exit_code, j.failure_reason, j.failure_kind, j.finished_at, j.silent_cancel
+		FROM jobs j
+		WHERE j.batch_id = ? AND NOT EXISTS (
+			SELECT 1 FROM notification_receipts r
+			WHERE r.batch_id = j.batch_id AND r.job_id = j.id
+			  AND r.attempt = j.attempt AND r.execution_id = j.execution_id AND r.status = j.status
+		)
+		ORDER BY j.created_at, j.id`, batchID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var jobs []*model.Job
+	for rows.Next() {
+		j := &model.Job{BatchID: batchID}
+		if err := rows.Scan(&j.ID, &j.Name, &j.Status, &j.Attempt, &j.ExecutionID, &j.AssignedNode, &j.ExitCode, &j.FailureReason, &j.FailureKind, &j.FinishedAt, &j.SilentCancel); err != nil {
+			return nil, err
+		}
+		if !j.CancelAcknowledged() {
+			jobs = append(jobs, j)
+		}
+	}
+	return jobs, rows.Err()
+}
+
+func (s *Store) ListDueNotifications(ctx context.Context, now int64) ([]*model.NotificationLog, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, batch_id, job_id, notifier_name, target, event_type, status, attempts, next_retry_at, payload, error, created_at, archived
+		FROM notification_logs
+		WHERE status = 'pending' AND next_retry_at <= ?
+		ORDER BY id ASC`, now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanNotificationLogs(rows)
+}
+
+func (s *Store) UpdateNotificationDelivery(ctx context.Context, id int64, status string, attempts int, nextRetryAt int64, detail string) error {
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE notification_logs SET status = ?, attempts = ?, next_retry_at = ?, error = ?
+		WHERE id = ? AND status = 'pending'`, status, attempts, nextRetryAt, detail, id)
+	return err
 }
 
 type NotificationFilter struct {
@@ -166,11 +211,9 @@ type NotificationFilter struct {
 	Limit       int
 }
 
-// ListNotificationLogs returns the newest receipts first. Leave Archived
-// unset to audit all deliveries regardless of the dashboard's archive view.
 func (s *Store) ListNotificationLogs(ctx context.Context, filter NotificationFilter) ([]*model.NotificationLog, error) {
 	query := `
-		SELECT id, batch_id, job_id, notifier_name, event_type, status, payload, error, created_at, archived
+		SELECT id, batch_id, job_id, notifier_name, target, event_type, status, attempts, next_retry_at, payload, error, created_at, archived
 		FROM notification_logs WHERE 1=1`
 	var args []any
 	if filter.BatchID != "" {
@@ -199,11 +242,14 @@ func (s *Store) ListNotificationLogs(ctx context.Context, filter NotificationFil
 		return nil, err
 	}
 	defer rows.Close()
+	return scanNotificationLogs(rows)
+}
 
+func scanNotificationLogs(rows *sql.Rows) ([]*model.NotificationLog, error) {
 	var out []*model.NotificationLog
 	for rows.Next() {
 		var l model.NotificationLog
-		if err := rows.Scan(&l.ID, &l.BatchID, &l.JobID, &l.NotifierName, &l.EventType, &l.Status, &l.Payload, &l.Error, &l.CreatedAt, &l.Archived); err != nil {
+		if err := rows.Scan(&l.ID, &l.BatchID, &l.JobID, &l.NotifierName, &l.Target, &l.EventType, &l.Status, &l.Attempts, &l.NextRetryAt, &l.Payload, &l.Error, &l.CreatedAt, &l.Archived); err != nil {
 			return nil, err
 		}
 		out = append(out, &l)
@@ -211,8 +257,6 @@ func (s *Store) ListNotificationLogs(ctx context.Context, filter NotificationFil
 	return out, rows.Err()
 }
 
-// SetNotificationsArchived only changes visibility. A receipt remains
-// still covers the same execution after archival.
 func (s *Store) SetNotificationsArchived(ctx context.Context, ids []int64, archived bool) (int64, error) {
 	if len(ids) == 0 {
 		return 0, fmt.Errorf("%w: ids must not be empty", model.ErrInvalidInput)

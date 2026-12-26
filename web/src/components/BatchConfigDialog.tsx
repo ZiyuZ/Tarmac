@@ -4,7 +4,6 @@ import { batchConfig, batchPatch, notifierParts, parseSignedInt } from '../batch
 import { useI18n } from '../i18n';
 import type { Batch, BatchFailurePolicy, Notifier, NotifyPolicy } from '../types';
 import { JobPolicies } from './new-job/JobPolicies';
-import { StorageReadout } from './resources/StorageReadout';
 import { Alert } from './ui/alert';
 import { Switch } from './ui/switch';
 import { RetentionDescription } from './TemporaryBadge';
@@ -81,7 +80,6 @@ export function BatchConfigDialog({ batch, notifiers, onClose, onRefresh }: Prop
         <DialogHeader>
           <DialogTitle>{t.batches.configTitle}</DialogTitle>
           <DialogDescription className="font-mono">{batch.id}</DialogDescription>
-          <StorageReadout scope="batch" id={batch.id} />
         </DialogHeader>
         <DialogBody>
           <form id="batch-config" onSubmit={save}>

@@ -5,24 +5,16 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 
 	"github.com/ZiyuZ/Tarmac/internal/model"
 )
 
-const restartHoldSeconds int64 = 30
-
 type pendingRestart struct {
-	execID        string
-	yield         bool // true = stop and return to queue (yield slot); false = immediate restart
-	preferredNode string
-	reservedGPUs  []string
-	targetDir     string
-	requestedAt   int64
+	execID      string
+	yield       bool // true = stop and return to queue; false = immediate restart
+	requestedAt int64
 }
 
-// applyPendingTransitionLocked populates transient restarting/requeuing flags.
-// Caller must hold c.mu (at least RLock).
 func (c *Controller) applyPendingTransitionLocked(job *model.Job) {
 	pr := c.restarts[job.ID]
 	if pr == nil {
@@ -32,17 +24,6 @@ func (c *Controller) applyPendingTransitionLocked(job *model.Job) {
 	}
 	job.Restarting = !pr.yield
 	job.Requeuing = pr.yield && pr.execID != ""
-}
-
-func (c *Controller) publishJob(job *model.Job) {
-	if job == nil {
-		return
-	}
-	snapshot := *job
-	c.mu.RLock()
-	c.applyPendingTransitionLocked(&snapshot)
-	c.mu.RUnlock()
-	c.events.Publish("job_updated", &snapshot)
 }
 
 func (c *Controller) setRestart(jobID string, pr *pendingRestart) {
@@ -57,16 +38,6 @@ func (c *Controller) clearRestart(jobID string) bool {
 	delete(c.restarts, jobID)
 	c.mu.Unlock()
 	return existed
-}
-
-func (c *Controller) clearYieldsForNode(nodeID string) {
-	c.mu.Lock()
-	for id, pr := range c.restarts {
-		if pr.yield && pr.execID == "" && (pr.preferredNode == "" || pr.preferredNode == nodeID) {
-			delete(c.restarts, id)
-		}
-	}
-	c.mu.Unlock()
 }
 
 func (c *Controller) isRestartingExec(jobID, execID string) bool {
@@ -87,6 +58,10 @@ func (c *Controller) markRestartReady(jobID, execID string) bool {
 	if pr == nil || pr.execID != execID {
 		return false
 	}
+	if pr.yield {
+		delete(c.restarts, jobID)
+		return true
+	}
 	pr.execID = ""
 	pr.requestedAt = model.NowUnix()
 	return true
@@ -100,7 +75,6 @@ func (c *Controller) readyTransition(jobID string) *pendingRestart {
 		return nil
 	}
 	cp := *pr
-	cp.reservedGPUs = slices.Clone(pr.reservedGPUs)
 	return &cp
 }
 
@@ -124,8 +98,7 @@ func (c *Controller) handleRequeueJob(w http.ResponseWriter, r *http.Request) {
 }
 
 func (c *Controller) handleActiveTransition(w http.ResponseWriter, r *http.Request, yield bool) {
-	id := r.PathValue("id")
-	job, code, err := c.transitionActiveJob(r.Context(), id, yield)
+	job, code, err := c.transitionActiveJob(r.Context(), r.PathValue("id"), yield)
 	if err != nil {
 		if code != 0 {
 			writeJSONError(w, code, err.Error())
@@ -175,8 +148,6 @@ func (c *Controller) transitionActiveJob(ctx context.Context, id string, yield b
 		return nil, http.StatusConflict, fmt.Errorf("job in status %q has no active execution to %s", job.Status, verb)
 	}
 
-	// If a transition is already in flight for this execution (cancel already sent),
-	// update the intent cleanly without sending a duplicate worker cancel.
 	c.mu.Lock()
 	if existing := c.restarts[job.ID]; existing != nil && existing.execID == job.ExecutionID {
 		changed := existing.yield != yield
@@ -189,19 +160,11 @@ func (c *Controller) transitionActiveJob(ctx context.Context, id string, yield b
 	}
 	c.mu.Unlock()
 
-	targetDir := ""
-	if job.SyncSummary != nil {
-		targetDir = job.SyncSummary.TargetDir
-	}
 	pr := &pendingRestart{
-		execID:        job.ExecutionID,
-		yield:         yield,
-		preferredNode: job.AssignedNode,
-		reservedGPUs:  slices.Clone(job.AssignedGPUs),
-		targetDir:     targetDir,
-		requestedAt:   model.NowUnix(),
+		execID:      job.ExecutionID,
+		yield:       yield,
+		requestedAt: model.NowUnix(),
 	}
-
 	if job.Status == model.JobStatusSyncing || job.Status == model.JobStatusCollecting {
 		c.setRestart(job.ID, pr)
 		c.publishJob(job)
@@ -213,8 +176,7 @@ func (c *Controller) transitionActiveJob(ctx context.Context, id string, yield b
 		return nil, http.StatusServiceUnavailable, errors.New("worker unavailable")
 	}
 	c.setRestart(job.ID, pr)
-	settings := c.getSettings()
-	if err := client.Cancel(ctx, job.ExecutionID, settings.CancelGraceSeconds); err != nil {
+	if err := client.Cancel(ctx, job.ExecutionID, c.getSettings().CancelGraceSeconds); err != nil {
 		c.clearRestart(job.ID)
 		return nil, http.StatusBadGateway, err
 	}

@@ -86,7 +86,7 @@ echo "1, GPU-busy-1111, NVIDIA RTX 4090, 24564, 4564, 20000, 90"
 		ListenAddr:   "127.0.0.1:0",
 		DataDir:      ctrlDir,
 		PollInterval: 40 * time.Millisecond,
-	}, st, tm, syncer.New(""), notify.NewEngine(st, nil))
+	}, st, tm, syncer.New(), notify.NewEngine(st, nil))
 
 	errCh := make(chan error, 1)
 	go func() { errCh <- ctrl.Start(ctx) }()
@@ -606,11 +606,10 @@ func TestSettingsAPI(t *testing.T) {
 		t.Fatalf("unexpected updated settings: %s (err=%v)", string(data), err)
 	}
 
-	kv, err := env.store.GetSettings(context.Background())
 	saved := loadSettings(env.store)
-	if err != nil || kv["usage_sample_interval_sec"] != "25" || kv["artifact_max_mb"] != "250" ||
+	if saved.UsageSampleIntervalSec != 25 || saved.ArtifactMaxMB != 250 ||
 		!saved.NotifyOnWebCancel || saved.NotifyTTLMinutes != 45 {
-		t.Fatalf("settings not persisted in SQLite: %+v err=%v", kv, err)
+		t.Fatalf("settings not persisted in SQLite: %+v", saved)
 	}
 	for _, n := range []int{8, 3, 12, 0} {
 		if n != 8 {

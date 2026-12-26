@@ -81,30 +81,23 @@ func TestExternalResourcesOffline(t *testing.T) {
 	}
 	ref := model.ExternalResource{Project: "vision", Name: "data", Path: file}
 	send("PUT", "", ref, 200)
-	send("PUT", "", ref, 409)
 	send("PUT", "", model.ExternalResource{Name: "data", Path: "/mnt/elsewhere"}, 200)
 	list("", 2)
 	if shared := list("?project=", 1)[0]; shared.Project != "" || shared.Path != "/mnt/elsewhere" {
 		t.Fatal(shared)
 	}
 	first := list("?project=vision", 1)[0]
-	if first.Path != file || first.Token == "" {
+	if first.Path != file {
 		t.Fatal(first)
 	}
-	send("DELETE", "", ref, 400)
 	updated := first
 	updated.Path = "/mnt/remote"
 	send("PUT", "", updated, 200)
-	send("PUT", "", first, 409)
-	send("DELETE", "", first, 409)
 	current := list("?project=vision", 1)[0]
-	if current.Path != updated.Path || current.Token == first.Token {
+	if current.Path != updated.Path {
 		t.Fatal(current)
 	}
-	current.Path = file
-	send("PUT", "", current, 200)
-	send("DELETE", "", list("?project=vision", 1)[0], 200)
-	send("PUT", "", current, 409)
+	send("DELETE", "", current, 200)
 	list("?project=vision", 0)
 	list("", 1)
 	if data, err := os.ReadFile(file); err != nil || string(data) != "keep" {

@@ -52,18 +52,15 @@ test('only dashboard navigation gets an offline retry page, never API, streams o
   assert.doesNotMatch(await response.text(), /sensitive|<script/i);
 });
 
-test('launch sets the saved theme before loading the dashboard stylesheet', () => {
+test('launch sets the saved theme before rendering', () => {
   const html = readFileSync(new URL('../dist/index.html', import.meta.url), 'utf8');
   const script = html.match(/<script>([\s\S]*?)<\/script>/);
-  const style = html.match(/<link rel="stylesheet"[^>]*>/);
-  assert.ok(script && style && script.index < style.index);
-  assert.match(style[0], /data-launch-style/);
-  assert.match(style[0], /media="not all"/);
-  const canvas = html.slice(0, script.index).match(/\[data-palette="one-dark"\]\s*\{\s*--bg-canvas:\s*(#[0-9a-f]+)/i)?.[1];
-  assert.ok(canvas, 'launch CSS needs the saved palette before React starts');
-  const settings = { 'tarmac-theme': 'dark', 'tarmac-palette': 'one-dark', 'tarmac-lang': 'zh-CN' };
+  assert.ok(script);
+  const canvas = html.slice(0, script.index).match(/\.dark\s*\{\s*--bg-canvas:\s*(#[0-9a-f]+)/i)?.[1];
+  assert.ok(canvas, 'launch CSS needs dark canvas color before React starts');
+  const settings = { 'tarmac-theme': 'dark', 'tarmac-lang': 'zh-CN' };
   const classes = new Set();
-  const root = { dataset: {}, classList: {
+  const root = { classList: {
     toggle: (name, on) => on ? classes.add(name) : classes.delete(name),
     contains: name => classes.has(name),
   } };
@@ -72,10 +69,9 @@ test('launch sets the saved theme before loading the dashboard stylesheet', () =
     document: { documentElement: root, querySelector: () => meta },
     localStorage: { getItem: key => settings[key] },
     navigator: { language: 'en' },
-    getComputedStyle: element => ({
+    getComputedStyle: () => ({
       getPropertyValue: key => {
         assert.equal(key, '--bg-canvas');
-        assert.equal(element.dataset.palette, 'one-dark');
         return ' ' + canvas + ' ';
       },
     }),

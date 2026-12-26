@@ -1,6 +1,5 @@
 import { memo, type ReactNode } from 'react';
 import { isWarningLevel, logSeverity, type LogLine, type StructuredLine } from '../../logRecord';
-import { highlightMessage, type MessageTone } from '../../logHighlight';
 import { usePreviewPopover } from '../../hooks/usePreviewPopover';
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover';
 import { logTokens } from '../../logViewer';
@@ -62,34 +61,9 @@ function markMatches(tokens: string[], pattern: RegExp, activeMatch: number) {
   });
 }
 
-const messageColors: Record<MessageTone, string> = {
-  key: 'text-[var(--log-key)]',
-  number: 'text-[var(--log-number)]',
-  literal: 'text-[var(--log-literal)]',
-  string: 'text-[var(--log-string)]',
-};
-
-// Split just the message for coloring. Search the joined text once, then
-// restore the message slot so matches may cross any number of styled spans.
-function renderTokens({ line, raw, pattern, activeMatch }: Props) {
+function renderTokens({ line, raw, pattern, activeMatch }: Props): ReactNode[] {
   const tokens = logTokens(line, raw);
-  if (raw) return pattern ? markMatches(tokens, pattern, activeMatch) : tokens;
-  const index = typeof line === 'string' ? 0 : 6;
-  const parts = highlightMessage(tokens[index]);
-  tokens.splice(index, 1, ...parts.map((part) => part.text));
-  const nodes: ReactNode[] = pattern ? markMatches(tokens, pattern, activeMatch) : tokens;
-  const message = parts.map(({ tone }, i) => {
-    const node = nodes[index + i];
-    return tone ? (
-      <span key={i} className={messageColors[tone]}>
-        {node}
-      </span>
-    ) : (
-      node
-    );
-  });
-  nodes.splice(index, parts.length, message);
-  return nodes;
+  return pattern ? markMatches(tokens, pattern, activeMatch) : tokens;
 }
 
 function RecordHeader({

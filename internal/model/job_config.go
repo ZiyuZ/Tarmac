@@ -107,7 +107,6 @@ func (job *Job) ResetForQueue() {
 	job.AssignedNode = ""
 	job.AssignedGPUs = nil
 	job.ExecutionID = ""
-	job.StorageID = ""
 	job.Artifacts = nil
 	job.ExitCode = nil
 	job.FailureKind = ""

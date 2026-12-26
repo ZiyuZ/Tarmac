@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 
 	"github.com/ZiyuZ/Tarmac/internal/model"
-	"github.com/ZiyuZ/Tarmac/internal/purgefs"
+	"github.com/ZiyuZ/Tarmac/internal/safefs"
 )
 
 // Project names are logical namespaces. Only the configured base can be
@@ -46,7 +46,7 @@ func (s *Server) resourcePath(owner, configured string) (string, error) {
 // Check each component before creating directories or opening a scoped root.
 // Every subsequent operation is relative to the resulting directory handle.
 func resourceSubdir(base *os.Root, rel string, create bool) (*os.Root, error) {
-	info, err := purgefs.Inspect(base, rel)
+	info, err := safefs.Inspect(base, rel)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", model.ErrInvalidInput, err)
 	}
@@ -105,7 +105,7 @@ func (s *Server) prepareResources(ctx context.Context, owner string, req *model.
 	if req.Env == nil {
 		req.Env = make(map[string]string)
 	}
-	entries, err := s.resolveResources(ctx, owner, root, req.Project, req.References, false, req.Env)
+	entries, err := s.resolveResources(ctx, root, req.Project, req.References, false, req.Env)
 	if err != nil {
 		return err
 	}

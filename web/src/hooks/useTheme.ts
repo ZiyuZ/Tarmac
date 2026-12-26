@@ -1,70 +1,50 @@
 import { useCallback, useLayoutEffect, useSyncExternalStore } from 'react';
-import { useSystemSettings } from './useSystemSettings';
-import { palettes, type UISettings } from '../types';
 
-export type Theme = UISettings['theme'];
+export type Theme = 'light' | 'dark';
 
 const STORAGE_KEY = 'tarmac-theme';
 const listeners = new Set<() => void>();
 
-function readLocalTheme(): Theme | null {
+function readTheme(): Theme {
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
-    return saved === 'dark' || saved === 'light' ? saved : null;
+    if (saved === 'dark' || saved === 'light') return saved;
   } catch {
-    return null;
+    /* ignore */
   }
+  return document.documentElement.classList.contains('dark') ? 'dark' : 'light';
 }
 
-let localTheme: Theme | null = readLocalTheme();
+let currentTheme: Theme = readTheme();
 
-function subscribeTheme(cb: () => void) {
+function subscribe(cb: () => void) {
   listeners.add(cb);
   return () => {
     listeners.delete(cb);
   };
 }
 
-function setLocalTheme(value: Theme) {
-  localTheme = value;
-  try {
-    localStorage.setItem(STORAGE_KEY, value);
-  } catch {
-    /* Storage is optional. */
-  }
-  listeners.forEach((cb) => cb());
-}
-
 export function useTheme() {
-  const { settings, canEdit, updateUI } = useSystemSettings();
-  const stored = useSyncExternalStore(subscribeTheme, () => localTheme);
-  const theme: Theme =
-    stored ??
-    settings?.ui.theme ??
-    (document.documentElement.classList.contains('dark') ? 'dark' : 'light');
-  const paletteKey = settings?.ui.palette ?? 'default';
-  const palette = palettes[paletteKey][theme];
+  const theme = useSyncExternalStore(subscribe, () => currentTheme);
 
   useLayoutEffect(() => {
-    document.documentElement.dataset.palette = palette;
     document.documentElement.classList.toggle('dark', theme === 'dark');
     try {
       localStorage.setItem(STORAGE_KEY, theme);
-      localStorage.setItem('tarmac-palette', palette);
     } catch {
-      /* Storage is optional. */
+      /* ignore */
     }
-  }, [theme, palette]);
+  }, [theme]);
 
-  const setTheme = useCallback(
-    (value: Theme) => {
-      setLocalTheme(value);
-      if (canEdit) {
-        updateUI({ theme: value }, 'appearance');
-      }
-    },
-    [canEdit, updateUI],
-  );
+  const setTheme = useCallback((value: Theme) => {
+    currentTheme = value;
+    try {
+      localStorage.setItem(STORAGE_KEY, value);
+    } catch {
+      /* ignore */
+    }
+    listeners.forEach((cb) => cb());
+  }, []);
 
   return {
     theme,

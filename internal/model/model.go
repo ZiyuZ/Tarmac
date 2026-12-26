@@ -27,14 +27,6 @@ const (
 	NodeKindDirect NodeKind = "direct"
 )
 
-// AuthMode represents SSH authentication mode.
-type AuthMode string
-
-const (
-	AuthModeKey      AuthMode = "key"
-	AuthModePassword AuthMode = "password"
-)
-
 // NodeStatus represents the runtime status of a node.
 type NodeStatus string
 
@@ -127,8 +119,6 @@ type Node struct {
 	SSHHost       string            `json:"ssh_host,omitempty"`
 	SSHUser       string            `json:"ssh_user,omitempty"`
 	SSHPort       int               `json:"ssh_port"`
-	AuthMode      AuthMode          `json:"auth_mode"`
-	PasswordEnc   string            `json:"-"`
 	WorkRoot      string            `json:"work_root"`
 	ResourceRoot  string            `json:"resource_root"`
 	DataDir       string            `json:"data_dir"`
@@ -195,8 +185,7 @@ type Settings struct {
 	ArtifactMaxMB            int    `json:"artifact_max_mb"`
 	RestrictWrites           bool   `json:"restrict_writes"`
 
-	VRAMGuard VRAMGuard  `json:"vram_guard"`
-	UI        UISettings `json:"ui"`
+	VRAMGuard VRAMGuard `json:"vram_guard"`
 }
 
 // Batch represents a group of related jobs.
@@ -210,9 +199,7 @@ type Batch struct {
 	NotifyOn          NotifyPolicy       `json:"notify_on"`
 	NotifierRef       string             `json:"notifier_ref,omitempty"`
 	NotifyDebounceSec int                `json:"notify_debounce_sec"`
-	SummaryCursorAt   int64              `json:"summary_cursor_at"`
 	ArchivedAt        int64              `json:"archived_at,omitempty"`
-	ArchiveToken      string             `json:"-"`
 	PurgePending      bool               `json:"purge_pending,omitempty"`
 	PurgeError        string             `json:"purge_error,omitempty"`
 	Archived          bool               `json:"archived"`
@@ -256,7 +243,6 @@ type QueueReason struct {
 // before the worker started the command. A missing exit code is not success.
 type JobAttempt struct {
 	ConfigRevision int         `json:"config_revision,omitempty"`
-	StorageID      string      `json:"-"`
 	OutputRemoved  bool        `json:"-"`
 	OutputDir      string      `json:"-"`
 	Attempt        int         `json:"attempt"`
@@ -274,7 +260,6 @@ type JobAttempt struct {
 type Job struct {
 	ConfigRevision   int               `json:"config_revision"`
 	BatchPaused      bool              `json:"-"` // Read from the batch for pending dispatches.
-	StorageID        string            `json:"-"`
 	ID               string            `json:"id"`
 	BatchID          string            `json:"batch_id"`
 	Name             string            `json:"name"`
@@ -411,8 +396,11 @@ type NotificationLog struct {
 	BatchID      string `json:"batch_id,omitempty"`
 	JobID        string `json:"job_id,omitempty"`
 	NotifierName string `json:"notifier_name,omitempty"`
+	Target       string `json:"target,omitempty"`
 	EventType    string `json:"event_type"`
 	Status       string `json:"status"`
+	Attempts     int    `json:"attempts,omitempty"`
+	NextRetryAt  int64  `json:"next_retry_at,omitempty"`
 	Payload      string `json:"payload,omitempty"`
 	Error        string `json:"error,omitempty"`
 	CreatedAt    int64  `json:"created_at"`
@@ -422,7 +410,10 @@ type NotificationLog struct {
 
 // WorkerProtocolVersion changes only when the controller and worker can no
 // longer exchange requests safely. Zero denotes an undeclared protocol.
-const WorkerProtocolVersion = 3
+const WorkerProtocolVersion = 4
+
+// SyncDeleteManifestName is the reserved tar entry carrying paths to delete.
+const SyncDeleteManifestName = ".tarmac-delete-manifest.json"
 
 // WorkerHealthResponse is returned by GET /health.
 type WorkerHealthResponse struct {
@@ -436,7 +427,6 @@ type WorkerHealthResponse struct {
 	DataDir         string `json:"data_dir,omitempty"`
 	MaxCPUJobs      int    `json:"max_cpu_jobs,omitempty"`
 	RunningCount    int    `json:"running_count,omitempty"`
-	QueuedCount     int    `json:"queued_count,omitempty"`
 }
 
 // WorkerEnrollRequest exchanges a worker password for a persistent per-client token.
@@ -450,36 +440,6 @@ type WorkerEnrollRequest struct {
 type WorkerEnrollResponse struct {
 	Owner string `json:"owner"`
 	Token string `json:"token"`
-}
-
-// WorkerReorderRequest moves a queued execution within the worker's internal queue.
-type WorkerReorderRequest struct {
-	Action   string `json:"action"` // "front" | "back" | "up" | "down" | "position"
-	Position int    `json:"position,omitempty"`
-}
-
-// Target resolves a move in a nonempty queue, clamping at its ends.
-func (r WorkerReorderRequest) Target(current, size int) (int, error) {
-	switch strings.ToLower(strings.TrimSpace(r.Action)) {
-	case "front":
-		return 0, nil
-	case "back":
-		return size - 1, nil
-	case "up":
-		return max(current-1, 0), nil
-	case "down":
-		return min(current+1, size-1), nil
-	case "position":
-		return min(max(r.Position, 0), size-1), nil
-	default:
-		return 0, fmt.Errorf("%w: action must be front, back, up, down or position", ErrInvalidInput)
-	}
-}
-
-// WorkerReorderResponse returns the new 0-based queue position of a queued execution.
-type WorkerReorderResponse struct {
-	ExecutionID   string `json:"execution_id"`
-	QueuePosition int    `json:"queue_position"`
 }
 
 // ExecutionActivity is a live snapshot of one attempt. Timestamps use the
@@ -496,7 +456,7 @@ type ExecutionActivity struct {
 	VRAMOverLimit *VRAMTrip `json:"vram_over_limit,omitempty"`
 }
 
-// WorkerExecSummary describes a queued, running, or completed-unacked execution on the worker.
+// WorkerExecSummary describes a running or completed-unacked execution on the worker.
 type WorkerExecSummary struct {
 	Activity        *ExecutionActivity `json:"activity,omitempty"`
 	ExecutionID     string             `json:"execution_id"`
@@ -505,8 +465,7 @@ type WorkerExecSummary struct {
 	JobName         string             `json:"job_name"`
 	Owner           string             `json:"owner,omitempty"`
 	GPUs            []string           `json:"gpus,omitempty"`
-	Status          string             `json:"status"` // "queued" | "running" | "completed"
-	QueuePosition   int                `json:"queue_position,omitempty"`
+	Status          string             `json:"status"` // "running" | "completed"
 	StartedAt       int64              `json:"started_at"`
 	FinishedAt      int64              `json:"finished_at,omitempty"`
 	ExitCode        *int               `json:"exit_code,omitempty"`
@@ -520,7 +479,6 @@ type WorkerExecSummary struct {
 
 // WorkerStatusResponse is returned by GET /status.
 type WorkerStatusResponse struct {
-	StorageID     string `json:"storage_id"`
 	WorkerTime    int64  `json:"worker_time"`
 	GPUProbeError string `json:"gpu_probe_error,omitempty"`
 	GPUSampledAt  int64  `json:"gpu_sampled_at,omitempty"`
@@ -534,7 +492,6 @@ type WorkerStatusResponse struct {
 	OSInfo      string              `json:"os_info,omitempty"`
 	Hostname    string              `json:"hostname,omitempty"`
 	Running     []WorkerExecSummary `json:"running"`
-	Queued      []WorkerExecSummary `json:"queued,omitempty"`
 	Completed   []WorkerExecSummary `json:"completed"`
 }
 
@@ -545,7 +502,6 @@ type WorkerExecRequest struct {
 	References              []ExternalResource `json:"references,omitempty"`
 	ResourceRoot            string             `json:"resource_root,omitempty"`
 	Project                 string             `json:"project,omitempty"`
-	StorageID               string             `json:"storage_id"`
 	InjectPython            bool               `json:"inject_python,omitempty"`
 	RestrictWrites          bool               `json:"restrict_writes,omitempty"`
 
@@ -566,11 +522,9 @@ type WorkerExecRequest struct {
 
 // WorkerExecResponse is returned by POST /exec.
 type WorkerExecResponse struct {
-	ExecutionID   string `json:"execution_id"`
-	Status        string `json:"status,omitempty"` // "queued" | "running"
-	QueuePosition int    `json:"queue_position,omitempty"`
-	PID           int    `json:"pid"`
-	StartedAt     int64  `json:"started_at"`
+	ExecutionID string `json:"execution_id"`
+	PID         int    `json:"pid"`
+	StartedAt   int64  `json:"started_at"`
 }
 
 // WorkerLogsResponse is returned by GET /logs/{exec_id}.

@@ -27,8 +27,12 @@ func cmdSettings(args []string, stdout, stderr io.Writer) error {
 	cancelGrace := fs.Int("cancel-grace-seconds", 0, "Grace period in seconds before SIGKILL on cancel (1–120)")
 	externalGPU := fs.Int("external-gpu-busy-percent", 0, "External GPU VRAM busy threshold percent (0=off, 1–100)")
 	restrictWrites := fs.Bool("restrict-writes", false, "Restrict Linux job writes to output, temp, and resource directories (true|false)")
-	sampleInterval := fs.Int("sample-interval", 0, "Resource sampling interval in seconds (5, 10, 30, 60)")
-	usageRetention := fs.Int("usage-retention-hours", 0, "Node usage history retention in hours (1–168)")
+	sampleInterval := fs.Int("sample-interval", 0, "Resource sampling interval in seconds (5–300)")
+	usageRetention := fs.Int("usage-retention-hours", 0, "Node usage history retention in hours (1–720)")
+	vramGuard := fs.Bool("vram-guard", false, "Stop jobs on sustained device VRAM pressure (true|false)")
+	vramPercent := fs.Int("vram-guard-percent", 0, "VRAM guard threshold percent (50–99)")
+	vramSeconds := fs.Int("vram-guard-seconds", 0, "VRAM guard sustained duration in seconds (5–600)")
+	vramPauseBatch := fs.Bool("vram-guard-pause-batch", false, "Pause batch on VRAM guard stop (true|false)")
 
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -38,6 +42,7 @@ func cmdSettings(args []string, stdout, stderr io.Writer) error {
 	}
 
 	patch := map[string]any{}
+	vramPatch := map[string]any{}
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "default-max-retries":
@@ -67,11 +72,22 @@ func cmdSettings(args []string, stdout, stderr io.Writer) error {
 		case "restrict-writes":
 			patch["restrict_writes"] = *restrictWrites
 		case "sample-interval":
-			patch["sample_interval_sec"] = *sampleInterval
+			patch["usage_sample_interval_sec"] = *sampleInterval
 		case "usage-retention-hours":
 			patch["usage_retention_hours"] = *usageRetention
+		case "vram-guard":
+			vramPatch["enabled"] = *vramGuard
+		case "vram-guard-percent":
+			vramPatch["percent"] = *vramPercent
+		case "vram-guard-seconds":
+			vramPatch["seconds"] = *vramSeconds
+		case "vram-guard-pause-batch":
+			vramPatch["pause_batch"] = *vramPauseBatch
 		}
 	})
+	if len(vramPatch) > 0 {
+		patch["vram_guard"] = vramPatch
+	}
 
 	method := http.MethodGet
 	var body any

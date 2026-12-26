@@ -23,7 +23,7 @@ func workspaceRequest(s *Server, method, path string, body io.Reader) int {
 	return w.Code
 }
 
-func TestWorkspaceSyncProtectsRunningAndQueuedExecutions(t *testing.T) {
+func TestWorkspaceSyncProtectsRunningExecutions(t *testing.T) {
 	root := t.TempDir()
 	s, err := NewServer(Config{Token: "test", DataDir: root})
 	if err != nil {
@@ -49,21 +49,18 @@ func TestWorkspaceSyncProtectsRunningAndQueuedExecutions(t *testing.T) {
 	apply := func(dir string) int {
 		return workspaceRequest(s, http.MethodPost, "/sync/apply?dest_dir="+url.QueryEscape(dir), nil)
 	}
-	for _, queued := range []bool{false, true} {
-		s.execs["job"].queued = queued
-		for _, dir := range []string{work, alias, filepath.Dir(work), filepath.Join(alias, "new-child")} {
-			for _, op := range []func(string) int{plan, apply} {
-				if code := op(dir); code != http.StatusConflict {
-					t.Fatalf("queued=%t path=%s status=%d, want 409", queued, dir, code)
-				}
+	for _, dir := range []string{work, alias, filepath.Dir(work), filepath.Join(alias, "new-child")} {
+		for _, op := range []func(string) int{plan, apply} {
+			if code := op(dir); code != http.StatusConflict {
+				t.Fatalf("path=%s status=%d, want 409", dir, code)
 			}
 		}
-		if content, err := os.ReadFile(marker); err != nil || string(content) != "original" {
-			t.Fatalf("active workspace changed: %s %v", content, err)
-		}
-		if _, err := os.Stat(filepath.Join(work, "new-child")); !os.IsNotExist(err) {
-			t.Fatalf("created a directory in an active workspace: %v", err)
-		}
+	}
+	if content, err := os.ReadFile(marker); err != nil || string(content) != "original" {
+		t.Fatalf("active workspace changed: %s %v", content, err)
+	}
+	if _, err := os.Stat(filepath.Join(work, "new-child")); !os.IsNotExist(err) {
+		t.Fatalf("created a directory in an active workspace: %v", err)
 	}
 	if code := plan(work + "-2"); code != http.StatusOK {
 		t.Fatalf("unrelated workspace blocked: %d", code)
@@ -107,7 +104,6 @@ func TestWorkspaceUploadExcludesExecWithoutBlockingStatus(t *testing.T) {
 		t.Skipf("no symlinks: %v", err)
 	}
 	payload, _ := json.Marshal(model.WorkerExecRequest{
-		StorageID:   s.storageID(""),
 		ExecutionID: "train", JobID: "job", WorkDir: workAlias, OutputDir: filepath.Join(root, "out"), Command: []string{"true"},
 	})
 	if code := workspaceRequest(s, http.MethodPost, "/exec", bytes.NewReader(payload)); code != http.StatusConflict {

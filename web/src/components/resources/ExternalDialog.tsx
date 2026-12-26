@@ -41,7 +41,7 @@ export function ExternalDialog({ entry, entries, project: selected, files, savin
         <DialogBody>
           <form className="space-y-3" onSubmit={e => {
             e.preventDefault();
-            if (!disabled) onSave({ project, name, path, token: entry?.token });
+            if (!disabled) onSave({ project, name, path });
           }}>
             {selected === undefined ? (
               <div>

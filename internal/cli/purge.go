@@ -15,10 +15,18 @@ import (
 	"github.com/ZiyuZ/Tarmac/internal/model"
 )
 
+func isTerminal(f any) bool {
+	file, ok := f.(*os.File)
+	if !ok {
+		return false
+	}
+	info, err := file.Stat()
+	return err == nil && (info.Mode()&os.ModeCharDevice) != 0
+}
+
 func cmdPurge(args []string, stdout, stderr io.Writer) error {
-	// Never treat redirected input as approval for an irreversible operation.
 	var terminal io.Reader
-	if newTermUI(os.Stdin, true).tty && newTermUI(stderr, true).tty {
+	if isTerminal(os.Stdin) && isTerminal(stderr) {
 		terminal = os.Stdin
 	}
 	return runPurge(args, terminal, stdout, stderr)
@@ -34,14 +42,13 @@ func runPurge(args []string, terminal io.Reader, stdout, stderr io.Writer) error
 		fs.PrintDefaults()
 	}
 	var address string
-	var text, all, dryRun, yes, force bool
+	var text, all, dryRun, yes bool
 	fs.StringVar(&address, "address", "", "Controller URL")
 	fs.StringVar(&address, "a", "", "Shorthand for --address")
 	fs.BoolVar(&text, "text", false, "Print a human-readable report")
 	fs.BoolVar(&text, "t", false, "Shorthand for --text")
 	fs.BoolVar(&all, "archived", false, "Select every currently archived batch")
 	fs.BoolVar(&dryRun, "dry-run", false, "Preview targets and known file sizes without deleting anything")
-	fs.BoolVar(&force, "force", false, "Accept incomplete history for one blocked archive. Unrecorded files may remain")
 	fs.BoolVar(&yes, "yes", false, "Confirm permanent deletion without an interactive prompt")
 
 	ids, err := parseFlagsInterleaved(fs, args)
@@ -50,9 +57,6 @@ func runPurge(args []string, terminal io.Reader, stdout, stderr io.Writer) error
 	}
 	if all && len(ids) != 0 || !all && len(ids) == 0 || dryRun && yes {
 		return fmt.Errorf("usage: %s", usage)
-	}
-	if force && (all || len(ids) != 1) {
-		return fmt.Errorf("--force requires exactly one archived batch ID")
 	}
 	if !dryRun && !yes && terminal == nil {
 		return fmt.Errorf("permanent deletion requires a terminal or --yes. Preview with --dry-run")
@@ -73,81 +77,28 @@ func runPurge(args []string, terminal io.Reader, stdout, stderr io.Writer) error
 		}
 	}
 
-	// Pin both the ID list and the exact archived generations, even for --yes.
 	client.http.Timeout = 10 * time.Minute
-	req := model.PurgeRequest{IDs: ids, DryRun: true}
-	preview, err := requestPurge(ctx, client, req)
-	if err != nil {
-		return err
-	}
-	if dryRun {
-		return writePurge(stdout, text, preview)
-	}
-	req.DryRun = false
-	req.Tokens = make(map[string]string, len(ids))
-	for _, row := range preview.Batches {
-		if force && row.Status == "blocked" && row.ForceToken != "" {
-			req.Force = true
-			req.Tokens[row.ID] = row.ForceToken
-		} else if row.Status == "preview" {
-			if force {
-				return fmt.Errorf("batch does not require forced deletion. Omit --force")
-			}
-			req.Tokens[row.ID] = row.Token
+	if dryRun || !yes {
+		var preview model.PurgeResponse
+		if _, _, err := client.doJSON(ctx, http.MethodPost, "/api/batches/purge", model.PurgeRequest{IDs: ids, DryRun: true}, &preview); err != nil {
+			return err
 		}
-	}
-	if len(req.Tokens) == 0 {
-		return writePurge(stdout, text, preview)
-	}
-	if !yes {
+		if dryRun {
+			return writePurge(stdout, text, preview)
+		}
 		printPurge(stderr, preview)
-		if req.Force {
-			fmt.Fprint(stderr, "Permanently delete this archive and its verified files? Unrecorded files may remain. Type yes to continue: ")
-		} else {
-			fmt.Fprint(stderr, "Permanently delete the eligible batches and their files? Offline workers will be retried. Type yes to continue: ")
-		}
+		fmt.Fprint(stderr, "Permanently delete the eligible batches and their files? Type yes to continue: ")
 		answer, err := bufio.NewReader(terminal).ReadString('\n')
 		if err != nil || strings.TrimSpace(answer) != "yes" {
 			return fmt.Errorf("deletion cancelled")
 		}
 	}
-	result, err := requestPurge(ctx, client, req)
-	if err != nil {
+
+	var result model.PurgeResponse
+	if _, _, err := client.doJSON(ctx, http.MethodPost, "/api/batches/purge", model.PurgeRequest{IDs: ids, DryRun: false}, &result); err != nil {
 		return err
 	}
 	return writePurge(stdout, text, result)
-}
-
-// Never approve a partial preview or report success for missing results.
-func requestPurge(ctx context.Context, client *apiClient, req model.PurgeRequest) (model.PurgeResponse, error) {
-	var response model.PurgeResponse
-	want := make(map[string]bool, len(req.IDs))
-	for _, id := range req.IDs {
-		if strings.TrimSpace(id) == "" || want[id] {
-			return response, fmt.Errorf("empty or duplicate batch ID %q", id)
-		}
-		want[id] = true
-	}
-	if _, _, err := client.doJSON(ctx, http.MethodPost, "/api/batches/purge", req, &response); err != nil {
-		return response, err
-	}
-	for _, row := range response.Batches {
-		valid := row.Status == "blocked"
-		switch row.Status {
-		case "preview":
-			valid = req.DryRun && row.Token != ""
-		case "deleted", "pending":
-			valid = !req.DryRun
-		}
-		if !want[row.ID] || !valid {
-			return response, fmt.Errorf("invalid purge response for batch %q", row.ID)
-		}
-		delete(want, row.ID)
-	}
-	if len(want) > 0 {
-		return response, fmt.Errorf("missing purge results for %d batches", len(want))
-	}
-	return response, nil
 }
 
 func printPurge(w io.Writer, result model.PurgeResponse) {
@@ -161,9 +112,6 @@ func printPurge(w io.Writer, result model.PurgeResponse) {
 		fmt.Fprintf(w, "%s  %q  %s", row.Status, row.ID, formatBytes(row.Bytes))
 		if row.Error != "" {
 			fmt.Fprintf(w, "  %q", row.Error)
-		}
-		if row.ForceToken != "" {
-			fmt.Fprint(w, "  (eligible for --force, unrecorded files may remain)")
 		}
 		fmt.Fprintln(w)
 	}

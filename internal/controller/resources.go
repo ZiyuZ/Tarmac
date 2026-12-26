@@ -3,17 +3,54 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
 	"net/http"
 	"path"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/ZiyuZ/Tarmac/internal/model"
 	"github.com/ZiyuZ/Tarmac/internal/syncer"
+	"github.com/ZiyuZ/Tarmac/internal/transport"
 )
+
+type resourceAccess int
+
+const (
+	requireReadyWorker resourceAccess = iota
+	allowDrainingWorker
+)
+
+func (c *Controller) resourceWorker(id string, access resourceAccess) (transport.WorkerClient, error) {
+	client, ok := c.transport.Client(id)
+	if !ok {
+		return nil, errWorkerOffline
+	}
+	if access != allowDrainingWorker && c.transport.Draining(id) {
+		return nil, errWorkerUpgrading
+	}
+	return client, nil
+}
+
+func writeResourceFailure(w http.ResponseWriter, err error) {
+	var rpc *transport.HTTPStatusError
+	if !errors.As(err, &rpc) {
+		writeErr(w, err)
+		return
+	}
+	var body struct {
+		Error string `json:"error"`
+	}
+	if rpc.StatusCode >= 400 && rpc.StatusCode < 500 && json.Unmarshal([]byte(rpc.Body), &body) == nil && body.Error != "" {
+		writeJSONError(w, rpc.StatusCode, body.Error)
+	} else {
+		writeJSONError(w, 502, err.Error())
+	}
+}
 
 func resourceRoot(kind model.NodeKind, current string, value *string) (string, error) {
 	root := current
@@ -23,7 +60,6 @@ func resourceRoot(kind model.NodeKind, current string, value *string) (string, e
 	if root == "" {
 		return "", nil
 	}
-	// These paths refer to the worker, not the controller's filesystem.
 	if strings.HasPrefix(root, "/") || strings.HasPrefix(root, "~/") {
 		if kind == model.NodeKindDirect {
 			return "", fmt.Errorf("%w: direct nodes require a relative resource directory", model.ErrInvalidInput)
@@ -45,12 +81,11 @@ func (c *Controller) handleResources(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	// Do not start a file transfer that a pending upgrade could interrupt.
 	access := requireReadyWorker
 	if r.Method == http.MethodGet && q.Get("download") != "1" {
 		access = allowDrainingWorker
 	}
-	client, storageID, err := c.resourceWorker(r.Context(), id, access)
+	client, err := c.resourceWorker(id, access)
 	if err != nil {
 		writeResourceFailure(w, err)
 		return
@@ -58,14 +93,14 @@ func (c *Controller) handleResources(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPut && q.Get("path") != "" {
 		lock := c.resourceLock(id)
 		lock.RLock()
-		defer lock.RUnlock()
-		if err := c.checkExternalResourceConflict(r.Context(), id, q.Get("project"), q.Get("path")); err != nil {
-			writeErr(w, err)
+		conflictErr := c.checkExternalResourceConflict(r.Context(), id, q.Get("project"), q.Get("path"))
+		lock.RUnlock()
+		if conflictErr != nil {
+			writeErr(w, conflictErr)
 			return
 		}
 	}
 	q.Set("root", node.ResourceRoot)
-	q.Set("storage_id", storageID)
 	resp, err := client.Resources(r.Context(), r.Method, q, r.Body, r.ContentLength)
 	if err != nil {
 		writeJSONError(w, http.StatusBadGateway, err.Error())
@@ -77,7 +112,30 @@ func (c *Controller) handleResources(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if resp.StatusCode == http.StatusOK && (r.Method == http.MethodPut || r.Method == http.MethodDelete) {
-		c.storage.markStale(id)
+		c.markStorageStale(id)
+	}
+	// When listing projects, merge reference-only projects so callers need one request.
+	if resp.StatusCode == http.StatusOK && r.Method == http.MethodGet && q.Get("scope") == "projects" {
+		var list model.ResourceList
+		if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
+			writeJSONError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		if refs, err := c.store.ListExternalResources(r.Context(), id, nil); err == nil {
+			seen := make(map[string]bool, len(list.Entries))
+			for _, e := range list.Entries {
+				seen[e.Name] = true
+			}
+			for _, ref := range refs {
+				if ref.Project != "" && !seen[ref.Project] {
+					seen[ref.Project] = true
+					list.Entries = append(list.Entries, model.ResourceEntry{Name: ref.Project, IsDir: true})
+				}
+			}
+			sort.Slice(list.Entries, func(i, j int) bool { return list.Entries[i].Name < list.Entries[j].Name })
+		}
+		writeJSON(w, http.StatusOK, list)
+		return
 	}
 	if resp.StatusCode == http.StatusOK && q.Get("download") == "1" {
 		w.Header().Set("Content-Type", "application/octet-stream")
@@ -95,7 +153,6 @@ func (c *Controller) handleResources(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// Editing or unlinking a reference never touches its source.
 func (c *Controller) handleExternalResources(w http.ResponseWriter, r *http.Request) {
 	ctx, node := r.Context(), r.PathValue("id")
 	target, err := c.store.GetNode(ctx, node)
@@ -123,11 +180,9 @@ func (c *Controller) handleExternalResources(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	var body struct {
-		Project     *string `json:"project"`
-		Name        string  `json:"name"`
-		Path        string  `json:"path"`
-		Token       string  `json:"token"`
-		SourceToken string  `json:"source_token"`
+		Project *string `json:"project"`
+		Name    string  `json:"name"`
+		Path    string  `json:"path"`
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10))
 	dec.DisallowUnknownFields()
@@ -136,49 +191,74 @@ func (c *Controller) handleExternalResources(w http.ResponseWriter, r *http.Requ
 		writeJSONError(w, http.StatusBadRequest, "expected project (empty for shared) and a resource name")
 		return
 	}
-	ref := model.ExternalResource{Project: *body.Project, Name: body.Name, Path: body.Path, Token: body.Token}
+	ref := model.ExternalResource{Project: *body.Project, Name: body.Name, Path: body.Path}
 	lock := c.resourceLock(node)
-	if !lock.TryLock() {
-		writeJSONError(w, 409, "resource operation in progress, retry shortly")
-		return
-	}
+	lock.Lock()
 	defer lock.Unlock()
-	if r.Method == http.MethodPost || r.Method == http.MethodDelete && r.URL.Query().Has("delete_source") {
-		preview := r.Method == http.MethodPost
-		if ref.Token == "" || ref.Path == "" || preview != (body.SourceToken == "") || !preview && r.URL.Query().Get("delete_source") != "1" {
-			writeJSONError(w, 400, "expected current registration and confirmed source token")
-			return
-		}
-		ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
-		defer cancel()
-		result, err := c.deleteReferenceSource(ctx, target, ref, body.SourceToken)
-		if err != nil {
-			writeResourceFailure(w, err)
-			return
-		}
-		writeJSON(w, 200, result)
-		return
-	}
-	if body.SourceToken != "" {
-		writeJSONError(w, 400, "unexpected source token")
-		return
-	}
 	switch r.Method {
 	case http.MethodPut:
 		err = c.registerReference(ctx, target, ref)
 	case http.MethodDelete:
-		if ref.Token == "" {
-			writeJSONError(w, http.StatusBadRequest, "missing registration token")
-			return
-		}
 		err = c.store.UnlinkExternalResource(ctx, node, ref)
 	}
 	if err != nil {
 		writeResourceFailure(w, err)
 		return
 	}
-	c.storage.markStale(node)
+	c.markStorageStale(node)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (c *Controller) handleResolveResources(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	project := q.Get("project")
+	if len(q["project"]) > 1 || project != "" && !model.ValidProjectName(project) {
+		writeJSONError(w, 400, "invalid project")
+		return
+	}
+	id := r.PathValue("id")
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Minute)
+	defer cancel()
+	node, err := c.store.GetNode(ctx, id)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	client, err := c.resourceWorker(id, allowDrainingWorker)
+	if err != nil {
+		writeResourceFailure(w, err)
+		return
+	}
+	refs, err := c.store.VisibleReferences(ctx, id, project)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	result, err := client.ResolveResources(ctx, model.ResolveResourcesRequest{
+		ResourceRoot: node.ResourceRoot, Project: project, References: refs, Sizes: q.Get("sizes") == "1",
+	})
+	if err != nil {
+		writeResourceFailure(w, err)
+		return
+	}
+	writeJSON(w, 200, result)
+}
+
+func (c *Controller) registerReference(ctx context.Context, node *model.Node, ref model.ExternalResource) error {
+	if client, err := c.resourceWorker(node.ID, allowDrainingWorker); err == nil {
+		result, err := client.ResolveResources(ctx, model.ResolveResourcesRequest{
+			ResourceRoot: node.ResourceRoot, Project: ref.Project,
+		})
+		if err != nil {
+			return err
+		}
+		for _, entry := range result.Entries {
+			if entry.Project == ref.Project && entry.Name == ref.Name {
+				return fmt.Errorf("%w: managed resource %q in this scope", model.ErrAlreadyExists, ref.Name)
+			}
+		}
+	}
+	return c.store.SaveExternalResource(ctx, node.ID, ref)
 }
 
 func (c *Controller) handlePromoteResource(w http.ResponseWriter, r *http.Request) {
@@ -246,29 +326,28 @@ func (c *Controller) handlePromoteResource(w http.ResponseWriter, r *http.Reques
 		writeErr(w, err)
 		return
 	}
-	client, storageID, err := c.resourceWorker(ctx, node.ID, requireReadyWorker)
+	client, err := c.resourceWorker(node.ID, requireReadyWorker)
 	if err != nil {
 		writeResourceFailure(w, err)
 		return
 	}
 
-	lock := c.resourceLock(node.ID)
-	lock.RLock()
-	defer lock.RUnlock()
-
 	refProject := project
 	if scope == "shared" {
 		refProject = ""
 	}
-	if err := c.checkExternalResourceConflict(ctx, node.ID, refProject, destPath); err != nil {
-		writeErr(w, err)
+	lock := c.resourceLock(node.ID)
+	lock.RLock()
+	conflictErr := c.checkExternalResourceConflict(ctx, node.ID, refProject, destPath)
+	lock.RUnlock()
+	if conflictErr != nil {
+		writeErr(w, conflictErr)
 		return
 	}
 
 	promoteCtx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
 	result, err := client.PromoteResource(promoteCtx, model.PromoteResourceRequest{
-		StorageID:    storageID,
 		ResourceRoot: node.ResourceRoot,
 		Scope:        scope,
 		Project:      project,
@@ -280,7 +359,7 @@ func (c *Controller) handlePromoteResource(w http.ResponseWriter, r *http.Reques
 		writeResourceFailure(w, err)
 		return
 	}
-	c.storage.markStale(node.ID)
+	c.markStorageStale(node.ID)
 	result.Node = node.ID
 	writeJSON(w, http.StatusOK, result)
 }

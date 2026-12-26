@@ -132,14 +132,6 @@ func readDiskGB(dir string) (freeGB float64, totalGB float64) {
 	return math.Round((float64(freeBytes)/gb)*10) / 10, math.Round((float64(totalBytes)/gb)*10) / 10
 }
 
-func diskFreeGB(dir string) float64 {
-	freeBytes, _, ok := queryDiskSpaceBytes(dir)
-	if !ok {
-		return 0
-	}
-	return float64(freeBytes) / (1024 * 1024 * 1024)
-}
-
 func readOSInfo() string {
 	return "Windows · " + runtime.GOARCH
 }

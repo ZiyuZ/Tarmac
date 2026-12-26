@@ -12,9 +12,9 @@ import (
 	"github.com/ZiyuZ/Tarmac/internal/model"
 )
 
-// --- Batches CRUD ---
+const batchSelectCols = `id, project_dir, priority, on_failure, notify_on, notifier_ref,
+	notify_debounce_sec, archived, created_at, updated_at, archived_at, purge_pending, purge_error, paused, ttl_sec, expires_at`
 
-// CreateBatch inserts a new batch.
 func (s *Store) CreateBatch(ctx context.Context, b *model.Batch) error {
 	return insertBatch(ctx, s.db, b, false)
 }
@@ -46,15 +46,14 @@ func insertBatch(ctx context.Context, db executor, b *model.Batch, ifMissing boo
 	query := `
 		INSERT INTO batches (
 			id, project_dir, priority, on_failure, notify_on, notifier_ref,
-			notify_debounce_sec, summary_cursor_at, archived, created_at, updated_at, paused, ttl_sec, archived_at, archive_token
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? THEN ? ELSE 0 END,
-			hex(randomblob(16)))`
+			notify_debounce_sec, archived, created_at, updated_at, paused, ttl_sec, archived_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? THEN ? ELSE 0 END)`
 	if ifMissing {
 		query += " ON CONFLICT(id) DO NOTHING"
 	}
 	_, err := db.ExecContext(ctx, query,
 		b.ID, b.ProjectDir, b.Priority, string(b.OnFailure), string(b.NotifyOn), b.NotifierRef,
-		b.NotifyDebounceSec, b.SummaryCursorAt, boolToInt(b.Archived), b.CreatedAt, b.UpdatedAt, b.Paused, b.TTLSec, b.Archived, now,
+		b.NotifyDebounceSec, b.Archived, b.CreatedAt, b.UpdatedAt, b.Paused, b.TTLSec, b.Archived, now,
 	)
 	if err != nil {
 		if isUniqueConstraintErr(err) {
@@ -65,10 +64,6 @@ func insertBatch(ctx context.Context, db executor, b *model.Batch, ifMissing boo
 	return nil
 }
 
-const batchSelectCols = `id, project_dir, priority, on_failure, notify_on, notifier_ref,
-	notify_debounce_sec, summary_cursor_at, archived, created_at, updated_at, archived_at, archive_token, purge_pending, purge_error, paused, ttl_sec, expires_at`
-
-// GetBatch fetches a batch by ID.
 func (s *Store) GetBatch(ctx context.Context, id string) (*model.Batch, error) {
 	return getBatch(ctx, s.db, id)
 }
@@ -82,8 +77,6 @@ func getBatch(ctx context.Context, db querier, id string) (*model.Batch, error) 
 	return b, err
 }
 
-// SetBatchPaused gates future dispatches, including appends and retries.
-// Preserve updated_at, which is used as the last restore time by retention.
 func (s *Store) SetBatchPaused(ctx context.Context, id string, paused bool) (*model.Batch, error) {
 	b, err := scanBatch(s.db.QueryRowContext(ctx, `
 		UPDATE batches SET paused = ? WHERE id = ? AND archived = 0 AND purge_pending = 0
@@ -97,13 +90,12 @@ func (s *Store) SetBatchPaused(ctx context.Context, id string, paused bool) (*mo
 	return b, err
 }
 
-// ListBatches returns batches optionally filtered by archived state.
 func (s *Store) ListBatches(ctx context.Context, archived *bool) ([]*model.Batch, error) {
 	query := `SELECT ` + batchSelectCols + ` FROM batches`
 	var args []any
 	if archived != nil {
 		query += ` WHERE archived = ?`
-		args = append(args, boolToInt(*archived))
+		args = append(args, *archived)
 	}
 	query += ` ORDER BY created_at DESC, id ASC`
 
@@ -124,16 +116,10 @@ func (s *Store) ListBatches(ctx context.Context, archived *bool) ([]*model.Batch
 	return batches, rows.Err()
 }
 
-// ArchiveCompletedBatches checks eligibility atomically with the write.
-// Nil ids means all batches, an empty list means none. Automatic archival
-// also checks the cutoff against the last restore (batch updated_at) and
-// each job's finish time, or its final update if no finish time was recorded.
 func (s *Store) ArchiveCompletedBatches(ctx context.Context, ids []string, cutoff *int64) ([]string, error) {
 	return s.archiveCompleted(ctx, ids, cutoff, false)
 }
 
-// ArchiveEphemeral runs on the final transition and on recovery after a restart.
-// The deadline is anchored to completion, even if the controller was offline.
 func (s *Store) ArchiveEphemeral(ctx context.Context, ids []string) ([]string, error) {
 	return s.archiveCompleted(ctx, ids, nil, true)
 }
@@ -145,7 +131,7 @@ func (s *Store) archiveCompleted(ctx context.Context, ids []string, cutoff *int6
 	}
 	now := model.NowUnix()
 	rows, err := s.db.QueryContext(ctx, `
-		UPDATE batches SET archived = 1, archived_at = ?, archive_token = hex(randomblob(16)), updated_at = ?,
+		UPDATE batches SET archived = 1, archived_at = ?, updated_at = ?,
 		  expires_at = CASE WHEN ttl_sec > 0 THEN (
 		    SELECT CASE WHEN MIN(status IN ('succeeded','cancelled'))
 		      THEN MAX(CASE WHEN finished_at > 0 THEN finished_at ELSE updated_at END) + batches.ttl_sec
@@ -179,11 +165,9 @@ func (s *Store) archiveCompleted(ctx context.Context, ids []string, cutoff *int6
 	return archived, rows.Err()
 }
 
-// RestoreBatch invalidates outstanding purge previews. Once file cleanup
-// starts the batch can no longer safely be restored.
 func (s *Store) RestoreBatch(ctx context.Context, id string) (*model.Batch, error) {
 	b, err := scanBatch(s.db.QueryRowContext(ctx, `
-		UPDATE batches SET archived = 0, archived_at = 0, expires_at = 0, ttl_sec = 0, archive_token = hex(randomblob(16)), updated_at = ?
+		UPDATE batches SET archived = 0, archived_at = 0, expires_at = 0, ttl_sec = 0, updated_at = ?
 		WHERE id = ? AND purge_pending = 0 RETURNING `+batchSelectCols, model.NowUnix(), id))
 	if errors.Is(err, sql.ErrNoRows) {
 		if _, err := s.GetBatch(ctx, id); err != nil {
@@ -194,19 +178,127 @@ func (s *Store) RestoreBatch(ctx context.Context, id string) (*model.Batch, erro
 	return b, err
 }
 
+type BatchFields struct {
+	TTLSec            *int64                    `json:"ttl_sec,omitempty"`
+	ProjectDir        *string                   `json:"project_dir,omitempty"`
+	Priority          *int                      `json:"priority,omitempty"`
+	OnFailure         *model.BatchFailurePolicy `json:"on_failure,omitempty"`
+	NotifyOn          *model.NotifyPolicy       `json:"notify_on,omitempty"`
+	NotifierRef       *string                   `json:"notifier_ref,omitempty"`
+	NotifyDebounceSec *int                      `json:"notify_debounce_sec,omitempty"`
+}
+
+type BatchEdit struct {
+	BatchFields
+	Expected *BatchFields `json:"expected,omitempty"`
+}
+
+func (s *Store) EditBatch(ctx context.Context, id string, edit BatchEdit) (*model.Batch, map[string]int, error) {
+	if edit.BatchFields == (BatchFields{}) {
+		return nil, nil, fmt.Errorf("%w: no batch settings supplied", model.ErrInvalidInput)
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer tx.Rollback()
+	batch, err := getBatch(ctx, tx, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	if batch.PurgePending {
+		return nil, nil, fmt.Errorf("%w: batch is pending deletion", model.ErrConflict)
+	}
+	if edit.TTLSec != nil && *edit.TTLSec != batch.TTLSec {
+		if *edit.TTLSec != 0 {
+			return nil, nil, fmt.Errorf("%w: set ttl_sec on creation, use 0 to clear it", model.ErrInvalidInput)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE batches SET ttl_sec=0, expires_at=0 WHERE id=?`, id); err != nil {
+			return nil, nil, err
+		}
+		batch.TTLSec, batch.ExpiresAt = 0, 0
+	}
+	oldRef, oldPolicy := batch.NotifierRef, batch.NotifyOn
+	if edit.ProjectDir != nil {
+		batch.ProjectDir, err = model.SourceDir(*edit.ProjectDir)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	if edit.Priority != nil {
+		batch.Priority = *edit.Priority
+	}
+	if edit.OnFailure != nil {
+		batch.OnFailure = *edit.OnFailure
+	}
+	if edit.NotifyDebounceSec != nil {
+		batch.NotifyDebounceSec = *edit.NotifyDebounceSec
+		if batch.NotifyDebounceSec == 0 {
+			batch.NotifyDebounceSec = 30
+		}
+	}
+	if edit.NotifyOn != nil {
+		batch.NotifyOn = *edit.NotifyOn
+	}
+	if edit.NotifierRef != nil {
+		batch.NotifierRef = *edit.NotifierRef
+	}
+	if batch.NotifierRef != "" && (edit.NotifierRef != nil || (oldPolicy != batch.NotifyOn && batch.NotifyOn != model.NotifyNone)) {
+		name, target := model.ParseNotifierRef(batch.NotifierRef)
+		if err := validateDestination(ctx, tx, name, target); err != nil {
+			return nil, nil, err
+		}
+		batch.NotifierRef = name
+		if target != "" {
+			batch.NotifierRef += ":" + target
+		}
+	}
+	if oldRef != batch.NotifierRef || oldPolicy != batch.NotifyOn {
+		if _, err := tx.ExecContext(ctx, `UPDATE notification_logs SET status='skipped' WHERE batch_id=? AND status='pending'`, id); err != nil {
+			return nil, nil, err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE batches SET project_dir=?,priority=?,on_failure=?,notifier_ref=?,notify_on=?,notify_debounce_sec=? WHERE id=?`,
+		batch.ProjectDir, batch.Priority, batch.OnFailure, batch.NotifierRef, batch.NotifyOn, batch.NotifyDebounceSec, id); err != nil {
+		return nil, nil, err
+	}
+	var priorityChanges map[string]int
+	if edit.Priority != nil {
+		rows, err := tx.QueryContext(ctx, `UPDATE jobs SET priority=?, updated_at=?
+			WHERE batch_id=? AND status='queued' AND execution_id='' AND priority<>?
+			RETURNING id`, batch.Priority, model.NowUnix(), id, batch.Priority)
+		if err != nil {
+			return nil, nil, err
+		}
+		priorityChanges = make(map[string]int)
+		for rows.Next() {
+			var jobID string
+			if err := rows.Scan(&jobID); err != nil {
+				rows.Close()
+				return nil, nil, err
+			}
+			priorityChanges[jobID] = batch.Priority
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, nil, err
+		}
+		rows.Close()
+	}
+	return batch, priorityChanges, tx.Commit()
+}
+
 func scanBatch(row scanner) (*model.Batch, error) {
 	var b model.Batch
 	var onFailure, notifyOn string
-	var archived int
 	err := row.Scan(
 		&b.ID, &b.ProjectDir, &b.Priority, &onFailure, &notifyOn, &b.NotifierRef,
-		&b.NotifyDebounceSec, &b.SummaryCursorAt, &archived, &b.CreatedAt, &b.UpdatedAt, &b.ArchivedAt, &b.ArchiveToken, &b.PurgePending, &b.PurgeError, &b.Paused, &b.TTLSec, &b.ExpiresAt,
+		&b.NotifyDebounceSec, &b.Archived, &b.CreatedAt, &b.UpdatedAt, &b.ArchivedAt, &b.PurgePending, &b.PurgeError, &b.Paused, &b.TTLSec, &b.ExpiresAt,
 	)
 	if err != nil {
 		return nil, err
 	}
 	b.OnFailure = model.BatchFailurePolicy(onFailure)
 	b.NotifyOn = model.NotifyPolicy(notifyOn)
-	b.Archived = archived != 0
 	return &b, nil
 }

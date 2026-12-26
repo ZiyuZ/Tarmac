@@ -178,7 +178,11 @@ func applyLandlock(rwDirs []string) error {
 	_ = addLandlockPath(rulesetFD, "/dev", deviceWrite, fileMask)
 	_ = addLandlockPath(rulesetFD, "/proc", deviceWrite, fileMask)
 	// Allow creating/removing shared memory segments for PyTorch DataLoader workers.
-	_ = addLandlockPath(rulesetFD, "/dev/shm", handled, fileMask)
+	shmPath := "/dev/shm"
+	if resolved, err := filepath.EvalSymlinks(shmPath); err == nil {
+		shmPath = resolved
+	}
+	_ = addLandlockPath(rulesetFD, shmPath, handled, fileMask)
 
 	seen := make(map[string]struct{}, len(rwDirs))
 	for _, raw := range rwDirs {

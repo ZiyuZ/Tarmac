@@ -63,12 +63,11 @@ func ValidExternalPath(value string) bool {
 }
 
 // ExternalResource is a reference to an existing node path. A blank project
-// denotes node-wide sharing. Token guards edits against a stale listing.
+// denotes node-wide sharing.
 type ExternalResource struct {
 	Project string `json:"project"`
 	Name    string `json:"name"`
 	Path    string `json:"path"`
-	Token   string `json:"token,omitempty"`
 }
 
 type ResourceEntry struct {
@@ -77,7 +76,6 @@ type ResourceEntry struct {
 	IsDir   bool   `json:"is_dir"`
 	Size    int64  `json:"size"`
 	ModTime int64  `json:"mod_time"`
-	Token   string `json:"token,omitempty"`
 }
 
 type ResourceList struct {
@@ -97,29 +95,13 @@ type ResourceResolution struct {
 }
 
 type ResolveResourcesRequest struct {
-	StorageID    string             `json:"storage_id"`
 	ResourceRoot string             `json:"resource_root"`
 	Project      string             `json:"project"`
 	References   []ExternalResource `json:"references,omitempty"`
 	Sizes        bool               `json:"sizes,omitempty"`
 }
 
-type DeleteSourceRequest struct {
-	StorageID    string           `json:"storage_id"`
-	ResourceRoot string           `json:"resource_root"`
-	Reference    ExternalResource `json:"reference"`
-	Protected    []string         `json:"protected"`
-	SourceToken  string           `json:"source_token,omitempty"`
-}
-
-type DeleteSourceResponse struct {
-	SourceToken string `json:"source_token,omitempty"`
-	IsDir       bool   `json:"is_dir"`
-	Removed     bool   `json:"removed,omitempty"`
-}
-
 type PromoteResourceRequest struct {
-	StorageID    string `json:"storage_id"`
 	ResourceRoot string `json:"resource_root,omitempty"`
 	Scope        string `json:"scope"`
 	Project      string `json:"project,omitempty"`

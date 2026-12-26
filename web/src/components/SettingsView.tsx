@@ -22,11 +22,10 @@ export function SettingsView({
   const { t } = useI18n();
   const { settings, savedSection, canEdit, connected, fetchFailed, reload, updateSetting } =
     useSystemSettings();
-  const controls = { disabled: !canEdit, saved: savedSection };
-  const operations = settings && { ...controls, settings, update: updateSetting };
+  const operations = settings && { disabled: !canEdit, saved: savedSection, settings, update: updateSetting };
   const sections = [
-    [t.settings.appearanceTitle, <AppearanceSection {...controls} theme={theme} onSetTheme={onSetTheme} />],
-    [t.settings.chartsTitle, <ChartSection {...controls} />],
+    [t.settings.appearanceTitle, <AppearanceSection theme={theme} onSetTheme={onSetTheme} />],
+    [t.settings.chartsTitle, <ChartSection />],
     [t.settings.monitoringTitle, operations && <MonitoringSection {...operations} />],
     [t.settings.schedulingTitle, operations && <SchedulingSection {...operations} />],
     [t.settings.dataRetentionTitle, operations && <DataRetentionSection {...operations} />],
@@ -34,8 +33,13 @@ export function SettingsView({
     [t.settings.dangerTitle, operations && <DangerSection {...operations} />],
   ] as const;
   const panels = sections.map(([title, panel], index) => (
-    <section key={index} tabIndex={-1} id={`settings-${index}`} aria-label={title}
-      className="scroll-mt-14 rounded-xl focus-visible:outline-2 focus-visible:outline-[var(--accent)]">
+    <section
+      key={index}
+      tabIndex={-1}
+      id={`settings-${index}`}
+      aria-label={title}
+      className="scroll-mt-14 rounded-xl focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+    >
       {panel}
     </section>
   ));
@@ -56,24 +60,33 @@ export function SettingsView({
           </Alert>
         )}
         {!settings && connected && !fetchFailed && <LoadingState />}
-        {operations && (
-          <>
-            <nav aria-label={t.nav.settings} className="sticky top-0 z-10 flex gap-1 overflow-x-auto rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-1 @min-[900px]:hidden">
-              {sections.map(([title], index) => (
-                <Button key={index} size="sm" variant="ghost" className="shrink-0 pointer-coarse:h-9" onClick={() => {
-                  const panel = document.getElementById(`settings-${index}`);
-                  panel?.focus({ preventScroll: true });
-                  panel?.scrollIntoView({ block: 'start' });
-                }}>{title}</Button>
-              ))}
-            </nav>
-            <div className="grid items-start gap-3 @min-[900px]:grid-cols-2">
-              <div className="space-y-3">{panels.slice(0, 3)}</div>
-              <div className="space-y-3">{panels.slice(3, 6)}</div>
-              <div className="@min-[900px]:col-span-2">{panels[6]}</div>
-            </div>
-          </>
-        )}
+        <nav
+          aria-label={t.nav.settings}
+          className="sticky top-0 z-10 flex gap-1 overflow-x-auto rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-1 @min-[900px]:hidden"
+        >
+          {sections.map(([title, panel], index) =>
+            panel ? (
+              <Button
+                key={index}
+                size="sm"
+                variant="ghost"
+                className="shrink-0 pointer-coarse:h-9"
+                onClick={() => {
+                  const el = document.getElementById(`settings-${index}`);
+                  el?.focus({ preventScroll: true });
+                  el?.scrollIntoView({ block: 'start' });
+                }}
+              >
+                {title}
+              </Button>
+            ) : null,
+          )}
+        </nav>
+        <div className="grid items-start gap-3 @min-[900px]:grid-cols-2">
+          <div className="space-y-3">{panels.slice(0, 3)}</div>
+          <div className="space-y-3">{panels.slice(3, 6)}</div>
+          {operations && <div className="@min-[900px]:col-span-2">{panels[6]}</div>}
+        </div>
       </div>
     </div>
   );

@@ -19,12 +19,8 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/mattn/go-isatty"
 )
 
-// Only final release tags participate in updates. Git describe output such as
-// v0.6.1-4-gf73d880 would otherwise sort as a prerelease of v0.6.1.
 var releaseTag = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
 
 const (
@@ -53,19 +49,8 @@ func defaultUpdateConfig() updateConfig {
 		goos:           runtime.GOOS,
 		goarch:         runtime.GOARCH,
 		currentVersion: Version,
-		httpClient: &http.Client{
-			Timeout: 5 * time.Minute,
-		},
-		resolveExePath: func() (string, error) {
-			p, err := os.Executable()
-			if err != nil {
-				return "", err
-			}
-			if resolved, err := filepath.EvalSymlinks(p); err == nil {
-				return resolved, nil
-			}
-			return p, nil
-		},
+		httpClient:     &http.Client{Timeout: 5 * time.Minute},
+		resolveExePath: resolveSelfBinary,
 		detectServices: detectInstalledServices,
 	}
 }
@@ -83,14 +68,12 @@ type updateResult struct {
 }
 
 func cleanupOldExecutable() {
-	p, err := os.Executable()
-	if err != nil || p == "" {
+	if runtime.GOOS != "windows" {
 		return
 	}
-	if resolved, err := filepath.EvalSymlinks(p); err == nil {
-		p = resolved
+	if p, err := resolveSelfBinary(); err == nil && p != "" {
+		_ = os.Remove(p + ".old")
 	}
-	_ = os.Remove(p + ".old")
 }
 
 func cmdUpdate(args []string, stdout, stderr io.Writer) error {
@@ -111,7 +94,6 @@ func runUpdate(args []string, stdout, stderr io.Writer, cfg updateConfig) error 
 		return err
 	}
 
-	ui := newTermUI(stdout, !*jsonOut)
 	current := releaseTag.FindStringSubmatch(cfg.currentVersion)
 	if current == nil {
 		if !*checkOnly {
@@ -120,7 +102,7 @@ func runUpdate(args []string, stdout, stderr io.Writer, cfg updateConfig) error 
 		if *jsonOut {
 			return writeJSON(stdout, updateResult{CurrentVersion: cfg.currentVersion, Skipped: "development_build"})
 		}
-		ui.info("Skipping release check for development build %s", ui.dim(cfg.currentVersion))
+		fmt.Fprintf(stdout, "Skipping release check for development build %s\n", cfg.currentVersion)
 		return nil
 	}
 
@@ -130,12 +112,8 @@ func runUpdate(args []string, stdout, stderr io.Writer, cfg updateConfig) error 
 	}
 
 	ctx := context.Background()
-
 	tag := strings.TrimSpace(*targetVer)
 	if tag == "" {
-		if !*jsonOut {
-			ui.step("Checking latest release for %s...", cfg.repo)
-		}
 		tag, err = resolveLatestTag(ctx, cfg)
 		if err != nil {
 			return err
@@ -147,7 +125,6 @@ func runUpdate(args []string, stdout, stderr io.Writer, cfg updateConfig) error 
 	if target == nil {
 		return fmt.Errorf("expected a release tag vX.Y.Z, got %q", tag)
 	}
-	// Canonical decimal components sort by width, then lexically.
 	order := slices.CompareFunc(target[1:], current[1:], func(a, b string) int {
 		return cmp.Or(cmp.Compare(len(a), len(b)), strings.Compare(a, b))
 	})
@@ -159,7 +136,6 @@ func runUpdate(args []string, stdout, stderr io.Writer, cfg updateConfig) error 
 	if err != nil {
 		return fmt.Errorf("locate current executable: %w", err)
 	}
-
 	res := updateResult{
 		CurrentVersion:  cfg.currentVersion,
 		TargetVersion:   tag,
@@ -173,22 +149,17 @@ func runUpdate(args []string, stdout, stderr io.Writer, cfg updateConfig) error 
 			return writeJSON(stdout, res)
 		}
 		if res.UpdateAvailable {
-			ui.info("Update available: %s -> %s", ui.dim(cfg.currentVersion), ui.boldGreen(tag))
-			ui.muted("Run `tarmac update` to install.")
+			fmt.Fprintf(stdout, "Update available: %s -> %s (run `tarmac update` to install)\n", cfg.currentVersion, tag)
 		} else if order < 0 {
-			ui.info("Installed tarmac %s is newer than %s", ui.bold(cfg.currentVersion), ui.dim(tag))
+			fmt.Fprintf(stdout, "Installed tarmac %s is newer than %s\n", cfg.currentVersion, tag)
 		} else {
-			ui.ok("tarmac %s is already up to date (%s)", ui.bold(tag), ui.dim(exePath))
+			fmt.Fprintf(stdout, "tarmac %s is already up to date (%s)\n", tag, exePath)
 		}
 		return nil
 	}
 
 	if !*jsonOut {
-		if res.UpdateAvailable {
-			ui.info("Updating tarmac %s -> %s (%s)", ui.dim(cfg.currentVersion), ui.boldCyan(tag), ui.dim(asset))
-		} else {
-			ui.info("Reinstalling tarmac %s (%s)", ui.boldCyan(tag), ui.dim(asset))
-		}
+		fmt.Fprintf(stdout, "Downloading tarmac %s (%s)...\n", tag, asset)
 	}
 
 	checksumURL := fmt.Sprintf("%s/%s/releases/download/%s/checksums.txt", strings.TrimRight(cfg.webBase, "/"), cfg.repo, tag)
@@ -198,7 +169,7 @@ func runUpdate(args []string, stdout, stderr io.Writer, cfg updateConfig) error 
 	}
 
 	assetURL := fmt.Sprintf("%s/%s/releases/download/%s/%s", strings.TrimRight(cfg.webBase, "/"), cfg.repo, tag, asset)
-	tmpPath, actualHash, err := downloadReleaseBinary(ctx, cfg, assetURL, filepath.Dir(exePath), ui, !*jsonOut)
+	tmpPath, actualHash, err := downloadReleaseBinary(ctx, cfg, assetURL, filepath.Dir(exePath))
 	if err != nil {
 		return err
 	}
@@ -211,41 +182,25 @@ func runUpdate(args []string, stdout, stderr io.Writer, cfg updateConfig) error 
 	if !strings.EqualFold(actualHash, expectedHash) {
 		return fmt.Errorf("SHA-256 mismatch for %s: expected %s, got %s", asset, expectedHash, actualHash)
 	}
-	if !*jsonOut {
-		shortHash := actualHash
-		if len(shortHash) > 12 {
-			shortHash = shortHash[:12] + "..."
-		}
-		ui.ok("Verified SHA-256 (%s)", ui.dim(shortHash))
-	}
-
 	if err := replaceExecutable(tmpPath, exePath, cfg.goos); err != nil {
 		if errors.Is(err, os.ErrPermission) {
-			return fmt.Errorf("permission denied replacing %s: %w (try running with elevated permissions or reinstall to a user-writable directory)", exePath, err)
+			return fmt.Errorf("permission denied replacing %s: %w", exePath, err)
 		}
 		return fmt.Errorf("replace executable %s: %w", exePath, err)
 	}
-	tmpPath = "" // moved into place
+	tmpPath = ""
 
 	res.Updated = true
 	res.SHA256 = actualHash
 	if cfg.detectServices != nil {
 		res.RestartHints = cfg.detectServices()
 	}
-
 	if *jsonOut {
 		return writeJSON(stdout, res)
 	}
-
-	ui.ok("Updated tarmac %s -> %s (%s)", ui.dim(cfg.currentVersion), ui.boldGreen(tag), ui.dim(exePath))
-	if cfg.goos == "windows" {
-		ui.muted("Previous binary renamed to .old and will be removed automatically on next run.")
-	}
-	if len(res.RestartHints) > 0 {
-		ui.step("Detected registered service(s); restart to apply the update:")
-		for _, cmd := range res.RestartHints {
-			fmt.Fprintf(stdout, "  %s\n", cmd)
-		}
+	fmt.Fprintf(stdout, "Updated tarmac %s -> %s (%s)\n", cfg.currentVersion, tag, exePath)
+	for _, cmd := range res.RestartHints {
+		fmt.Fprintf(stdout, "  restart service: %s\n", cmd)
 	}
 	return nil
 }
@@ -253,8 +208,7 @@ func runUpdate(args []string, stdout, stderr io.Writer, cfg updateConfig) error 
 func releaseAssetName(goos, goarch string) (string, error) {
 	switch goos {
 	case "linux":
-		switch goarch {
-		case "amd64", "arm64":
+		if goarch == "amd64" || goarch == "arm64" {
 			return fmt.Sprintf("tarmac-linux-%s", goarch), nil
 		}
 	case "windows":
@@ -266,37 +220,26 @@ func releaseAssetName(goos, goarch string) (string, error) {
 }
 
 func resolveLatestTag(ctx context.Context, cfg updateConfig) (string, error) {
-	// Strategy 1: follow /releases/latest redirect (avoids GitHub API rate limits).
 	latestURL := fmt.Sprintf("%s/%s/releases/latest", strings.TrimRight(cfg.webBase, "/"), cfg.repo)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, latestURL, nil)
-	if err == nil {
+	if req, err := http.NewRequestWithContext(ctx, http.MethodGet, latestURL, nil); err == nil {
 		req.Header.Set("User-Agent", "tarmac/"+cfg.currentVersion)
-		// Stop at the first redirect so we don't download the entire HTML page.
-		noRedirectClient := *cfg.httpClient
-		noRedirectClient.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-			return http.ErrUseLastResponse
-		}
-		resp, err := noRedirectClient.Do(req)
-		if err == nil {
+		noRedirect := *cfg.httpClient
+		noRedirect.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		if resp, err := noRedirect.Do(req); err == nil {
 			_ = resp.Body.Close()
-			if loc := resp.Header.Get("Location"); loc != "" {
-				if tag := extractTagFromReleaseURL(loc); tag != "" {
-					return tag, nil
-				}
+			if tag := extractTagFromReleaseURL(resp.Header.Get("Location")); tag != "" {
+				return tag, nil
 			}
 		}
 	}
-
-	// Strategy 2: GitHub REST API fallback.
 	apiURL := fmt.Sprintf("%s/repos/%s/releases/latest", strings.TrimRight(cfg.apiBase, "/"), cfg.repo)
-	apiReq, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
 	if err != nil {
-		return "", fmt.Errorf("build release check request: %w", err)
+		return "", err
 	}
-	apiReq.Header.Set("Accept", "application/vnd.github+json")
-	apiReq.Header.Set("User-Agent", "tarmac/"+cfg.currentVersion)
-
-	resp, err := cfg.httpClient.Do(apiReq)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "tarmac/"+cfg.currentVersion)
+	resp, err := cfg.httpClient.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("query latest release: %w", err)
 	}
@@ -354,9 +297,7 @@ func fetchExpectedChecksum(ctx context.Context, cfg updateConfig, checksumURL, a
 		if len(fields) < 2 {
 			continue
 		}
-		name := strings.TrimPrefix(fields[1], "*")
-		name = filepath.Base(name)
-		if name == asset {
+		if filepath.Base(strings.TrimPrefix(fields[1], "*")) == asset {
 			return strings.ToLower(fields[0]), nil
 		}
 	}
@@ -366,7 +307,7 @@ func fetchExpectedChecksum(ctx context.Context, cfg updateConfig, checksumURL, a
 	return "", fmt.Errorf("checksum for %s not found in checksums.txt", asset)
 }
 
-func downloadReleaseBinary(ctx context.Context, cfg updateConfig, assetURL, destDir string, ui *termUI, showProgress bool) (string, string, error) {
+func downloadReleaseBinary(ctx context.Context, cfg updateConfig, assetURL, destDir string) (string, string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, assetURL, nil)
 	if err != nil {
 		return "", "", err
@@ -380,12 +321,8 @@ func downloadReleaseBinary(ctx context.Context, cfg updateConfig, assetURL, dest
 	if resp.StatusCode != http.StatusOK {
 		return "", "", fmt.Errorf("download failed: HTTP %d from %s", resp.StatusCode, assetURL)
 	}
-
 	tmpFile, err := os.CreateTemp(destDir, ".tarmac-update-*")
 	if err != nil {
-		if errors.Is(err, os.ErrPermission) {
-			return "", "", fmt.Errorf("permission denied writing to %s: %w", destDir, err)
-		}
 		return "", "", fmt.Errorf("create temp file in %s: %w", destDir, err)
 	}
 	tmpPath := tmpFile.Name()
@@ -396,26 +333,10 @@ func downloadReleaseBinary(ctx context.Context, cfg updateConfig, assetURL, dest
 			_ = os.Remove(tmpPath)
 		}
 	}()
-
 	hasher := sha256.New()
-	var dst io.Writer = io.MultiWriter(tmpFile, hasher)
-
-	var pw *progressWriter
-	if showProgress {
-		pw = newProgressWriter(ui, resp.ContentLength)
-		dst = io.MultiWriter(dst, pw)
-	}
-
-	if _, err := io.Copy(dst, resp.Body); err != nil {
-		if pw != nil {
-			pw.finish(false)
-		}
+	if _, err := io.Copy(io.MultiWriter(tmpFile, hasher), resp.Body); err != nil {
 		return "", "", fmt.Errorf("download interrupted: %w", err)
 	}
-	if pw != nil {
-		pw.finish(true)
-	}
-
 	if err := tmpFile.Close(); err != nil {
 		return "", "", fmt.Errorf("flush temp binary: %w", err)
 	}
@@ -431,16 +352,12 @@ func replaceExecutable(tmpPath, exePath, goos string) error {
 			return err
 		}
 		if err := os.Rename(tmpPath, exePath); err != nil {
-			// Best-effort rollback so the user is never left without a binary.
 			_ = os.Rename(oldPath, exePath)
 			return err
 		}
-		// Will likely fail on Windows while the current process is still exiting;
-		// cleanupOldExecutable() removes it on the next invocation.
 		_ = os.Remove(oldPath)
 		return nil
 	}
-
 	perm := os.FileMode(0o755)
 	if st, err := os.Stat(exePath); err == nil {
 		perm = st.Mode().Perm()
@@ -458,128 +375,6 @@ func writeJSON(w io.Writer, v any) error {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	return enc.Encode(v)
-}
-
-// termUI provides lightweight, zero-dependency ANSI terminal output that
-// degrades cleanly when redirected or when NO_COLOR is set.
-type termUI struct {
-	w     io.Writer
-	tty   bool
-	color bool
-}
-
-func newTermUI(w io.Writer, allowANSI bool) *termUI {
-	tty := false
-	if allowANSI {
-		if f, ok := w.(*os.File); ok {
-			fd := f.Fd()
-			tty = isatty.IsTerminal(fd) || isatty.IsCygwinTerminal(fd)
-		}
-	}
-	color := tty && os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb"
-	return &termUI{w: w, tty: tty, color: color}
-}
-
-func (u *termUI) style(code, s string) string {
-	if !u.color {
-		return s
-	}
-	return "\x1b[" + code + "m" + s + "\x1b[0m"
-}
-
-func (u *termUI) bold(s string) string      { return u.style("1", s) }
-func (u *termUI) dim(s string) string       { return u.style("2", s) }
-func (u *termUI) boldGreen(s string) string { return u.style("1;32", s) }
-func (u *termUI) boldCyan(s string) string  { return u.style("1;36", s) }
-
-func (u *termUI) step(format string, args ...any) {
-	prefix := "->"
-	if u.color {
-		prefix = u.style("36", "→")
-	}
-	fmt.Fprintf(u.w, "  %s %s\n", prefix, fmt.Sprintf(format, args...))
-}
-
-func (u *termUI) info(format string, args ...any) {
-	prefix := "::"
-	if u.color {
-		prefix = u.style("1;36", "•")
-	}
-	fmt.Fprintf(u.w, "  %s %s\n", prefix, fmt.Sprintf(format, args...))
-}
-
-func (u *termUI) ok(format string, args ...any) {
-	prefix := "ok"
-	if u.color {
-		prefix = u.style("1;32", "✓")
-	}
-	fmt.Fprintf(u.w, "  %s %s\n", prefix, fmt.Sprintf(format, args...))
-}
-
-func (u *termUI) muted(format string, args ...any) {
-	fmt.Fprintf(u.w, "    %s\n", u.dim(fmt.Sprintf(format, args...)))
-}
-
-type progressWriter struct {
-	ui         *termUI
-	total      int64
-	written    int64
-	startedAt  time.Time
-	lastRender time.Time
-}
-
-func newProgressWriter(ui *termUI, total int64) *progressWriter {
-	return &progressWriter{
-		ui:        ui,
-		total:     total,
-		startedAt: time.Now(),
-	}
-}
-
-func (p *progressWriter) Write(b []byte) (int, error) {
-	n := len(b)
-	p.written += int64(n)
-	if p.ui.tty && time.Since(p.lastRender) >= 60*time.Millisecond {
-		p.render()
-		p.lastRender = time.Now()
-	}
-	return n, nil
-}
-
-func (p *progressWriter) render() {
-	elapsed := time.Since(p.startedAt).Seconds()
-	var speed float64
-	if elapsed > 0.05 {
-		speed = float64(p.written) / elapsed
-	}
-	if p.total > 0 {
-		pct := float64(p.written) / float64(p.total)
-		if pct > 1 {
-			pct = 1
-		}
-		const width = 24
-		filled := int(pct * width)
-		bar := strings.Repeat("█", filled) + strings.Repeat("░", width-filled)
-		if p.ui.color {
-			bar = "\x1b[36m" + strings.Repeat("█", filled) + "\x1b[2m" + strings.Repeat("░", width-filled) + "\x1b[0m"
-		}
-		fmt.Fprintf(p.ui.w, "\r  Downloading [%s] %s / %s (%3.0f%%) %s/s   ",
-			bar, formatBytes(p.written), formatBytes(p.total), pct*100, formatBytes(int64(speed)))
-	} else {
-		fmt.Fprintf(p.ui.w, "\r  Downloading %s (%s/s)   ",
-			formatBytes(p.written), formatBytes(int64(speed)))
-	}
-}
-
-func (p *progressWriter) finish(ok bool) {
-	if p.ui.tty {
-		if ok {
-			p.render()
-		}
-		fmt.Fprint(p.ui.w, "\n")
-	} else if ok {
-		fmt.Fprintf(p.ui.w, "  Downloaded %s\n", formatBytes(p.written))
-	}
 }
 
 func formatBytes(n int64) string {

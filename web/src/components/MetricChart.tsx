@@ -13,8 +13,6 @@ export interface MetricSeries {
     value: number;
     raw: number;
     detail: string;
-    outlier?: boolean;
-    focused?: boolean;
   }[];
 }
 
@@ -105,21 +103,6 @@ export function MetricChart({
               fill: line.color,
               stroke: 'var(--bg-surface)',
               strokeWidth: 1,
-            }),
-          );
-        }
-      }
-      for (const [i, line] of series.entries()) {
-        const outliers = line.points.filter((p) => p.outlier);
-        if (outliers.length) {
-          marks.push(
-            Plot.dot(outliers, {
-              className: 'curve-' + i,
-              x: 'x',
-              y: 'value',
-              r: (p) => (p.focused ? 7 : 4.5),
-              stroke: 'var(--danger-text)',
-              strokeWidth: 1.5,
             }),
           );
         }

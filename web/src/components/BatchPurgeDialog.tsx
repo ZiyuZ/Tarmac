@@ -7,7 +7,6 @@ import { formatBytes, formatRelativeTime } from '../utils';
 import { Alert } from './ui/alert';
 import { LoadMore } from './ui/LoadMore';
 import { Button } from './ui/button';
-import { ConfirmPopover } from './ui/ConfirmPopover';
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog';
 import { errMessage, useFeedback } from './ui/feedback';
 
@@ -23,7 +22,6 @@ export function BatchPurgeDialog({ batches, jobs, archiveSummaries, onClose, onR
   const { t, lang } = useI18n();
   const p = t.purge;
   const feedback = useFeedback();
-  // Freeze selection at preview time. New archives must never join a confirmed purge.
   const [limit, setLimit] = useState(40);
   const [selection, setSelection] = useState(new Set<string>());
   const [ids, setIds] = useState<string[] | null>(() => batches.length === 1 ? [batches[0].id] : null);
@@ -33,6 +31,7 @@ export function BatchPurgeDialog({ batches, jobs, archiveSummaries, onClose, onR
   const error = mismatch ? p.mismatch : failure;
   const [sending, setSending] = useState(false);
   const [finished, setFinished] = useState(false);
+
   const summaries = useMemo(() => {
     const byBatch = new Map<string, { name: string; count: number }>();
     for (const job of jobs) {
@@ -77,25 +76,19 @@ export function BatchPurgeDialog({ batches, jobs, archiveSummaries, onClose, onR
     return () => controller.abort();
   }, [ids, finished]);
 
-  const ready = rows.filter((row): row is PurgeResult & { token: string } =>
-    row.status === 'preview' && !!row.token);
-  const forceRow = !finished && rows.length === 1 && rows[0].status === 'blocked'
-    && rows[0].force_token ? rows[0] : null;
+  const ready = rows.filter((row) => row.status === 'preview');
   const bytes = ready.reduce((sum, row) => sum + row.bytes, 0);
   const incomplete = ready.some((row) => row.error);
   const deleted = rows.filter((row) => row.status === 'deleted').length;
   const all = selection.size === batches.length;
 
-  async function submit(force = false) {
-    if (sending || error) return;
-    const tokens = force
-      ? forceRow?.force_token && { [forceRow.id]: forceRow.force_token }
-      : Object.fromEntries(ready.map(({ id, token }) => [id, token]));
-    if (!tokens || !Object.keys(tokens).length) return;
+  async function submit() {
+    if (sending || error || !ready.length) return;
+    const targetIds = ready.map((r) => r.id);
     setSending(true);
     try {
-      const { batches: results } = await api.purgeBatches(tokens, force);
-      if (results.length === Object.keys(tokens).length && results.every((row) => row.status === 'deleted')) {
+      const { batches: results } = await api.purgeBatches(targetIds);
+      if (results.length === targetIds.length && results.every((row) => row.status === 'deleted')) {
         feedback.success(interpolate(p.deleted, { count: results.length }));
         onClose();
       } else {
@@ -116,31 +109,37 @@ export function BatchPurgeDialog({ batches, jobs, archiveSummaries, onClose, onR
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             {ids && !finished && <AlertTriangle className="h-4 w-4 shrink-0 text-[var(--danger-text)]" />}
-            {finished ? p.outcome : forceRow ? p.force : ids ? p.review : p.manage}
+            {finished ? p.outcome : ids ? p.review : p.manage}
           </DialogTitle>
           <DialogDescription>
-            {finished ? interpolate(p.deleted, { count: deleted }) : forceRow ? p.forceWarning : ids ? p.warning : p.scope}
+            {finished ? interpolate(p.deleted, { count: deleted }) : ids ? p.warning : p.scope}
           </DialogDescription>
         </DialogHeader>
 
         {!ids ? (
           <>
             <label className="mx-5 flex cursor-pointer items-center gap-2 border-b border-[var(--border-hairline)] py-3 text-xs font-medium">
-              <input type="checkbox" checked={all}
+              <input
+                type="checkbox"
+                checked={all}
                 ref={(el) => { if (el) el.indeterminate = !all && selection.size > 0; }}
-                onChange={() => setSelection(new Set(all ? [] : batches.map((b) => b.id)))} />
+                onChange={() => setSelection(new Set(all ? [] : batches.map((b) => b.id)))}
+              />
               {p.all} ({batches.length})
             </label>
             <DialogBody className="py-1.5 text-xs max-sm:px-5">
               {batches.slice(0, limit).map((batch) => (
                 <label key={batch.id} className="flex cursor-pointer items-center gap-2 py-2">
-                  <input type="checkbox" checked={selection.has(batch.id)}
+                  <input
+                    type="checkbox"
+                    checked={selection.has(batch.id)}
                     onChange={() => {
                       const next = new Set(selection);
                       if (next.has(batch.id)) next.delete(batch.id);
                       else next.add(batch.id);
                       setSelection(next);
-                    }} />
+                    }}
+                  />
                   {batchLabel(batch.id)}
                   {batch.purge_pending ? (
                     <span className="text-[var(--warning-text)]">{p.pending}</span>
@@ -179,23 +178,12 @@ export function BatchPurgeDialog({ batches, jobs, archiveSummaries, onClose, onR
                   <div className="flex items-center justify-between gap-3">
                     {batchLabel(row.id)}
                     <span className="shrink-0 tabular-nums text-[var(--text-secondary)]">
-                      {row.force_token || (row.status === 'preview' && row.token)
+                      {row.status === 'preview'
                         ? formatBytes(row.bytes)
                         : row.status === 'pending' ? p.pending : row.status === 'deleted' ? p.done : p.skipped}
                     </span>
                   </div>
-                  {row.history_gaps?.length ? (
-                    <div className="space-y-1.5 text-[var(--warning-text)]">
-                      <p>{p.historyIncomplete}</p>
-                      {row.history_gaps.map(gap => (
-                        <div key={gap.job_id} className="flex items-baseline justify-between gap-2">
-                          <span className="break-all font-mono text-[var(--text-secondary)]">{gap.name}</span>
-                          <span className="shrink-0 tabular-nums">{interpolate(p.historyCount, { recorded: gap.recorded, total: gap.attempts })}</span>
-                        </div>
-                      ))}
-                    </div>
-                  ) : row.error && <p className="break-words text-[var(--warning-text)]">{row.force_token ? p.sharedOutput : row.error}</p>}
-                  {row.force_token && !forceRow && <p className="text-[var(--text-muted)]">{p.forceSeparate}</p>}
+                  {row.error && <p className="break-words text-[var(--warning-text)]">{row.error}</p>}
                 </li>
               ))}
             </ul>
@@ -210,16 +198,8 @@ export function BatchPurgeDialog({ batches, jobs, archiveSummaries, onClose, onR
             <Button size="sm" disabled={!selection.size} onClick={() => setIds([...selection])}>
               {p.preview} ({selection.size})
             </Button>
-          ) : forceRow ? (
-            <ConfirmPopover question={p.forceQuestion} name={forceRow.id} dismissLabel={t.common.cancel}
-              confirmLabel={p.confirmForce} onConfirm={() => submit(true)}>
-              <Button variant="destructive" size="sm" disabled={sending || !!error}>
-                <Trash2 className="h-3.5 w-3.5" />
-                {sending ? t.jobActions.working : p.force}
-              </Button>
-            </ConfirmPopover>
           ) : !finished && (
-            <Button variant="destructive" size="sm" disabled={sending || !!error || !ready.length} onClick={() => submit()}>
+            <Button variant="destructive" size="sm" disabled={sending || !!error || !ready.length} onClick={submit}>
               <Trash2 className="h-3.5 w-3.5 max-sm:hidden" />
               {sending ? t.jobActions.working : p.remove}
               {ready.length > 0 && ` (${ready.length})`}

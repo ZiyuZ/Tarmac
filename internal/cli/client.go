@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ZiyuZ/Tarmac/internal/artifacts"
 	"github.com/ZiyuZ/Tarmac/internal/logpage"
+	"github.com/ZiyuZ/Tarmac/internal/safefs"
 )
 
 type apiClient struct {
@@ -152,7 +152,7 @@ func (c *apiClient) downloadToFile(ctx context.Context, jobID, relPath, destDir,
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
 	}
-	f, err := artifacts.Create(destDir, name)
+	f, err := safefs.CreateConfined(destDir, name)
 	if err != nil {
 		return err
 	}

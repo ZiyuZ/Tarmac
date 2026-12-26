@@ -1,12 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { SeriesLegend, SeriesPicker } from '../SeriesLegend';
 import { MetricChart, palette, type MetricSeries } from '../MetricChart';
-import { ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
 import { api } from '../../api';
 import { useI18n } from '../../i18n';
 import type { BatchMetricsSummary, JobMetric } from '../../types';
-import type { ChartPrefs } from '../../hooks/useChartPrefs';
-import { formatMetric } from '../../utils';
 import { Button } from '../ui/button';
 import { LoadingState } from '../ui/loading-state';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
@@ -21,13 +19,11 @@ const colors = palette.slice(0, 6);
 
 interface Props {
   exportSlot: HTMLDivElement | null;
-  prefs: ChartPrefs;
   summary: BatchMetricsSummary;
   columns: ComparisonColumn[];
-  onSelectJob: (id: string) => void;
 }
 
-export function ComparisonCurves({ exportSlot, summary, columns, prefs, onSelectJob }: Props) {
+export function ComparisonCurves({ exportSlot, summary, columns }: Props) {
   const { t } = useI18n();
   const [metricIndex, setMetricIndex] = useState(0);
   const metric = columns[metricIndex] ?? columns[0];
@@ -48,13 +44,11 @@ export function ComparisonCurves({ exportSlot, summary, columns, prefs, onSelect
   const [entries, setEntries] = useState(new Map<string, JobMetric[]>());
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState<string[]>([]);
-  const [index, setIndex] = useState(0);
   const [revision, setRevision] = useState(0);
   const cache = useRef(new Map<string, Promise<JobMetric[]>>());
 
   useEffect(() => {
     let active = true;
-    setIndex(0);
     setPin(null);
     setFailed([]);
     setLoading(true);
@@ -63,7 +57,6 @@ export function ComparisonCurves({ exportSlot, summary, columns, prefs, onSelect
       cache.current.set(job_id, pending);
       return pending;
     });
-    // Bound memory on large batches even when changing the selection repeatedly.
     for (const id of cache.current.keys()) {
       if (!jobs.some((job) => job.job_id === id)) cache.current.delete(id);
     }
@@ -91,8 +84,6 @@ export function ComparisonCurves({ exportSlot, summary, columns, prefs, onSelect
       ),
     [jobs, entries, metric],
   );
-  const outliers = useMemo(() => points.filter((p) => p.outlier), [points]);
-  const chosen = outliers[index];
   const x = useMemo(() => curveAxis(points), [points]);
   const { axis, formatX } = coordinateAxis(x, t.analytics.sample);
   const [pin, setPin] = useState<number | null>(null);
@@ -109,28 +100,15 @@ export function ComparisonCurves({ exportSlot, summary, columns, prefs, onSelect
               raw: p.value,
               value: p.value,
               detail: coordinateDetail(x, p.epoch, p.step),
-              outlier: p.outlier,
-              focused: p === chosen,
             })),
         }))
         .filter((s) => s.points.length),
-    [jobs, points, x, chosen],
+    [jobs, points, x],
   );
 
   function save() {
     exportCsv(summary.batch_id + '-curves', [
-      [
-        'job_id',
-        'job_name',
-        'metric',
-        'phase',
-        'epoch',
-        'step',
-        'sample',
-        'value',
-        'timestamp',
-        'outlier',
-      ],
+      ['job_id', 'job_name', 'metric', 'phase', 'epoch', 'step', 'sample', 'value', 'timestamp'],
       ...points.map((p) => [
         p.jobId,
         p.name,
@@ -141,7 +119,6 @@ export function ComparisonCurves({ exportSlot, summary, columns, prefs, onSelect
         p.sample,
         p.value,
         p.timestamp,
-        Number(p.outlier),
       ]),
     ]);
   }
@@ -204,64 +181,15 @@ export function ComparisonCurves({ exportSlot, summary, columns, prefs, onSelect
       ) : !jobs.length ? null : !points.length ? (
         <p>{t.batches.compareEmpty}</p>
       ) : (
-        <>
-          <MetricChart
-            highlight={highlight}
-            series={series}
-            axis={axis}
-            formatX={formatX}
-            smooth={false}
-            pinned={pin ?? chosen?.[x] ?? null}
-            onPin={(position) => setPin((current) => (current === position ? null : position))}
-          />
-          {chosen && (
-            <>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="font-medium">
-                  {t.analytics.outliers} {index + 1} / {outliers.length}
-                </span>
-                <Button
-                  size="icon-sm"
-                  variant="outline"
-                  disabled={!index}
-                  aria-label={t.analytics.prev}
-                  onClick={() => {
-                    setPin(null);
-                    setIndex(index - 1);
-                  }}
-                >
-                  <ChevronLeft className="h-4 w-4" />
-                </Button>
-                <Button
-                  size="icon-sm"
-                  variant="outline"
-                  disabled={index + 1 >= outliers.length}
-                  aria-label={t.analytics.next}
-                  onClick={() => {
-                    setPin(null);
-                    setIndex(index + 1);
-                  }}
-                >
-                  <ChevronRight className="h-4 w-4" />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  type="button"
-                  className="block truncate max-w-full"
-                  onClick={() => onSelectJob(chosen.jobId)}
-                >
-                  {chosen.name}
-                </Button>
-                <span className="font-mono">
-                  {chosen.phase} · {axis} {formatX(chosen[x]!)} ·{' '}
-                  {formatMetric(chosen.value, prefs.metricDecimals, metric.key)}
-                </span>
-              </div>
-              <p className="text-[11px] text-[var(--text-muted)]">{t.analytics.fences}</p>
-            </>
-          )}
-        </>
+        <MetricChart
+          highlight={highlight}
+          series={series}
+          axis={axis}
+          formatX={formatX}
+          smooth={false}
+          pinned={pin}
+          onPin={(position) => setPin((current) => (current === position ? null : position))}
+        />
       )}
     </div>
   );

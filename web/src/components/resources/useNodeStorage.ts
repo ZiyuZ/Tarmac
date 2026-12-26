@@ -32,7 +32,7 @@ export interface NodeStorageState {
   reload: () => void;
 }
 
-export function useNodeStorage(node?: Node): NodeStorageState {
+export function useNodeStorage(node?: Node, enabled = true): NodeStorageState {
   const id = node?.id ?? '';
   const { available, external: canExternal } = scanOptions(node);
   const [snapshot, setSnapshot] = useState<StorageSnapshot | null | undefined>(undefined);
@@ -113,8 +113,9 @@ export function useNodeStorage(node?: Node): NodeStorageState {
   }, [id]);
 
   // Fetch cached persisted snapshot; trigger a single automatic scan only when
-  // no snapshot exists yet for this target.
+  // no snapshot exists yet for this target (only while the storage view is active).
   useEffect(() => {
+    if (!enabled) return;
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]);
     api.storageSnapshots(signal, { node: id })
@@ -133,7 +134,7 @@ export function useNodeStorage(node?: Node): NodeStorageState {
         setFailure(errMessage(error));
       });
     return () => controller.abort();
-  }, [id, reloadSeq, available, canExternal, includeExternal, runScan]);
+  }, [enabled, id, reloadSeq, available, canExternal, includeExternal, runScan]);
 
   return {
     targetId: id,

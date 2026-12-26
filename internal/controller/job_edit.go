@@ -2,9 +2,7 @@ package controller
 
 import (
 	"context"
-	"encoding/json/jsontext"
-	"encoding/json/v2"
-	"errors"
+	"encoding/json"
 	"maps"
 	"net/http"
 	"path/filepath"
@@ -13,23 +11,16 @@ import (
 	"github.com/ZiyuZ/Tarmac/internal/store"
 )
 
-// An omitted field means unchanged. Never coerce null to zero, an empty
-// argument or an empty environment value.
-var rejectEditNull = json.UnmarshalFromFunc(func(d *jsontext.Decoder, _ any) error {
-	if d.PeekKind() == 'n' {
-		return errors.New("null is not allowed in edits")
-	}
-	return errors.ErrUnsupported
-})
-
 func decodeEdit(r *http.Request, edit any) error {
-	return json.UnmarshalRead(r.Body, edit, json.RejectUnknownMembers(true), json.WithUnmarshalers(rejectEditNull))
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	return dec.Decode(edit)
 }
 
 func (c *Controller) handleEditBatch(w http.ResponseWriter, r *http.Request) {
 	var edit store.BatchEdit
 	if err := decodeEdit(r, &edit); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "expected editable batch fields with non-null values")
+		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	if edit.NotifyOn != nil && !isValidNotifyOn(string(*edit.NotifyOn)) {
@@ -80,7 +71,7 @@ func (c *Controller) handleEditBatch(w http.ResponseWriter, r *http.Request) {
 func (c *Controller) handleEditJob(w http.ResponseWriter, r *http.Request) {
 	var edit store.JobEdit
 	if err := decodeEdit(r, &edit); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid job edit: expected editable fields with non-null values")
+		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	job, err := c.editJob(r.Context(), r.PathValue("id"), edit)
@@ -92,22 +83,24 @@ func (c *Controller) handleEditJob(w http.ResponseWriter, r *http.Request) {
 }
 
 func (c *Controller) editJob(ctx context.Context, id string, edit store.JobEdit) (*model.Job, error) {
-	// Same order as claimJob. Placements computed against the previous
-	// configuration must not reach the worker after a successful edit.
 	lock := c.dispatchLock(id)
 	lock.Lock()
 	defer lock.Unlock()
 	c.queueMu.Lock()
 	defer c.queueMu.Unlock()
+	before, err := c.store.GetJob(ctx, id)
+	if err != nil {
+		return nil, err
+	}
 	job, err := c.store.EditJob(ctx, id, edit)
 	if err != nil {
 		return nil, err
 	}
-	changed := job.ConfigRevision != edit.ExpectedRevision
-	if changed {
+	configChanged := job.ConfigRevision != before.ConfigRevision
+	priorityChanged := job.Priority != before.Priority
+	if configChanged || priorityChanged {
 		c.queueRevision++
 		c.mu.Lock()
-		// The scheduler still reads the published snapshot after unlocking.
 		if _, ok := c.queueReasons[id]; ok {
 			c.queueReasons = maps.Clone(c.queueReasons)
 			delete(c.queueReasons, id)
@@ -115,7 +108,10 @@ func (c *Controller) editJob(ctx context.Context, id string, edit store.JobEdit)
 		c.mu.Unlock()
 	}
 	c.attachQueueReasons(job)
-	if changed {
+	if priorityChanged {
+		c.events.Publish("queue_reordered", map[string]int{id: job.Priority})
+	}
+	if configChanged || priorityChanged {
 		c.publishJob(job)
 	}
 	return job, nil

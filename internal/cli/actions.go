@@ -69,14 +69,9 @@ func cmdCancel(args []string, stdout, stderr io.Writer) error {
 	return postJobAction(client, id, "cancel", body, stdout)
 }
 
-func cmdRequeue(args []string, stdout, stderr io.Writer) error {
-	fs := flag.NewFlagSet("requeue", flag.ContinueOnError)
+func cmdJobAction(action string, args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet(action, flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: tarmac requeue <job_id>")
-		fmt.Fprintln(stderr, "Stop an active job and return it to the queue so higher- or equal-priority queued jobs can run first.")
-		fs.PrintDefaults()
-	}
 	address := fs.String("address", "", "Controller URL")
 	fs.StringVar(address, "a", "", "Shorthand for --address")
 	pos, err := parseFlagsInterleaved(fs, args)
@@ -84,44 +79,9 @@ func cmdRequeue(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	if len(pos) != 1 || strings.TrimSpace(pos[0]) == "" {
-		return fmt.Errorf("usage: tarmac requeue <job_id>")
+		return fmt.Errorf("usage: tarmac %s <job_id>", action)
 	}
-	return postJobAction(newAPIClient(*address), pos[0], "requeue", nil, stdout)
-}
-
-func cmdRestart(args []string, stdout, stderr io.Writer) error {
-	fs := flag.NewFlagSet("restart", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: tarmac restart <job_id>")
-		fmt.Fprintln(stderr, "Stop an active job, re-sync the latest workspace files, and restart it immediately without re-queuing.")
-		fs.PrintDefaults()
-	}
-	address := fs.String("address", "", "Controller URL")
-	fs.StringVar(address, "a", "", "Shorthand for --address")
-	pos, err := parseFlagsInterleaved(fs, args)
-	if err != nil {
-		return err
-	}
-	if len(pos) != 1 || strings.TrimSpace(pos[0]) == "" {
-		return fmt.Errorf("usage: tarmac restart <job_id>")
-	}
-	return postJobAction(newAPIClient(*address), pos[0], "restart", nil, stdout)
-}
-
-func cmdRetry(args []string, stdout, stderr io.Writer) error {
-	fs := flag.NewFlagSet("retry", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	address := fs.String("address", "", "Controller URL")
-	fs.StringVar(address, "a", "", "Shorthand for --address")
-	pos, err := parseFlagsInterleaved(fs, args)
-	if err != nil {
-		return err
-	}
-	if len(pos) != 1 {
-		return fmt.Errorf("usage: tarmac retry <job_id>")
-	}
-	return postJobAction(newAPIClient(*address), pos[0], "retry", nil, stdout)
+	return postJobAction(newAPIClient(*address), pos[0], action, nil, stdout)
 }
 
 func postJobAction(client *apiClient, id, action string, body any, stdout io.Writer) error {

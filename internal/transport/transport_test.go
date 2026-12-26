@@ -1,12 +1,10 @@
 package transport
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -14,38 +12,6 @@ import (
 	"github.com/ZiyuZ/Tarmac/internal/model"
 	"github.com/ZiyuZ/Tarmac/internal/worker"
 )
-
-func TestAskpassHelper(t *testing.T) {
-	env, cleanup, err := PrepareAskpassEnv("/usr/bin/tarmac", "s3cr3t-pass")
-	if err != nil {
-		t.Fatalf("PrepareAskpassEnv: %v", err)
-	}
-	defer cleanup()
-
-	var filePath string
-	for _, kv := range env {
-		if strings.HasPrefix(kv, AskpassFileEnv+"=") {
-			filePath = strings.TrimPrefix(kv, AskpassFileEnv+"=")
-		}
-	}
-	if filePath == "" {
-		t.Fatalf("expected %s in env: %v", AskpassFileEnv, env)
-	}
-
-	t.Setenv(AskpassFileEnv, filePath)
-	var out bytes.Buffer
-	if err := RunAskpass(&out); err != nil {
-		t.Fatalf("RunAskpass: %v", err)
-	}
-	if strings.TrimSpace(out.String()) != "s3cr3t-pass" {
-		t.Fatalf("unexpected askpass output: %q", out.String())
-	}
-
-	cleanup()
-	if _, err := os.Stat(filePath); !os.IsNotExist(err) {
-		t.Fatalf("expected askpass file to be removed on cleanup")
-	}
-}
 
 func TestManagerLocalNodeWithLauncher(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())

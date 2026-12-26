@@ -47,11 +47,10 @@ type Controller struct {
 	mux        http.Handler
 
 	settingsWriteMu sync.Mutex
-	purgeMu         sync.Mutex
-	storage         storageCache
-	resourceLocks   [64]sync.RWMutex
-	dispatchLocks   [64]sync.Mutex
-	batchLocks      [64]sync.Mutex
+	scans           scanGuard
+	resourceLocks   sync.Map // node ID -> *sync.RWMutex
+	dispatchLocks   sync.Map // job ID -> *sync.Mutex
+	purgeLocks      sync.Map // batch ID -> *sync.Mutex
 	queueMu         sync.Mutex
 	queueRevision   uint64
 	connections     sync.Map // node ID -> *nodeConnection
@@ -61,11 +60,10 @@ type Controller struct {
 	queueReasons    map[string][]model.QueueReason
 	restarts        map[string]*pendingRestart
 	nodeStatuses    map[string]*model.WorkerStatusResponse
-	metricCursors   map[string]metricCursor // execution_id -> reports and active stage
+	metricCursors   map[string]metricCursor
 	settings        model.Settings
 }
 
-// New creates a new Controller.
 func New(cfg Config, st *store.Store, tm *transport.Manager, sy *syncer.Syncer, ne *notify.Engine) *Controller {
 	if cfg.Version == "" {
 		cfg.Version = "dev"
@@ -86,7 +84,7 @@ func New(cfg Config, st *store.Store, tm *transport.Manager, sy *syncer.Syncer, 
 		tm = transport.NewManager(transport.ManagerConfig{Version: cfg.Version})
 	}
 	if sy == nil {
-		sy = syncer.New("")
+		sy = syncer.New()
 	}
 	if ne == nil {
 		ne = notify.NewEngine(st, nil)
@@ -105,7 +103,6 @@ func New(cfg Config, st *store.Store, tm *transport.Manager, sy *syncer.Syncer, 
 		metricCursors: make(map[string]metricCursor),
 		settings:      loadSettings(st),
 	}
-	c.storage.attachStore(st)
 	c.notify.SetTTLMinutes(c.settings.NotifyTTLMinutes)
 	c.mux = c.routes()
 	c.httpServer = &http.Server{
@@ -115,19 +112,40 @@ func New(cfg Config, st *store.Store, tm *transport.Manager, sy *syncer.Syncer, 
 	return c
 }
 
-// Handler returns the HTTP handler for the Controller REST + SSE API.
-func (c *Controller) Handler() http.Handler {
-	return c.mux
+func (c *Controller) resourceLock(id string) *sync.RWMutex {
+	v, _ := c.resourceLocks.LoadOrStore(id, &sync.RWMutex{})
+	return v.(*sync.RWMutex)
 }
 
-// ListenAddr returns the bound HTTP listen address.
+func (c *Controller) dispatchLock(id string) *sync.Mutex {
+	v, _ := c.dispatchLocks.LoadOrStore(id, &sync.Mutex{})
+	return v.(*sync.Mutex)
+}
+
+func (c *Controller) purgeLock(id string) *sync.Mutex {
+	v, _ := c.purgeLocks.LoadOrStore(id, &sync.Mutex{})
+	return v.(*sync.Mutex)
+}
+
+func (c *Controller) publishJob(job *model.Job) {
+	if job == nil {
+		return
+	}
+	snapshot := *job
+	c.mu.RLock()
+	c.applyPendingTransitionLocked(&snapshot)
+	c.mu.RUnlock()
+	c.events.Publish("job_updated", &snapshot)
+}
+
+func (c *Controller) Handler() http.Handler { return c.mux }
+
 func (c *Controller) ListenAddr() string {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.listenAddr
 }
 
-// Start starts the HTTP server and the background scheduler/reconciliation loop.
 func (c *Controller) Start(ctx context.Context) error {
 	ln, err := net.Listen("tcp", c.cfg.ListenAddr)
 	if err != nil {
@@ -169,7 +187,6 @@ func (c *Controller) Start(ctx context.Context) error {
 	ticker := time.NewTicker(c.cfg.PollInterval)
 	defer ticker.Stop()
 
-	// Run an initial tick immediately.
 	c.cycle(ctx, loop, budget)
 
 	for {
@@ -187,14 +204,12 @@ func (c *Controller) Start(ctx context.Context) error {
 	}
 }
 
-// Tick executes one reconciliation + scheduling cycle.
 func (c *Controller) Tick(ctx context.Context) {
 	loop := newNodeLoop(8)
 	c.cycle(ctx, loop, 0)
 	loop.wait()
 }
 
-// controllerClientID returns a stable identifier for this Controller used when enrolling with Direct Workers.
 func (c *Controller) controllerClientID(ctx context.Context) string {
 	kv, err := c.store.GetSettings(ctx)
 	if err == nil {

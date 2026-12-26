@@ -439,7 +439,7 @@ class InputTests(unittest.TestCase):
             '{"dataset": "local"}',
         ):
             with self.assertRaisesRegex(ValueError, "TARMAC_RESOURCES"):
-                tarmac._resource_paths(raw)
+                tarmac._path_map(raw, "TARMAC_RESOURCES")
 
     def test_invalid_config(self):
         for bad in ({"x": float("nan")}, {1: "x"}, [], {"key": object()}):
@@ -498,49 +498,10 @@ class InputTests(unittest.TestCase):
     @patch.object(job._outbox, "put")
     @patch.object(job, "enabled", True)
     def test_integral_scalar_and_config_helpers(self, put):
-        import numbers
         from enum import Enum
 
-        class FakeNPInt(numbers.Integral):
-            def __init__(self, v):
-                self._v = int(v)
-            def __int__(self):
-                return self._v
-            def __index__(self):
-                return self._v
-            def __add__(self, o): return int(self) + o
-            def __radd__(self, o): return o + int(self)
-            def __neg__(self): return -int(self)
-            def __pos__(self): return +int(self)
-            def __abs__(self): return abs(int(self))
-            def __mul__(self, o): return int(self) * o
-            def __rmul__(self, o): return o * int(self)
-            def __truediv__(self, o): return int(self) / o
-            def __rtruediv__(self, o): return o / int(self)
-            def __floordiv__(self, o): return int(self) // o
-            def __rfloordiv__(self, o): return o // int(self)
-            def __mod__(self, o): return int(self) % o
-            def __rmod__(self, o): return o % int(self)
-            def __pow__(self, o, m=None): return pow(int(self), o, m)
-            def __rpow__(self, o): return pow(o, int(self))
-            def __lshift__(self, o): return int(self) << o
-            def __rlshift__(self, o): return o << int(self)
-            def __rshift__(self, o): return int(self) >> o
-            def __rrshift__(self, o): return o >> int(self)
-            def __and__(self, o): return int(self) & o
-            def __rand__(self, o): return o & int(self)
-            def __xor__(self, o): return int(self) ^ o
-            def __rxor__(self, o): return o ^ int(self)
-            def __or__(self, o): return int(self) | o
-            def __ror__(self, o): return o | int(self)
-            def __invert__(self): return ~int(self)
-            def __trunc__(self): return int(self)
-            def __floor__(self): return int(self)
-            def __ceil__(self): return int(self)
-            def __round__(self, n=None): return round(int(self), n)
-            def __eq__(self, o): return int(self) == o
-            def __lt__(self, o): return int(self) < o
-            def __le__(self, o): return int(self) <= o
+        class FakeNPInt(int):
+            pass
 
         class Mode(Enum):
             FAST = "fast"
@@ -670,3 +631,33 @@ class TrackingTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             list(job.track(truncated_source(), stage="test", total=1))
         self.assertEqual([p["current"] for p in self.sent], [0, 1, 0, 0])
+
+
+class LoggingTests(unittest.TestCase):
+    def test_structured_and_plain(self):
+        import io
+        from contextlib import redirect_stdout
+
+        fields = {"level": 3, "message": "detail", "epoch": 2}
+        output = io.StringIO()
+        with redirect_stdout(output):
+            print("plain")
+            job.log("start")
+            job.log("进度\n报告", fields, level="warning", logger="train")
+        plain, first, second = output.getvalue().splitlines()
+        self.assertEqual(plain, "plain")
+        start, warning = json.loads(first), json.loads(second)
+        self.assertEqual((start["tarmac_log"], start["logger"], start["level"], start["message"]), (1, "job", "INFO", "start"))
+        self.assertEqual((warning["logger"], warning["level"], warning["message"], warning["fields"]), ("train", "WARNING", "进度\n报告", fields))
+
+    def test_non_finite_field_does_not_swallow_the_log(self):
+        import io
+        from contextlib import redirect_stdout
+
+        output = io.StringIO()
+        with redirect_stdout(output):
+            job.log("bad value", {"loss": float("nan")})
+        record = json.loads(output.getvalue())
+        self.assertEqual(record["message"], "bad value")
+        self.assertIn("unserializable", record["fields"])
+

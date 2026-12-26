@@ -67,8 +67,6 @@ type execution struct {
 	cmd           *exec.Cmd
 	pid           int
 	pgid          int
-	queued        bool
-	queuedAt      int64
 	startedAt     int64
 	finishedAt    int64
 	done          bool
@@ -84,7 +82,6 @@ type execution struct {
 
 // Server implements the Tarmac Worker HTTP API and subprocess lifecycle.
 type Server struct {
-	storageKey string
 	cfg        Config
 	detector   *gpu.Detector
 	gpuCache   gpuCache
@@ -93,17 +90,15 @@ type Server struct {
 	httpServer *http.Server
 	mux        *http.ServeMux
 
-	resourceMu sync.RWMutex // exclude deletion during upload and execution admission
+	resourceMu sync.RWMutex
 	publishMu  sync.Mutex
 	mu         sync.RWMutex
 	listenAddr string
 	execs      map[string]*execution
-	queue      []*execution
 	ackedDirs  map[string]ackedRecord
-	syncDirs   map[string]bool // workspace reservations guarded by mu
+	syncDirs   map[string]bool // workspace/output reservations guarded by mu
 }
 
-// NewServer creates a new Worker Server with the given configuration.
 func NewServer(cfg Config) (*Server, error) {
 	if cfg.ListenAddr == "" {
 		cfg.ListenAddr = "127.0.0.1:0"
@@ -126,9 +121,8 @@ func NewServer(cfg Config) (*Server, error) {
 		return nil, err
 	}
 	cfg.DataDir = dir
-	key, err := openStorage(dir)
-	if err != nil {
-		return nil, fmt.Errorf("open worker storage: %w", err)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, fmt.Errorf("create worker data dir: %w", err)
 	}
 	if cfg.DiskPath == "" {
 		cfg.DiskPath = cfg.DataDir
@@ -148,14 +142,13 @@ func NewServer(cfg Config) (*Server, error) {
 	}
 
 	s := &Server{
-		storageKey: key,
-		cfg:        cfg,
-		detector:   det,
-		cpu:        &cpuSampler{},
-		clients:    newClientStore(cfg.DataDir),
-		execs:      make(map[string]*execution),
-		ackedDirs:  make(map[string]ackedRecord),
-		syncDirs:   make(map[string]bool),
+		cfg:       cfg,
+		detector:  det,
+		cpu:       &cpuSampler{},
+		clients:   newClientStore(cfg.DataDir),
+		execs:     make(map[string]*execution),
+		ackedDirs: make(map[string]ackedRecord),
+		syncDirs:  make(map[string]bool),
 	}
 	s.loadAckedOutputs()
 	s.mux = s.routes()
@@ -166,19 +159,14 @@ func NewServer(cfg Config) (*Server, error) {
 	return s, nil
 }
 
-// Handler returns the HTTP handler (useful for testing).
-func (s *Server) Handler() http.Handler {
-	return s.mux
-}
+func (s *Server) Handler() http.Handler { return s.mux }
 
-// ListenAddr returns the actual bound address of the server.
 func (s *Server) ListenAddr() string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.listenAddr
 }
 
-// Start binds the TCP listener and serves HTTP requests until Shutdown is called.
 func (s *Server) Start(ctx context.Context) error {
 	ln, err := net.Listen("tcp", s.cfg.ListenAddr)
 	if err != nil {
@@ -215,7 +203,6 @@ func (s *Server) Start(ctx context.Context) error {
 	}
 }
 
-// Shutdown gracefully stops the HTTP server.
 func (s *Server) Shutdown(ctx context.Context) error {
 	return s.httpServer.Shutdown(ctx)
 }
@@ -225,8 +212,8 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("POST /enroll", s.handleEnroll)
 	mux.HandleFunc("GET /health", s.withAuth(s.handleHealth))
 	mux.HandleFunc("GET /status", s.withAuth(s.handleStatus))
+	mux.HandleFunc("POST /shutdown", s.withAuth(s.handleShutdown))
 	mux.HandleFunc("POST /resources/resolve", s.withAuth(s.handleResolveResources))
-	mux.HandleFunc("POST /resources/delete-source", s.withAuth(s.handleDeleteSource))
 	mux.HandleFunc("POST /resources/promote", s.withAuth(s.handlePromoteResource))
 	mux.HandleFunc("POST /storage", s.withAuth(s.handleStorage))
 	mux.HandleFunc("POST /purge", s.withAuth(s.handlePurgeOutput))
@@ -235,15 +222,12 @@ func (s *Server) routes() *http.ServeMux {
 		mux.HandleFunc(method+" /resources", s.withAuth(s.handleResources))
 	}
 	mux.HandleFunc("POST /cancel/{exec_id}", s.withAuth(s.handleCancel))
-	mux.HandleFunc("POST /queue/{exec_id}/reorder", s.withAuth(s.handleQueueReorder))
 	mux.HandleFunc("GET /logs/{exec_id}", s.withAuth(s.handleLogs))
 	mux.HandleFunc("GET /files/{exec_id}", s.withAuth(s.handleFiles))
 	mux.HandleFunc("GET /metrics/{exec_id}", s.withAuth(s.handleGetMetrics))
 	mux.HandleFunc("POST /ack/{exec_id}", s.withAuth(s.handleAck))
 	mux.HandleFunc("POST /sync/plan", s.withAuth(s.handleSyncPlan))
 	mux.HandleFunc("POST /sync/apply", s.withAuth(s.handleSyncApply))
-
-	// /report/{exec_id} authenticates via the per-execution report token in TARMAC_REPORT_URL.
 	mux.HandleFunc("POST /report/{exec_id}", s.handleReport)
 	return mux
 }
@@ -270,16 +254,49 @@ func (s *Server) withAuth(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+func (s *Server) handleShutdown(w http.ResponseWriter, r *http.Request) {
+	if callerOwner(r.Context()) != "" {
+		writeJSONError(w, http.StatusForbidden, "shutdown requires master worker token")
+		return
+	}
+	force := r.URL.Query().Get("force") == "1"
+	s.mu.RLock()
+	active := len(s.execs)
+	var pgids []int
+	if force {
+		for _, ex := range s.execs {
+			ex.mu.Lock()
+			if !ex.done && ex.pgid > 0 {
+				pgids = append(pgids, ex.pgid)
+			}
+			ex.mu.Unlock()
+		}
+	}
+	s.mu.RUnlock()
+	if !force && active > 0 {
+		writeJSONError(w, http.StatusConflict, "worker has active or unacknowledged executions")
+		return
+	}
+	for _, pgid := range pgids {
+		killProcessTree(pgid)
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = s.Shutdown(ctx)
+	}()
+}
+
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	hostname, _ := os.Hostname()
 	s.mu.RLock()
-	queuedCount := len(s.queue)
 	runningCount, completedCount := 0, 0
 	for _, ex := range s.execs {
 		ex.mu.Lock()
 		if ex.done {
 			completedCount++
-		} else if !ex.queued {
+		} else {
 			runningCount++
 		}
 		ex.mu.Unlock()
@@ -297,7 +314,6 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		DataDir:         s.cfg.DataDir,
 		MaxCPUJobs:      s.cfg.MaxCPUJobs,
 		RunningCount:    runningCount,
-		QueuedCount:     queuedCount,
 	})
 }
 
@@ -305,31 +321,21 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	caller := callerOwner(r.Context())
 	activeOwners := make(map[string]string)
 	var running []model.WorkerExecSummary
-	var queued []model.WorkerExecSummary
 	var completed []model.WorkerExecSummary
 
 	s.mu.RLock()
-	queuePos := make(map[string]int, len(s.queue))
-	for idx, qex := range s.queue {
-		queuePos[qex.req.ExecutionID] = idx
-	}
 	for _, ex := range s.execs {
 		ex.mu.Lock()
-		if !ex.done && !ex.queued {
-			// Record GPU occupancy across ALL owners so every controller sees accurate GPU availability.
+		if !ex.done {
 			for _, g := range ex.req.GPUs {
 				activeOwners[g] = ex.req.JobID
 			}
 		}
 		if canAccess(caller, ex.owner) {
 			summary := ex.summaryLocked()
-			switch {
-			case ex.queued && !ex.done:
-				summary.QueuePosition = queuePos[ex.req.ExecutionID]
-				queued = append(queued, summary)
-			case !ex.done:
+			if !ex.done {
 				running = append(running, summary)
-			default:
+			} else {
 				completed = append(completed, summary)
 			}
 		}
@@ -338,29 +344,26 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	s.mu.RUnlock()
 
 	sort.Slice(running, func(i, j int) bool { return running[i].StartedAt < running[j].StartedAt })
-	sort.Slice(queued, func(i, j int) bool { return queued[i].QueuePosition < queued[j].QueuePosition })
 	sort.Slice(completed, func(i, j int) bool { return completed[i].StartedAt < completed[j].StartedAt })
 
 	gpus, sampledAt, probeErr := s.gpuCache.snapshot(activeOwners)
-
 	memUsedMB, memTotalMB := readMemInfoMB()
 	diskFree, diskTotal := readDiskGB(s.cfg.DiskPath)
 	hostname, _ := os.Hostname()
 	writeJSON(w, http.StatusOK, model.WorkerStatusResponse{
-		StorageID:     s.storageID(caller),
 		WorkerTime:    model.NowUnix(),
 		GPUs:          gpus,
-		GPUProbeError: probeErr, GPUSampledAt: sampledAt,
-		DiskFreeGB:  diskFree,
-		DiskTotalGB: diskTotal,
-		CPUPercent:  s.cpu.Sample(),
-		MemUsedMB:   memUsedMB,
-		MemTotalMB:  memTotalMB,
-		OSInfo:      readOSInfo(),
-		Hostname:    hostname,
-		Running:     running,
-		Queued:      queued,
-		Completed:   completed,
+		GPUProbeError: probeErr,
+		GPUSampledAt:  sampledAt,
+		DiskFreeGB:    diskFree,
+		DiskTotalGB:   diskTotal,
+		CPUPercent:    s.cpu.Sample(),
+		MemUsedMB:     memUsedMB,
+		MemTotalMB:    memTotalMB,
+		OSInfo:        readOSInfo(),
+		Hostname:      hostname,
+		Running:       running,
+		Completed:     completed,
 	})
 }
 
@@ -372,10 +375,6 @@ func (s *Server) getExec(execID string) (*execution, bool) {
 }
 
 func (ex *execution) summaryLocked() model.WorkerExecSummary {
-	status := "running"
-	if ex.queued && !ex.done {
-		status = "queued"
-	}
 	s := model.WorkerExecSummary{
 		ExecutionID: ex.req.ExecutionID,
 		JobID:       ex.req.JobID,
@@ -383,11 +382,11 @@ func (ex *execution) summaryLocked() model.WorkerExecSummary {
 		JobName:     ex.req.JobName,
 		Owner:       ex.owner,
 		GPUs:        ex.req.GPUs,
-		Status:      status,
+		Status:      "running",
 		StartedAt:   ex.startedAt,
 		OutputDir:   ex.req.OutputDir,
 	}
-	if status == "running" && !ex.done {
+	if !ex.done {
 		snapshot := ex.activity
 		s.Activity = &snapshot
 	}

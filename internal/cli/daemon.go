@@ -61,7 +61,7 @@ func cmdServer(args []string, stdout, stderr io.Writer) error {
 	defer st.Close()
 
 	tm := transport.NewManager(transport.ManagerConfig{Version: Version})
-	sy := syncer.New("")
+	sy := syncer.New()
 	ne := notify.NewEngine(st, nil)
 	ctrl := controller.New(controller.Config{
 		Version:       Version,

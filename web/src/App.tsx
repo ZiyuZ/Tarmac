@@ -116,7 +116,7 @@ export function App() {
   const [searchRequest, setSearchRequest] = useState(0);
   const [newJobOpen, setNewJobOpen] = useState<boolean>();
   const [newJobBatchId, setNewJobBatchId] = useState<string>('');
-  const { canEdit, error: saveError } = useSystemSettings();
+  const { error: saveError } = useSystemSettings();
   const feedback = useFeedback();
   const install = useSyncExternalStore(subscribeInstall, installState);
   useEffect(() => {
@@ -171,7 +171,7 @@ export function App() {
       setSelectedJobId(null);
     });
     return () => controller.abort();
-  }, [missingId, batches, feedback, setSelectedJobId]);
+  }, [missingId, feedback, setSelectedJobId]);
 
   const runningCount = useMemo(
     () =>
@@ -390,7 +390,6 @@ export function App() {
                   variant="ghost"
                   size="default"
                   aria-label={t.app.switchLang}
-                  disabled={!canEdit}
                   onClick={toggleLang}
                   className="px-2"
                 >

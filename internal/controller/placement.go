@@ -11,15 +11,13 @@ import (
 	"github.com/ZiyuZ/Tarmac/internal/syncer"
 )
 
-// A placement identifies the workspace the worker will actually modify.
-// Different source directories may resolve to the same remote project.
 type workspace struct{ nodeID, dir string }
+
 type placement struct {
 	queueRevision uint64
 	nodeRevision  uint64
 	restarting    bool
 	project       string
-	storageID     string
 	node          *model.Node
 	gpus          []string
 	targetDir     string
@@ -38,8 +36,6 @@ func workspaceDir(node *model.Node, source, project string) string {
 	return filepath.Join(node.WorkRoot, project)
 }
 
-// Every reservation, including restart holds and in-flight admissions,
-// must exclude the same workspaces and devices from later candidates.
 type reservations struct {
 	projects map[workspace]bool
 	gpus     map[string]map[string]bool
@@ -60,8 +56,6 @@ func (r reservations) reserve(node, dir string, devices []string) {
 	}
 }
 
-// Return the first matching node in scheduler order. If none qualify, retain
-// one specific constraint per candidate, using the same checks as dispatch.
 func (c *Controller) matchNode(job *model.Job, nodes []*model.Node, activeProjects map[workspace]bool, reservedGPUs map[string]map[string]bool) (*placement, []model.QueueReason) {
 	return c.matchAvailable(job, nodes, reservations{activeProjects, reservedGPUs}, nil)
 }
@@ -75,13 +69,19 @@ func (c *Controller) matchAvailable(job *model.Job, nodes []*model.Node, held re
 		}
 		reason := model.QueueReason{Node: node.ID}
 		free := node.DiskFreeGB
+		gpus := node.GPUSnapshot
 		targetDir := workspaceDir(node, job.WorkDir, project)
 		c.mu.RLock()
 		st := c.nodeStatuses[node.ID]
 		settings := c.settings
 		c.mu.RUnlock()
-		if st != nil && st.DiskFreeGB > 0 {
-			free = st.DiskFreeGB
+		if st != nil {
+			if st.DiskFreeGB > 0 {
+				free = st.DiskFreeGB
+			}
+			if st.GPUs != nil {
+				gpus = st.GPUs
+			}
 		}
 		switch {
 		case !hasAllTags(node.Tags, job.RequireTags):
@@ -107,13 +107,9 @@ func (c *Controller) matchAvailable(job *model.Job, nodes []*model.Node, held re
 			if _, ok := c.transport.Client(node.ID); !ok {
 				reason.Code = "offline"
 			} else {
-				ids, why := selectGPUs(job, node.GPUSnapshot, held.gpus[node.ID], settings)
+				ids, why := selectGPUs(job, gpus, held.gpus[node.ID], settings)
 				if why.Code == "" {
-					p := &placement{node: node, gpus: ids, targetDir: targetDir, project: project}
-					if st != nil {
-						p.storageID = st.StorageID
-					}
-					return p, nil
+					return &placement{node: node, gpus: ids, targetDir: targetDir, project: project}, nil
 				}
 				reason = why
 				reason.Node = node.ID
@@ -127,8 +123,6 @@ func (c *Controller) matchAvailable(job *model.Job, nodes []*model.Node, held re
 	return nil, reasons
 }
 
-// Compare the sample with the worker's own clock. WSL and the controller
-// may disagree on wall time.
 func gpuProbeProblem(st *model.WorkerStatusResponse) string {
 	if st == nil {
 		return "pending"
@@ -142,8 +136,6 @@ func gpuProbeProblem(st *model.WorkerStatusResponse) string {
 	return ""
 }
 
-// Check the original selection against a fresh worker snapshot after sync.
-// Never silently swap a reserved device or reuse a failed probe.
 func placementStillValid(job *model.Job, ids []string, status *model.WorkerStatusResponse, settings model.Settings) bool {
 	if gpuProbeProblem(status) != "" {
 		return false
@@ -177,8 +169,6 @@ func selectGPUs(job *model.Job, devices []model.GPUInfo, reserved map[string]boo
 	possible := len(devices)
 	var pending, pendingIndex int
 	for _, g := range devices {
-		// Only a known total below the per-card minimum rules out a GPU
-		// permanently. Busy cards and missing samples can still qualify later.
 		if g.MemoryTotalMB > 0 && g.MemoryTotalMB < job.MinVRAMMB {
 			possible--
 			continue
@@ -210,7 +200,6 @@ func selectGPUs(job *model.Job, devices []model.GPUInfo, reserved map[string]boo
 	if possible < job.GPUs {
 		return nil, model.QueueReason{Code: "vram_limit", Detail: fmt.Sprintf("%d × %d MiB", job.GPUs, job.MinVRAMMB)}
 	}
-	// An unmeasured card needs attention only when the job needs it.
 	if possible-pending < job.GPUs {
 		return nil, model.QueueReason{Code: "vram_capacity", Detail: fmt.Sprintf("GPU %d", pendingIndex)}
 	}

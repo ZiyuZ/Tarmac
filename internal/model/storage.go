@@ -37,22 +37,17 @@ type StorageResource struct {
 	StorageSize
 }
 
-// WorkerStorageRequest is read-only, including for running jobs. The controller
-// supplies output identities and only explicitly requested external references.
 type WorkerStorageRequest struct {
-	StorageID    string             `json:"storage_id"`
 	ResourceRoot string             `json:"resource_root"`
 	Outputs      []StorageTarget    `json:"outputs"`
 	External     []ExternalResource `json:"external,omitempty"`
 }
 
 type StorageTarget struct {
-	JobID        string   `json:"job_id"`
-	BatchID      string   `json:"batch_id"`
-	JobName      string   `json:"job_name"`
-	StorageID    string   `json:"storage_id"`
-	OutputDir    string   `json:"output_dir"`
-	ExecutionIDs []string `json:"execution_ids"`
+	JobID     string `json:"job_id"`
+	BatchID   string `json:"batch_id"`
+	JobName   string `json:"job_name"`
+	OutputDir string `json:"output_dir"`
 }
 
 type WorkerStorageResponse struct {

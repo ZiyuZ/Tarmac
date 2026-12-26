@@ -65,14 +65,14 @@ function ResourceBrowser({ node, nodes, select, onOpenJob }: {
   const online = node.status === 'online';
   const { atRoot, current, references, loadingFiles, loadingRefs, refresh, showSizes } = useDirectory(location, online);
   const activeStorageNode = sectionTab === 'storage' && controllerStorage ? undefined : node;
-  const storage = useNodeStorage(activeStorageNode);
+  const storage = useNodeStorage(activeStorageNode, sectionTab === 'storage');
 
   const [busy, setBusy] = useState('');
   const [create, setCreate] = useState(false);
   const [dialog, setDialog] = useState<{ entry?: ExternalResource }>();
   const [search, setSearch] = useState('');
   const fileInput = useRef<HTMLInputElement>(null);
-  const referenceActions = useReferenceActions(node, mutate, setBusy);
+  const referenceActions = useReferenceActions(node, mutate);
   const rows = useMemo(
     () => resourceRows(location, current?.entries ?? [], references?.entries ?? []),
     [location, current?.entries, references?.entries],
@@ -139,15 +139,13 @@ function ResourceBrowser({ node, nodes, select, onOpenJob }: {
   }
 
   async function remove(target: ResourceLocation, entry: ResourceEntry) {
-    const token = entry.token;
-    if (!token) return;
     const confirmed = await feedback.confirm({
       title: <ConfirmQuestion template={r.delete} name={[target.scope === 'project' ? r.projects : r.shared, ...target.parts].join('/')} />,
       description: interpolate(entry.is_dir ? r.deleteFolder : r.deleteFile, { node: node.id }),
       confirmLabel: t.common.delete,
       destructive: true,
     });
-    if (confirmed) void mutate(async () => { await api.deleteResource(target, token); });
+    if (confirmed) void mutate(async () => { await api.deleteResource(target); });
   }
 
   const loading = loadingFiles || loadingRefs;

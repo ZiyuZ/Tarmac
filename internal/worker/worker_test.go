@@ -136,7 +136,7 @@ func TestAuthAndHealth(t *testing.T) {
 }
 
 func TestExecReportLogsFilesAndAck(t *testing.T) {
-	srv, baseURL := startTestServer(t, "tok-abc", 0)
+	_, baseURL := startTestServer(t, "tok-abc", 0)
 	outDir := filepath.Join(t.TempDir(), "job-out")
 
 	// Exercise the raw reporting endpoint from the job when either client is available.
@@ -154,7 +154,6 @@ echo "artifact-data" > "$TARMAC_ARTIFACTS_DIR/result.txt"
 	}
 
 	execReq := model.WorkerExecRequest{
-		StorageID:   srv.storageID(""),
 		ExecutionID: "exec-1",
 		JobID:       "job-1",
 		BatchID:     "batch-1",
@@ -281,11 +280,10 @@ echo "artifact-data" > "$TARMAC_ARTIFACTS_DIR/result.txt"
 }
 
 func TestFlockPreventsConcurrentExecInSameOutputDir(t *testing.T) {
-	srv, baseURL := startTestServer(t, "tok-flock", 0)
+	_, baseURL := startTestServer(t, "tok-flock", 0)
 	outDir := filepath.Join(t.TempDir(), "shared-out")
 
 	resp := doAuthReq(t, "POST", baseURL+"/exec", "tok-flock", model.WorkerExecRequest{
-		StorageID:   srv.storageID(""),
 		ExecutionID: "exec-lock-1",
 		JobID:       "job-lock-1",
 		Command:     []string{"sleep 2"},
@@ -298,7 +296,6 @@ func TestFlockPreventsConcurrentExecInSameOutputDir(t *testing.T) {
 
 	// Second execution targeting the same OutputDir must fail with 409 Conflict due to flock.
 	resp2 := doAuthReq(t, "POST", baseURL+"/exec", "tok-flock", model.WorkerExecRequest{
-		StorageID:   srv.storageID(""),
 		ExecutionID: "exec-lock-2",
 		JobID:       "job-lock-2",
 		Command:     []string{"echo hi"},
@@ -345,7 +342,7 @@ func waitExecCompleted(t *testing.T, baseURL, token, execID string) model.Worker
 }
 
 func TestCancelKillsProcessGroup(t *testing.T) {
-	srv, baseURL := startTestServer(t, "tok-cancel", 250*time.Millisecond)
+	_, baseURL := startTestServer(t, "tok-cancel", 250*time.Millisecond)
 	outDir := filepath.Join(t.TempDir(), "cancel-out")
 
 	// Spawn a child process that traps SIGTERM (to also exercise SIGKILL escalation) and writes its PID.
@@ -356,7 +353,6 @@ echo $CHILD > "$TARMAC_OUTPUT_DIR/child.pid"
 wait $CHILD
 `
 	resp := doAuthReq(t, "POST", baseURL+"/exec", "tok-cancel", model.WorkerExecRequest{
-		StorageID:   srv.storageID(""),
 		ExecutionID: "exec-cancel-1",
 		JobID:       "job-cancel-1",
 		Command:     []string{script},
@@ -430,11 +426,10 @@ wait $CHILD
 }
 
 func TestOOMSuspectedOnUncancelledSIGKILL(t *testing.T) {
-	srv, baseURL := startTestServer(t, "tok-oom", 0)
+	_, baseURL := startTestServer(t, "tok-oom", 0)
 	outDir := filepath.Join(t.TempDir(), "oom-out")
 
 	resp := doAuthReq(t, "POST", baseURL+"/exec", "tok-oom", model.WorkerExecRequest{
-		StorageID:   srv.storageID(""),
 		ExecutionID: "exec-oom-1",
 		JobID:       "job-oom-1",
 		Command:     []string{"kill -9 $$"},
@@ -564,7 +559,6 @@ func TestPasswordEnrollRotateAndOwnerIsolation(t *testing.T) {
 
 	// Alice submits an exec
 	r := doAuthReq(t, "POST", baseURL+"/exec", aliceRotated.Token, model.WorkerExecRequest{
-		StorageID:   srv.storageID("alice"),
 		ExecutionID: "alice-exec-1",
 		JobID:       "j-alice-1",
 		Command:     []string{"sleep 2"},
@@ -596,14 +590,11 @@ func TestPasswordEnrollRotateAndOwnerIsolation(t *testing.T) {
 	waitExecCompleted(t, baseURL, "admin-tok", "alice-exec-1")
 }
 
-func TestWorkerQueueReorderAndCancelQueued(t *testing.T) {
-	srv, baseURL := startTestServer(t, "tok-q", 150*time.Millisecond)
+func TestSlotBusyReturnsConflict(t *testing.T) {
+	_, baseURL := startTestServer(t, "tok-busy", 150*time.Millisecond)
 	tmp := t.TempDir()
 
-	// Submit 3 CPU jobs (MaxCPUJobs defaults to 1):
-	// q1 runs immediately, q2 and q3 queue at positions 0 and 1.
-	r1 := doAuthReq(t, "POST", baseURL+"/exec", "tok-q", model.WorkerExecRequest{
-		StorageID:   srv.storageID(""),
+	r1 := doAuthReq(t, "POST", baseURL+"/exec", "tok-busy", model.WorkerExecRequest{
 		ExecutionID: "q1",
 		JobID:       "j1",
 		Command:     []string{"exec sleep 60"},
@@ -611,99 +602,22 @@ func TestWorkerQueueReorderAndCancelQueued(t *testing.T) {
 	})
 	var resp1 model.WorkerExecResponse
 	decodeTestResponse(t, r1, http.StatusCreated, &resp1)
-	if resp1.Status != "running" {
-		t.Fatalf("expected q1 running, got %+v", resp1)
-	}
 
-	// A retry shares its output directory with a previous execution.
-	q2Dir := filepath.Join(tmp, "q2")
-	if err := os.Mkdir(q2Dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(q2Dir, "metrics.jsonl"), []byte(`{"message":"previous attempt"}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(q2Dir, "output.log"), []byte("ERROR previous attempt\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	checkEmptyLog := func(done bool) {
-		t.Helper()
-		logs := doAuthReq(t, "GET", baseURL+"/logs/q2?level=ERROR&tail=5", "tok-q", nil)
-		defer logs.Body.Close()
-		var page model.WorkerLogsResponse
-		err := json.NewDecoder(logs.Body).Decode(&page)
-		if err != nil || page.Data != "" || page.EOF != done || page.NextOffset != 0 {
-			t.Fatalf("queued retry read stale logs: %+v, %v", page, err)
-		}
-	}
-	r2 := doAuthReq(t, "POST", baseURL+"/exec", "tok-q", model.WorkerExecRequest{
-		StorageID:   srv.storageID(""),
+	// Second CPU job while MaxCPUJobs (1) is occupied must return 409 Conflict.
+	r2 := doAuthReq(t, "POST", baseURL+"/exec", "tok-busy", model.WorkerExecRequest{
 		ExecutionID: "q2",
 		JobID:       "j2",
-		Command:     []string{"echo q2-ran"},
-		OutputDir:   q2Dir,
+		Command:     []string{"echo q2"},
+		OutputDir:   filepath.Join(tmp, "q2"),
 	})
-	var resp2 model.WorkerExecResponse
-	decodeTestResponse(t, r2, http.StatusCreated, &resp2)
-	if resp2.Status != "queued" || resp2.QueuePosition != 0 {
-		t.Fatalf("expected q2 queued at 0, got %+v", resp2)
+	r2.Body.Close()
+	if r2.StatusCode != http.StatusConflict {
+		t.Fatalf("expected 409 when CPU slot busy, got %d", r2.StatusCode)
 	}
 
-	r3 := doAuthReq(t, "POST", baseURL+"/exec", "tok-q", model.WorkerExecRequest{
-		StorageID:   srv.storageID(""),
-		ExecutionID: "q3",
-		JobID:       "j3",
-		Command:     []string{"echo q3-ran"},
-		OutputDir:   filepath.Join(tmp, "q3"),
-	})
-	var resp3 model.WorkerExecResponse
-	decodeTestResponse(t, r3, http.StatusCreated, &resp3)
-	if resp3.Status != "queued" || resp3.QueuePosition != 1 {
-		t.Fatalf("expected q3 queued at 1, got %+v", resp3)
-	}
-
-	checkEmptyLog(false)
-	// Move q3 to front (position 0)
-	roResp := doAuthReq(t, "POST", baseURL+"/queue/q3/reorder", "tok-q", model.WorkerReorderRequest{Action: "front"})
-	var ro model.WorkerReorderResponse
-	decodeTestResponse(t, roResp, http.StatusOK, &ro)
-	if ro.QueuePosition != 0 {
-		t.Fatalf("expected q3 at pos 0, got status=%d resp=%+v", roResp.StatusCode, ro)
-	}
-
-	// Cancel q2 while queued -> immediately cancelled
-	c2 := doAuthReq(t, "POST", baseURL+"/cancel/q2", "tok-q", nil)
-	c2.Body.Close()
-	if c2.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200 cancelling queued q2, got %d", c2.StatusCode)
-	}
-	metrics := doAuthReq(t, "GET", baseURL+"/metrics/q2", "tok-q", nil)
-	var entries []json.RawMessage
-	err := json.NewDecoder(metrics.Body).Decode(&entries)
-	metrics.Body.Close()
-	if metrics.StatusCode != http.StatusOK || err != nil || entries == nil || len(entries) != 0 {
-		t.Fatalf("cancelled retry should have no reports: %s, %v, %v", metrics.Status, entries, err)
-	}
-
-	checkEmptyLog(true)
-	ack := doAuthReq(t, "POST", baseURL+"/ack/q2", "tok-q", nil)
-	ack.Body.Close()
-	if ack.StatusCode != http.StatusOK {
-		t.Fatal(ack.Status)
-	}
-	checkEmptyLog(true)
-
-	// Cancel running q1 -> q3 should automatically dequeue and run to completion
-	c1 := doAuthReq(t, "POST", baseURL+"/cancel/q1", "tok-q", nil)
+	c1 := doAuthReq(t, "POST", baseURL+"/cancel/q1", "tok-busy", nil)
 	c1.Body.Close()
-	if c1.StatusCode != http.StatusAccepted {
-		t.Fatal(c1.Status)
-	}
-
-	done := waitExecCompleted(t, baseURL, "tok-q", "q3")
-	if done.ExitCode == nil || *done.ExitCode != 0 {
-		t.Fatalf("expected q3 to succeed after q1 cancelled: %+v", done)
-	}
+	waitExecCompleted(t, baseURL, "tok-busy", "q1")
 }
 
 func TestResolveWorkerPathOwnerConfinement(t *testing.T) {
@@ -788,7 +702,7 @@ func TestSyncPreservesUntrackedFilesAndDeletesRemovedTrackedFiles(t *testing.T) 
 		}
 		if len(toDelete) > 0 {
 			delBytes, _ := json.Marshal(toDelete)
-			if err := tw.WriteHeader(&tar.Header{Name: "__tarmac_delete__.json", Mode: 0o644, Size: int64(len(delBytes)), Typeflag: tar.TypeReg}); err != nil {
+			if err := tw.WriteHeader(&tar.Header{Name: model.SyncDeleteManifestName, Mode: 0o644, Size: int64(len(delBytes)), Typeflag: tar.TypeReg}); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := tw.Write(delBytes); err != nil {
@@ -889,12 +803,12 @@ func TestLocalReportAddress(t *testing.T) {
 }
 
 func TestPythonPathIsPerExecution(t *testing.T) {
-	srv, url := startTestServer(t, "python-path", time.Second)
+	_, url := startTestServer(t, "python-path", time.Second)
 	existing := t.TempDir()
 	for i, inject := range []bool{false, true, false} {
 		id := fmt.Sprintf("py-%d", i)
 		dir := t.TempDir()
-		req := model.WorkerExecRequest{StorageID: srv.storageID(""), JobID: id, ExecutionID: id, OutputDir: dir, InjectPython: inject,
+		req := model.WorkerExecRequest{JobID: id, ExecutionID: id, OutputDir: dir, InjectPython: inject,
 			Env:     map[string]string{"PYTHONPATH": existing},
 			Command: []string{`printf '%s' "$PYTHONPATH" > "$TARMAC_OUTPUT_DIR/path"`}}
 		resp := doAuthReq(t, "POST", url+"/exec", "python-path", req)
@@ -927,7 +841,6 @@ func TestRuntimeEnvVarsAndTmpDirCleanup(t *testing.T) {
 	srv, url := startTestServer(t, "runtime-env", time.Second)
 	dir := t.TempDir()
 	req := model.WorkerExecRequest{
-		StorageID:   srv.storageID(""),
 		JobID:       "j-env",
 		BatchID:     "b-env",
 		JobName:     "run",
@@ -1006,11 +919,10 @@ func TestFilesAndLogsSurviveWorkerRestart(t *testing.T) {
 		}
 	}
 
-	srv1, url1, stop1 := start()
+	_, url1, stop1 := start()
 	// Run one default-owner job and one enrolled-owner job.
 	defaultOut := filepath.Join(dataDir, "jobs", "b1", "uniform-delayed")
 	resp := doAuthReq(t, "POST", url1+"/exec", "tok-restart", model.WorkerExecRequest{
-		StorageID:   srv1.storageID(""),
 		JobID:       "j1",
 		BatchID:     "b1",
 		JobName:     "uniform-delayed",
@@ -1040,7 +952,6 @@ func TestFilesAndLogsSurviveWorkerRestart(t *testing.T) {
 	bobTok := enroll("bob")
 
 	resp = doAuthReq(t, "POST", url1+"/exec", aliceTok, model.WorkerExecRequest{
-		StorageID:   srv1.storageID("alice"),
 		JobID:       "j2",
 		BatchID:     "b-alice",
 		JobName:     "run",

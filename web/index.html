@@ -7,12 +7,8 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="Tarmac" />
     <style>
-      :root, [data-palette="paper"] { --bg-canvas: #fafaf9 }
-      .dark, [data-palette="slate"] { --bg-canvas: #181e28 }
-      [data-palette="tokyo-night"] { --bg-canvas: #1a1b26 }
-      [data-palette="one-dark"] { --bg-canvas: #21252b }
-      [data-palette="tokyo-day"] { --bg-canvas: #e1e2e7 }
-      [data-palette="one-light"] { --bg-canvas: #fafafa }
+      :root { --bg-canvas: #fafaf9 }
+      .dark { --bg-canvas: #181e28 }
       html { background: var(--bg-canvas) }
       html.dark { color-scheme: dark }
     </style>
@@ -23,19 +19,17 @@
         let language = navigator.language
         try {
           root.classList.toggle('dark', localStorage.getItem('tarmac-theme') === 'dark')
-          root.dataset.palette = localStorage.getItem('tarmac-palette') || ''
           language = localStorage.getItem('tarmac-lang') || language
         } catch {}
         root.lang = language.startsWith('zh') ? 'zh-CN' : 'en'
         const color = document.querySelector('meta[name="theme-color"]')
         const syncTheme = () => color.content = getComputedStyle(root).getPropertyValue('--bg-canvas').trim()
         syncTheme()
-        new MutationObserver(syncTheme).observe(root, { attributeFilter: ['class', 'data-palette'] })
+        new MutationObserver(syncTheme).observe(root, { attributeFilter: ['class'] })
 
         const failed = () => root.setAttribute('data-launch-error', '')
         const onError = event => {
           const style = event.target instanceof HTMLLinkElement && event.target.rel === 'stylesheet'
-          if (style) root.setAttribute('data-style-error', '')
           if (style || event instanceof ErrorEvent || event.target instanceof HTMLScriptElement) failed()
         }
         window.addEventListener('error', onError, true)

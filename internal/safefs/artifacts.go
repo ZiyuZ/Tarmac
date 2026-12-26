@@ -1,8 +1,12 @@
-// Package artifacts preserves the same relative paths during collection and pull.
-package artifacts
+// Package safefs provides os.Root-confined file operations, artifact walking,
+// and shared filesystem helpers.
+package safefs
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -13,9 +17,9 @@ import (
 
 type ListFunc func(dir string) (*model.WorkerFilesListResponse, error)
 
-// Walk visits files relative to the artifacts directory. A nil list keeps the
-// fallback output-directory listing flat (never pull an entire workspace).
-func Walk(entries []model.WorkerFileEntry, list ListFunc, visit func(string, model.WorkerFileEntry) error) error {
+// WalkArtifacts visits files relative to the artifacts directory. A nil list
+// keeps the fallback output-directory listing flat.
+func WalkArtifacts(entries []model.WorkerFileEntry, list ListFunc, visit func(string, model.WorkerFileEntry) error) error {
 	var walk func(string, []model.WorkerFileEntry) error
 	walk = func(dir string, entries []model.WorkerFileEntry) error {
 		for _, entry := range entries {
@@ -46,8 +50,9 @@ func Walk(entries []model.WorkerFileEntry, list ListFunc, visit func(string, mod
 	return walk("", entries)
 }
 
-// Create confines writes even if a pre-existing subdirectory is a symlink.
-func Create(dest, rel string) (*os.File, error) {
+// CreateConfined creates a file inside dest at relative path rel, refusing
+// symlink escapes along intermediate directories.
+func CreateConfined(dest, rel string) (*os.File, error) {
 	name, err := filepath.Localize(rel)
 	if err != nil {
 		return nil, err
@@ -64,4 +69,18 @@ func Create(dest, rel string) (*os.File, error) {
 		return nil, err
 	}
 	return root.Create(name)
+}
+
+// FileSHA256Hex returns the lowercase hex SHA-256 digest of a file.
+func FileSHA256Hex(filePath string) (string, error) {
+	f, err := os.Open(filePath)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }

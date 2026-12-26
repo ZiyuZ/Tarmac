@@ -26,9 +26,6 @@ func (s *Server) servePromoteResource(w http.ResponseWriter, r *http.Request) er
 		return fmt.Errorf("%w: invalid json", model.ErrInvalidInput)
 	}
 	owner := callerOwner(r.Context())
-	if err := s.checkStorage(owner, req.StorageID); err != nil {
-		return fmt.Errorf("%w: %v", model.ErrConflict, err)
-	}
 	if !model.ValidResourcePath(req.SourcePath) || !model.ValidResourcePath(req.DestPath) || req.OutputDir == "" {
 		return model.ErrInvalidInput
 	}

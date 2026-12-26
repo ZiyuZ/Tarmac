@@ -1,48 +1,37 @@
 import { useEffect, useState } from 'react';
 import { Globe, Moon, Sun, ChartSpline } from 'lucide-react';
-import { useI18n } from '../../i18n';
+import { useI18n, type LangPref } from '../../i18n';
 import { useChartPrefs } from '../../hooks/useChartPrefs';
 import type { Theme } from '../../hooks/useTheme';
 import { Card } from '../ui/card';
 import { NumericStepper } from './inputs';
 import { Switch } from '../ui/switch';
 import { Tabs, TabsList, TabsTrigger } from '../ui/tabs';
-import { useSystemSettings, type SectionKey } from '../../hooks/useSystemSettings';
-import { palettes, type UISettings } from '../../types';
-import { SectionHeader, SettingRow, SavedPill } from './shared';
-
-interface Controls {
-  disabled: boolean;
-  saved: SectionKey | null;
-}
+import { SectionHeader, SettingRow } from './shared';
 
 export function AppearanceSection({
-  saved,
-  disabled,
   theme,
   onSetTheme,
-}: Controls & {
+}: {
   theme: Theme;
   onSetTheme: (theme: Theme) => void;
 }) {
-  const { t } = useI18n();
-  const { settings, updateUI } = useSystemSettings();
+  const { t, langPref, setLangPref } = useI18n();
   return (
     <Card className="divide-y divide-[var(--border-hairline)] overflow-hidden">
       <SectionHeader
         icon={<Globe className="h-3.5 w-3.5 text-[var(--text-muted)]" />}
         title={t.settings.appearanceTitle}
-        right={<SavedPill section="appearance" saved={saved} />}
       />
 
       <SettingRow label={t.settings.themeLabel}>
         <Tabs value={theme} onValueChange={(v) => onSetTheme(v as Theme)}>
           <TabsList aria-label={t.settings.themeLabel}>
-            <TabsTrigger className="px-2" disabled={disabled} value="light">
+            <TabsTrigger className="px-2" value="light">
               <Sun className="h-3 w-3" />
               {t.settings.light}
             </TabsTrigger>
-            <TabsTrigger className="px-2" disabled={disabled} value="dark">
+            <TabsTrigger className="px-2" value="dark">
               <Moon className="h-3 w-3" />
               {t.settings.dark}
             </TabsTrigger>
@@ -50,46 +39,16 @@ export function AppearanceSection({
         </Tabs>
       </SettingRow>
 
-      <fieldset disabled={disabled} className="min-w-0 px-3.5 py-2.5">
-        <legend className="sr-only">{t.settings.palette}</legend>
-        <div className="grid grid-cols-3 gap-2">
-          {(Object.keys(palettes) as UISettings['palette'][]).map((id) => (
-            <label key={id} className="min-w-0 cursor-pointer has-disabled:cursor-not-allowed has-disabled:opacity-50">
-              <input
-                type="radio"
-                name="palette"
-                className="peer sr-only"
-                value={id}
-                checked={id === settings?.ui.palette}
-                onChange={() => updateUI({ palette: id }, 'appearance')}
-              />
-              <span className="flex h-full flex-col rounded-lg border border-[var(--border-strong)] p-0.5 text-center text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] peer-checked:border-[var(--accent)] peer-checked:bg-[var(--accent-soft)] peer-checked:text-[var(--accent)] peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-[var(--accent)]">
-                <span data-palette={palettes[id][theme]} aria-hidden="true" className="flex h-8 items-center gap-1.5 rounded-md bg-[var(--bg-canvas)] px-2">
-                  <span className="text-xs font-semibold text-[var(--text-primary)]">Aa</span>
-                  <span className="ml-auto size-2 rounded-full bg-[var(--accent)]" />
-                  <span className="size-2 rounded-full bg-[var(--log-number)]" />
-                  <span className="size-2 rounded-full bg-[var(--log-literal)]" />
-                </span>
-                <span className="my-auto py-1">{t.settings.palettes[palettes[id][theme]]}</span>
-              </span>
-            </label>
-          ))}
-        </div>
-      </fieldset>
-
       <SettingRow label={t.settings.languageLabel}>
-        <Tabs
-          value={settings?.ui.lang}
-          onValueChange={(v) => updateUI({ lang: v as UISettings['lang'] }, 'appearance')}
-        >
+        <Tabs value={langPref} onValueChange={(v) => setLangPref(v as LangPref)}>
           <TabsList aria-label={t.settings.languageLabel}>
-            <TabsTrigger className="px-2" disabled={disabled} value="auto">
+            <TabsTrigger className="px-2" value="auto">
               {t.settings.autoLang}
             </TabsTrigger>
-            <TabsTrigger className="px-2" disabled={disabled} value="en">
+            <TabsTrigger className="px-2" value="en">
               English
             </TabsTrigger>
-            <TabsTrigger className="px-2" disabled={disabled} value="zh-CN">
+            <TabsTrigger className="px-2" value="zh-CN">
               中文
             </TabsTrigger>
           </TabsList>
@@ -99,7 +58,7 @@ export function AppearanceSection({
   );
 }
 
-export function ChartSection({ saved, disabled }: Controls) {
+export function ChartSection() {
   const { t } = useI18n();
   const { prefs: chartPrefs, updatePrefs } = useChartPrefs();
   const [alpha, setAlpha] = useState(chartPrefs.emaAlpha);
@@ -112,13 +71,11 @@ export function ChartSection({ saved, disabled }: Controls) {
       <SectionHeader
         icon={<ChartSpline className="size-3.5" />}
         title={t.settings.chartsTitle}
-        right={<SavedPill section="charts" saved={saved} />}
       />
 
       <SettingRow label={t.settings.metricDecimals} desc={t.settings.metricDecimalsDesc}>
         <NumericStepper
           label={t.settings.metricDecimals}
-          disabled={disabled}
           min={1}
           max={6}
           value={chartPrefs.metricDecimals}
@@ -138,7 +95,6 @@ export function ChartSection({ saved, disabled }: Controls) {
                 min={0.1}
                 max={0.95}
                 step={0.05}
-                disabled={disabled}
                 value={alpha}
                 onChange={(e) => setAlpha(e.target.valueAsNumber)}
                 onPointerUp={(e) => commitAlpha(e.currentTarget.valueAsNumber)}
@@ -154,7 +110,6 @@ export function ChartSection({ saved, disabled }: Controls) {
           )}
           <Switch
             checked={chartPrefs.emaEnabled}
-            disabled={disabled}
             onCheckedChange={(emaEnabled) => updatePrefs({ emaEnabled })}
             aria-label={t.settings.emaSmoothingLabel}
           />

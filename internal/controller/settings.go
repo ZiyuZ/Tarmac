@@ -1,9 +1,9 @@
 package controller
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -15,7 +15,6 @@ import (
 
 func defaultSettings() model.Settings {
 	return model.Settings{
-		UI:                       defaultUISettings(),
 		ReportSignificantDigits:  6,
 		UsageSampleIntervalSec:   30,
 		UsageRetentionHours:      72,
@@ -33,6 +32,38 @@ func defaultSettings() model.Settings {
 	}
 }
 
+func validateSettings(s model.Settings) error {
+	switch {
+	case !model.ValidReportDigits(s.ReportSignificantDigits):
+		return errors.New("report_significant_digits must be 0 or between 3 and 12")
+	case s.UsageSampleIntervalSec < 5 || s.UsageSampleIntervalSec > 300:
+		return errors.New("usage_sample_interval_sec must be between 5 and 300")
+	case s.UsageRetentionHours < 1 || s.UsageRetentionHours > 720:
+		return errors.New("usage_retention_hours must be between 1 and 720")
+	case !validAutoArchiveHours(s.AutoArchiveHours):
+		return errors.New("auto_archive_hours must be 0, 24, 72 or 168")
+	case !validAutoPurgeDays(s.AutoPurgeDays):
+		return errors.New("auto_purge_days must be 0, 7, 30 or 90")
+	case s.DefaultMaxRetries < 0 || s.DefaultMaxRetries > 10:
+		return errors.New("default_max_retries must be between 0 and 10")
+	case !isValidOnFailure(s.DefaultOnFailure):
+		return errors.New("default_on_failure must be 'continue' or 'stop_batch'")
+	case !isValidNotifyOn(s.DefaultNotifyOn):
+		return errors.New("default_notify_on must be smart, batch_only, every_job, failure_only, or none")
+	case s.NotifyTTLMinutes < 1 || s.NotifyTTLMinutes > 1440:
+		return errors.New("notify_ttl_minutes must be between 1 and 1440")
+	case s.DefaultNotifyDebounceSec < 0 || s.DefaultNotifyDebounceSec > 600:
+		return errors.New("default_notify_debounce_sec must be between 0 and 600")
+	case s.CancelGraceSeconds < 1 || s.CancelGraceSeconds > 120:
+		return errors.New("cancel_grace_seconds must be between 1 and 120")
+	case s.ExternalGPUBusyPercent < 0 || s.ExternalGPUBusyPercent > 100:
+		return errors.New("external_gpu_busy_percent must be between 0 and 100")
+	case s.ArtifactMaxMB < 1 || s.ArtifactMaxMB > 2048:
+		return errors.New("artifact_max_mb must be between 1 and 2048")
+	}
+	return s.VRAMGuard.Validate()
+}
+
 func loadSettings(st *store.Store) model.Settings {
 	cfg := defaultSettings()
 	if st == nil {
@@ -42,54 +73,41 @@ func loadSettings(st *store.Store) model.Settings {
 	if err != nil {
 		return cfg
 	}
-	if raw, ok := kv["ui"]; ok {
-		cfg.UI, _ = mergeUISettings(cfg.UI, json.RawMessage(raw))
-	}
-	if n, err := strconv.Atoi(kv["report_significant_digits"]); err == nil && model.ValidReportDigits(n) {
-		cfg.ReportSignificantDigits = n
-	}
-	if raw, ok := kv["usage_sample_interval_sec"]; ok {
-		if v, err := strconv.Atoi(raw); err == nil && v >= 5 && v <= 300 {
-			cfg.UsageSampleIntervalSec = v
+	if raw, ok := kv["settings_json"]; ok {
+		next := cfg
+		if json.Unmarshal([]byte(raw), &next) == nil && validateSettings(next) == nil {
+			return next
 		}
 	}
-	if raw, ok := kv["usage_retention_hours"]; ok {
-		if v, err := strconv.Atoi(raw); err == nil && v >= 1 && v <= 720 {
-			cfg.UsageRetentionHours = v
+	// Fallback: load legacy individual KV entries written by v0.15.0.
+	readInt := func(k string, dst *int) {
+		if v, err := strconv.Atoi(kv[k]); err == nil {
+			*dst = v
 		}
 	}
-	if hours, err := strconv.Atoi(kv["auto_archive_hours"]); err == nil && validAutoArchiveHours(hours) {
-		cfg.AutoArchiveHours = hours
-	}
-	if days, err := strconv.Atoi(kv["auto_purge_days"]); err == nil && validAutoPurgeDays(days) {
-		cfg.AutoPurgeDays = days
-	}
-	if raw, ok := kv["default_max_retries"]; ok {
-		if v, err := strconv.Atoi(raw); err == nil && v >= 0 && v <= 10 {
-			cfg.DefaultMaxRetries = v
+	readBool := func(k string, dst *bool) {
+		if v, err := strconv.ParseBool(kv[k]); err == nil {
+			*dst = v
 		}
 	}
-	if raw, ok := kv["default_on_failure"]; ok && isValidOnFailure(raw) {
-		cfg.DefaultOnFailure = raw
+	readInt("report_significant_digits", &cfg.ReportSignificantDigits)
+	readInt("usage_sample_interval_sec", &cfg.UsageSampleIntervalSec)
+	readInt("usage_retention_hours", &cfg.UsageRetentionHours)
+	readInt("auto_archive_hours", &cfg.AutoArchiveHours)
+	readInt("auto_purge_days", &cfg.AutoPurgeDays)
+	readInt("default_max_retries", &cfg.DefaultMaxRetries)
+	readInt("notify_ttl_minutes", &cfg.NotifyTTLMinutes)
+	readInt("default_notify_debounce_sec", &cfg.DefaultNotifyDebounceSec)
+	readInt("cancel_grace_seconds", &cfg.CancelGraceSeconds)
+	readInt("external_gpu_busy_percent", &cfg.ExternalGPUBusyPercent)
+	readInt("artifact_max_mb", &cfg.ArtifactMaxMB)
+	readBool("notify_on_web_cancel", &cfg.NotifyOnWebCancel)
+	readBool("restrict_writes", &cfg.RestrictWrites)
+	if v := kv["default_on_failure"]; isValidOnFailure(v) {
+		cfg.DefaultOnFailure = v
 	}
-	if raw, ok := kv["default_notify_on"]; ok && isValidNotifyOn(raw) {
-		cfg.DefaultNotifyOn = raw
-	}
-	if v, err := strconv.Atoi(kv["notify_ttl_minutes"]); err == nil && v >= 1 && v <= 1440 {
-		cfg.NotifyTTLMinutes = v
-	}
-	if v, err := strconv.ParseBool(kv["notify_on_web_cancel"]); err == nil {
-		cfg.NotifyOnWebCancel = v
-	}
-	if raw, ok := kv["default_notify_debounce_sec"]; ok {
-		if v, err := strconv.Atoi(raw); err == nil && v >= 0 && v <= 600 {
-			cfg.DefaultNotifyDebounceSec = v
-		}
-	}
-	if raw, ok := kv["cancel_grace_seconds"]; ok {
-		if v, err := strconv.Atoi(raw); err == nil && v >= 1 && v <= 120 {
-			cfg.CancelGraceSeconds = v
-		}
+	if v := kv["default_notify_on"]; isValidNotifyOn(v) {
+		cfg.DefaultNotifyOn = v
 	}
 	if raw, ok := kv["vram_guard"]; ok {
 		guard := cfg.VRAMGuard
@@ -97,16 +115,8 @@ func loadSettings(st *store.Store) model.Settings {
 			cfg.VRAMGuard = guard
 		}
 	}
-	if percent, err := strconv.Atoi(kv["external_gpu_busy_percent"]); err == nil && percent >= 0 && percent <= 100 {
-		cfg.ExternalGPUBusyPercent = percent
-	}
-	if raw, ok := kv["artifact_max_mb"]; ok {
-		if v, err := strconv.Atoi(raw); err == nil && v >= 1 && v <= 2048 {
-			cfg.ArtifactMaxMB = v
-		}
-	}
-	if v, err := strconv.ParseBool(kv["restrict_writes"]); err == nil {
-		cfg.RestrictWrites = v
+	if validateSettings(cfg) != nil {
+		return defaultSettings()
 	}
 	return cfg
 }
@@ -143,185 +153,32 @@ func (c *Controller) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 func (c *Controller) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		ReportSignificantDigits  *int    `json:"report_significant_digits"`
-		UsageSampleIntervalSec   *int    `json:"usage_sample_interval_sec"`
-		UsageRetentionHours      *int    `json:"usage_retention_hours"`
-		AutoArchiveHours         *int    `json:"auto_archive_hours"`
-		AutoPurgeDays            *int    `json:"auto_purge_days"`
-		DefaultMaxRetries        *int    `json:"default_max_retries"`
-		DefaultOnFailure         *string `json:"default_on_failure"`
-		DefaultNotifyOn          *string `json:"default_notify_on"`
-		NotifyTTLMinutes         *int    `json:"notify_ttl_minutes"`
-		NotifyOnWebCancel        *bool   `json:"notify_on_web_cancel"`
-		DefaultNotifyDebounceSec *int    `json:"default_notify_debounce_sec"`
-		CancelGraceSeconds       *int    `json:"cancel_grace_seconds"`
-		ExternalGPUBusyPercent   *int    `json:"external_gpu_busy_percent"`
-		ArtifactMaxMB            *int    `json:"artifact_max_mb"`
-		RestrictWrites           *bool   `json:"restrict_writes"`
+	c.settingsWriteMu.Lock()
+	defer c.settingsWriteMu.Unlock()
 
-		VRAMGuard json.RawMessage `json:"vram_guard"`
-		UI        json.RawMessage `json:"ui"`
-	}
+	previous := c.getSettings()
+	cur := previous
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil {
+	if err := dec.Decode(&cur); err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	// Serialize partial updates through persistence and publication.
-	c.settingsWriteMu.Lock()
-	defer c.settingsWriteMu.Unlock()
-	cur := c.getSettings()
-	changes := make(map[string]string)
-	if req.ReportSignificantDigits != nil {
-		if !model.ValidReportDigits(*req.ReportSignificantDigits) {
-			writeJSONError(w, http.StatusBadRequest, "report_significant_digits must be 0 or between 3 and 12")
-			return
-		}
-		cur.ReportSignificantDigits = *req.ReportSignificantDigits
-		changes["report_significant_digits"] = strconv.Itoa(cur.ReportSignificantDigits)
+	if err := validateSettings(cur); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
 	}
-	if req.UsageSampleIntervalSec != nil {
-		if *req.UsageSampleIntervalSec < 5 || *req.UsageSampleIntervalSec > 300 {
-			writeJSONError(w, http.StatusBadRequest, "usage_sample_interval_sec must be between 5 and 300")
-			return
-		}
-		cur.UsageSampleIntervalSec = *req.UsageSampleIntervalSec
-		changes["usage_sample_interval_sec"] = strconv.Itoa(cur.UsageSampleIntervalSec)
+	encoded, err := json.Marshal(cur)
+	if err != nil {
+		writeErr(w, err)
+		return
 	}
-	if req.UsageRetentionHours != nil {
-		if *req.UsageRetentionHours < 1 || *req.UsageRetentionHours > 720 {
-			writeJSONError(w, http.StatusBadRequest, "usage_retention_hours must be between 1 and 720")
-			return
-		}
-		cur.UsageRetentionHours = *req.UsageRetentionHours
-		changes["usage_retention_hours"] = strconv.Itoa(cur.UsageRetentionHours)
-	}
-	if req.AutoArchiveHours != nil {
-		if !validAutoArchiveHours(*req.AutoArchiveHours) {
-			writeJSONError(w, http.StatusBadRequest, "auto_archive_hours must be 0, 24, 72 or 168")
-			return
-		}
-		cur.AutoArchiveHours = *req.AutoArchiveHours
-		changes["auto_archive_hours"] = strconv.Itoa(cur.AutoArchiveHours)
-	}
-	if req.AutoPurgeDays != nil {
-		if !validAutoPurgeDays(*req.AutoPurgeDays) {
-			writeJSONError(w, http.StatusBadRequest, "auto_purge_days must be 0, 7, 30 or 90")
-			return
-		}
-		cur.AutoPurgeDays = *req.AutoPurgeDays
-		changes["auto_purge_days"] = strconv.Itoa(cur.AutoPurgeDays)
-	}
-	if req.DefaultMaxRetries != nil {
-		if *req.DefaultMaxRetries < 0 || *req.DefaultMaxRetries > 10 {
-			writeJSONError(w, http.StatusBadRequest, "default_max_retries must be between 0 and 10")
-			return
-		}
-		cur.DefaultMaxRetries = *req.DefaultMaxRetries
-		changes["default_max_retries"] = strconv.Itoa(cur.DefaultMaxRetries)
-	}
-	if req.DefaultOnFailure != nil {
-		if !isValidOnFailure(*req.DefaultOnFailure) {
-			writeJSONError(w, http.StatusBadRequest, "default_on_failure must be 'continue' or 'stop_batch'")
-			return
-		}
-		cur.DefaultOnFailure = *req.DefaultOnFailure
-		changes["default_on_failure"] = cur.DefaultOnFailure
-	}
-	if req.DefaultNotifyOn != nil {
-		if !isValidNotifyOn(*req.DefaultNotifyOn) {
-			writeJSONError(w, http.StatusBadRequest, "default_notify_on must be smart, batch_only, every_job, failure_only, or none")
-			return
-		}
-		cur.DefaultNotifyOn = *req.DefaultNotifyOn
-		changes["default_notify_on"] = cur.DefaultNotifyOn
-	}
-	if req.NotifyTTLMinutes != nil {
-		if *req.NotifyTTLMinutes < 1 || *req.NotifyTTLMinutes > 1440 {
-			writeJSONError(w, http.StatusBadRequest, "notify_ttl_minutes must be between 1 and 1440")
-			return
-		}
-		cur.NotifyTTLMinutes = *req.NotifyTTLMinutes
-		changes["notify_ttl_minutes"] = strconv.Itoa(cur.NotifyTTLMinutes)
-	}
-	if req.NotifyOnWebCancel != nil {
-		cur.NotifyOnWebCancel = *req.NotifyOnWebCancel
-		changes["notify_on_web_cancel"] = strconv.FormatBool(cur.NotifyOnWebCancel)
-	}
-	if req.DefaultNotifyDebounceSec != nil {
-		if *req.DefaultNotifyDebounceSec < 0 || *req.DefaultNotifyDebounceSec > 600 {
-			writeJSONError(w, http.StatusBadRequest, "default_notify_debounce_sec must be between 0 and 600")
-			return
-		}
-		cur.DefaultNotifyDebounceSec = *req.DefaultNotifyDebounceSec
-		changes["default_notify_debounce_sec"] = strconv.Itoa(cur.DefaultNotifyDebounceSec)
-	}
-	if req.CancelGraceSeconds != nil {
-		if *req.CancelGraceSeconds < 1 || *req.CancelGraceSeconds > 120 {
-			writeJSONError(w, http.StatusBadRequest, "cancel_grace_seconds must be between 1 and 120")
-			return
-		}
-		cur.CancelGraceSeconds = *req.CancelGraceSeconds
-		changes["cancel_grace_seconds"] = strconv.Itoa(cur.CancelGraceSeconds)
-	}
-	if req.ExternalGPUBusyPercent != nil {
-		if *req.ExternalGPUBusyPercent < 0 || *req.ExternalGPUBusyPercent > 100 {
-			writeJSONError(w, http.StatusBadRequest, "external_gpu_busy_percent must be between 0 and 100")
-			return
-		}
-		cur.ExternalGPUBusyPercent = *req.ExternalGPUBusyPercent
-		changes["external_gpu_busy_percent"] = strconv.Itoa(cur.ExternalGPUBusyPercent)
-	}
-	if req.VRAMGuard != nil {
-		decoder := json.NewDecoder(bytes.NewReader(req.VRAMGuard))
-		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&cur.VRAMGuard); err != nil {
-			writeJSONError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		if err := cur.VRAMGuard.Validate(); err != nil {
-			writeJSONError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		encoded, _ := json.Marshal(cur.VRAMGuard)
-		changes["vram_guard"] = string(encoded)
-	}
-	if req.RestrictWrites != nil {
-		cur.RestrictWrites = *req.RestrictWrites
-		changes["restrict_writes"] = strconv.FormatBool(cur.RestrictWrites)
-	}
-	if req.ArtifactMaxMB != nil {
-		if *req.ArtifactMaxMB < 1 || *req.ArtifactMaxMB > 2048 {
-			writeJSONError(w, http.StatusBadRequest, "artifact_max_mb must be between 1 and 2048")
-			return
-		}
-		cur.ArtifactMaxMB = *req.ArtifactMaxMB
-		changes["artifact_max_mb"] = strconv.Itoa(cur.ArtifactMaxMB)
-	}
-
-	if req.UI != nil {
-		ui, err := mergeUISettings(cur.UI, req.UI)
-		if err != nil {
-			writeJSONError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		encoded, err := json.Marshal(ui)
-		if err != nil {
-			writeErr(w, err)
-			return
-		}
-		cur.UI = ui
-		changes["ui"] = string(encoded)
-	}
-	if err := c.store.SetSettings(r.Context(), changes); err != nil {
+	if err := c.store.SetSettings(r.Context(), map[string]string{"settings_json": string(encoded)}); err != nil {
 		writeErr(w, err)
 		return
 	}
 
 	c.mu.Lock()
-	previous := c.settings
 	c.settings = cur
 	c.notify.SetTTLMinutes(cur.NotifyTTLMinutes)
 	c.mu.Unlock()
@@ -333,7 +190,6 @@ func (c *Controller) handleUpdateSettings(w http.ResponseWriter, r *http.Request
 		c.pruneNodeUsage(r.Context(), cur.UsageRetentionHours)
 	}
 	if previous.ExternalGPUBusyPercent != cur.ExternalGPUBusyPercent {
-		// Refresh subscribers immediately, including paused and offline nodes.
 		if nodes, err := c.store.ListNodes(r.Context()); err == nil {
 			for _, node := range nodes {
 				if len(node.GPUSnapshot) > 0 {

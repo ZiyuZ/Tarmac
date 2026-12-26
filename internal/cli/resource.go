@@ -12,7 +12,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"sort"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -250,29 +249,6 @@ func (client *apiClient) runResource(action, base string, q url.Values, local st
 	case "projects", "ls":
 		var listing model.ResourceList
 		_, raw, err = client.doJSON(ctx, http.MethodGet, base+q.Encode(), nil, &listing)
-		if err == nil && action == "projects" {
-			// A project can consist entirely of references with no directory
-			// on the node. Leave path, size and modification time unset for it.
-			var refs struct {
-				Entries []model.ExternalResource `json:"entries"`
-			}
-			_, _, err = client.doJSON(ctx, http.MethodGet, strings.TrimSuffix(base, "?")+"/external", nil, &refs)
-			if err != nil {
-				return err
-			}
-			known := map[string]bool{}
-			for _, entry := range listing.Entries {
-				known[entry.Name] = true
-			}
-			for _, ref := range refs.Entries {
-				if ref.Project != "" && !known[ref.Project] {
-					known[ref.Project] = true
-					listing.Entries = append(listing.Entries, model.ResourceEntry{Name: ref.Project, IsDir: true})
-				}
-			}
-			sort.Slice(listing.Entries, func(i, j int) bool { return listing.Entries[i].Name < listing.Entries[j].Name })
-			raw, err = json.Marshal(listing)
-		}
 		if err == nil {
 			return writeResourceList(out, listing.Entries, raw,
 				func(e model.ResourceEntry) (string, string) { return e.Name, e.Path },
@@ -287,21 +263,6 @@ func (client *apiClient) runResource(action, base string, q url.Values, local st
 		}
 	case "rm":
 		result = "Removed"
-		parent, name := path.Split(remote)
-		q.Set("path", strings.TrimSuffix(parent, "/"))
-		var listing model.ResourceList
-		if _, _, err := client.doJSON(ctx, http.MethodGet, base+q.Encode(), nil, &listing); err != nil {
-			return err
-		}
-		for _, entry := range listing.Entries {
-			if entry.Name == name {
-				q.Set("token", entry.Token)
-				break
-			}
-		}
-		if q.Get("token") == "" {
-			return fmt.Errorf("no deletion token for %q", remote)
-		}
 		q.Set("path", remote)
 		_, raw, err = client.doJSON(ctx, http.MethodDelete, base+q.Encode(), nil, nil)
 	case "put":

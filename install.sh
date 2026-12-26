@@ -112,26 +112,22 @@ else
   curl -fsSL "$BIN_URL" -o "$TMP_BIN"
 fi
 
-# Verify SHA-256 checksum if checksums.txt and a sha256 tool are available.
-if curl -fsSL "$SUM_URL" -o "$TMP_SUM" 2>/dev/null; then
-  EXPECTED_SHA="$(awk -v f="$ASSET" '{gsub(/^\*/, "", $2); if ($2 == f) {print tolower($1); exit}}' "$TMP_SUM")"
-  if [ -n "$EXPECTED_SHA" ]; then
-    ACTUAL_SHA=""
-    if command -v sha256sum >/dev/null 2>&1; then
-      ACTUAL_SHA="$(sha256sum "$TMP_BIN" | awk '{print tolower($1)}')"
-    elif command -v shasum >/dev/null 2>&1; then
-      ACTUAL_SHA="$(shasum -a 256 "$TMP_BIN" | awk '{print tolower($1)}')"
-    fi
-    if [ -n "$ACTUAL_SHA" ]; then
-      if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
-        fail "SHA-256 mismatch for ${ASSET} (expected ${EXPECTED_SHA}, got ${ACTUAL_SHA})."
-      fi
-      ok "Verified SHA-256 ${C_DIM}($(printf '%s' "$ACTUAL_SHA" | cut -c1-12)...)${C_RESET}"
-    else
-      warn "Neither sha256sum nor shasum found; skipping checksum verification."
-    fi
-  fi
+# Verify SHA-256 checksum.
+curl -fsSL "$SUM_URL" -o "$TMP_SUM" || fail "Failed to fetch checksums from ${SUM_URL}."
+EXPECTED_SHA="$(awk -v f="$ASSET" '{gsub(/^\*/, "", $2); if ($2 == f) {print tolower($1); exit}}' "$TMP_SUM")"
+[ -n "$EXPECTED_SHA" ] || fail "Checksum for ${ASSET} not found in checksums.txt."
+ACTUAL_SHA=""
+if command -v sha256sum >/dev/null 2>&1; then
+  ACTUAL_SHA="$(sha256sum "$TMP_BIN" | awk '{print tolower($1)}')"
+elif command -v shasum >/dev/null 2>&1; then
+  ACTUAL_SHA="$(shasum -a 256 "$TMP_BIN" | awk '{print tolower($1)}')"
+else
+  fail "Neither sha256sum nor shasum found; cannot verify download integrity."
 fi
+if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+  fail "SHA-256 mismatch for ${ASSET} (expected ${EXPECTED_SHA}, got ${ACTUAL_SHA})."
+fi
+ok "Verified SHA-256 ${C_DIM}($(printf '%s' "$ACTUAL_SHA" | cut -c1-12)...)${C_RESET}"
 
 chmod +x "$TMP_BIN"
 mv "$TMP_BIN" "$DEST"

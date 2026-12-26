@@ -319,12 +319,15 @@ export function NodesView({ nodes, onRefresh, onOpenJob }: NodesViewProps) {
         )}
       </div>
 
-      <NodeModal
-        open={modalOpen}
-        editingNode={editingNode}
-        onClose={() => setModalOpen(false)}
-        onSaved={onRefresh}
-      />
+      {modalOpen && (
+        <NodeModal
+          key={editingNode?.id ?? 'new'}
+          open={modalOpen}
+          editingNode={editingNode}
+          onClose={() => setModalOpen(false)}
+          onSaved={onRefresh}
+        />
+      )}
     </div>
   );
 }

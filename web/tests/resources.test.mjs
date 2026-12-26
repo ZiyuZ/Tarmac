@@ -21,11 +21,10 @@ test('project index, project root and shared root are separate locations', () =>
   assert.equal(resourceExpression(shared()), '"$TARMAC_RESOURCES_DIR"');
 });
 
-test('paths and deletion tokens survive URL encoding without changing scope', () => {
+test('paths survive URL encoding without changing scope', () => {
   const file = 'data + 图片 #1&scope=shared.png';
-  const token = 'a+b/#&path=other';
-  assert.deepEqual(params(project('vision', 'images', file), { token }), {
-    scope: 'project', project: 'vision', path: 'images/' + file, token,
+  assert.deepEqual(params(project('vision', 'images', file)), {
+    scope: 'project', project: 'vision', path: 'images/' + file,
   });
   assert.deepEqual(params(shared(file), { download: '1' }), {
     scope: 'shared', path: file, download: '1',
@@ -99,8 +98,8 @@ test('references belong only to their own root, including a project named shared
   assert.deepEqual(refs(shared('nested')), []);
 });
 
-test('folders sort first and references never inherit managed file actions or tokens', () => {
-  const file = { name: 'Checkpoint', token: 'file-token', is_dir: false };
+test('folders sort first and references stay separate from managed files', () => {
+  const file = { name: 'Checkpoint', is_dir: false };
   const folder = { name: 'Models', is_dir: true };
   const rows = resourceRows(shared(), [file, folder], references);
   assert.deepEqual(rows, [

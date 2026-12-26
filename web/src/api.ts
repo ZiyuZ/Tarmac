@@ -136,25 +136,16 @@ export const api = {
     }),
   createResourceFolder: (location: ResourceLocation) =>
     request<{ ok: boolean }>(resourceURL(location, { mkdir: '1' }), { method: 'PUT' }),
-  deleteResource: (location: ResourceLocation, token: string) =>
-    request<{ ok: boolean }>(resourceURL(location, { token }), { method: 'DELETE' }),
+  deleteResource: (location: ResourceLocation) =>
+    request<{ ok: boolean }>(resourceURL(location), { method: 'DELETE' }),
 
   listExternal: (node: string, signal: AbortSignal) =>
     request<{ entries: ExternalResource[] }>(externalURL(node), { signal }),
   saveExternal: (node: string, entry: ExternalRegistration) =>
     request<{ ok: boolean }>(externalURL(node), { method: 'PUT', body: JSON.stringify(entry) }),
-  removeExternal: (node: string, { project, name, token }: ExternalResource) =>
+  removeExternal: (node: string, { project, name }: Pick<ExternalResource, 'project' | 'name'>) =>
     request<{ ok: boolean }>(externalURL(node), {
-      method: 'DELETE', body: JSON.stringify({ project, name, token }),
-    }),
-
-  previewSourceDeletion: (node: string, entry: ExternalResource) =>
-    request<{ source_token: string; is_dir: boolean }>(externalURL(node) + '/delete-preview', {
-      method: 'POST', body: JSON.stringify(entry),
-    }),
-  deleteSource: (node: string, entry: ExternalResource, sourceToken: string) =>
-    request<{ removed: boolean; is_dir: boolean }>(externalURL(node) + '?delete_source=1', {
-      method: 'DELETE', body: JSON.stringify({ ...entry, source_token: sourceToken }),
+      method: 'DELETE', body: JSON.stringify({ project, name }),
     }),
 
   // Batches
@@ -176,10 +167,10 @@ export const api = {
       body: JSON.stringify({ ids, dry_run: true }),
       signal,
     }),
-  purgeBatches: (tokens: Record<string, string>, force = false) =>
+  purgeBatches: (ids: string[]) =>
     request<PurgeResponse>('/api/batches/purge', {
       method: 'POST',
-      body: JSON.stringify({ ids: Object.keys(tokens), tokens, force, dry_run: false }),
+      body: JSON.stringify({ ids, dry_run: false }),
     }),
   archiveCompleted: (ids: string[]) =>
     request<{ archived: string[]; count: number }>('/api/batches/archive-completed', {
@@ -250,8 +241,12 @@ export const api = {
       body: JSON.stringify({ action, scope }),
     }),
   listJobAttempts: (id: string) => request<JobAttempt[]>(`/api/jobs/${encodeURIComponent(id)}/attempts`),
-  getJobLogs: (id: string, offset = 0, attempt?: number) =>
-    request<WorkerLogsResponse>(`/api/jobs/${encodeURIComponent(id)}/logs?offset=${offset}${attempt ? `&attempt=${attempt}` : ''}`),
+  getJobLogs: (id: string, offset = 0, attempt?: number, tail?: number) => {
+    const sp = new URLSearchParams({ offset: String(offset) });
+    if (attempt) sp.set('attempt', String(attempt));
+    if (tail && offset === 0) sp.set('tail', String(tail));
+    return request<WorkerLogsResponse>(`/api/jobs/${encodeURIComponent(id)}/logs?${sp}`);
+  },
   jobMetricHistoryUrl: (id: string) =>
     `/api/jobs/${encodeURIComponent(id)}/metrics?attempt=all&include_messages=1`,
   getJobMetrics: (

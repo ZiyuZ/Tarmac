@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import TypeVar
 from urllib.parse import urlsplit
 
-__version__ = "0.13.0"
+__version__ = "0.15.0"
 
 __all__ = [
     "Job",
@@ -57,13 +57,13 @@ def _optional_dir(name: str) -> Path | None:
     return Path(value) if value and value.strip() else None
 
 
-def _parse_nonneg_int(raw: str | None) -> int:
+def _parse_int(raw: str | None, default: int = 0) -> int:
     if raw is None or not raw.strip():
-        return 0
+        return default
     try:
         value = int(raw.strip())
     except ValueError:
-        return 0
+        return default
     return max(0, value)
 
 
@@ -104,20 +104,6 @@ def _path_map(raw: str, env_name: str) -> dict[str, Path]:
     return {name: Path(path) for name, path in paths.items()}
 
 
-def _resource_paths(raw: str) -> dict[str, Path]:
-    return _path_map(raw, "TARMAC_RESOURCES")
-
-
-def _parse_digits(raw: str | None) -> int:
-    if raw is None or not raw.strip():
-        return 6
-    try:
-        value = int(raw.strip())
-    except ValueError:
-        return 6
-    return max(0, value)
-
-
 def _parse_number(value: float) -> int | float | None:
     """Validate numeric type; return None for non-finite floats instead of raising."""
     if isinstance(value, (bool, str, bytes)):
@@ -150,14 +136,9 @@ def _config_default(value: object) -> object:
         return value.value
     if isinstance(value, (set, frozenset)):
         return list(value)
-    if isinstance(value, Decimal):
-        converted = float(value)
-        if not math.isfinite(converted):
-            raise ValueError("config values must be finite")
-        return converted
     if isinstance(value, numbers.Integral) and not isinstance(value, bool):
         return int(value)
-    if isinstance(value, numbers.Real) and not isinstance(value, bool):
+    if isinstance(value, (Decimal, numbers.Real)) and not isinstance(value, bool):
         converted = float(value)
         if not math.isfinite(converted):
             raise ValueError("config values must be finite")
@@ -333,7 +314,7 @@ class Runtime:
     def __init__(self) -> None:
         self.node_id = os.getenv("TARMAC_NODE_ID", "").strip()
         self.project = os.getenv("TARMAC_PROJECT", "").strip()
-        self.gpus = _parse_nonneg_int(os.getenv("TARMAC_GPUS"))
+        self.gpus = _parse_int(os.getenv("TARMAC_GPUS"))
         self.tmp_dir = _optional_dir("TARMAC_TMPDIR")
         self.enabled = bool(
             os.getenv("TARMAC_REPORT_URL", "").strip()
@@ -347,7 +328,7 @@ class Resources:
     def __init__(self) -> None:
         self.project_dir = _optional_dir("TARMAC_PROJECT_RESOURCES_DIR")
         self.shared_dir = _optional_dir("TARMAC_RESOURCES_DIR")
-        self._paths = _resource_paths(os.getenv("TARMAC_RESOURCES", ""))
+        self._paths = _path_map(os.getenv("TARMAC_RESOURCES", ""), "TARMAC_RESOURCES")
 
     def path(self, name: str) -> Path:
         """Look up an exact top-level resource name. Missing names raise KeyError."""
@@ -389,7 +370,7 @@ class Job:
         self.job_name = os.getenv("TARMAC_JOB_NAME", "")
         self.batch_id = os.getenv("TARMAC_BATCH_ID", "")
         self.execution_id = os.getenv("TARMAC_EXECUTION_ID", "")
-        self.attempt = _parse_nonneg_int(os.getenv("TARMAC_ATTEMPT"))
+        self.attempt = _parse_int(os.getenv("TARMAC_ATTEMPT"))
         self.output_dir = Path(os.getenv("TARMAC_OUTPUT_DIR") or ".")
         self.artifacts_dir = Path(
             os.getenv("TARMAC_ARTIFACTS_DIR") or self.output_dir / "artifacts"
@@ -398,7 +379,7 @@ class Job:
         self._url = os.getenv("TARMAC_REPORT_URL", "").strip()
         self.enabled = bool(self._url)
         self._report_digits = (
-            _parse_digits(os.getenv("TARMAC_REPORT_DIGITS")) if self.enabled else 0
+            _parse_int(os.getenv("TARMAC_REPORT_DIGITS"), 6) if self.enabled else 0
         )
         self._batch_enabled = os.getenv("TARMAC_REPORT_BATCH", "").strip() == "1"
         self._position = threading.local()

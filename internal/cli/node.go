@@ -75,7 +75,7 @@ Subcommands:
 		fs.StringVar(kind, "k", "ssh", "Shorthand for --kind")
 		workerURL := fs.String("url", "", "Direct worker URL (for --kind direct)")
 		token := fs.String("token", "", "Direct worker bearer token")
-		password := fs.String("password", "", "SSH or direct worker enrollment password")
+		password := fs.String("password", "", "Direct worker enrollment password")
 		rotateToken := fs.Bool("rotate-token", false, "Rotate token when enrolling with password")
 		host := fs.String("host", "", "SSH host")
 		user := fs.String("user", "", "SSH user")

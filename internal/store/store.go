@@ -17,6 +17,19 @@ type Store struct {
 	db *sql.DB
 }
 
+type querier interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+type executor interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+type scanner interface {
+	Scan(dest ...any) error
+}
+
 // Open opens (or creates) a SQLite database at dbPath, enables WAL mode,
 // foreign keys, busy_timeout=5000, and applies the schema.
 func Open(dbPath string) (*Store, error) {
@@ -36,32 +49,16 @@ func Open(dbPath string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}
-
-	// SQLite handles concurrent writers best with a single connection in Go's pool.
 	db.SetMaxOpenConns(1)
 
 	if err := db.Ping(); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("ping sqlite: %w", err)
 	}
-
-	pragmas := []string{
-		"PRAGMA journal_mode=WAL;",
-		"PRAGMA foreign_keys=ON;",
-		"PRAGMA busy_timeout=5000;",
-	}
-	for _, p := range pragmas {
-		if _, err := db.Exec(p); err != nil {
-			_ = db.Close()
-			return nil, fmt.Errorf("exec %s: %w", p, err)
-		}
-	}
-
 	if err := initOrValidateSchema(db, dbPath); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
-
 	return &Store{db: db}, nil
 }
 
@@ -75,7 +72,6 @@ func displayDBPath(dsn string) string {
 	return dsn
 }
 
-// Close closes the underlying SQLite database.
 func (s *Store) Close() error {
 	if s == nil || s.db == nil {
 		return nil
@@ -83,17 +79,7 @@ func (s *Store) Close() error {
 	return s.db.Close()
 }
 
-// DB returns the underlying *sql.DB for advanced queries or testing.
-func (s *Store) DB() *sql.DB {
-	return s.db
-}
-
-func boolToInt(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
-}
+func (s *Store) DB() *sql.DB { return s.db }
 
 func marshalJSONOrDefault(v any, def string) (string, error) {
 	if v == nil {
@@ -117,13 +103,8 @@ func isUniqueConstraintErr(err error) bool {
 	return strings.Contains(msg, "UNIQUE constraint failed") || strings.Contains(msg, "PRIMARY KEY constraint failed")
 }
 
-type scanner interface {
-	Scan(dest ...any) error
-}
-
 // --- Settings CRUD ---
 
-// GetSettings returns all key-value pairs stored in the settings table.
 func (s *Store) GetSettings(ctx context.Context) (map[string]string, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT key, value FROM settings`)
 	if err != nil {
@@ -142,7 +123,6 @@ func (s *Store) GetSettings(ctx context.Context) (map[string]string, error) {
 	return out, rows.Err()
 }
 
-// SetSettings upserts the provided key-value pairs into the settings table.
 func (s *Store) SetSettings(ctx context.Context, kv map[string]string) error {
 	if len(kv) == 0 {
 		return nil

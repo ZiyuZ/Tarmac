@@ -8,145 +8,73 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"sort"
 	"sync"
 	"time"
 
 	"github.com/ZiyuZ/Tarmac/internal/model"
-	"github.com/ZiyuZ/Tarmac/internal/purgefs"
+	"github.com/ZiyuZ/Tarmac/internal/safefs"
 	"github.com/ZiyuZ/Tarmac/internal/store"
 	"github.com/ZiyuZ/Tarmac/internal/syncer"
 )
 
-// Retain only the last completed scan per location, persisted in SQLite so
-// snapshots survive restarts. Readers can keep using the cached snapshot while
-// a refresh runs, even if that refresh is cancelled or fails.
-type storageCache struct {
-	mu      sync.Mutex
-	store   *store.Store
-	entries map[string]*storageEntry
+// scanGuard prevents concurrent storage scans on the same node and detects
+// config invalidations during an active scan. Snapshots live in SQLite only.
+type scanGuard struct {
+	mu       sync.Mutex
+	scanning map[string]uint64
+	gen      map[string]uint64
 }
 
-type storageEntry struct {
-	snapshot *model.StorageSnapshot
-	scanning bool
-	gen      uint64
-}
-
-type storageScanToken struct {
-	entry *storageEntry
-	gen   uint64
-}
-
-func (s *storageCache) attachStore(st *store.Store) {
-	if st == nil {
-		return
+func (g *scanGuard) begin(node string) (uint64, bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.scanning == nil {
+		g.scanning = make(map[string]uint64)
+		g.gen = make(map[string]uint64)
 	}
-	snaps, err := st.ListStorageSnapshots(context.Background())
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.store = st
+	if _, busy := g.scanning[node]; busy {
+		return 0, false
+	}
+	gen := g.gen[node]
+	g.scanning[node] = gen
+	return gen, true
+}
+
+func (g *scanGuard) finish(node string, startGen uint64) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.scanning, node)
+	return g.gen[node] == startGen
+}
+
+func (g *scanGuard) bump(node string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.gen == nil {
+		g.gen = make(map[string]uint64)
+	}
+	g.gen[node]++
+}
+
+func (c *Controller) invalidateStorage(node string) {
+	c.scans.bump(node)
+	_ = c.store.DeleteStorageSnapshot(context.Background(), node)
+}
+
+func (c *Controller) markStorageStale(node string) {
+	c.scans.bump(node)
+	_ = c.store.MarkStorageSnapshotStale(context.Background(), node)
+}
+
+func (c *Controller) forgetStorageBatch(ctx context.Context, batchID string) {
+	snaps, err := c.store.ListStorageSnapshots(ctx)
 	if err != nil {
 		return
 	}
-	if s.entries == nil {
-		s.entries = make(map[string]*storageEntry, len(snaps))
-	}
 	for _, snap := range snaps {
-		if _, exists := s.entries[snap.Node]; !exists {
-			s.entries[snap.Node] = &storageEntry{snapshot: snap}
-		}
-	}
-}
-
-func (s *storageCache) invalidate(node string) {
-	s.mu.Lock()
-	delete(s.entries, node)
-	st := s.store
-	s.mu.Unlock()
-	if st != nil {
-		_ = st.DeleteStorageSnapshot(context.Background(), node)
-	}
-}
-
-func (s *storageCache) markStale(node string) {
-	s.mu.Lock()
-	entry := s.entries[node]
-	if entry != nil {
-		entry.gen++
-		if entry.snapshot != nil && !entry.snapshot.Stale {
-			cp := *entry.snapshot
-			cp.Stale = true
-			entry.snapshot = &cp
-		}
-	}
-	st := s.store
-	s.mu.Unlock()
-	if st != nil {
-		_ = st.MarkStorageSnapshotStale(context.Background(), node)
-	}
-}
-
-func (s *storageCache) begin(node string) *storageScanToken {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.entries == nil {
-		s.entries = make(map[string]*storageEntry)
-	}
-	entry := s.entries[node]
-	if entry == nil {
-		entry = &storageEntry{}
-		s.entries[node] = entry
-	}
-	if entry.scanning {
-		return nil
-	}
-	entry.scanning = true
-	return &storageScanToken{entry: entry, gen: entry.gen}
-}
-
-func (s *storageCache) finish(node string, token *storageScanToken, snapshot *model.StorageSnapshot) bool {
-	s.mu.Lock()
-	entry := s.entries[node]
-	if token == nil || entry != token.entry || entry.gen != token.gen {
-		if token != nil && entry == token.entry {
-			entry.scanning = false
-		}
-		s.mu.Unlock()
-		return false
-	}
-	entry.scanning = false
-	var toPersist *model.StorageSnapshot
-	if snapshot != nil {
-		snapshot.Stale = false
-		entry.snapshot = snapshot
-		toPersist = snapshot
-	} else if entry.snapshot == nil {
-		delete(s.entries, node)
-	}
-	st := s.store
-	s.mu.Unlock()
-	if st != nil && toPersist != nil {
-		_ = st.SaveStorageSnapshot(context.Background(), toPersist)
-	}
-	return true
-}
-
-// Remove jobs belonging to a purged batch from cached snapshots and mark those
-// snapshots stale without discarding unaffected job and resource measurements.
-func (s *storageCache) forgetBatch(id string) {
-	s.mu.Lock()
-	var updated []*model.StorageSnapshot
-	for _, entry := range s.entries {
-		if entry.scanning {
-			entry.gen++
-		}
-		if entry.snapshot == nil {
-			continue
-		}
 		matched := false
-		for _, job := range entry.snapshot.Jobs {
-			if job.BatchID == id {
+		for _, job := range snap.Jobs {
+			if job.BatchID == batchID {
 				matched = true
 				break
 			}
@@ -154,54 +82,49 @@ func (s *storageCache) forgetBatch(id string) {
 		if !matched {
 			continue
 		}
-		filtered := make([]model.StorageJob, 0, len(entry.snapshot.Jobs))
-		for _, job := range entry.snapshot.Jobs {
-			if job.BatchID != id {
+		c.scans.bump(snap.Node)
+		filtered := make([]model.StorageJob, 0, len(snap.Jobs))
+		for _, job := range snap.Jobs {
+			if job.BatchID != batchID {
 				filtered = append(filtered, job)
 			}
 		}
-		cp := *entry.snapshot
-		cp.Jobs = filtered
-		cp.Stale = true
-		entry.snapshot = &cp
-		updated = append(updated, &cp)
-	}
-	st := s.store
-	s.mu.Unlock()
-	if st != nil {
-		for _, snap := range updated {
-			_ = st.SaveStorageSnapshot(context.Background(), snap)
-		}
+		snap.Jobs = filtered
+		snap.Stale = true
+		_ = c.store.SaveStorageSnapshot(ctx, snap)
 	}
 }
 
 func (c *Controller) handleStorageSnapshots(w http.ResponseWriter, r *http.Request) {
-	snapshots := []*model.StorageSnapshot{}
-	q := r.URL.Query()
-	c.storage.mu.Lock()
-	for node, entry := range c.storage.entries {
-		if entry.snapshot != nil && (!q.Has("node") || q.Get("node") == node) {
-			snapshots = append(snapshots, entry.snapshot)
-		}
+	all, err := c.store.ListStorageSnapshots(r.Context())
+	if err != nil {
+		writeErr(w, err)
+		return
 	}
-	c.storage.mu.Unlock()
-	// Job and batch details need only the matching rows, never a rescan.
-	if job, batch := q.Get("job"), q.Get("batch"); job != "" || batch != "" {
-		matches := []*model.StorageSnapshot{}
-		for _, source := range snapshots {
+	q := r.URL.Query()
+	snapshots := make([]*model.StorageSnapshot, 0, len(all))
+	for _, snap := range all {
+		if q.Has("node") && q.Get("node") != snap.Node {
+			continue
+		}
+		if job, batch := q.Get("job"), q.Get("batch"); job != "" || batch != "" {
 			rows := []model.StorageJob{}
-			for _, row := range source.Jobs {
+			for _, row := range snap.Jobs {
 				if (job == "" || row.JobID == job) && (batch == "" || row.BatchID == batch) {
 					rows = append(rows, row)
 				}
 			}
-			if len(rows) > 0 {
-				matches = append(matches, &model.StorageSnapshot{Node: source.Node, ScannedAt: source.ScannedAt, Stale: source.Stale, Jobs: rows, Resources: []model.StorageResource{}})
+			if len(rows) == 0 {
+				continue
 			}
+			snapshots = append(snapshots, &model.StorageSnapshot{
+				Node: snap.Node, ScannedAt: snap.ScannedAt, Stale: snap.Stale,
+				Jobs: rows, Resources: []model.StorageResource{},
+			})
+			continue
 		}
-		snapshots = matches
+		snapshots = append(snapshots, snap)
 	}
-	sort.Slice(snapshots, func(i, j int) bool { return snapshots[i].Node < snapshots[j].Node })
 	writeJSON(w, http.StatusOK, map[string]any{"snapshots": snapshots})
 }
 
@@ -217,8 +140,8 @@ func (c *Controller) handleStorageScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := *request.Node
-	entry := c.storage.begin(id)
-	if entry == nil {
+	gen, ok := c.scans.begin(id)
+	if !ok {
 		writeJSONError(w, http.StatusConflict, "another storage scan is already running")
 		return
 	}
@@ -228,7 +151,7 @@ func (c *Controller) handleStorageScan(w http.ResponseWriter, r *http.Request) {
 	if ctx.Err() != nil {
 		result, err = nil, ctx.Err()
 	}
-	if !c.storage.finish(id, entry, result) {
+	if !c.scans.finish(id, gen) {
 		writeJSONError(w, http.StatusConflict, "storage configuration changed during scan")
 		return
 	}
@@ -236,6 +159,8 @@ func (c *Controller) handleStorageScan(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	result.Stale = false
+	_ = c.store.SaveStorageSnapshot(r.Context(), result)
 	writeJSON(w, http.StatusOK, result)
 }
 
@@ -299,11 +224,11 @@ func (c *Controller) scanControllerFiles(ctx context.Context, result *model.Stor
 			row.Error = "invalid storage identity"
 			continue
 		}
-		measure := func(path string) int64 {
-			info, err := purgefs.Inspect(root, path)
+		measure := func(p string) int64 {
+			info, err := safefs.Inspect(root, p)
 			var size int64
 			if err == nil && info != nil {
-				size, err = purgefs.Size(ctx, root, path)
+				size, err = safefs.Size(ctx, root, p)
 			}
 			if err != nil && row.Error == "" {
 				row.Error = err.Error()
@@ -312,8 +237,8 @@ func (c *Controller) scanControllerFiles(ctx context.Context, result *model.Stor
 		}
 		row.ArtifactsBytes = measure(filepath.Join("artifacts", row.BatchID, row.JobID))
 		row.LogsBytes = measure(filepath.Join("logs", row.JobID+".log"))
-		for _, path := range attempts[row.JobID] {
-			row.LogsBytes += measure(path)
+		for _, p := range attempts[row.JobID] {
+			row.LogsBytes += measure(p)
 		}
 		row.Bytes = row.ArtifactsBytes + row.LogsBytes
 	}
@@ -328,11 +253,8 @@ func (c *Controller) scanNodeFiles(ctx context.Context, node *model.Node, jobs [
 	if c.transport.Draining(node.ID) {
 		return errWorkerUpgrading
 	}
-	status, err := client.Status(ctx)
-	if err != nil {
-		return err
-	}
-	req := model.WorkerStorageRequest{StorageID: status.StorageID, ResourceRoot: node.ResourceRoot}
+	req := model.WorkerStorageRequest{ResourceRoot: node.ResourceRoot}
+	var err error
 	if result.ExternalScanned {
 		req.External, err = c.store.ListExternalResources(ctx, node.ID, nil)
 		if err != nil {
@@ -340,8 +262,8 @@ func (c *Controller) scanNodeFiles(ctx context.Context, node *model.Node, jobs [
 		}
 	}
 	for _, j := range jobs {
-		for _, o := range j.Outputs {
-			req.Outputs = append(req.Outputs, model.StorageTarget{JobID: j.ID, BatchID: j.BatchID, JobName: j.Name, StorageID: o.StorageID, OutputDir: o.OutputDir, ExecutionIDs: o.ExecutionIDs})
+		for _, dir := range j.Outputs {
+			req.Outputs = append(req.Outputs, model.StorageTarget{JobID: j.ID, BatchID: j.BatchID, JobName: j.Name, OutputDir: dir})
 		}
 	}
 	report, err := client.ScanStorage(ctx, req)
@@ -352,11 +274,6 @@ func (c *Controller) scanNodeFiles(ctx context.Context, node *model.Node, jobs [
 		row := &result.Jobs[i]
 		if measured, ok := report.Outputs[row.JobID]; ok {
 			row.StorageSize = measured
-			if jobs[i].IncompleteHistory && row.Error == "" {
-				row.Error = "incomplete attempt history"
-			}
-		} else {
-			row.Error = "missing output measurement"
 		}
 	}
 	result.Resources = append(result.Resources, report.Resources...)

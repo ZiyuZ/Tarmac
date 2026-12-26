@@ -220,6 +220,15 @@ func (c *Controller) handleGetJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.attachQueueReasons(job)
+	if r.URL.Query().Get("compact") == "1" {
+		type compactJob struct {
+			*model.Job
+			Command any `json:"command,omitempty"`
+			Env     any `json:"env,omitempty"`
+		}
+		writeJSON(w, http.StatusOK, compactJob{Job: job})
+		return
+	}
 	writeJSON(w, http.StatusOK, job)
 }
 

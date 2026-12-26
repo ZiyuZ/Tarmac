@@ -6,10 +6,8 @@ import (
 
 	"github.com/ZiyuZ/Tarmac/internal/gpu"
 	"github.com/ZiyuZ/Tarmac/internal/model"
-	"github.com/ZiyuZ/Tarmac/internal/notify"
 )
 
-// Sampling and idle event throttling share the connection lifetime.
 type nodeTelemetry struct {
 	sampledAt, publishedAt int64
 	state                  string
@@ -46,8 +44,8 @@ func (c *Controller) reconcileNode(ctx context.Context, node *model.Node) {
 		return
 	}
 	nc.Unlock()
+
 	status, err := client.Status(ctx)
-	// Stop or edit can race an in-flight poll. Ignore stale replies.
 	if !nc.TryLock() {
 		return
 	}
@@ -61,8 +59,6 @@ func (c *Controller) reconcileNode(ctx context.Context, node *model.Node) {
 			return
 		}
 		if node.AutoConnect {
-			// A surviving client does not imply its worker survived. Drop only
-			// the transport and reconnect through the normal health handshake.
 			c.transport.StopNode(node.ID, false)
 			nc.retryLater()
 			c.clearNodeStatus(node.ID, nc)
@@ -75,9 +71,7 @@ func (c *Controller) reconcileNode(ctx context.Context, node *model.Node) {
 		return
 	}
 
-	// An empty poll after all acknowledgements is the safe point to
-	// reconnect and replace a compatible worker with the new build.
-	if c.transport.Draining(node.ID) && len(status.Running)+len(status.Queued)+len(status.Completed) == 0 {
+	if c.transport.Draining(node.ID) && len(status.Running)+len(status.Completed) == 0 {
 		c.transport.StopNode(node.ID, false)
 		c.clearNodeStatus(node.ID, nc)
 		c.restoreNode(ctx, node.ID, nc)
@@ -98,16 +92,19 @@ func (c *Controller) reconcileNode(ctx context.Context, node *model.Node) {
 	node.DiskTotalGB = status.DiskTotalGB
 	node.OSInfo = status.OSInfo
 	node.Hostname = status.Hostname
-	_ = c.store.UpdateNodeTelemetry(ctx, node)
 
 	stateKey := fmt.Sprintf("%s|%d|%d|%s", node.Status, len(status.Running), len(status.Completed), node.GPUProbeError)
 
 	c.mu.Lock()
-	reconnected := c.nodeStatuses[node.ID] == nil
 	c.nodeStatuses[node.ID] = status
 	sampleInterval := int64(c.settings.UsageSampleIntervalSec)
 	c.mu.Unlock()
+
 	shouldSample, shouldPublish := nc.telemetry.due(now, sampleInterval, stateKey)
+	if shouldPublish {
+		// Persist telemetry on state transitions and 5s heartbeats instead of every 500ms tick.
+		_ = c.store.UpdateNodeTelemetry(ctx, node)
+	}
 	if shouldSample {
 		var utilSum float64
 		var vramUsed, vramTotal int
@@ -131,33 +128,23 @@ func (c *Controller) reconcileNode(ctx context.Context, node *model.Node) {
 			CreatedAt:   now,
 		})
 	}
-
 	if shouldPublish {
 		c.publishTelemetry(ctx, node.ID)
 	}
 	nc.Unlock()
 
-	activeExecs := make(map[string]struct{}, len(status.Running)+len(status.Queued)+len(status.Completed))
+	activeExecs := make(map[string]struct{}, len(status.Running)+len(status.Completed))
 	for _, exec := range status.Running {
 		activeExecs[exec.ExecutionID] = struct{}{}
 		c.reconcileRunningExec(ctx, client, exec, offset)
 	}
-	for _, exec := range status.Queued {
-		activeExecs[exec.ExecutionID] = struct{}{}
-	}
-	completionCtx := ctx
-	if reconnected {
-		completionCtx = notify.FromReconnectedWorker(ctx)
-	}
 	for _, exec := range status.Completed {
 		activeExecs[exec.ExecutionID] = struct{}{}
-		c.reconcileCompletedExec(completionCtx, client, exec, offset)
+		c.reconcileCompletedExec(ctx, client, exec, offset)
 	}
-	c.reconcileOrphanedJobs(completionCtx, node.ID, activeExecs)
+	c.reconcileOrphanedJobs(ctx, node.ID, activeExecs)
 }
 
-// The poll may predate a pause or edit. Publish the persisted telemetry
-// together with the current configuration while the connection is locked.
 func (c *Controller) publishTelemetry(ctx context.Context, id string) {
 	if current, err := c.store.GetNode(ctx, id); err == nil {
 		c.publishNode(current)
@@ -171,7 +158,7 @@ func (c *Controller) publishNode(node *model.Node) {
 	c.events.Publish("node_updated", &snapshot)
 }
 
-// Probe metadata is transient, like the live worker status.
+// Overlay live in-memory telemetry onto a persisted node row.
 func (c *Controller) decorateNode(node *model.Node) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -182,6 +169,12 @@ func (c *Controller) decorateNode(node *model.Node) {
 		node.GPUProbeError = gpuProbeProblem(st)
 	}
 	if st != nil && node.Status == model.NodeStatusOnline {
+		node.GPUSnapshot = append([]model.GPUInfo(nil), st.GPUs...)
+		node.CPUPercent = st.CPUPercent
+		node.MemUsedMB = st.MemUsedMB
+		node.MemTotalMB = st.MemTotalMB
+		node.DiskFreeGB = st.DiskFreeGB
+		node.DiskTotalGB = st.DiskTotalGB
 		offset := workerOffset(node.LastSeenAt - st.WorkerTime)
 		node.GPUSampledAt = offset.at(st.GPUSampledAt)
 		for _, exec := range st.Running {
@@ -196,8 +189,6 @@ func (c *Controller) decorateNode(node *model.Node) {
 	applyGPUThreshold(node, c.settings)
 }
 
-// Persist raw telemetry. Derive eligibility when rendering or scheduling so
-// settings changes take effect without waiting for another GPU sample.
 func applyGPUThreshold(node *model.Node, settings model.Settings) {
 	for i := range node.GPUSnapshot {
 		gpu.ApplyVRAMLimit(&node.GPUSnapshot[i], settings.ExternalGPUBusyPercent)

@@ -3,8 +3,6 @@ package worker
 import (
 	"archive/tar"
 	"compress/gzip"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/ZiyuZ/Tarmac/internal/model"
+	"github.com/ZiyuZ/Tarmac/internal/safefs"
 )
 
 const syncedFilesManifest = ".tarmac/synced-files.json"
@@ -168,8 +167,6 @@ func saveSyncedFilesManifest(destDir string, tracked map[string]bool) error {
 	return os.WriteFile(p, data, 0o644)
 }
 
-const syncDeleteManifestName = "__tarmac_delete__.json"
-
 func (s *Server) handleSyncPlan(w http.ResponseWriter, r *http.Request) {
 	var req model.SyncPlanRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -243,7 +240,7 @@ func (s *Server) handleSyncPlan(w http.ResponseWriter, r *http.Request) {
 			needUpload = append(needUpload, rel)
 			continue
 		}
-		sum, err := fileSHA256Hex(filepath.Join(destDir, filepath.FromSlash(rel)))
+		sum, err := safefs.FileSHA256Hex(filepath.Join(destDir, filepath.FromSlash(rel)))
 		if err != nil || sum != f.SHA256 {
 			needUpload = append(needUpload, rel)
 		}
@@ -301,7 +298,7 @@ func (s *Server) handleSyncApply(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		if hdr.Name == syncDeleteManifestName {
+		if hdr.Name == model.SyncDeleteManifestName {
 			var toDelete []string
 			if err := json.NewDecoder(tr).Decode(&toDelete); err != nil {
 				writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid delete manifest: %v", err))
@@ -402,17 +399,4 @@ func pruneEmptyParents(dir, stopAt string) {
 		}
 		dir = filepath.Dir(cur)
 	}
-}
-
-func fileSHA256Hex(path string) (string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
 }

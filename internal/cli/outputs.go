@@ -10,9 +10,9 @@ import (
 	"path/filepath"
 	"strconv"
 
-	"github.com/ZiyuZ/Tarmac/internal/artifacts"
 	"github.com/ZiyuZ/Tarmac/internal/logpage"
 	"github.com/ZiyuZ/Tarmac/internal/model"
+	"github.com/ZiyuZ/Tarmac/internal/safefs"
 )
 
 func cmdLogs(args []string, stdout, stderr io.Writer) error {
@@ -126,7 +126,7 @@ func cmdPull(args []string, stdout, stderr io.Writer) error {
 		return nil
 	}
 
-	var list artifacts.ListFunc = func(dir string) (*model.WorkerFilesListResponse, error) {
+	var list safefs.ListFunc = func(dir string) (*model.WorkerFilesListResponse, error) {
 		var result model.WorkerFilesListResponse
 		endpoint := "/api/jobs/" + url.PathEscape(jobID) + "/files?path=" + url.QueryEscape(dir)
 		_, _, err := client.doJSON(ctx, http.MethodGet, endpoint, nil, &result)
@@ -141,7 +141,7 @@ func cmdPull(args []string, stdout, stderr io.Writer) error {
 		list = nil
 	}
 	count := 0
-	err = artifacts.Walk(files.Entries, list, func(rel string, entry model.WorkerFileEntry) error {
+	err = safefs.WalkArtifacts(files.Entries, list, func(rel string, entry model.WorkerFileEntry) error {
 		if err := client.downloadToFile(ctx, jobID, entry.Path, *dest, rel); err != nil {
 			return err
 		}

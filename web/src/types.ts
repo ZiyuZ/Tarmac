@@ -1,5 +1,4 @@
 export type NodeKind = 'local' | 'ssh' | 'direct';
-export type AuthMode = 'key' | 'password';
 export type NodeStatus = 'online' | 'offline' | 'starting' | 'error';
 
 export type JobStatus =
@@ -48,7 +47,6 @@ export interface Node {
   ssh_host?: string;
   ssh_user?: string;
   ssh_port: number;
-  auth_mode: AuthMode;
   work_root: string;
   resource_root?: string;
   data_dir: string;
@@ -99,7 +97,6 @@ export interface NodePayload {
   ssh_host?: string;
   ssh_user?: string;
   ssh_port?: number;
-  auth_mode?: AuthMode;
   password?: string;
   work_root?: string;
   resource_root?: string;
@@ -114,12 +111,9 @@ export interface NodePayload {
 }
 
 export interface PurgeResult {
-  force_token?: string;
-  history_gaps?: { job_id: string; name: string; attempts: number; recorded: number }[];
   id: string;
   status: 'preview' | 'deleted' | 'pending' | 'blocked';
   bytes: number;
-  token?: string;
   error?: string;
 }
 
@@ -141,7 +135,6 @@ export interface Batch {
   notify_on: NotifyPolicy;
   notifier_ref?: string;
   notify_debounce_sec: number;
-  summary_cursor_at: number;
   archived: boolean;
   created_at: number;
   updated_at: number;
@@ -405,36 +398,12 @@ export interface SavedFilter {
   search: string;
 }
 
-export const palettes = {
-  default: { light: 'paper', dark: 'slate' },
-  tokyo: { light: 'tokyo-day', dark: 'tokyo-night' },
-  one: { light: 'one-light', dark: 'one-dark' },
-} as const;
-
-export interface UISettings {
-  theme: 'light' | 'dark';
-  palette: keyof typeof palettes;
-  lang: 'auto' | 'en' | 'zh-CN';
-  metricsView: 'chart' | 'table';
-  metricsTransposed: boolean;
-  comparisonTransposed: boolean;
-  layout: 'auto' | 'overlay' | 'split';
-  metricDecimals: number;
-  emaEnabled: boolean;
-  emaAlpha: number;
-  sort: { key: string; ascending: boolean };
-  projects: Record<string, MetricFocusPrefs>;
-  filters: SavedFilter[];
-}
-
-export type SettingsPatch = Partial<Omit<SystemSettings, 'ui' | 'vram_guard'>> & {
-  ui?: Partial<UISettings>;
+export type SettingsPatch = Partial<Omit<SystemSettings, 'vram_guard'>> & {
   vram_guard?: Partial<SystemSettings['vram_guard']>;
 };
 
 export interface SystemSettings {
   report_significant_digits: number;
-  ui: UISettings;
   usage_sample_interval_sec: number;
   usage_retention_hours: number;
   auto_purge_days: 0 | 7 | 30 | 90;

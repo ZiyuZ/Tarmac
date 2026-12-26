@@ -35,7 +35,7 @@ func releaseLockFile(f *os.File) {
 
 func buildSubprocessCmd(command []string) *exec.Cmd {
 	if len(command) == 1 {
-		return exec.Command("powershell.exe", "-NoProfile", "-Command", command[0])
+		return exec.Command("cmd.exe", "/c", command[0])
 	}
 	return exec.Command(command[0], command[1:]...)
 }

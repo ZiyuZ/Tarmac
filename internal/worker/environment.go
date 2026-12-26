@@ -113,6 +113,9 @@ func collectWritableDirs(req model.WorkerExecRequest, tmpDir, runtimeCacheDir st
 			continue
 		}
 		clean := filepath.Clean(d)
+		if resolved, err := filepath.EvalSymlinks(clean); err == nil {
+			clean = resolved
+		}
 		if _, ok := seen[clean]; ok {
 			continue
 		}

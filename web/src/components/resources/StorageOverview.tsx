@@ -2,7 +2,6 @@ import { useMemo, useState } from 'react';
 import { HardDrive, LoaderCircle, RefreshCw, ScanLine, TriangleAlert } from 'lucide-react';
 import { interpolate, useI18n } from '../../i18n';
 import { formatStorage, storageIssue, storageSummary } from '../../storage';
-import type { TreemapNode, TreemapScope } from '../../treemap';
 import type { Node } from '../../types';
 import { formatBytes } from '../../utils';
 import { Alert } from '../ui/alert';
@@ -12,7 +11,6 @@ import { Card } from '../ui/card';
 import { Switch } from '../ui/switch';
 import { Tabs, TabsList, TabsTrigger } from '../ui/tabs';
 import { StorageDetails, type DetailsMode, type ResourceDetailsScope } from './StorageDetails';
-import { StorageTreemap } from './StorageTreemap';
 import type { NodeStorageState } from './useNodeStorage';
 
 interface Props {
@@ -27,8 +25,6 @@ export function StorageOverview({ node, storage, onOpenJob, onOpenResource }: Pr
   const s = t.storage;
   const { snapshot, scanning, failure, available, canExternal, includeExternal, setIncludeExternal, toggleScan } = storage;
 
-  const [treemapScope, setTreemapScope] = useState<TreemapScope>('managed');
-  const [treemapPath, setTreemapPath] = useState<string[]>([]);
   const [detailsMode, setDetailsMode] = useState<DetailsMode>('outputs');
   const [resourceScope, setResourceScope] = useState<ResourceDetailsScope>('project');
 
@@ -47,35 +43,14 @@ export function StorageOverview({ node, storage, onOpenJob, onOpenResource }: Pr
   function focusCategory(key: 'jobs' | 'project' | 'shared' | 'external') {
     if (key === 'jobs') {
       setDetailsMode('outputs');
-      setTreemapScope('outputs');
-      setTreemapPath([]);
       return;
     }
     setDetailsMode('resources');
     setResourceScope(key);
-    if (key === 'external') {
-      if (snapshot?.external_scanned) {
-        setTreemapScope('external');
-        setTreemapPath([]);
-      }
-      return;
-    }
-    setTreemapScope('resources');
-    setTreemapPath([key === 'project' ? 'res/project' : 'res/shared']);
-  }
-
-  function handleTreemapFocus(target: TreemapNode) {
-    if (target.section === 'outputs') {
-      setDetailsMode('outputs');
-    } else if (target.section === 'resources') {
-      setDetailsMode('resources');
-      if (target.resourceScope) setResourceScope(target.resourceScope);
-    }
   }
 
   return (
     <div className="space-y-3">
-      {/* Top Total Storage Summary Card */}
       <Card className="space-y-3 px-4 py-3" aria-label={s.title}>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 space-y-1">
@@ -166,31 +141,6 @@ export function StorageOverview({ node, storage, onOpenJob, onOpenResource }: Pr
         )}
       </Card>
 
-      {/* WizTree-style Interactive Treemap Panel */}
-      {snapshot && (
-        <Card className="px-4 py-3">
-          <StorageTreemap
-            snapshot={snapshot}
-            scope={treemapScope}
-            onScopeChange={(next) => {
-              setTreemapScope(next);
-              if (next === 'outputs') setDetailsMode('outputs');
-              else if (next === 'resources') setDetailsMode('resources');
-              else if (next === 'external') {
-                setDetailsMode('resources');
-                setResourceScope('external');
-              }
-            }}
-            path={treemapPath}
-            onPathChange={setTreemapPath}
-            onFocusNode={handleTreemapFocus}
-            onOpenJob={onOpenJob}
-            onOpenResource={onOpenResource}
-          />
-        </Card>
-      )}
-
-      {/* Separated Outputs vs Resources Detail Tree */}
       {snapshot && (
         <div className="space-y-2.5">
           {snapshot.node && (

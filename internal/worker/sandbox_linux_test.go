@@ -71,7 +71,6 @@ func TestLandlockRestrictWrites(t *testing.T) {
 	}, "\n")
 
 	execReq := model.WorkerExecRequest{
-		StorageID:      srv.storageID(""),
 		ExecutionID:    "exec-sandbox-1",
 		JobID:          "job-sandbox-1",
 		BatchID:        "batch-sandbox",
@@ -120,7 +119,6 @@ func TestLandlockRestrictWrites(t *testing.T) {
 	// Verify RestrictWrites=false still allows writing to WorkDir.
 	unrestrictedFile := filepath.Join(workDir, "unrestricted.txt")
 	execReq2 := model.WorkerExecRequest{
-		StorageID:      srv.storageID(""),
 		ExecutionID:    "exec-sandbox-2",
 		JobID:          "job-sandbox-2",
 		BatchID:        "batch-sandbox",
@@ -173,7 +171,6 @@ func TestLandlockBlocksEscapesAndCustomPath(t *testing.T) {
 	}, "\n")
 
 	execReq := model.WorkerExecRequest{
-		StorageID:      srv.storageID(""),
 		ExecutionID:    "exec-escape-1",
 		JobID:          "job-escape-1",
 		BatchID:        "batch-escape",
@@ -213,7 +210,6 @@ func TestLandlockBlocksEscapesAndCustomPath(t *testing.T) {
 
 	// Verify a failing blocked write sets WriteRestricted=true on the worker summary.
 	failReq := model.WorkerExecRequest{
-		StorageID:      srv.storageID(""),
 		ExecutionID:    "exec-escape-fail",
 		JobID:          "job-escape-fail",
 		BatchID:        "batch-escape",

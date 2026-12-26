@@ -7,8 +7,6 @@ import (
 	"io"
 	"runtime/debug"
 	"strings"
-
-	"github.com/ZiyuZ/Tarmac/internal/transport"
 )
 
 // Version is set at build time via -ldflags "-X github.com/ZiyuZ/Tarmac/internal/cli.Version=vX.Y.Z".
@@ -89,7 +87,7 @@ parsedGlobal:
 
 	sub := args[0]
 	rest := args[1:]
-	if globalAddr != "" && sub != "server" && sub != "worker" && sub != "service" && sub != "__askpass" && sub != "update" && sub != "skill" && sub != "python" && sub != "-h" && sub != "--help" && sub != "help" && sub != "version" && sub != "--version" && sub != "-v" {
+	if globalAddr != "" && sub != "server" && sub != "worker" && sub != "service" && sub != "update" && sub != "skill" && sub != "python" && sub != "-h" && sub != "--help" && sub != "help" && sub != "version" && sub != "--version" && sub != "-v" {
 		if sub == "node" || sub == "resource" || sub == "notifier" {
 			if len(rest) >= 1 && rest[0] != "-h" && rest[0] != "--help" && rest[0] != "help" {
 				rest = append([]string{rest[0], "--address", globalAddr}, rest[1:]...)
@@ -105,8 +103,6 @@ parsedGlobal:
 		err = cmdServer(rest, stdout, stderr)
 	case "worker":
 		err = cmdWorker(rest, stdout, stderr)
-	case "__askpass":
-		err = transport.RunAskpass(stdout)
 	case "run":
 		err = cmdRun(rest, stdout, stderr)
 	case "submit":
@@ -131,12 +127,8 @@ parsedGlobal:
 		err = cmdPull(rest, stdout, stderr)
 	case "cancel":
 		err = cmdCancel(rest, stdout, stderr)
-	case "requeue":
-		err = cmdRequeue(rest, stdout, stderr)
-	case "restart":
-		err = cmdRestart(rest, stdout, stderr)
-	case "retry":
-		err = cmdRetry(rest, stdout, stderr)
+	case "requeue", "restart", "retry":
+		err = cmdJobAction(sub, rest, stdout, stderr)
 	case "reorder":
 		err = cmdReorder(rest, stdout, stderr)
 	case "pause", "resume", "archive", "unarchive":
@@ -205,7 +197,7 @@ Commands:
   status     Summarize the cluster or check one job or batch
   show       Show details for a job or batch
   edit       Edit a pending or failed job, or change batch settings (--batch)
-  settings   Show controller settings or change the default retry limit
+  settings   Show or update controller settings
   history    Show job configuration revisions and their attempts
   result     Summarize a job or batch, including config, metrics and artifacts
   compare    Compare a batch or multiple jobs against a baseline

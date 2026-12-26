@@ -63,8 +63,6 @@ func (c *Controller) schedule(ctx context.Context, loop *nodeLoop) {
 		return nodes[i].ID < nodes[j].ID
 	})
 
-	// Schedule restarting jobs ahead of the normal queue, and defer yielded
-	// (requeued) jobs behind other queued jobs of the same or higher priority.
 	queued, restartMap := c.orderQueuedForSchedule(queued)
 
 	reasons := make(map[string][]model.QueueReason)
@@ -89,19 +87,11 @@ func (c *Controller) schedule(ctx context.Context, loop *nodeLoop) {
 			continue
 		}
 
-		candidateNodes := nodes
-		if isRestart && pr.preferredNode != "" {
-			candidateNodes = preferNode(nodes, pr.preferredNode)
-		}
-		plan, why := c.matchAvailable(job, candidateNodes, held, loop)
+		plan, why := c.matchAvailable(job, nodes, held, loop)
 		if plan == nil {
 			reasons[job.ID] = why
-			if isRestart {
-				c.holdRestartSlot(pr, nodes, held)
-			}
 			continue
 		}
-
 		if loop != nil && loop.full() {
 			reasons[job.ID] = []model.QueueReason{{Code: "worker", Node: plan.node.ID}}
 			continue
@@ -111,13 +101,10 @@ func (c *Controller) schedule(ctx context.Context, loop *nodeLoop) {
 		if err := c.startDispatch(ctx, job, plan, loop); errors.Is(err, errQueueChanged) {
 			return
 		} else if err == nil {
-			node := plan.node
-			if loop == nil {
-				c.clearYieldsForNode(node.ID)
-			}
-			held.reserve(node.ID, plan.targetDir, plan.gpus)
+			held.reserve(plan.node.ID, plan.targetDir, plan.gpus)
 		}
 	}
+
 	c.queueMu.Lock()
 	if revision != c.queueRevision {
 		c.queueMu.Unlock()
@@ -128,7 +115,7 @@ func (c *Controller) schedule(ctx context.Context, loop *nodeLoop) {
 	c.queueReasons = reasons
 	c.mu.Unlock()
 	c.queueMu.Unlock()
-	// Do not emit a full event on every tick, or replay a stale job after cancellation.
+
 	for _, j := range queued {
 		if reason := reasons[j.ID]; len(reason) > 0 && !slices.Equal(previous[j.ID], reason) {
 			current, err := c.store.GetJob(ctx, j.ID)
@@ -143,7 +130,6 @@ func (c *Controller) schedule(ctx context.Context, loop *nodeLoop) {
 func (c *Controller) orderQueuedForSchedule(queued []*model.Job) ([]*model.Job, map[string]*pendingRestart) {
 	var restarting, rest []*model.Job
 	transitions := make(map[string]*pendingRestart)
-	hasYield := false
 	for _, job := range queued {
 		if job.ExecutionID == "" {
 			if pr := c.readyTransition(job.ID); pr != nil {
@@ -152,13 +138,12 @@ func (c *Controller) orderQueuedForSchedule(queued []*model.Job) ([]*model.Job, 
 					restarting = append(restarting, job)
 					continue
 				}
-				hasYield = true
 			}
 		}
 		rest = append(rest, job)
 	}
-	if len(restarting) == 0 && !hasYield {
-		return queued, nil
+	if len(restarting) == 0 {
+		return queued, transitions
 	}
 	if len(restarting) > 1 {
 		sort.SliceStable(restarting, func(i, j int) bool {
@@ -169,52 +154,7 @@ func (c *Controller) orderQueuedForSchedule(queued []*model.Job) ([]*model.Job, 
 			return restarting[i].ID < restarting[j].ID
 		})
 	}
-	if hasYield {
-		// Within each priority tier, place yielded jobs after non-yielded jobs
-		// so equal-priority waiting work can take the freed slot first.
-		sort.SliceStable(rest, func(i, j int) bool {
-			a, b := rest[i], rest[j]
-			if a.Priority != b.Priority {
-				return a.Priority > b.Priority
-			}
-			ay := transitions[a.ID] != nil && transitions[a.ID].yield
-			by := transitions[b.ID] != nil && transitions[b.ID].yield
-			if ay != by {
-				return !ay
-			}
-			return false
-		})
-	}
 	return append(restarting, rest...), transitions
-}
-
-func preferNode(nodes []*model.Node, preferredID string) []*model.Node {
-	idx := slices.IndexFunc(nodes, func(n *model.Node) bool { return n.ID == preferredID })
-	if idx <= 0 {
-		return nodes
-	}
-	ordered := make([]*model.Node, 0, len(nodes))
-	ordered = append(ordered, nodes[idx])
-	ordered = append(ordered, nodes[:idx]...)
-	ordered = append(ordered, nodes[idx+1:]...)
-	return ordered
-}
-
-// Reserve the previous node's workspace and GPUs briefly while waiting for a
-// stopped process's VRAM to clear, so another queued job cannot steal the slot.
-func (c *Controller) holdRestartSlot(pr *pendingRestart, nodes []*model.Node, held reservations) {
-	if pr.preferredNode == "" || model.NowUnix()-pr.requestedAt >= restartHoldSeconds {
-		return
-	}
-	idx := slices.IndexFunc(nodes, func(n *model.Node) bool { return n.ID == pr.preferredNode })
-	if idx < 0 {
-		return
-	}
-	node := nodes[idx]
-	if !node.Enabled || node.Paused || node.Status != model.NodeStatusOnline || c.transport.Draining(node.ID) {
-		return
-	}
-	held.reserve(node.ID, pr.targetDir, pr.reservedGPUs)
 }
 
 func (c *Controller) attachQueueReasons(jobs ...*model.Job) {
@@ -225,7 +165,6 @@ func (c *Controller) attachQueueReasons(jobs ...*model.Job) {
 		if j.Status != model.JobStatusQueued {
 			continue
 		}
-		// The batch flag is authoritative even between scheduler ticks.
 		reasons := c.queueReasons[j.ID]
 		if j.BatchPaused && j.ExecutionID == "" && !j.Restarting {
 			reasons = []model.QueueReason{{Code: "batch_paused"}}

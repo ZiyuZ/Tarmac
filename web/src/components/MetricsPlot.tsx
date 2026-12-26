@@ -11,7 +11,6 @@ import { MetricGrid } from './MetricGrid';
 import { bestObservation, metricGroups, preferSplit, trainingView } from './analytics/metrics';
 import { MetricChart, palette, type MetricSeries } from './MetricChart';
 import { MetricTable } from './MetricTable';
-import { TransposeButton } from './ui/TransposeButton';
 import { Hint } from './ui/tooltip';
 import { Card } from './ui/card';
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
@@ -135,13 +134,6 @@ export function MetricsPlot({
         createPortal(
           <div className="flex min-w-0 items-center gap-1">
             <MetricFocus columns={columns} focus={focus} save={save} canEdit={canEdit} />
-            {!chart && (
-              <TransposeButton
-                pressed={prefs.metricsTransposed}
-                disabled={!canEdit}
-                onToggle={() => updatePrefs({ metricsTransposed: !prefs.metricsTransposed })}
-              />
-            )}
           </div>,
           metricSlot,
         )}

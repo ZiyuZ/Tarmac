@@ -12,7 +12,6 @@ import { Hint } from '../ui/tooltip';
 interface ReferenceActions {
   onEdit: (entry: ExternalResource) => void;
   onUnregister: (entry: ExternalResource) => void;
-  onDeleteSource?: (entry: ExternalResource) => void;
 }
 
 interface Props extends ReferenceActions {
@@ -239,7 +238,7 @@ export function ResourceList({
                       size="icon-sm"
                       variant="ghost"
                       aria-label={t.common.delete}
-                      disabled={disabled || !managed.token}
+                      disabled={disabled}
                       onClick={() => onDelete(target, managed)}
                       className="hover:text-[var(--danger-text)]"
                     >
@@ -256,7 +255,7 @@ export function ResourceList({
   );
 }
 
-function ReferenceMenu({ entry, disabled, onEdit, onUnregister, onDeleteSource }: ReferenceActions & {
+function ReferenceMenu({ entry, disabled, onEdit, onUnregister }: ReferenceActions & {
   entry: ExternalResource; disabled: boolean;
 }) {
   const { t } = useI18n();
@@ -278,15 +277,6 @@ function ReferenceMenu({ entry, disabled, onEdit, onUnregister, onDeleteSource }
       <PopoverContent className="flex w-44 flex-col p-1 [&>button]:justify-start">
         <Button variant="ghost" onClick={() => run(onEdit)}><Pencil className="size-3.5" />{r.editPath}</Button>
         <Button variant="ghost" onClick={() => run(onUnregister)}><Unlink className="size-3.5" />{r.unregister}</Button>
-        {onDeleteSource && (
-          <Button
-            variant="ghost"
-            className="text-[var(--danger-text)] hover:text-[var(--danger-text)]"
-            onClick={() => run(onDeleteSource)}
-          >
-            <Trash2 className="size-3.5" />{r.deleteSource}
-          </Button>
-        )}
       </PopoverContent>
     </Popover>
   );

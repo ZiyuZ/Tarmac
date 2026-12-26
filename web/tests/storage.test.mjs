@@ -120,6 +120,6 @@ test('project resources group per item and cached row sizes resolve managed and 
   const itemSize = lookupCachedRowSize(snap, { node: 'carlaw', scope: 'project', parts: ['Vision'] }, { name: 'dataset', managed: { name: 'dataset', is_dir: true, size: 0, mod_time: 1 } });
   assert.deepEqual(itemSize, { bytes: 70, incomplete: false, error: undefined });
 
-  const extSize = lookupCachedRowSize(snap, { node: 'carlaw', scope: 'project', parts: ['Text'] }, { name: 'Inputs', reference: { project: 'Text', name: 'Inputs', path: '/data/inputs', token: 't' } });
+  const extSize = lookupCachedRowSize(snap, { node: 'carlaw', scope: 'project', parts: ['Text'] }, { name: 'Inputs', reference: { project: 'Text', name: 'Inputs', path: '/data/inputs' } });
   assert.deepEqual(extSize, { bytes: 8000, incomplete: false, error: undefined });
 });

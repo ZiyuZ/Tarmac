@@ -123,41 +123,32 @@ func cmdEdit(args []string, stdout, stderr io.Writer) error {
 	}
 
 	client := newAPIClient(address)
-	if !hasConfigEdit {
-		var updated model.Job
-		if _, _, err := client.doJSON(context.Background(), http.MethodPost, "/api/jobs/"+url.PathEscape(id)+"/priority", map[string]int{"priority": *priority}, &updated); err != nil {
+	var current *model.Job
+	if len(flags.env) > 0 {
+		current, err = client.editJobRequest(http.MethodGet, id, nil)
+		if err != nil {
 			return err
 		}
-		if text {
-			_, err := fmt.Fprintf(stdout, "Job %s priority %d (%s)\n", id, updated.Priority, updated.Status)
-			return err
-		}
-		return json.NewEncoder(stdout).Encode(map[string]any{
-			"id": id, "priority": updated.Priority, "status": updated.Status,
-		})
+		opts.Env = flags.applyEnv(current.Env)
 	}
-	current, err := client.editJobRequest(http.MethodGet, id, nil)
-	if err != nil {
-		return err
-	}
-	if prioritySet && !current.AwaitingDispatch() {
-		return errors.New("--priority can only be set on a job awaiting dispatch")
-	}
-	opts.Env = flags.applyEnv(current.Env)
 	payload := struct {
 		model.JobOptions
-		ExpectedStatus   model.JobStatus `json:"expected_status"`
-		ExpectedRevision int             `json:"expected_revision"`
-		ExpectedAttempt  int             `json:"expected_attempt"`
-	}{opts, current.Status, current.ConfigRevision, current.Attempt}
+		Priority         *int            `json:"priority,omitempty"`
+		ExpectedStatus   model.JobStatus `json:"expected_status,omitempty"`
+		ExpectedRevision int             `json:"expected_revision,omitempty"`
+		ExpectedAttempt  *int            `json:"expected_attempt,omitempty"`
+	}{JobOptions: opts}
+	if prioritySet {
+		payload.Priority = priority
+	}
+	if current != nil {
+		payload.ExpectedStatus = current.Status
+		payload.ExpectedRevision = current.ConfigRevision
+		payload.ExpectedAttempt = &current.Attempt
+	}
 	updated, err := client.editJobRequest(http.MethodPatch, id, payload)
 	if err != nil {
 		return err
-	}
-	if prioritySet {
-		if _, _, err := client.doJSON(context.Background(), http.MethodPost, "/api/jobs/"+url.PathEscape(id)+"/priority", map[string]int{"priority": *priority}, &updated); err != nil {
-			return err
-		}
 	}
 	if text {
 		if prioritySet {

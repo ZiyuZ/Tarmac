@@ -1,5 +1,4 @@
 import type { WorkerLogsResponse } from './types';
-import { formatLogMessage } from './logHighlight.ts';
 import { processLogLines } from './utils.ts';
 
 import {
@@ -12,7 +11,7 @@ import {
 // Both the search index and the colored row renderer use these exact tokens.
 // Matches can span token boundaries without discarding the record's styling.
 export function logTokens(line: LogLine, raw = false) {
-  if (typeof line === 'string') return [raw ? line : formatLogMessage(line)];
+  if (typeof line === 'string') return [line];
   if (raw) return [line.raw];
   return [
     line.time,
@@ -21,7 +20,7 @@ export function logTokens(line: LogLine, raw = false) {
     '  ',
     line.logger,
     '  ',
-    formatLogMessage(line.message),
+    line.message,
     ...line.fields.flatMap(([key, value]) => ['  ', key, '=', value]),
   ];
 }

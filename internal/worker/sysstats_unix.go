@@ -143,15 +143,6 @@ func readDiskGB(dir string) (freeGB float64, totalGB float64) {
 	return math.Round((freeBytes/gb)*10) / 10, math.Round((totalBytes/gb)*10) / 10
 }
 
-func diskFreeGB(dir string) float64 {
-	var stat syscall.Statfs_t
-	if err := syscall.Statfs(dir, &stat); err != nil {
-		return 0
-	}
-	freeBytes := float64(stat.Bavail) * float64(stat.Bsize)
-	return freeBytes / (1024 * 1024 * 1024)
-}
-
 func readOSInfo() string {
 	var osRelease, procVer string
 	if b, err := os.ReadFile("/etc/os-release"); err == nil {

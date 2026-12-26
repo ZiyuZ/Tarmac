@@ -51,12 +51,13 @@ export function useJobLogs(job: Job, enabled: boolean, attempt?: number) {
     }
 
     async function catchUp() {
-      // Drain history over HTTP before switching to the paced live stream.
-      // Publish batches rather than re-rendering the full index for each page.
+      // Load the recent tail first so huge logs don't exhaust browser memory,
+      // then drain any remaining bytes before switching to the live stream.
       let lastPublish = -Infinity;
       try {
         while (!cancelled) {
-          const page = await api.getJobLogs(job.id, buffer.offset, attempt);
+          const initialTail = buffer.offset === 0 ? 2000 : undefined;
+          const page = await api.getJobLogs(job.id, buffer.offset, attempt, initialTail);
           if (cancelled) return;
           const advanced = buffer.append(page);
           if (page.eof || !advanced) {

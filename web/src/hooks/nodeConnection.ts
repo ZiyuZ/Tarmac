@@ -2,7 +2,7 @@ import type { Node, NodePayload } from '../types';
 
 export type NodeConnection = Pick<
   NodePayload,
-  'kind' | 'worker_url' | 'ssh_host' | 'ssh_user' | 'ssh_port' | 'auth_mode'
+  'kind' | 'worker_url' | 'ssh_host' | 'ssh_user' | 'ssh_port'
 >;
 
 // Compare the destination that will actually be submitted. A node ID alone
@@ -12,15 +12,7 @@ export function canKeepCredentials(saved: Node | null, next: NodeConnection): bo
   if (next.kind === 'direct') {
     return !!next.worker_url && next.worker_url === saved.worker_url;
   }
-  return (
-    next.kind === 'ssh' &&
-    next.auth_mode === 'password' &&
-    saved.auth_mode === 'password' &&
-    !!next.ssh_host &&
-    next.ssh_host === saved.ssh_host &&
-    next.ssh_user === (saved.ssh_user ?? '') &&
-    next.ssh_port === (saved.ssh_port || 22)
-  );
+  return false;
 }
 
 // The test endpoint looks up a saved token by ID before checking a password.

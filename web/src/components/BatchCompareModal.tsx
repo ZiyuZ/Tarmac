@@ -1,5 +1,4 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
-import { TransposeButton } from './ui/TransposeButton';
 import { ExportCsvButton } from './analytics/ExportCsvButton';
 import { exportCsv } from './analytics/csv';
 import { useChartPrefs } from '../hooks/useChartPrefs';
@@ -35,7 +34,7 @@ interface BatchCompareModalProps {
 
 export function BatchCompareModal({ batchId, onClose, onSelectJob }: BatchCompareModalProps) {
   const { t } = useI18n();
-  const { prefs, canEdit, updatePrefs } = useChartPrefs();
+  const { prefs } = useChartPrefs();
   const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
   const [summary, setSummary] = useState<BatchMetricsSummary | null>(null);
   const [error, setError] = useState('');
@@ -165,23 +164,14 @@ export function BatchCompareModal({ batchId, onClose, onSelectJob }: BatchCompar
               </Select>
               <div className="ml-auto flex shrink-0 items-center gap-1.5" ref={setExportSlot}>
                 {mode !== 'curves' && (
-                  <>
-                    <TransposeButton
-                      pressed={prefs.comparisonTransposed}
-                      disabled={!canEdit}
-                      onToggle={() =>
-                        updatePrefs({ comparisonTransposed: !prefs.comparisonTransposed })
-                      }
-                    />
-                    <ExportCsvButton
-                      onClick={() =>
-                        exportCsv(
-                          batchId + '-' + mode,
-                          comparisonCsv(sortedRows, fields, prefs.comparisonTransposed),
-                        )
-                      }
-                    />
-                  </>
+                  <ExportCsvButton
+                    onClick={() =>
+                      exportCsv(
+                        batchId + '-' + mode,
+                        comparisonCsv(sortedRows, fields),
+                      )
+                    }
+                  />
                 )}
               </div>
             </div>
@@ -202,19 +192,16 @@ export function BatchCompareModal({ batchId, onClose, onSelectJob }: BatchCompar
             >
               <ComparisonCurves
                 exportSlot={exportSlot}
-                prefs={prefs}
                 summary={summary}
                 columns={columns}
-                onSelectJob={openJob}
               />
             </Suspense>
           ) : (
             <ComparisonTable
-              key={mode + prefs.comparisonTransposed}
+              key={mode}
               rows={sortedRows}
               fields={fields}
               decimals={prefs.metricDecimals}
-              transposed={prefs.comparisonTransposed}
               sortCol={sortCol}
               sortAsc={sortAsc}
               onSort={handleSort}

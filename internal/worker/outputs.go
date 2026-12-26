@@ -1,9 +1,11 @@
 package worker
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -119,7 +121,7 @@ func (s *Server) handleFiles(w http.ResponseWriter, r *http.Request) {
 		}
 		out := make([]model.WorkerFileEntry, 0, len(entries))
 		for _, entry := range entries {
-			if (cleanRel == "" || cleanRel == ".") && (entry.Name() == executionMarker || entry.Name() == ".tarmac.lock") {
+			if (cleanRel == "" || cleanRel == ".") && entry.Name() == ".tarmac.lock" {
 				continue
 			}
 			fi, err := entry.Info()
@@ -146,7 +148,7 @@ func (s *Server) handleFiles(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if downloadMode {
-		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filepath.Base(targetPath)))
+		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filepath.Base(targetPath)}))
 	}
 	http.ServeFile(w, r, targetPath)
 }
@@ -315,15 +317,18 @@ func (s *Server) scanOwnerOutputs(owner, base string) {
 				if err != nil {
 					continue
 				}
-				if execID, err := readOutputExecutionID(jobRoot); err == nil && execID != "" {
-					logPath := ""
-					if info, statErr := jobRoot.Lstat("output.log"); statErr == nil && info.Mode().IsRegular() {
-						logPath = filepath.Join(jobRoot.Name(), "output.log")
-					}
-					s.ackedDirs[execID] = ackedRecord{
-						dir:     jobRoot.Name(),
-						owner:   owner,
-						logPath: logPath,
+				if data, err := jobRoot.ReadFile("exit.json"); err == nil {
+					var exit model.WorkerExitInfo
+					if json.Unmarshal(data, &exit) == nil && exit.ExecutionID != "" {
+						logPath := ""
+						if info, statErr := jobRoot.Lstat("output.log"); statErr == nil && info.Mode().IsRegular() {
+							logPath = filepath.Join(jobRoot.Name(), "output.log")
+						}
+						s.ackedDirs[exit.ExecutionID] = ackedRecord{
+							dir:     jobRoot.Name(),
+							owner:   owner,
+							logPath: logPath,
+						}
 					}
 				}
 				jobRoot.Close()

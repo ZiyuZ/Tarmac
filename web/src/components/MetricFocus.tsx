@@ -1,5 +1,5 @@
+import { useCallback, useSyncExternalStore } from 'react';
 import { Hint } from './ui/tooltip';
-import { useSystemSettings } from '../hooks/useSystemSettings';
 import type { MetricFocusPrefs as Focus } from '../types';
 import { ArrowDown, ArrowUp, Check, ChevronDown, Star, Target } from 'lucide-react';
 import { useI18n } from '../i18n';
@@ -7,14 +7,45 @@ import { cn } from '../lib/utils';
 import type { MetricColumn } from './analytics/metrics';
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
 
+const STORAGE_KEY = 'tarmac-metric-focus';
 const empty: Focus = { favorites: [] };
 
+function loadProjects(): Record<string, Focus> {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, Focus>) : {};
+  } catch {
+    return {};
+  }
+}
+
+let projectMap: Record<string, Focus> = loadProjects();
+const listeners = new Set<() => void>();
+
+function subscribe(cb: () => void) {
+  listeners.add(cb);
+  return () => {
+    listeners.delete(cb);
+  };
+}
+
 export function useMetricFocus(project: string) {
-  const { settings, updateUI, canEdit } = useSystemSettings();
-  const projects = settings?.ui.projects;
-  const focus = projects && Object.hasOwn(projects, project) ? projects[project] : empty;
-  const save = (next: Focus) => updateUI({ projects: { [project]: next } });
-  return { focus, save, canEdit };
+  const projects = useSyncExternalStore(subscribe, () => projectMap);
+  const focus = Object.hasOwn(projects, project) ? projects[project] : empty;
+  const save = useCallback(
+    (next: Focus) => {
+      projectMap = { ...projectMap, [project]: next };
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(projectMap));
+      } catch {
+        /* ignore */
+      }
+      listeners.forEach((cb) => cb());
+    },
+    [project],
+  );
+  return { focus, save, canEdit: true };
 }
 
 interface Props {

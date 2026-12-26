@@ -12,8 +12,7 @@ import (
 
 func (c *Controller) handlePauseBatch(paused bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		id := r.PathValue("id")
-		batch, err := c.setBatchPaused(r.Context(), id, paused)
+		batch, err := c.setBatchPaused(r.Context(), r.PathValue("id"), paused)
 		if err != nil {
 			writeErr(w, err)
 			return
@@ -23,9 +22,6 @@ func (c *Controller) handlePauseBatch(paused bool) http.HandlerFunc {
 }
 
 func (c *Controller) setBatchPaused(ctx context.Context, id string, paused bool) (*model.Batch, error) {
-	lock := c.batchDispatchLock(id)
-	lock.Lock()
-	defer lock.Unlock()
 	c.queueMu.Lock()
 	defer c.queueMu.Unlock()
 	batch, err := c.store.SetBatchPaused(ctx, id, paused)
@@ -90,28 +86,8 @@ func (c *Controller) handleReorderJob(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	if job.Status != model.JobStatusQueued {
-		writeJSONError(w, http.StatusConflict, "only queued jobs can be reordered")
-		return
-	}
-	if job.ExecutionID != "" {
-		if move.WithinBatch {
-			writeJSONError(w, http.StatusConflict, "job already dispatched to a worker")
-			return
-		}
-		client, ok := c.transport.Client(job.AssignedNode)
-		if !ok {
-			writeJSONError(w, http.StatusBadGateway, "worker client is not connected")
-			return
-		}
-		resp, err := client.ReorderQueue(r.Context(), job.ExecutionID, model.WorkerReorderRequest{Action: move.Action, Position: move.Position})
-		if err != nil {
-			writeJSONError(w, http.StatusBadGateway, err.Error())
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{
-			"job_id": job.ID, "execution_id": resp.ExecutionID, "queue_position": resp.QueuePosition,
-		})
+	if !job.AwaitingDispatch() {
+		writeJSONError(w, http.StatusConflict, "only queued jobs awaiting dispatch can be reordered")
 		return
 	}
 	result, err := c.reorder(r.Context(), move)

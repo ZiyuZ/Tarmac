@@ -10,14 +10,6 @@ export interface Point {
   sample: number;
   value: number;
   timestamp: number;
-  outlier: boolean;
-}
-
-function quantile(sorted: number[], q: number) {
-  const position = (sorted.length - 1) * q;
-  const lower = Math.floor(position);
-  const fraction = position - lower;
-  return sorted[lower] * (1 - fraction) + sorted[Math.ceil(position)] * fraction;
 }
 
 // Reports may split a single step into multiple metric payloads. Keep phases
@@ -44,8 +36,6 @@ export function mergeMetricSteps(entries: JobMetric[]): JobMetric[] {
   return rows;
 }
 
-// Look for unusual observations within each job and phase independently.
-// The summary and final results have no place on a training trajectory.
 export function curvePoints(
   jobId: string,
   name: string,
@@ -69,18 +59,8 @@ export function curvePoints(
       value,
       timestamp: entry.created_at,
       sample: points.length + 1,
-      outlier: false,
     });
     series.set(phase, points);
-  }
-
-  for (const points of series.values()) {
-    if (points.length < 5) continue;
-    const sorted = points.map((p) => p.value).sort((a, b) => a - b);
-    const lower = quantile(sorted, 0.25),
-      upper = quantile(sorted, 0.75);
-    const fence = 1.5 * (upper - lower);
-    for (const p of points) p.outlier = p.value < lower - fence || p.value > upper + fence;
   }
   return Array.from(series.values()).flat();
 }

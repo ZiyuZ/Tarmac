@@ -8,8 +8,6 @@ import (
 	"github.com/ZiyuZ/Tarmac/internal/transport"
 )
 
-// A cursor is copied before merging so a failed write can replay the same
-// visits and timings. Counters from an earlier visit never constrain this one.
 type metricCursor struct {
 	count                 int
 	offset                int64
@@ -26,14 +24,11 @@ func (c *metricCursor) mergeProgress(p *model.JobProgress, e model.WorkerMetricE
 		return
 	}
 	current := *s.Current
-	// A stage name is opaque. Changing it or restarting at zero starts a new visit.
-	// A duplicate zero is a heartbeat.
 	fresh := p.Current == nil || p.Stage != s.Stage || (current == 0 && *p.Current > 0)
 	if fresh {
 		*p = model.JobProgress{StageIndex: p.StageIndex + 1, UpdatedAt: e.Timestamp, AdvancedAt: e.Timestamp}
 		c.startAt, c.startCurrent = e.Timestamp, current
 	} else if current < *p.Current {
-		// A delayed sample is not an advance or a new visit.
 		return
 	} else if current > *p.Current && e.Timestamp > p.AdvancedAt {
 		gap := e.Timestamp - p.AdvancedAt
@@ -56,17 +51,12 @@ func (c *metricCursor) mergeProgress(p *model.JobProgress, e model.WorkerMetricE
 		percent = 100
 	}
 	p.Percent = &percent
-	// On resume the first counter is a checkpoint, not work done here.
 	if elapsed, done := p.AdvancedAt-c.startAt, current-c.startCurrent; elapsed > 0 && done > 0 && !p.Complete() {
 		seconds := math.Ceil(float64(*s.Total-current) * float64(elapsed) / float64(done))
 		if seconds < math.MaxInt64 {
 			p.StageETASeconds = int64(seconds)
 		}
 	}
-}
-
-type incrementalMetricsClient interface {
-	MetricsFrom(ctx context.Context, execID string, afterOffset int64) (entries []model.WorkerMetricEntry, nextOffset int64, incremental bool, err error)
 }
 
 func (c *Controller) mergeReports(ctx context.Context, client transport.WorkerClient, job *model.Job, offset workerOffset) error {
@@ -76,21 +66,11 @@ func (c *Controller) mergeReports(ctx context.Context, client transport.WorkerCl
 	cursor := c.metricCursors[execID]
 	c.mu.Unlock()
 
-	var (
-		entries     []model.WorkerMetricEntry
-		nextOffset  int64
-		incremental bool
-		err         error
-	)
-	if ic, ok := client.(incrementalMetricsClient); ok {
-		afterOffset := int64(0)
-		if cursor.incremental {
-			afterOffset = cursor.offset
-		}
-		entries, nextOffset, incremental, err = ic.MetricsFrom(ctx, execID, afterOffset)
-	} else {
-		entries, err = client.Metrics(ctx, execID)
+	afterOffset := int64(0)
+	if cursor.incremental {
+		afterOffset = cursor.offset
 	}
+	entries, nextOffset, incremental, err := client.MetricsFrom(ctx, execID, afterOffset)
 	if err != nil {
 		return err
 	}
@@ -115,7 +95,6 @@ func (c *Controller) mergeReports(ctx context.Context, client transport.WorkerCl
 		return nil
 	}
 
-	// Replay the ordered execution log on restart. Commit the cursor only after persistence.
 	prog := &model.JobProgress{}
 	if cursor.count > 0 && job.Progress != nil {
 		*prog = *job.Progress
@@ -136,7 +115,6 @@ func (c *Controller) mergeReports(ctx context.Context, client transport.WorkerCl
 				Metrics:     entry.Metrics,
 				CreatedAt:   entry.Timestamp,
 			}); err != nil {
-				// Leave the cursor unchanged. A replay skips already stored rows.
 				return err
 			}
 		}

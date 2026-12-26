@@ -24,7 +24,11 @@ func (c *placementClient) Status(context.Context) (*model.WorkerStatusResponse, 
 
 func (c *placementClient) Exec(_ context.Context, request model.WorkerExecRequest) (*model.WorkerExecResponse, error) {
 	c.started = append(c.started, request)
-	return &model.WorkerExecResponse{ExecutionID: request.ExecutionID, Status: "running"}, nil
+	return &model.WorkerExecResponse{ExecutionID: request.ExecutionID}, nil
+}
+
+func (c *placementClient) MetricsFrom(context.Context, string, int64) ([]model.WorkerMetricEntry, int64, bool, error) {
+	return nil, 0, true, nil
 }
 
 func TestResolvedWorkspaceCollision(t *testing.T) {
@@ -74,7 +78,7 @@ func TestDispatchRechecksReservedGPUBeforeExecution(t *testing.T) {
 	}
 	c := New(Config{DataDir: root}, db, nil, nil, nil)
 	node := &model.Node{ID: "test", DataDir: root, Kind: model.NodeKindLocal}
-	plan := &placement{node: node, storageID: "original", gpus: []string{"selected"}}
+	plan := &placement{node: node, gpus: []string{"selected"}}
 	gpu := model.GPUInfo{UUID: "selected", MemoryTotalMB: 24000, MemoryFreeMB: 24000}
 	other := gpu
 	other.UUID = "other"
@@ -104,7 +108,7 @@ func TestDispatchRechecksReservedGPUBeforeExecution(t *testing.T) {
 	if err := c.dispatchJob(ctx, job, plan); err != nil {
 		t.Fatal(err)
 	}
-	if len(client.started) != 1 || client.started[0].StorageID != plan.storageID || client.started[0].GPUs[0] != gpu.UUID {
+	if len(client.started) != 1 || client.started[0].GPUs[0] != gpu.UUID {
 		t.Fatalf("unexpected dispatch: %+v", client.started)
 	}
 }
@@ -134,7 +138,7 @@ func TestAcceptedExecutionSurvivesRunningWriteFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := New(Config{DataDir: root}, db, nil, nil, nil)
-	client := &placementClient{status: &model.WorkerStatusResponse{StorageID: "storage", GPUs: node.GPUSnapshot, GPUSampledAt: 100, WorkerTime: 101}}
+	client := &placementClient{status: &model.WorkerStatusResponse{GPUs: node.GPUSnapshot, GPUSampledAt: 100, WorkerTime: 101}}
 	c.transport.RegisterDirect(node, client)
 	c.nodeStatuses[node.ID] = client.status
 	events, stop := c.events.Subscribe()
@@ -145,7 +149,7 @@ func TestAcceptedExecutionSurvivesRunningWriteFailure(t *testing.T) {
 	}
 	req := client.started[0]
 	exec := model.WorkerExecSummary{JobID: req.JobID, ExecutionID: req.ExecutionID, StartedAt: 100}
-	c.reconcileRunningExec(ctx, progressClient{}, exec, 0)
+	c.reconcileRunningExec(ctx, client, exec, 0)
 	for len(events) > 0 {
 		ev := <-events
 		var job model.Job
@@ -168,7 +172,7 @@ func TestAcceptedExecutionSurvivesRunningWriteFailure(t *testing.T) {
 	restarted := New(Config{DataDir: root}, db, nil, nil, nil)
 	restarted.transport.RegisterDirect(node, client)
 	restarted.nodeStatuses[node.ID] = client.status
-	restarted.reconcileRunningExec(ctx, progressClient{}, exec, 0)
+	restarted.reconcileRunningExec(ctx, client, exec, 0)
 	restarted.scheduleQueuedJobs(ctx)
 	got, err = db.GetJob(ctx, req.JobID)
 	if err != nil || got.Status != model.JobStatusRunning || got.StartedAt != 100 || got.ExecutionID != req.ExecutionID || len(client.started) != 1 {

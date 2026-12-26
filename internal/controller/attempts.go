@@ -6,8 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
-	"strings"
 
 	"github.com/ZiyuZ/Tarmac/internal/model"
 )
@@ -32,15 +30,12 @@ func (c *Controller) attemptLogs(job *model.Job) (map[int]string, error) {
 			paths[job.Attempt] = path
 		}
 	}
-	prefix := job.ID + ".attempt-"
 	for _, entry := range entries {
-		suffix, ok := strings.CutPrefix(entry.Name(), prefix)
-		if !ok || !entry.IsDir() {
+		if !entry.IsDir() {
 			continue
 		}
-		value, _, ok := strings.Cut(suffix, "-")
-		n, err := strconv.Atoi(value)
-		if !ok || err != nil || n < 1 || n > job.Attempt || (n == job.Attempt && job.ExecutionID != "") {
+		id, n, ok := parseAttemptLogDir(entry.Name())
+		if !ok || id != job.ID || n > job.Attempt || (n == job.Attempt && job.ExecutionID != "") {
 			continue
 		}
 		file := filepath.Join(dir, entry.Name(), filepath.Base(path))

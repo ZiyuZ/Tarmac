@@ -1,5 +1,3 @@
-import { roundLogNumber } from './logHighlight.ts';
-
 export interface StructuredLine {
   raw: string;
   time: string;
@@ -55,7 +53,7 @@ export function parseLogLine(raw: string): LogLine {
     const timestamp = new Date(v.time).toISOString();
     const fields = Object.entries(v.fields ?? {}).map(([key, value]): [string, string] => [
       singleLine(key),
-      JSON.stringify(value, (_, item) => typeof item === 'number' ? roundLogNumber(item) : item),
+      JSON.stringify(value),
     ]);
     return {
       raw,

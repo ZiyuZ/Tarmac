@@ -11,10 +11,9 @@ export interface ResourceEntry {
   is_dir: boolean;
   size: number;
   mod_time: number;
-  token?: string;
 }
 
-export function resourceURL({ node, scope, parts }: ResourceLocation, action?: { sizes: '1' } | { download: '1' } | { mkdir: '1' } | { token: string }) {
+export function resourceURL({ node, scope, parts }: ResourceLocation, action?: { sizes: '1' } | { download: '1' } | { mkdir: '1' }) {
   const query = new URLSearchParams();
   if (scope === 'project' && !parts.length) {
     query.set('scope', 'projects');
@@ -46,10 +45,9 @@ export interface ExternalResource {
   project: string;
   name: string;
   path: string;
-  token: string;
 }
 
-export type ExternalRegistration = Omit<ExternalResource, 'token'> & { token?: string };
+export type ExternalRegistration = ExternalResource;
 
 export function externalURL(node: string) {
   return `/api/nodes/${encodeURIComponent(node)}/resources/external`;

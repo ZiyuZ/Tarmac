@@ -3,26 +3,10 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
-  plugins: [
-    react(),
-    tailwindcss(),
-    {
-      name: 'tarmac-launch',
-      apply: 'build',
-      // Fetch only the entry stylesheets in parallel with the launch screen.
-      // main.tsx enables them before mounting React. Lazy chunks are untouched.
-      transformIndexHtml(html) {
-        return html.replaceAll(
-          '<link rel="stylesheet" crossorigin',
-          '<link rel="stylesheet" crossorigin data-launch-style media="not all" fetchpriority="high"',
-        );
-      },
-    },
-  ],
+  plugins: [react(), tailwindcss()],
   build: {
     outDir: 'dist',
     emptyOutDir: true,
-    // Cache the runtime independently of dashboard releases.
     rollupOptions: { output: { manualChunks: { react: ['react', 'react-dom/client'] } } },
   },
   server: {

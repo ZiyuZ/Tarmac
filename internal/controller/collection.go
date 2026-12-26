@@ -8,9 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/ZiyuZ/Tarmac/internal/artifacts"
 	"github.com/ZiyuZ/Tarmac/internal/logpage"
 	"github.com/ZiyuZ/Tarmac/internal/model"
+	"github.com/ZiyuZ/Tarmac/internal/safefs"
 	"github.com/ZiyuZ/Tarmac/internal/transport"
 )
 
@@ -30,7 +30,7 @@ func (c *Controller) collectArtifacts(ctx context.Context, client transport.Work
 		if entry.SizeBytes < 0 || entry.SizeBytes > limitBytes-totalBytes {
 			return nil
 		}
-		f, err := artifacts.Create(destBase, rel)
+		f, err := safefs.CreateConfined(destBase, rel)
 		if err != nil {
 			return nil
 		}
@@ -45,12 +45,12 @@ func (c *Controller) collectArtifacts(ctx context.Context, client transport.Work
 
 	// Artifact collection is best effort. Share the byte budget across directories.
 	if files, err := list("artifacts"); err == nil {
-		_ = artifacts.Walk(files.Entries, list, collect)
+		_ = safefs.WalkArtifacts(files.Entries, list, collect)
 	}
 	if job.CollectGlob != "" {
 		globs := strings.Split(job.CollectGlob, ",")
 		if files, err := list(""); err == nil {
-			_ = artifacts.Walk(files.Entries, nil, func(rel string, entry model.WorkerFileEntry) error {
+			_ = safefs.WalkArtifacts(files.Entries, nil, func(rel string, entry model.WorkerFileEntry) error {
 				if matchesAnyGlob(entry.Name, globs) {
 					return collect(rel, entry)
 				}

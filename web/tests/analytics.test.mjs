@@ -76,8 +76,8 @@ test('cluster time ranges use 30, 120 and 300 second sampling windows', () => {
   assert.deepEqual(times(24), [299, 300]);
 });
 
-test('identify unusual values per phase without including test results or messages', () => {
-  const entries = [1, 2, 1, 2, 9].map((loss, step) => ({ phase:'train', step, metrics: { loss } }));
+test('curvePoints excludes summary, test and non-metric entries', () => {
+  const entries = [1, 2, 1, 2, 9].map((loss, step) => ({ phase: 'train', step, metrics: { loss } }));
   const points = curvePoints(
     'a',
     'run',
@@ -91,17 +91,6 @@ test('identify unusual values per phase without including test results or messag
     'loss',
   );
   assert.equal(points.length, 10);
-  assert.deepEqual(
-    points.filter((p) => p.outlier).map((p) => [p.phase, p.value, p.sample]),
-    [
-      ['train', 9, 5],
-      ['val', 1, 5],
-    ],
-  );
-  assert.equal(
-    curvePoints('a', 'run', entries.slice(1), 'loss').some((p) => p.outlier),
-    false,
-  );
 });
 
 test('CSV keeps raw numeric precision and safely quotes untrusted fields', () => {

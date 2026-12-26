@@ -1,13 +1,11 @@
 package controller
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -16,15 +14,12 @@ import (
 
 	"github.com/ZiyuZ/Tarmac/internal/gpu"
 	"github.com/ZiyuZ/Tarmac/internal/model"
+	"github.com/ZiyuZ/Tarmac/internal/safefs"
 	"github.com/ZiyuZ/Tarmac/internal/transport"
 )
 
-// --- Nodes handlers ---
-
 func (c *Controller) handleListSSHHosts(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{
-		"hosts": transport.ListSSHConfigHosts(),
-	})
+	writeJSON(w, http.StatusOK, map[string]any{"hosts": transport.ListSSHConfigHosts()})
 }
 
 func (c *Controller) handleListNodes(w http.ResponseWriter, r *http.Request) {
@@ -51,8 +46,7 @@ type nodePayload struct {
 	SSHHost      string            `json:"ssh_host"`
 	SSHUser      *string           `json:"ssh_user"`
 	SSHPort      *int              `json:"ssh_port"`
-	AuthMode     model.AuthMode    `json:"auth_mode"`
-	Password     string            `json:"password"`
+	Password     string            `json:"password"` // One-time Direct Worker enrollment password (never persisted).
 	WorkRoot     string            `json:"work_root"`
 	ResourceRoot *string           `json:"resource_root"`
 	DataDir      string            `json:"data_dir"`
@@ -65,89 +59,100 @@ type nodePayload struct {
 	WorkerPort   int               `json:"worker_port"`
 }
 
+func (c *Controller) applyNodePayload(ctx context.Context, n *model.Node, req nodePayload, isCreate bool) (int, error) {
+	if req.Kind != "" {
+		n.Kind = req.Kind
+	}
+	var err error
+	n.ResourceRoot, err = resourceRoot(n.Kind, n.ResourceRoot, req.ResourceRoot)
+	if err != nil {
+		return 0, err
+	}
+	if req.WorkerURL != "" {
+		n.WorkerURL = transport.NormalizeWorkerURL(req.WorkerURL)
+	}
+	if req.SSHHost != "" {
+		n.SSHHost = req.SSHHost
+	}
+	if req.SSHUser != nil {
+		n.SSHUser = *req.SSHUser
+	}
+	if req.SSHPort != nil {
+		n.SSHPort = *req.SSHPort
+	}
+	if req.WorkRoot != "" {
+		n.WorkRoot = req.WorkRoot
+	}
+	if req.DataDir != "" {
+		n.DataDir = req.DataDir
+	}
+	if req.NvidiaSMI != "" {
+		n.NvidiaSMI = req.NvidiaSMI
+	}
+	if req.Priority != nil {
+		n.Priority = *req.Priority
+	}
+	if req.IsDefault != nil {
+		n.IsDefault = *req.IsDefault
+	}
+	if req.Enabled != nil {
+		n.Enabled = *req.Enabled
+	}
+	if req.Tags != nil {
+		n.Tags = req.Tags
+	}
+	if req.Env != nil {
+		n.Env = req.Env
+	}
+	if req.WorkerPort > 0 {
+		n.WorkerPort = req.WorkerPort
+	}
+
+	if n.Kind == model.NodeKindDirect {
+		if n.WorkerURL == "" {
+			return http.StatusBadRequest, fmt.Errorf("worker_url is required for direct node")
+		}
+		if n.WorkRoot == "" {
+			n.WorkRoot = "workspaces"
+		}
+		if n.DataDir == "" {
+			n.DataDir = "data"
+		}
+		switch {
+		case strings.TrimSpace(req.Token) != "":
+			n.Token = strings.TrimSpace(req.Token)
+		case req.Password != "":
+			enrolled, err := transport.EnrollDirectWorker(ctx, n.WorkerURL, req.Password, c.controllerClientID(ctx), req.RotateToken)
+			if err != nil {
+				return http.StatusBadGateway, fmt.Errorf("enroll direct worker: %w", err)
+			}
+			n.Token = enrolled.Token
+		case isCreate:
+			return http.StatusBadRequest, fmt.Errorf("token or password is required for direct node")
+		}
+	}
+	return 0, nil
+}
+
 func (c *Controller) handleCreateNode(w http.ResponseWriter, r *http.Request) {
 	var req nodePayload
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	root, err := resourceRoot(req.Kind, "", req.ResourceRoot)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	enabled := true
-	if req.Enabled != nil {
-		enabled = *req.Enabled
-	}
-	var sshUser string
-	if req.SSHUser != nil {
-		sshUser = *req.SSHUser
-	}
-	var sshPort int
-	if req.SSHPort != nil {
-		sshPort = *req.SSHPort
-	}
-	token := randomHex(16)
-	workerURL := transport.NormalizeWorkerURL(req.WorkerURL)
-	workRoot := req.WorkRoot
-	dataDir := req.DataDir
-	if req.Kind == model.NodeKindDirect {
-		if workerURL == "" {
-			writeJSONError(w, http.StatusBadRequest, "worker_url is required for direct node")
-			return
-		}
-		if workRoot == "" {
-			workRoot = "workspaces"
-		}
-		if dataDir == "" {
-			dataDir = "data"
-		}
-		switch {
-		case strings.TrimSpace(req.Token) != "":
-			token = strings.TrimSpace(req.Token)
-		case req.Password != "":
-			enrolled, err := transport.EnrollDirectWorker(r.Context(), workerURL, req.Password, c.controllerClientID(r.Context()), req.RotateToken)
-			if err != nil {
-				writeJSONError(w, http.StatusBadGateway, fmt.Sprintf("enroll direct worker: %v", err))
-				return
-			}
-			token = enrolled.Token
-		default:
-			writeJSONError(w, http.StatusBadRequest, "token or password is required for direct node")
-			return
-		}
-	}
-
-	var priority int
-	if req.Priority != nil {
-		priority = *req.Priority
-	}
-	var isDefault bool
-	if req.IsDefault != nil {
-		isDefault = *req.IsDefault
-	}
 	n := &model.Node{
-		ID:           req.ID,
-		Kind:         req.Kind,
-		WorkerURL:    workerURL,
-		SSHHost:      req.SSHHost,
-		SSHUser:      sshUser,
-		SSHPort:      sshPort,
-		AuthMode:     req.AuthMode,
-		PasswordEnc:  req.Password,
-		WorkRoot:     workRoot,
-		ResourceRoot: root,
-		DataDir:      dataDir,
-		NvidiaSMI:    req.NvidiaSMI,
-		Priority:     priority,
-		IsDefault:    isDefault,
-		Enabled:      enabled,
-		Tags:         req.Tags,
-		Env:          req.Env,
-		Token:        token,
-		WorkerPort:   req.WorkerPort,
-		Status:       model.NodeStatusOffline,
+		ID:      req.ID,
+		Enabled: true,
+		Token:   randomHex(16),
+		Status:  model.NodeStatusOffline,
+	}
+	if code, err := c.applyNodePayload(r.Context(), n, req, true); err != nil {
+		if code != 0 {
+			writeJSONError(w, code, err.Error())
+		} else {
+			writeErr(w, err)
+		}
+		return
 	}
 	nc := c.connection(n.ID)
 	nc.Lock()
@@ -179,74 +184,13 @@ func (c *Controller) handleUpdateNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	prevKind, prevResourceRoot, prevDataDir, prevWorkerURL, prevSSHHost := existing.Kind, existing.ResourceRoot, existing.DataDir, existing.WorkerURL, existing.SSHHost
-	if req.Kind != "" {
-		existing.Kind = req.Kind
-	}
-	existing.ResourceRoot, err = resourceRoot(existing.Kind, existing.ResourceRoot, req.ResourceRoot)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	if req.WorkerURL != "" {
-		existing.WorkerURL = transport.NormalizeWorkerURL(req.WorkerURL)
-	}
-	if req.SSHHost != "" {
-		existing.SSHHost = req.SSHHost
-	}
-	if req.SSHUser != nil {
-		existing.SSHUser = *req.SSHUser
-	}
-	if req.SSHPort != nil {
-		existing.SSHPort = *req.SSHPort
-	}
-	if req.AuthMode != "" {
-		existing.AuthMode = req.AuthMode
-	}
-	if req.Password != "" {
-		existing.PasswordEnc = req.Password
-	}
-	if existing.Kind == model.NodeKindDirect {
-		if strings.TrimSpace(req.Token) != "" {
-			existing.Token = strings.TrimSpace(req.Token)
-		} else if req.Password != "" || (req.RotateToken && existing.PasswordEnc != "") {
-			pwd := req.Password
-			if pwd == "" {
-				pwd = existing.PasswordEnc
-			}
-			enrolled, err := transport.EnrollDirectWorker(r.Context(), existing.WorkerURL, pwd, c.controllerClientID(r.Context()), req.RotateToken)
-			if err != nil {
-				writeJSONError(w, http.StatusBadGateway, fmt.Sprintf("enroll direct worker: %v", err))
-				return
-			}
-			existing.Token = enrolled.Token
+	if code, err := c.applyNodePayload(r.Context(), existing, req, false); err != nil {
+		if code != 0 {
+			writeJSONError(w, code, err.Error())
+		} else {
+			writeErr(w, err)
 		}
-	}
-	if req.WorkRoot != "" {
-		existing.WorkRoot = req.WorkRoot
-	}
-	if req.DataDir != "" {
-		existing.DataDir = req.DataDir
-	}
-	if req.NvidiaSMI != "" {
-		existing.NvidiaSMI = req.NvidiaSMI
-	}
-	if req.Priority != nil {
-		existing.Priority = *req.Priority
-	}
-	if req.IsDefault != nil {
-		existing.IsDefault = *req.IsDefault
-	}
-	if req.Enabled != nil {
-		existing.Enabled = *req.Enabled
-	}
-	if req.Tags != nil {
-		existing.Tags = req.Tags
-	}
-	if req.Env != nil {
-		existing.Env = req.Env
-	}
-	if req.WorkerPort > 0 {
-		existing.WorkerPort = req.WorkerPort
+		return
 	}
 	if err := c.updateNodeIntent(r.Context(), nc, existing); err != nil {
 		writeErr(w, err)
@@ -257,14 +201,12 @@ func (c *Controller) handleUpdateNode(w http.ResponseWriter, r *http.Request) {
 	}
 	if existing.Kind != prevKind || existing.ResourceRoot != prevResourceRoot ||
 		existing.DataDir != prevDataDir || existing.WorkerURL != prevWorkerURL || existing.SSHHost != prevSSHHost {
-		c.storage.invalidate(id)
+		c.invalidateStorage(id)
 	}
 	c.publishNode(existing)
 	writeJSON(w, http.StatusOK, existing)
 }
 
-// The caller holds nc. Invalidate placements that were computed before
-// this edit, including any transfer still running on this particular node.
 func (c *Controller) updateNodeIntent(ctx context.Context, nc *nodeConnection, node *model.Node) error {
 	c.queueMu.Lock()
 	defer c.queueMu.Unlock()
@@ -302,7 +244,6 @@ func (c *Controller) handleDeleteNode(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	if !nc.TryLock() {
-		// A rejected delete must not abort a reconnect needed by an active job.
 		if ids, err := c.assignedJobIDs(r.Context(), id); err != nil || len(ids) > 0 {
 			reject(ids, err)
 			return
@@ -311,7 +252,6 @@ func (c *Controller) handleDeleteNode(w http.ResponseWriter, r *http.Request) {
 		nc.Lock()
 	}
 	defer nc.Unlock()
-	// reserveJob uses the same lock. Recheck after waiting for a connection.
 	c.queueMu.Lock()
 	ids, err := c.assignedJobIDs(r.Context(), id)
 	if err == nil && len(ids) == 0 {
@@ -328,7 +268,7 @@ func (c *Controller) handleDeleteNode(w http.ResponseWriter, r *http.Request) {
 	nc.reset()
 	c.transport.StopNode(id, true)
 	c.clearNodeStatus(id, nc)
-	c.storage.invalidate(id)
+	c.invalidateStorage(id)
 	c.events.Publish("node_deleted", map[string]string{"id": id})
 	writeJSON(w, http.StatusOK, map[string]string{"deleted": id})
 }
@@ -419,12 +359,7 @@ func (c *Controller) handleNodeUsage(w http.ResponseWriter, r *http.Request) {
 			hours = v
 		}
 	}
-	if hours < 1 {
-		hours = 1
-	}
-	if hours > 24 {
-		hours = 24
-	}
+	hours = min(max(hours, 1), 24)
 	since := model.NowUnix() - int64(hours)*3600
 	usage, err := c.store.ListNodeUsage(r.Context(), id, since)
 	if err != nil {
@@ -497,11 +432,12 @@ func (c *Controller) testLocalNode(ctx context.Context, req nodePayload) nodeTes
 		}
 		probe = parent
 	}
+	diskFree, _ := safefs.DiskFreeGB(probe)
 	return nodeTestResult{
 		OK:         true,
 		Arch:       runtime.GOARCH,
 		GPUCount:   len(gpus),
-		DiskFreeGB: diskFreeGB(probe),
+		DiskFreeGB: diskFree,
 	}
 }
 
@@ -544,93 +480,23 @@ func (c *Controller) testDirectNode(ctx context.Context, req nodePayload) nodeTe
 }
 
 func (c *Controller) testSSHNode(ctx context.Context, req nodePayload) nodeTestResult {
-	if req.SSHHost == "" {
-		return nodeTestResult{Error: "ssh_host is required"}
-	}
-	var sshUser string
+	var user string
 	if req.SSHUser != nil {
-		sshUser = *req.SSHUser
+		user = *req.SSHUser
 	}
-	var sshPort int
+	var port int
 	if req.SSHPort != nil {
-		sshPort = *req.SSHPort
+		port = *req.SSHPort
 	}
-	target := req.SSHHost
-	if sshUser != "" {
-		target = sshUser + "@" + req.SSHHost
-	}
-	args := []string{"-o", "ConnectTimeout=8"}
-	if req.AuthMode != model.AuthModePassword {
-		args = append(args, "-o", "BatchMode=yes")
-	}
-	if sshPort > 0 && sshPort != 22 {
-		args = append(args, "-p", strconv.Itoa(sshPort))
-	}
-	nvidiaBin := req.NvidiaSMI
-	if nvidiaBin == "" {
-		nvidiaBin = "nvidia-smi"
-	}
-	probeDir := req.WorkRoot
-	if probeDir == "" {
-		probeDir = req.DataDir
-	}
-	if probeDir == "" {
-		probeDir = "$HOME"
-	} else if strings.HasPrefix(probeDir, "~/") {
-		probeDir = `"$HOME/` + probeDir[2:] + `"`
-	} else if probeDir == "~" {
-		probeDir = `"$HOME"`
-	} else {
-		probeDir = `"` + strings.ReplaceAll(probeDir, `"`, `\"`) + `"`
-	}
-	probeCmd := fmt.Sprintf(
-		`uname -m; echo "---"; (%s -L 2>/dev/null | wc -l) || echo 0; echo "---"; d=%s; while [ ! -e "$d" ] && [ "$d" != "/" ] && [ "$d" != "." ]; do d=$(dirname "$d"); done; (df -BG --output=avail "$d" 2>/dev/null || df -BG --output=avail "$HOME" 2>/dev/null || df -BG --output=avail / 2>/dev/null) | tail -1 || echo 0G`,
-		nvidiaBin, probeDir,
-	)
-	args = append(args, target, probeCmd)
-
-	probeCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
-	defer cancel()
-	resolvedSSH := transport.ResolveSSHConfig(probeCtx, req.SSHHost, sshUser, sshPort)
-	cmd := exec.CommandContext(probeCtx, "ssh", args...)
-	if req.AuthMode == model.AuthModePassword && req.Password != "" {
-		selfBin, _ := os.Executable()
-		if extraEnv, cfn, err := transport.PrepareAskpassEnv(selfBin, req.Password); err == nil {
-			cmd.Env = append(os.Environ(), extraEnv...)
-			defer cfn()
-		}
-	}
-
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		errMsg := strings.TrimSpace(stderr.String())
-		if errMsg == "" {
-			errMsg = err.Error()
-		}
-		return nodeTestResult{ResolvedSSH: resolvedSSH, Error: errMsg}
-	}
-
-	parts := strings.Split(stdout.String(), "---")
-	var arch string
-	var gpuCount int
-	var diskFree float64
-	if len(parts) >= 1 {
-		arch = strings.TrimSpace(parts[0])
-	}
-	if len(parts) >= 2 {
-		gpuCount, _ = strconv.Atoi(strings.TrimSpace(parts[1]))
-	}
-	if len(parts) >= 3 {
-		dfStr := strings.TrimSuffix(strings.TrimSpace(parts[2]), "G")
-		diskFree, _ = strconv.ParseFloat(strings.TrimSpace(dfStr), 64)
+	res, err := transport.ProbeSSHNode(ctx, req.SSHHost, user, port, req.NvidiaSMI, req.WorkRoot, req.DataDir)
+	if err != nil {
+		return nodeTestResult{ResolvedSSH: res.ResolvedSSH, Error: err.Error()}
 	}
 	return nodeTestResult{
 		OK:          true,
-		Arch:        arch,
-		GPUCount:    gpuCount,
-		DiskFreeGB:  diskFree,
-		ResolvedSSH: resolvedSSH,
+		Arch:        res.Arch,
+		GPUCount:    res.GPUCount,
+		DiskFreeGB:  res.DiskFreeGB,
+		ResolvedSSH: res.ResolvedSSH,
 	}
 }

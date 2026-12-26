@@ -20,17 +20,16 @@ import (
 type WorkerClient interface {
 	BaseURL() string
 	ResolveResources(context.Context, model.ResolveResourcesRequest) (model.ResourceResolution, error)
-	DeleteSource(context.Context, model.DeleteSourceRequest) (model.DeleteSourceResponse, error)
 	PromoteResource(context.Context, model.PromoteResourceRequest) (model.PromoteResourceResponse, error)
 	ScanStorage(context.Context, model.WorkerStorageRequest) (model.WorkerStorageResponse, error)
 	Resources(ctx context.Context, method string, query url.Values, body io.Reader, length int64) (*http.Response, error)
 	Health(ctx context.Context) (*model.WorkerHealthResponse, error)
 	Status(ctx context.Context) (*model.WorkerStatusResponse, error)
+	Shutdown(ctx context.Context, force bool) error
 	Exec(ctx context.Context, req model.WorkerExecRequest) (*model.WorkerExecResponse, error)
 	Cancel(ctx context.Context, execID string, graceSeconds int) error
-	ReorderQueue(ctx context.Context, execID string, req model.WorkerReorderRequest) (*model.WorkerReorderResponse, error)
 	Logs(ctx context.Context, execID string, query logpage.Query, limit int64) (*model.WorkerLogsResponse, error)
-	Metrics(ctx context.Context, execID string) ([]model.WorkerMetricEntry, error)
+	MetricsFrom(ctx context.Context, execID string, afterOffset int64) ([]model.WorkerMetricEntry, int64, bool, error)
 	FilesList(ctx context.Context, execID, relPath string) (*model.WorkerFilesListResponse, error)
 	DownloadFile(ctx context.Context, execID, relPath string, dst io.Writer) (int64, error)
 	Ack(ctx context.Context, execID string) error
@@ -57,7 +56,6 @@ type HTTPWorkerClient struct {
 	streamClient *http.Client
 }
 
-// NewHTTPWorkerClient creates a new HTTPWorkerClient.
 func NewHTTPWorkerClient(baseURL, token string, httpClient *http.Client) *HTTPWorkerClient {
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 15 * time.Second}
@@ -72,9 +70,7 @@ func NewHTTPWorkerClient(baseURL, token string, httpClient *http.Client) *HTTPWo
 	}
 }
 
-func (c *HTTPWorkerClient) BaseURL() string {
-	return c.baseURL
-}
+func (c *HTTPWorkerClient) BaseURL() string { return c.baseURL }
 
 func (c *HTTPWorkerClient) Health(ctx context.Context) (*model.WorkerHealthResponse, error) {
 	var out model.WorkerHealthResponse
@@ -89,13 +85,18 @@ func (c *HTTPWorkerClient) Status(ctx context.Context) (*model.WorkerStatusRespo
 	if err := c.doJSON(ctx, http.MethodGet, "/status", nil, &out); err != nil {
 		return nil, err
 	}
-	if out.StorageID == "" {
-		return nil, fmt.Errorf("invalid /status: missing storage_id, update and restart the worker")
-	}
 	if out.WorkerTime <= 0 {
 		return nil, fmt.Errorf("invalid /status: missing worker_time")
 	}
 	return &out, nil
+}
+
+func (c *HTTPWorkerClient) Shutdown(ctx context.Context, force bool) error {
+	path := "/shutdown"
+	if force {
+		path += "?force=1"
+	}
+	return c.doJSON(ctx, http.MethodPost, path, nil, nil)
 }
 
 func (c *HTTPWorkerClient) Exec(ctx context.Context, req model.WorkerExecRequest) (*model.WorkerExecResponse, error) {
@@ -108,14 +109,6 @@ func (c *HTTPWorkerClient) Exec(ctx context.Context, req model.WorkerExecRequest
 
 func (c *HTTPWorkerClient) Cancel(ctx context.Context, execID string, graceSeconds int) error {
 	return c.doJSON(ctx, http.MethodPost, "/cancel/"+url.PathEscape(execID)+"?grace_seconds="+strconv.Itoa(graceSeconds), nil, nil)
-}
-
-func (c *HTTPWorkerClient) ReorderQueue(ctx context.Context, execID string, req model.WorkerReorderRequest) (*model.WorkerReorderResponse, error) {
-	var out model.WorkerReorderResponse
-	if err := c.doJSON(ctx, http.MethodPost, "/queue/"+url.PathEscape(execID)+"/reorder", req, &out); err != nil {
-		return nil, err
-	}
-	return &out, nil
 }
 
 // NormalizeWorkerURL ensures a worker URL has an http(s) scheme and no trailing slash.
@@ -169,6 +162,7 @@ func EnrollDirectWorker(ctx context.Context, workerURL, password, clientID strin
 	}
 	return &out, nil
 }
+
 func (c *HTTPWorkerClient) Logs(ctx context.Context, execID string, query logpage.Query, limit int64) (*model.WorkerLogsResponse, error) {
 	q := query.Values()
 	if limit > 0 {
@@ -182,11 +176,6 @@ func (c *HTTPWorkerClient) Logs(ctx context.Context, execID string, query logpag
 		return nil, err
 	}
 	return &out, nil
-}
-
-func (c *HTTPWorkerClient) Metrics(ctx context.Context, execID string) ([]model.WorkerMetricEntry, error) {
-	entries, _, _, err := c.MetricsFrom(ctx, execID, 0)
-	return entries, err
 }
 
 func (c *HTTPWorkerClient) MetricsFrom(ctx context.Context, execID string, afterOffset int64) ([]model.WorkerMetricEntry, int64, bool, error) {
@@ -296,7 +285,11 @@ func (c *HTTPWorkerClient) SyncApply(ctx context.Context, destDir, resourceRoot 
 	return nil
 }
 
-func (c *HTTPWorkerClient) doJSON(ctx context.Context, method, path string, reqBody any, respBody any) error {
+func (c *HTTPWorkerClient) doJSON(ctx context.Context, method, path string, reqBody, respBody any) error {
+	return c.doJSONWithClient(ctx, c.client, method, path, reqBody, respBody)
+}
+
+func (c *HTTPWorkerClient) doJSONWithClient(ctx context.Context, hc *http.Client, method, path string, reqBody, respBody any) error {
 	var bodyReader io.Reader
 	if reqBody != nil {
 		b, err := json.Marshal(reqBody)
@@ -317,7 +310,7 @@ func (c *HTTPWorkerClient) doJSON(ctx context.Context, method, path string, reqB
 		req.Header.Set("Content-Type", "application/json")
 	}
 
-	resp, err := c.client.Do(req)
+	resp, err := hc.Do(req)
 	if err != nil {
 		return err
 	}
@@ -338,20 +331,12 @@ func (c *HTTPWorkerClient) doJSON(ctx context.Context, method, path string, reqB
 
 func (c *HTTPWorkerClient) PurgeOutput(ctx context.Context, req model.WorkerPurgeRequest) (model.WorkerPurgeResponse, error) {
 	var out model.WorkerPurgeResponse
-	// Walking large output trees can outlast the short status RPC timeout.
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	cleanup := *c
-	cleanup.client = c.streamClient
-	err := cleanup.doJSON(ctx, http.MethodPost, "/purge", req, &out)
-	if err == nil && out.Removed == req.DryRun {
-		err = fmt.Errorf("worker did not confirm requested purge operation")
-	}
+	err := c.doJSONWithClient(ctx, c.streamClient, http.MethodPost, "/purge", req, &out)
 	return out, err
 }
 
-// Resources streams uploads and downloads without buffering a dataset in the controller.
-// The caller owns the response body. Only the worker credential is forwarded.
 func (c *HTTPWorkerClient) Resources(ctx context.Context, method string, query url.Values, body io.Reader, length int64) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+"/resources?"+query.Encode(), body)
 	if err != nil {
@@ -366,34 +351,22 @@ func (c *HTTPWorkerClient) Resources(ctx context.Context, method string, query u
 
 func (c *HTTPWorkerClient) ScanStorage(ctx context.Context, req model.WorkerStorageRequest) (model.WorkerStorageResponse, error) {
 	var result model.WorkerStorageResponse
-	scan := *c
-	scan.client = c.streamClient
-	err := scan.doJSON(ctx, http.MethodPost, "/storage", req, &result)
+	err := c.doJSONWithClient(ctx, c.streamClient, http.MethodPost, "/storage", req, &result)
 	return result, err
 }
 
 func (c *HTTPWorkerClient) ResolveResources(ctx context.Context, req model.ResolveResourcesRequest) (model.ResourceResolution, error) {
 	var result model.ResourceResolution
-	client := *c
+	hc := c.client
 	if req.Sizes {
-		client.client = c.streamClient
+		hc = c.streamClient
 	}
-	err := client.doJSON(ctx, http.MethodPost, "/resources/resolve", req, &result)
-	return result, err
-}
-
-func (c *HTTPWorkerClient) DeleteSource(ctx context.Context, req model.DeleteSourceRequest) (model.DeleteSourceResponse, error) {
-	var result model.DeleteSourceResponse
-	client := *c
-	client.client = c.streamClient
-	err := client.doJSON(ctx, http.MethodPost, "/resources/delete-source", req, &result)
+	err := c.doJSONWithClient(ctx, hc, http.MethodPost, "/resources/resolve", req, &result)
 	return result, err
 }
 
 func (c *HTTPWorkerClient) PromoteResource(ctx context.Context, req model.PromoteResourceRequest) (model.PromoteResourceResponse, error) {
 	var result model.PromoteResourceResponse
-	client := *c
-	client.client = c.streamClient
-	err := client.doJSON(ctx, http.MethodPost, "/resources/promote", req, &result)
+	err := c.doJSONWithClient(ctx, c.streamClient, http.MethodPost, "/resources/promote", req, &result)
 	return result, err
 }

@@ -35,7 +35,7 @@ func (s *Server) sampleActivity() {
 	groups := make(map[int]*groupSample)
 	for _, ex := range s.execs {
 		ex.mu.Lock()
-		if !ex.done && !ex.queued && ex.pgid > 0 {
+		if !ex.done && ex.pgid > 0 {
 			active = append(active, ex)
 			groups[ex.pgid] = &groupSample{}
 		}

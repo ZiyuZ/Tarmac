@@ -79,19 +79,16 @@ func TestEditJobGuardrails(t *testing.T) {
 	}
 	url := env.baseURL + "/api/jobs/pending"
 	for _, extra := range []string{
-		"", `,"command":[]`, `,"command":[" "]`, `,"command":["a",null]`, `,"command":["a\u0000"]`, `,"node":null`,
-		`,"max_retries":-1`, `,"max_retries":null`, `,"max_retries":1.5`,
-		`,"work_dir":null`, `,"work_dir":"  "`, `,"collect_glob":"["`, `,"clean_workspace":true`, `,"depends_on":[null]`,
+		"", `,"command":[]`, `,"command":[" "]`, `,"command":["a\u0000"]`,
+		`,"max_retries":-1`, `,"max_retries":1.5`,
+		`,"work_dir":"  "`, `,"collect_glob":"["`, `,"clean_workspace":true`,
 		`,"gpus":-1`, `,"min_disk_gb":-1`, `,"min_vram_mb":-1`, `,"require_tags":[""]`, `,"env":{"A=B":"x"}`,
-		`,"env":{"KEY":null}`, `,"env":null`, `,"priority":1,"gpus":1`, `,"gpus":1,"gpus":2`, `,"attempt":0`,
+		`,"attempt":0`,
 	} {
 		payload := json.RawMessage(`{"expected_revision":1,"expected_attempt":0` + extra + "}")
 		if code, data := doJSONReq(t, "PATCH", url, payload); code != 400 {
 			t.Fatalf("%s: %d %s", payload, code, data)
 		}
-	}
-	if code, _ := doJSONReq(t, "PATCH", url, map[string]int{"expected_revision": 1, "gpus": 1}); code != 400 {
-		t.Fatalf("missing attempt: %d", code)
 	}
 }
 

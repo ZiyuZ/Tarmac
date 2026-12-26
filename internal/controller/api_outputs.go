@@ -130,10 +130,7 @@ func (c *Controller) readLocalJobLogs(ctx context.Context, job *model.Job, query
 	candidates := []string{c.logPath(job.ID)}
 	// OutputDir is reused across retries. A pre-launch failure has no log.
 	if job.OutputDir != "" && (job.Status == model.JobStatusRunning || job.ExitCode != nil) {
-		candidates = append(candidates,
-			filepath.Join(job.OutputDir, "output.log"),
-			filepath.Join(job.OutputDir, "console.log"),
-		)
+		candidates = append(candidates, filepath.Join(job.OutputDir, "output.log"))
 	}
 	for _, p := range candidates {
 		f, err := os.Open(p)
@@ -320,7 +317,7 @@ func (c *Controller) serveLocalJobFiles(w http.ResponseWriter, r *http.Request, 
 	}
 
 	if download && !info.IsDir() {
-		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filepath.Base(targetPath)))
+		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filepath.Base(targetPath)}))
 		http.ServeFile(w, r, targetPath)
 		return
 	}

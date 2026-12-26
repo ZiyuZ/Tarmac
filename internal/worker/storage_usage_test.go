@@ -30,8 +30,7 @@ func TestStorageScanRunningAndExternal(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	put(filepath.Join(output, executionMarker), "run2")
-	put(filepath.Join(output, "checkpoint"), "cache")
+	put(filepath.Join(output, "checkpoint"), "cache1234")
 	put(filepath.Join(managed, "projects", "vision", "model"), "model")
 	put(filepath.Join(managed, "projects", "vision", "cache", "shard"), "01234567")
 	put(filepath.Join(managed, "shared", "data", "data"), "set")
@@ -40,8 +39,8 @@ func TestStorageScanRunningAndExternal(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.execs["run2"] = &execution{req: model.WorkerExecRequest{OutputDir: output}}
-	target := model.StorageTarget{JobID: "j", BatchID: "batch", JobName: "train", OutputDir: output, StorageID: s.storageID(""), ExecutionIDs: []string{"run1", "run2"}}
-	req := model.WorkerStorageRequest{StorageID: s.storageID(""), Outputs: []model.StorageTarget{target, target}, External: []model.ExternalResource{
+	target := model.StorageTarget{JobID: "j", BatchID: "batch", JobName: "train", OutputDir: output}
+	req := model.WorkerStorageRequest{Outputs: []model.StorageTarget{target, target}, External: []model.ExternalResource{
 		{Name: "nested", Path: filepath.Join(external, "part")},
 		{Name: "main", Path: external},
 		{Name: "duplicate", Path: external},
@@ -90,8 +89,6 @@ func TestStorageScanRunningAndExternal(t *testing.T) {
 		}
 	}
 	req.External = nil
-	// A broken project root must not turn into a zero-byte measurement
-	// or suppress valid shared resources and job outputs.
 	if err := os.Rename(filepath.Join(managed, "projects"), filepath.Join(managed, "original")); err != nil {
 		t.Fatal(err)
 	}
@@ -101,33 +98,15 @@ func TestStorageScanRunningAndExternal(t *testing.T) {
 	if r := send("secret", 200); r.Errors["project"] == "" || len(r.Errors) != 1 || len(r.Resources) != 1 || r.Resources[0].Name != "data" || r.Outputs["j"].Bytes != 9 {
 		t.Fatal(r)
 	}
-	req.Outputs = req.Outputs[:1]
-	req.Outputs[0].ExecutionIDs = []string{"run1"}
-	if report := send("secret", 200); report.Outputs["j"].Error == "" || len(report.Resources) != 1 {
-		t.Fatal(report)
-	}
-	req.Outputs[0] = target
-	req.Outputs[0].StorageID = "previous"
-	if report := send("secret", 200); report.Outputs["j"].Error == "" {
-		t.Fatal(report)
-	}
-	req.StorageID = "previous"
-	send("secret", 409)
 	client, err := s.clients.enroll("test", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.StorageID = s.storageID("test")
-	req.Outputs[0] = target
-	req.Outputs[0].StorageID = req.StorageID
 	if report := send(client.Token, 200); report.Outputs["j"].Error == "" || len(report.Resources) > 0 {
 		t.Fatal(report)
 	}
 	req.External = []model.ExternalResource{{Name: "outside", Path: external}}
 	send(client.Token, 403)
-	if data, err := os.ReadFile(filepath.Join(output, "checkpoint")); err != nil || string(data) != "cache" {
-		t.Fatal(err)
-	}
 	if _, err := os.Stat(filepath.Join(output, ".tarmac.lock")); !os.IsNotExist(err) {
 		t.Fatalf("scan created lock: %v", err)
 	}

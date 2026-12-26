@@ -21,10 +21,6 @@ func (s *Server) handleResolveResources(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	owner := callerOwner(r.Context())
-	if err := s.checkStorage(owner, req.StorageID); err != nil {
-		writeJSONError(w, 409, err.Error())
-		return
-	}
 	root, err := s.openResources(owner, req.ResourceRoot, false)
 	if err == nil {
 		defer root.Close()
@@ -32,7 +28,7 @@ func (s *Server) handleResolveResources(w http.ResponseWriter, r *http.Request) 
 		writeResourceError(w, err)
 		return
 	}
-	entries, err := s.resolveResources(r.Context(), owner, root, req.Project, req.References, req.Sizes, nil)
+	entries, err := s.resolveResources(r.Context(), root, req.Project, req.References, req.Sizes, nil)
 	if err != nil {
 		writeResourceError(w, err)
 		return
@@ -40,9 +36,7 @@ func (s *Server) handleResolveResources(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, 200, model.ResourceResolution{Entries: entries})
 }
 
-// CLI queries and job admission use exactly the same namespace. Only admission
-// supplies env and creates the directories a job may write to.
-func (s *Server) resolveResources(ctx context.Context, owner string, root *os.Root, project string, refs []model.ExternalResource, sizes bool, env map[string]string) ([]model.ResolvedResource, error) {
+func (s *Server) resolveResources(ctx context.Context, root *os.Root, project string, refs []model.ExternalResource, sizes bool, env map[string]string) ([]model.ResolvedResource, error) {
 	visible := make(map[string]model.ResolvedResource)
 	scopes := []string{""}
 	if project != "" {
@@ -59,13 +53,12 @@ func (s *Server) resolveResources(ctx context.Context, owner string, root *os.Ro
 				if env != nil {
 					env[key] = dir.Name()
 				}
-				items, err := s.resourceEntries(ctx, owner, dir, false, sizes)
+				items, err := s.resourceEntries(ctx, dir, false, sizes)
 				dir.Close()
 				if err != nil {
 					return nil, err
 				}
 				for _, item := range items {
-					item.Token = ""
 					visible[item.Name] = model.ResolvedResource{ResourceEntry: item, Project: scope, Kind: "managed"}
 				}
 			} else if env != nil || !errors.Is(err, fs.ErrNotExist) {

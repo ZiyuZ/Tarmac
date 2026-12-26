@@ -2,7 +2,6 @@ package worker
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -15,7 +14,7 @@ import (
 	"strconv"
 
 	"github.com/ZiyuZ/Tarmac/internal/model"
-	"github.com/ZiyuZ/Tarmac/internal/purgefs"
+	"github.com/ZiyuZ/Tarmac/internal/safefs"
 )
 
 func (s *Server) handleResources(w http.ResponseWriter, r *http.Request) {
@@ -55,7 +54,6 @@ type resourceReq struct {
 	rel     string
 	name    string
 	root    string
-	token   string
 	sizes   bool
 	archive bool
 }
@@ -131,7 +129,6 @@ func parseResourceRequest(r *http.Request) (resourceReq, error) {
 		rel:     rel,
 		name:    filepath.FromSlash(rawName),
 		root:    q.Get("root"),
-		token:   q.Get("token"),
 		sizes:   q.Get("sizes") == "1",
 		archive: archive,
 	}, nil
@@ -158,9 +155,6 @@ func downloadResource(w http.ResponseWriter, root *os.Root, name string, info fs
 
 func (s *Server) serveResources(w http.ResponseWriter, r *http.Request) error {
 	owner := callerOwner(r.Context())
-	if err := s.checkStorage(owner, r.URL.Query().Get("storage_id")); err != nil {
-		return fmt.Errorf("%w: %v", model.ErrConflict, err)
-	}
 	req, err := parseResourceRequest(r)
 	if err != nil {
 		return err
@@ -195,7 +189,7 @@ func (s *Server) serveResources(w http.ResponseWriter, r *http.Request) error {
 
 	var info fs.FileInfo
 	if req.name != "" {
-		info, err = purgefs.Inspect(root, req.name)
+		info, err = safefs.Inspect(root, req.name)
 		if err != nil {
 			return fmt.Errorf("%w: %v", model.ErrInvalidInput, err)
 		}
@@ -221,7 +215,7 @@ func (s *Server) serveResources(w http.ResponseWriter, r *http.Request) error {
 			}
 			defer root.Close()
 		}
-		entries, err := s.resourceEntries(r.Context(), owner, root, req.scope == "projects", req.sizes)
+		entries, err := s.resourceEntries(r.Context(), root, req.scope == "projects", req.sizes)
 		if err != nil {
 			return err
 		}
@@ -230,18 +224,15 @@ func (s *Server) serveResources(w http.ResponseWriter, r *http.Request) error {
 	case resOpMkdir:
 		if req.name != "" {
 			s.publishMu.Lock()
-			err = root.MkdirAll(req.name, 0755)
+			err = root.MkdirAll(req.name, 0o755)
 			s.publishMu.Unlock()
 		}
 	case resOpPut:
 		err = s.importResource(root, req.name, r.Body, req.archive)
 	case resOpDelete:
 		targetPath := filepath.Join(root.Name(), req.name)
-		if req.token != s.resourceToken(owner, targetPath, info) {
-			return fmt.Errorf("%w: refresh before deleting a changed resource", model.ErrConflict)
-		}
-		if holder, busy := s.resourceBusy(owner, targetPath, root.Name()); busy {
-			return resourceBusyError(holder)
+		if err := s.checkActiveDirOverlap(targetPath); err != nil {
+			return err
 		}
 		err = root.RemoveAll(req.name)
 	}
@@ -252,7 +243,26 @@ func (s *Server) serveResources(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-func (s *Server) resourceEntries(ctx context.Context, owner string, root *os.Root, projects, sizes bool) ([]model.ResourceEntry, error) {
+func (s *Server) checkActiveDirOverlap(targetPath string) error {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, ex := range s.execs {
+		ex.mu.Lock()
+		active := !ex.done
+		workDir, outDir, jobID := ex.req.WorkDir, ex.req.OutputDir, ex.req.JobID
+		ex.mu.Unlock()
+		if !active {
+			continue
+		}
+		if (workDir != "" && workspacesOverlap(targetPath, workDir)) ||
+			(outDir != "" && workspacesOverlap(targetPath, outDir)) {
+			return fmt.Errorf("%w: resource path overlaps active job %s", model.ErrConflict, jobID)
+		}
+	}
+	return nil
+}
+
+func (s *Server) resourceEntries(ctx context.Context, root *os.Root, projects, sizes bool) ([]model.ResourceEntry, error) {
 	items, err := fs.ReadDir(root.FS(), ".")
 	if err != nil {
 		return nil, err
@@ -279,22 +289,13 @@ func (s *Server) resourceEntries(ctx context.Context, owner string, root *os.Roo
 		if !info.IsDir() {
 			entry.Size = info.Size()
 		} else if sizes {
-			entry.Size, err = purgefs.Size(ctx, root, item.Name())
+			entry.Size, err = safefs.Size(ctx, root, item.Name())
 			if err != nil {
 				return nil, err
 			}
-		}
-		if !projects {
-			entry.Token = s.resourceToken(owner, entry.Path, info)
 		}
 		entries = append(entries, entry)
 	}
 	sort.SliceStable(entries, func(i, j int) bool { return entries[i].IsDir && !entries[j].IsDir })
 	return entries, nil
-}
-
-// Bind a manual deletion to the worker, owner, configured root and listing
-// metadata. A stale browser must not delete the same name on a new volume.
-func (s *Server) resourceToken(owner, path string, info fs.FileInfo) string {
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%d:%d:%d", s.storageID(owner), path, info.Mode(), info.Size(), info.ModTime().UnixNano()))))
 }

@@ -1,5 +1,4 @@
-// Package purgefs confines preview and removal to managed storage.
-package purgefs
+package safefs
 
 import (
 	"context"
@@ -11,18 +10,18 @@ import (
 	"strings"
 )
 
-// Check every parent as well as the leaf. An in-root symlink could otherwise
-// point to an unrelated job. Symlinks *inside* a job are unlinked as leaves.
+// Inspect checks every path segment inside root and refuses symlinks along
+// managed storage paths.
 func Inspect(root *os.Root, name string) (fs.FileInfo, error) {
 	if !filepath.IsLocal(name) || filepath.Clean(name) != name || name == "." {
 		return nil, fmt.Errorf("unsafe storage path %q", name)
 	}
 	var info fs.FileInfo
 	var err error
-	path := ""
+	p := ""
 	for part := range strings.SplitSeq(name, string(filepath.Separator)) {
-		path = filepath.Join(path, part)
-		info, err = root.Lstat(path)
+		p = filepath.Join(p, part)
+		info, err = root.Lstat(p)
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil
 		}
@@ -30,12 +29,13 @@ func Inspect(root *os.Root, name string) (fs.FileInfo, error) {
 			return nil, err
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
-			return nil, fmt.Errorf("refusing symlink %s", path)
+			return nil, fmt.Errorf("refusing symlink %s", p)
 		}
 	}
 	return info, nil
 }
 
+// Size sums regular file bytes under name inside root.
 func Size(ctx context.Context, root *os.Root, name string) (int64, error) {
 	var size int64
 	err := fs.WalkDir(root.FS(), filepath.ToSlash(name), func(_ string, d fs.DirEntry, err error) error {
@@ -57,7 +57,7 @@ func Size(ctx context.Context, root *os.Root, name string) (int64, error) {
 	return size, err
 }
 
-// Process is idempotent so an interrupted purge can replay the same plan.
+// Process measures and (when dry is false) removes name inside root.
 func Process(ctx context.Context, root *os.Root, name string, dry bool) (int64, error) {
 	info, err := Inspect(root, name)
 	if err != nil || info == nil {
@@ -67,28 +67,10 @@ func Process(ctx context.Context, root *os.Root, name string, dry bool) (int64, 
 	if err != nil || dry {
 		return size, err
 	}
-	if err := root.RemoveAll(name); err != nil {
-		return size, err
-	}
-	if err := ConfirmAbsent(root, name); err != nil {
-		return size, err
-	}
-	return size, nil
+	return size, root.RemoveAll(name)
 }
 
-func ConfirmAbsent(root *os.Root, name string) error {
-	info, err := Inspect(root, name)
-	if err != nil {
-		return err
-	}
-	if info != nil {
-		return fmt.Errorf("storage still present: %s", name)
-	}
-	return nil
-}
-
-// RemoveEmptyParent prunes an empty per-batch container only. A sibling job
-// (or unrecognized user file) must never be recursively removed here.
+// RemoveEmptyParent prunes an empty per-batch container directory only.
 func RemoveEmptyParent(root *os.Root, child string) error {
 	parent := filepath.Dir(child)
 	info, err := Inspect(root, parent)
@@ -98,8 +80,6 @@ func RemoveEmptyParent(root *os.Root, child string) error {
 	if !info.IsDir() {
 		return fmt.Errorf("expected batch directory: %s", parent)
 	}
-	// A nonrecursive removal checks emptiness atomically. Only a missing or
-	// nonempty batch directory is an expected reason for removal to fail.
 	err = root.Remove(parent)
 	if err == nil || errors.Is(err, os.ErrNotExist) {
 		return nil

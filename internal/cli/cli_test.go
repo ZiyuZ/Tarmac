@@ -71,7 +71,7 @@ func startCLIEnv(t *testing.T) string {
 		DataDir:       ctrlDir,
 		PollInterval:  40 * time.Millisecond,
 		StaticHandler: web.Handler(),
-	}, st, tm, syncer.New(""), notify.NewEngine(st, nil))
+	}, st, tm, syncer.New(), notify.NewEngine(st, nil))
 
 	errCh := make(chan error, 1)
 	go func() { errCh <- ctrl.Start(ctx) }()

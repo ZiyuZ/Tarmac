@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ZiyuZ/Tarmac/internal/model"
 )
@@ -32,10 +34,6 @@ func (s *Server) handleExec(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	caller := callerOwner(r.Context())
-	if err := s.checkStorage(caller, req.StorageID); err != nil {
-		writeJSONError(w, http.StatusConflict, err.Error())
-		return
-	}
 	outDir, err := s.resolveWorkerPath(caller, req.OutputDir)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid output_dir: %v", err))
@@ -82,6 +80,19 @@ func (s *Server) handleExec(w http.ResponseWriter, r *http.Request) {
 	if r.Context().Err() != nil {
 		return
 	}
+
+	ex := &execution{
+		owner:        caller,
+		reportToken:  randomReportToken(),
+		req:          req,
+		artifactsDir: req.ArtifactsDir,
+		logPath:      filepath.Join(req.OutputDir, "output.log"),
+		metricsPath:  filepath.Join(req.OutputDir, "metrics.jsonl"),
+		exitPath:     filepath.Join(req.OutputDir, "exit.json"),
+		doneCh:       make(chan struct{}),
+	}
+
+	// Reserve execution slot in memory before performing blocking filesystem/process I/O.
 	s.mu.Lock()
 	if _, exists := s.execs[req.ExecutionID]; exists {
 		s.mu.Unlock()
@@ -93,7 +104,6 @@ func (s *Server) handleExec(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusConflict, "work_dir is being synchronized")
 		return
 	}
-	// Reject concurrent execution targeting the exact same OutputDir as an active execution.
 	for _, existing := range s.execs {
 		existing.mu.Lock()
 		sameDir := !existing.done && existing.req.OutputDir == req.OutputDir
@@ -104,68 +114,47 @@ func (s *Server) handleExec(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-
-	now := model.NowUnix()
-	ex := &execution{
-		owner:        caller,
-		reportToken:  randomReportToken(),
-		req:          req,
-		artifactsDir: req.ArtifactsDir,
-		logPath:      filepath.Join(req.OutputDir, "output.log"),
-		metricsPath:  filepath.Join(req.OutputDir, "metrics.jsonl"),
-		exitPath:     filepath.Join(req.OutputDir, "exit.json"),
-		queuedAt:     now,
-		doneCh:       make(chan struct{}),
-	}
-
-	if s.canStartLocked(req) {
-		logFile, err := s.startExecutionLocked(ex)
-		if err != nil {
-			s.mu.Unlock()
-			if errors.Is(err, errOutputDirLocked) {
-				writeJSONError(w, http.StatusConflict, err.Error())
-			} else {
-				writeJSONError(w, http.StatusInternalServerError, err.Error())
-			}
-			return
-		}
-		s.execs[req.ExecutionID] = ex
-		pid := ex.pid
-		startedAt := ex.startedAt
+	if !s.canStartLocked(req) {
 		s.mu.Unlock()
+		writeJSONError(w, http.StatusConflict, "requested GPU or CPU slot is busy")
+		return
+	}
+	listenAddr := s.listenAddr
+	s.execs[req.ExecutionID] = ex
+	s.mu.Unlock()
 
-		go s.waitExecution(ex, logFile)
-
-		writeJSON(w, http.StatusCreated, model.WorkerExecResponse{
-			ExecutionID: req.ExecutionID,
-			Status:      "running",
-			PID:         pid,
-			StartedAt:   startedAt,
-		})
+	logFile, err := s.startExecution(ex, listenAddr)
+	if err != nil {
+		s.mu.Lock()
+		delete(s.execs, req.ExecutionID)
+		s.mu.Unlock()
+		if errors.Is(err, errOutputDirLocked) {
+			writeJSONError(w, http.StatusConflict, err.Error())
+		} else {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+		}
 		return
 	}
 
-	ex.queued = true
-	s.execs[req.ExecutionID] = ex
-	s.queue = append(s.queue, ex)
-	pos := len(s.queue) - 1
-	s.mu.Unlock()
+	ex.mu.Lock()
+	pid, startedAt := ex.pid, ex.startedAt
+	ex.mu.Unlock()
+
+	go s.waitExecution(ex, logFile)
 
 	writeJSON(w, http.StatusCreated, model.WorkerExecResponse{
-		ExecutionID:   req.ExecutionID,
-		Status:        "queued",
-		QueuePosition: pos,
+		ExecutionID: req.ExecutionID,
+		PID:         pid,
+		StartedAt:   startedAt,
 	})
 }
 
-// canStartLocked reports whether req can run immediately given currently running executions.
-// Caller must hold s.mu.
 func (s *Server) canStartLocked(req model.WorkerExecRequest) bool {
 	busyGPUs := make(map[string]bool)
 	runningCPU := 0
 	for _, ex := range s.execs {
 		ex.mu.Lock()
-		if !ex.done && !ex.queued {
+		if !ex.done {
 			if len(ex.req.GPUs) == 0 {
 				runningCPU++
 			} else {
@@ -187,36 +176,16 @@ func (s *Server) canStartLocked(req model.WorkerExecRequest) bool {
 	return true
 }
 
-// startExecutionLocked prepares directories, acquires flock, and starts the subprocess.
-// Caller must hold s.mu.
-func (s *Server) startExecutionLocked(ex *execution) (*os.File, error) {
+func (s *Server) startExecution(ex *execution, listenAddr string) (*os.File, error) {
 	req := ex.req
-	if ex.queued {
-		if err := s.checkStorage(ex.owner, req.StorageID); err != nil {
-			return nil, err
-		}
-	}
 	if err := os.MkdirAll(req.OutputDir, 0o755); err != nil {
 		return nil, fmt.Errorf("mkdir output_dir: %w", err)
 	}
 	if err := os.MkdirAll(req.ArtifactsDir, 0o755); err != nil {
 		return nil, fmt.Errorf("mkdir artifacts_dir: %w", err)
 	}
-
-	lockPath := filepath.Join(req.OutputDir, ".tarmac.lock")
-	lockFile, err := acquireLockFile(lockPath)
+	lockFile, err := acquireLockFile(filepath.Join(req.OutputDir, ".tarmac.lock"))
 	if err != nil {
-		return nil, err
-	}
-
-	// Persist ownership before launching, including for failed starts.
-	marker := filepath.Join(req.OutputDir, executionMarker)
-	if err := os.Remove(marker); err != nil && !errors.Is(err, os.ErrNotExist) {
-		releaseLockFile(lockFile)
-		return nil, err
-	}
-	if err := os.WriteFile(marker, []byte(req.ExecutionID), 0600); err != nil {
-		releaseLockFile(lockFile)
 		return nil, err
 	}
 	logFile, err := os.OpenFile(ex.logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
@@ -224,9 +193,6 @@ func (s *Server) startExecutionLocked(ex *execution) (*os.File, error) {
 		releaseLockFile(lockFile)
 		return nil, fmt.Errorf("open log file: %w", err)
 	}
-
-	// Retries share the output directory. Keep the JSONL history on disk but
-	// only replay this attempt to the controller.
 	if info, err := os.Stat(ex.metricsPath); err == nil {
 		ex.metricsStart = info.Size()
 	}
@@ -237,6 +203,7 @@ func (s *Server) startExecutionLocked(ex *execution) (*os.File, error) {
 		return nil, fmt.Errorf("prepare tmp dir: %w", err)
 	}
 	ex.tmpDir = tmpDir
+
 	var runtimeCacheDir string
 	if req.RestrictWrites {
 		runtimeCacheDir, err = s.prepareRuntimeCacheDir(ex.owner)
@@ -276,7 +243,7 @@ func (s *Server) startExecutionLocked(ex *execution) (*os.File, error) {
 		cmd.Dir = req.WorkDir
 	}
 	configureProcessGroup(cmd)
-	cmd.Env = buildEnv(req, s.listenAddr, ex.pythonDir, ex.tmpDir, runtimeCacheDir, ex.reportToken)
+	cmd.Env = buildEnv(req, listenAddr, ex.pythonDir, ex.tmpDir, runtimeCacheDir, ex.reportToken)
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 
@@ -296,60 +263,9 @@ func (s *Server) startExecutionLocked(ex *execution) (*os.File, error) {
 	ex.cmd = cmd
 	ex.pid = pid
 	ex.pgid = pgid
-	ex.queued = false
 	ex.startedAt = model.NowUnix()
 	ex.mu.Unlock()
-
 	return logFile, nil
-}
-
-// drainQueue scans s.queue in order and starts any queued execution whose resources are now available.
-func (s *Server) drainQueue() {
-	type startedPair struct {
-		ex      *execution
-		logFile *os.File
-	}
-	var started []startedPair
-
-	s.mu.Lock()
-	remaining := s.queue[:0]
-	for _, ex := range s.queue {
-		ex.mu.Lock()
-		stillQueued := ex.queued && !ex.done
-		ex.mu.Unlock()
-		if !stillQueued {
-			continue
-		}
-		if !s.canStartLocked(ex.req) {
-			remaining = append(remaining, ex)
-			continue
-		}
-		logFile, err := s.startExecutionLocked(ex)
-		if err != nil {
-			// Failed to start queued execution; record terminal error so controller reconciles it.
-			now := model.NowUnix()
-			ex.mu.Lock()
-			ex.queued = false
-			ex.done = true
-			ex.finishedAt = now
-			ex.exitInfo = &model.WorkerExitInfo{
-				ExecutionID: ex.req.ExecutionID,
-				ExitCode:    -1,
-				Error:       err.Error(),
-				FinishedAt:  now,
-			}
-			close(ex.doneCh)
-			ex.mu.Unlock()
-			continue
-		}
-		started = append(started, startedPair{ex: ex, logFile: logFile})
-	}
-	s.queue = remaining
-	s.mu.Unlock()
-
-	for _, pair := range started {
-		go s.waitExecution(pair.ex, pair.logFile)
-	}
 }
 
 func (s *Server) waitExecution(ex *execution, logFile *os.File) {
@@ -369,7 +285,6 @@ func (s *Server) waitExecution(ex *execution, logFile *os.File) {
 	exitCode := 0
 	sigName := ""
 	errMsg := ""
-
 	if err != nil {
 		errMsg = err.Error()
 		exitCode, sigName = extractExitStatus(err)
@@ -393,23 +308,64 @@ func (s *Server) waitExecution(ex *execution, logFile *os.File) {
 	ex.exitInfo = info
 	ex.finishedAt = finishedAt
 	ex.done = true
-
 	if data, mErr := json.MarshalIndent(info, "", "  "); mErr == nil {
 		_ = os.WriteFile(ex.exitPath, data, 0o644)
 	}
-
 	if ex.lockFile != nil {
 		releaseLockFile(ex.lockFile)
 		ex.lockFile = nil
 	}
 	close(ex.doneCh)
 	ex.mu.Unlock()
-
-	s.drainQueue()
 }
 
-// logHasPermissionDenied scans the tail of the job log for permission-denied
-// errors typical of a Landlock write-restriction block.
+func (s *Server) handleCancel(w http.ResponseWriter, r *http.Request) {
+	execID := r.PathValue("exec_id")
+	ex, ok := s.getExec(execID)
+	if !ok {
+		writeJSONError(w, http.StatusNotFound, "execution not found")
+		return
+	}
+	if !canAccess(callerOwner(r.Context()), ex.owner) {
+		writeJSONError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	grace := s.cfg.CancelGracePeriod
+	if raw := r.URL.Query().Get("grace_seconds"); raw != "" {
+		secs, err := strconv.Atoi(raw)
+		if err != nil || secs < 1 || secs > 300 {
+			writeJSONError(w, http.StatusBadRequest, "grace_seconds must be between 1 and 300")
+			return
+		}
+		grace = time.Duration(secs) * time.Second
+	}
+
+	ex.mu.Lock()
+	if ex.done {
+		ex.mu.Unlock()
+		writeJSON(w, http.StatusOK, map[string]any{"status": "already_completed"})
+		return
+	}
+	ex.cancelled = true
+	pgid := ex.pgid
+	doneCh := ex.doneCh
+	ex.mu.Unlock()
+
+	if pgid > 0 {
+		terminateProcessTree(pgid)
+		go func() {
+			timer := time.NewTimer(grace)
+			defer timer.Stop()
+			select {
+			case <-doneCh:
+			case <-timer.C:
+				killProcessTree(pgid)
+			}
+		}()
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"status": "cancelling"})
+}
+
 func logHasPermissionDenied(logPath string) bool {
 	f, err := os.Open(logPath)
 	if err != nil {
@@ -421,10 +377,7 @@ func logHasPermissionDenied(logPath string) bool {
 		return false
 	}
 	const maxTail = 32 * 1024
-	start := info.Size() - maxTail
-	if start < 0 {
-		start = 0
-	}
+	start := max(int64(0), info.Size()-maxTail)
 	buf := make([]byte, info.Size()-start)
 	n, err := f.ReadAt(buf, start)
 	if n == 0 && err != nil {
