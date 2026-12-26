@@ -26,13 +26,19 @@ CLI / 浏览器 ── HTTP ──▶ 控制器 ── SQLite
 
 ## 2. 选节点与同步
 
-[调度器](../internal/controller/scheduler.go) 检查依赖、节点标签、连接与暂停状态、工作区、磁盘和 GPU。调度以节点和目标目录的组合预留工作区。即使有空闲显卡，另一个需要同一目录的任务也可能排队。
+[节点轮询](../internal/controller/node_loop.go)与派发各自最多并发处理 8 个节点。同一节点的轮询和派发串行，避免旧的状态响应将新任务误判为丢失。每轮最多等半个轮询周期，上限 200 毫秒。慢节点的查询可以在后续轮次完成，其他节点拿到结果后即可参与本轮调度。
+
+[调度器](../internal/controller/scheduler.go) 在同一个[数据库快照](../internal/store/scheduling.go)中读取排队任务、资源占用和直接依赖的状态。[节点选择](../internal/controller/placement.go)检查标签、连接与暂停状态、工作区、磁盘和 GPU。调度以节点和目标目录的组合预留工作区。即使有空闲显卡，另一个需要同一目录的任务也可能排队。
 
 - **本机**使用源目录，跳过文件传输。运行中对源文件的修改可能影响任务。
 - **远端**使用节点工作根目录下的项目目录。[同步器](../internal/syncer/syncer.go) 在派发时读取控制器可见的源文件，应用根目录忽略规则，生成清单。Worker [计算差异并应用增量归档](../internal/worker/sync.go)。排队期间修改的文件可能进入此次执行。Git 仅记录提交号和工作区是否有未提交改动。
 - **GPU** 由 Worker [异步采样](../internal/worker/gpu_cache.go)。控制器依据采样、已预留的卡、外部显存占用阈值和任务的单卡最低空闲显存选卡。采样异常时 CPU 任务仍可执行。
 
-[派发](../internal/controller/dispatch.go)在同步后重新核对任务、批次暂停状态和 GPU，再将带有 `execution_id` 的 `queued` 记录写入数据库并向 Worker 发送请求。调度器只派发没有执行 ID 的排队任务。若 Worker 已接受任务而控制器未能写入 `running`，下一次成功获取运行状态时可以按执行 ID 补写，期间仍保留 GPU 和工作区。
+[派发](../internal/controller/dispatch.go)在同步后重新核对任务、节点配置、连接、批次暂停状态和 GPU，再将带有 `execution_id` 的 `queued` 记录写入数据库并向 Worker 发送请求。调度器只派发没有执行 ID 的排队任务。若 Worker 已接受任务而控制器未能写入 `running`，下一次成功获取运行状态时可以按执行 ID 补写，期间仍保留 GPU 和工作区。
+
+同步期间暂停、停止或编辑节点会使旧派发计划失效。尚未启动的任务重新排队，不消耗重试次数。
+
+删除节点与预留任务共用队列锁。存在已分配的执行时，删除接口返回 HTTP 409 和阻塞任务的 `job_ids`。尚未派发的任务不阻止删除。指定已删除节点的任务留在队列，显示「没有可用节点」，可编辑任务改选节点。
 
 ## 3. 连接、执行与重连
 
@@ -52,7 +58,9 @@ CLI / 浏览器 ── HTTP ──▶ 控制器 ── SQLite
 
 文件与指标的生命周期不同。任务重试可能复用旧输出目录，`TARMAC_OUTPUT_DIR` 中的文件可能来自上一次执行。轻量交付文件放在 `TARMAC_ARTIFACTS_DIR`。进入 `collecting` 表示进程已经退出，控制器仍需收齐结果。指标读取或写入失败时，控制器等下一轮轮询重试。[最终日志归档](../internal/controller/collection.go)只在读到文件末尾且写入成功后替换本地文件。归档失败会记录错误，仍可确认执行完成。
 
-[网页控制台](../web/src/hooks/useDashboard.ts)按区刷新数据。刷新期间收到的 SSE 事件会在最新快照上[按顺序重放](../web/src/dashboard.ts)。进度事件只更新执行 ID 匹配的任务，避免重试后显示上一次的进度。
+[网页控制台](../web/src/hooks/useDashboard.ts)先订阅 SSE，首次连接和重连成功时都刷新快照。首次等待超过 800 毫秒就先通过 HTTP 加载。刷新期间收到的 SSE 事件会在最新快照上[按顺序重放](../web/src/dashboard.ts)。进度事件只更新执行 ID 匹配的任务，避免重试后显示上一次的进度。
+
+控制台初始只加载活跃批次的完整任务。[归档查询](../internal/store/archive_index.go)按批次和状态统计匹配数量。归档列表每次展示 16 个批次，展开后[分批获取任务](../web/src/components/ArchivedJobs.tsx)，每次最多 30 条。命令面板最多读取 40 个归档结果。只有开启归档多选时才读取全部任务的轻量标识，用来跨页选择并核对执行次数。
 
 [资源](resources.zh-CN.md)由节点独立保存，控制器记录已登记的外部路径。每次执行时，任务通过 `TARMAC_RESOURCES` 获得当前项目和节点共享区的顶层资源名与绝对路径。同名时项目资源优先，同一范围内重名会报错。清理任务输出和重置工作区不会清理托管资源。登记不会改变原文件的保留规则。
 
@@ -60,6 +68,8 @@ CLI / 浏览器 ── HTTP ──▶ 控制器 ── SQLite
 
 SQLite [表结构](../internal/store/schema.go)与[迁移逻辑](../internal/store/migrations.go)分别维护。更新任务时，运行状态与配置使用独立写入路径。[执行历史](../internal/store/attempts.go)与重试后的下一状态在同一事务中保存。
 
-[通知引擎](../internal/notify/) 根据批次的触发策略，通过控制器上的命令或 Webhook 向指定目标投递。渠道可以复用，目标跟随批次。投递记录只说明发送结果。详见[会话回调](../skills/tarmac/references/callbacks.md)。
+数据库 v20 在任务和执行历史中保存 `failure_kind`。控制台、CLI 和通知使用这个字段区分失败类型，`failure_reason` 保存可读说明。开启写限制后，权限错误日志只能提示可能的写入限制，仍需核实目标目录与文件权限。
+
+[通知引擎](../internal/notify/) 根据批次的触发策略，通过控制器上的命令或 Webhook 向指定目标投递。调度循环先保存待发送记录，再交由后台发送。内存队列已满或服务重启后，后台每 30 秒扫描待发送记录并重试。手动测试通知仍同步返回结果。详见[会话回调](../skills/tarmac/references/callbacks.md)。
 
 [归档](../internal/controller/archive.go) 保留记录和文件。[永久清理](../internal/controller/purge.go) 需要 [Worker 核实存储并删除任务文件](../internal/worker/purge.go)。控制器最后删除数据库记录。部分清理后仍可能处于 `pending`，因此恢复原节点存储是完成清理的重要条件。

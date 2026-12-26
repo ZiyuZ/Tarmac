@@ -8,6 +8,7 @@ These notes describe each release at the time it shipped. Check intervening rele
 
 | 版本 · Version | 重点 · Highlights |
 | --- | --- |
+| [v0.15.0](v0.15.0.md) | 并发调度与节点删除保护、归档分页、操作组件统一和结构化失败原因 · Concurrent node scheduling, guarded deletion, paged archives, shared job actions and structured failure reporting |
 | [v0.14.1](v0.14.1.md) | 写限制拦截失败原因在前端列表/详情、诊断与通知回调中显式展示 · Surface write-restriction failure reasons in Web UI, diagnostics, and notifications |
 | [v0.14.0](v0.14.0.md) | 可选 Linux Landlock 任务写限制（仅允许写入输出、临时与托管资源目录）及隐式临时文件与运行时缓存环境变量收口 · Optional Linux Landlock job write restriction (output, temp, and managed resources only) and automatic temp/runtime cache env isolation |
 | [v0.13.4](v0.13.4.md) | 单任务立即重启（同步最新代码）、停止并重新排队（避让同/高优先级）、Worker 重启后自动恢复任务文件与日志、窄屏任务行防遮挡与操作收纳菜单 · Immediate job restart with fresh code sync, stop-and-requeue (yield), worker output/log recovery across restarts, and narrow-screen job row layout and actions menu |
