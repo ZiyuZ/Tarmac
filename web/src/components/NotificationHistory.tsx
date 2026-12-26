@@ -1,3 +1,4 @@
+import { EmptyState } from './ui/EmptyState';
 import { Hint } from './ui/tooltip';
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { Archive, ArchiveRestore, Bell, ChevronDown, ChevronRight, RefreshCw } from 'lucide-react';
@@ -13,7 +14,7 @@ import { errMessage, useFeedback } from './ui/feedback';
 import { LoadingState } from './ui/loading-state';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './ui/table';
 
-const pageSize = 100;
+const pageSize = 40;
 
 function preview({ error, payload }: NotificationLog): string {
   if (error) return error;
@@ -148,21 +149,11 @@ export function NotificationHistory({ archived, saving, setSaving, onOpenJob, on
         {error && <Alert tone="danger">{error}</Alert>}
         {!history.length && loading && <LoadingState />}
         {!history.length && !loading && !error && (
-          <Card className="border-dashed px-6 py-12 text-center">
-            {archived ? (
-              <Archive className="mx-auto size-6 text-[var(--text-muted)]" />
-            ) : (
-              <Bell className="mx-auto size-6 text-[var(--text-muted)]" />
-            )}
-            <p className="mt-2 text-sm font-medium text-[var(--text-secondary)]">
-              {archived ? t.notifiers.archiveEmpty : t.notifiers.historyEmpty}
-            </p>
-            {!archived && (
-              <p className="mt-1 text-xs text-[var(--text-muted)]">
-                {t.notifiers.historyEmptyDesc}
-              </p>
-            )}
-          </Card>
+          <EmptyState
+            icon={archived ? Archive : Bell}
+            title={archived ? t.notifiers.archiveEmpty : t.notifiers.historyEmpty}
+            description={archived ? undefined : t.notifiers.historyEmptyDesc}
+          />
         )}
         {history.length > 0 && (
           <Card className="overflow-hidden">
@@ -270,7 +261,7 @@ export function NotificationHistory({ archived, saving, setSaving, onOpenJob, on
                             <Button
                               variant="ghost"
                               size="icon-sm"
-                              className="text-[var(--text-muted)] pointer-coarse:size-8"
+                              className="text-[var(--text-muted)] pointer-coarse:size-10"
                               disabled={busy}
                               aria-label={`${rowAction} · ${item.notifier_name || item.id} · ${formatTimestamp(item.created_at)}`}
                               onClick={(e) => {

@@ -12,7 +12,7 @@ export function LoadingState({ variant = 'rows', label, className }: LoadingStat
   const { t } = useI18n();
   if (variant === 'logs') {
     return (
-      <div role="status" aria-label={t.app.loading} className="space-y-2.5 p-3">
+      <div role="status" aria-label={label ?? t.app.loading} className={cn('space-y-2.5 p-3', className)}>
         {['w-3/5', 'w-4/5', 'w-1/2', 'w-2/3', 'w-2/5', 'w-3/4'].map((width) => (
           <div key={width} aria-hidden="true" className="flex items-center gap-3">
             <div className="h-2 w-5 rounded bg-[var(--border-hairline)]" />

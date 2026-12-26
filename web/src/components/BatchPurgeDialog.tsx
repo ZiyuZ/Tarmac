@@ -5,6 +5,7 @@ import { interpolate, useI18n } from '../i18n';
 import type { Batch, Job, PurgeResult } from '../types';
 import { formatBytes, formatRelativeTime } from '../utils';
 import { Alert } from './ui/alert';
+import { LoadMore } from './ui/LoadMore';
 import { Button } from './ui/button';
 import { ConfirmPopover } from './ui/ConfirmPopover';
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog';
@@ -12,16 +13,18 @@ import { errMessage, useFeedback } from './ui/feedback';
 
 interface Props {
   batches: Batch[];
-  jobs: Job[];
+  archiveSummaries: ReadonlyMap<string, { name: string; count: number }>;
+  jobs: Pick<Job, 'name' | 'batch_id'>[];
   onClose: () => void;
   onRefresh: () => void;
 }
 
-export function BatchPurgeDialog({ batches, jobs, onClose, onRefresh }: Props) {
+export function BatchPurgeDialog({ batches, jobs, archiveSummaries, onClose, onRefresh }: Props) {
   const { t, lang } = useI18n();
   const p = t.purge;
   const feedback = useFeedback();
   // Freeze selection at preview time. New archives must never join a confirmed purge.
+  const [limit, setLimit] = useState(40);
   const [selection, setSelection] = useState(new Set<string>());
   const [ids, setIds] = useState<string[] | null>(() => batches.length === 1 ? [batches[0].id] : null);
   const [rows, setRows] = useState<PurgeResult[]>([]);
@@ -41,7 +44,7 @@ export function BatchPurgeDialog({ batches, jobs, onClose, onRefresh }: Props) {
   }, [jobs]);
 
   function batchLabel(id: string) {
-    const summary = summaries.get(id);
+    const summary = summaries.get(id) ?? archiveSummaries.get(id);
     return (
       <span className="min-w-0 flex-1">
         <span className="break-all font-mono">{id}</span>
@@ -129,7 +132,7 @@ export function BatchPurgeDialog({ batches, jobs, onClose, onRefresh }: Props) {
               {p.all} ({batches.length})
             </label>
             <DialogBody className="py-1.5 text-xs max-sm:px-5">
-              {batches.map((batch) => (
+              {batches.slice(0, limit).map((batch) => (
                 <label key={batch.id} className="flex cursor-pointer items-center gap-2 py-2">
                   <input type="checkbox" checked={selection.has(batch.id)}
                     onChange={() => {
@@ -148,6 +151,9 @@ export function BatchPurgeDialog({ batches, jobs, onClose, onRefresh }: Props) {
                   )}
                 </label>
               ))}
+              {batches.length > limit && (
+                <LoadMore label={t.batches.loadMoreBatches} load={() => setLimit(limit + 40)} />
+              )}
             </DialogBody>
           </>
         ) : (

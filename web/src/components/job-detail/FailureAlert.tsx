@@ -1,0 +1,38 @@
+import { AlertTriangle } from 'lucide-react';
+import { useI18n } from '../../i18n';
+import type { Job } from '../../types';
+import { isOOMOrSigkill, isWriteRestricted } from '../../utils';
+import { Alert } from '../ui/alert';
+import { Badge } from '../ui/badge';
+
+export function FailureAlert({ job }: { job: Job }) {
+  const { t } = useI18n();
+  const oom = isOOMOrSigkill(job);
+  const writeRestricted = isWriteRestricted(job);
+  const label = oom ? t.jobDetail.oomBanner : writeRestricted ? t.jobDetail.writeRestrictedBanner : '';
+  if (!job.failure_reason && !label) return null;
+
+  return (
+    <Alert
+      tone={oom ? 'danger' : 'warning'}
+      className="flex shrink-0 items-start gap-2.5 rounded-none border-x-0 border-t-0 px-3 py-2 @min-[520px]:px-4"
+    >
+      <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+      <div className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
+        <div className="flex flex-wrap items-center gap-2">
+          {label && <Badge variant={oom ? 'destructive' : 'warning'}>{label}</Badge>}
+          <span className="font-mono">
+            {label && job.exit_code !== undefined
+              ? `${t.jobDetail.exitCode} ${job.exit_code}`
+              : job.failure_reason}
+          </span>
+        </div>
+        {writeRestricted && (
+          <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
+            {t.jobDetail.writeRestrictedHint}
+          </p>
+        )}
+      </div>
+    </Alert>
+  );
+}

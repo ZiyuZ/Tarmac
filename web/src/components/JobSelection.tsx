@@ -1,9 +1,10 @@
 import { Hint } from './ui/tooltip';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CheckSquare, X } from 'lucide-react';
 import { api } from '../api';
 import { interpolate, useI18n } from '../i18n';
-import type { Job } from '../types';
+import { useArchive } from '../hooks/useArchive';
+import type { ArchiveEntry, Batch } from '../types';
 import { canCancelJob, isTerminalStatus } from '../utils';
 import { Button } from './ui/button';
 import {
@@ -20,24 +21,37 @@ import { errMessage, useFeedback } from './ui/feedback';
 type Operation = 'retry' | 'cancel';
 interface Pending {
   action: Operation;
-  targets: Job[];
+  targets: ArchiveEntry[];
 }
 
-export function useJobSelection(jobs: Job[], onRefresh: () => void) {
+export function useJobSelection(active: ArchiveEntry[], batches: Batch[], onRefresh: () => void,
+  archived: boolean, query: string, revision: string) {
   const { t } = useI18n();
   const feedback = useFeedback();
   const [ids, setIds] = useState<Set<string> | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
-  const [working, setWorking] = useState(false);
+  // The identity list is needed only when selecting across unloaded pages.
+  const entries = useArchive('selection', archived && !!ids, query, revision, !!ids);
+  const [sending, setSending] = useState(false);
+  const working = sending || entries.loading;
+  const jobs = useMemo(() => {
+    if (!ids) return [];
+    const byID = new Map(batches.map(b => [b.id, b]));
+    const eligible = (job: ArchiveEntry, archived: boolean) => {
+      const batch = byID.get(job.batch_id);
+      return batch && !batch.purge_pending && !!batch.archived === archived;
+    };
+    return [...active.filter(j => eligible(j, false)), ...entries.rows.filter(j => eligible(j, true))];
+  }, [active, batches, entries.rows, !!ids]);
   const [errors, setErrors] = useState<string[]>([]);
-  const latest = useRef(new Map<string, Job>());
+  const latest = useRef(new Map<string, ArchiveEntry>());
   useLayoutEffect(() => {
     if (pending) latest.current = new Map(jobs.map((j) => [j.id, j]));
     else latest.current.clear();
   }, [jobs, pending]);
   const selected = ids ? jobs.filter((job) => ids.has(job.id)) : [];
 
-  function toggle(group: Job[]) {
+  function toggle(group: ArchiveEntry[]) {
     setIds((prev) => {
       const next = new Set(prev);
       const remove = group.every((job) => next.has(job.id));
@@ -52,7 +66,7 @@ export function useJobSelection(jobs: Job[], onRefresh: () => void) {
   async function run() {
     if (!pending || working) return;
     const { action, targets } = pending;
-    setWorking(true);
+    setSending(true);
     setErrors([]);
     const successful = new Set<string>();
     const failures: string[] = [];
@@ -83,7 +97,7 @@ export function useJobSelection(jobs: Job[], onRefresh: () => void) {
     setIds(remaining.size ? remaining : null);
     setErrors(failures);
     setPending(null);
-    setWorking(false);
+    setSending(false);
     const summary = interpolate(t.jobActions.result, {
       sent: successful.size,
       failed: failures.length,
@@ -94,6 +108,7 @@ export function useJobSelection(jobs: Job[], onRefresh: () => void) {
   }
 
   return {
+    entries,
     ids,
     selected,
     toggle,
@@ -119,6 +134,7 @@ export function SelectionToggle({ selection }: { selection: Selection }) {
       <Button
         variant={selection.ids ? 'secondary' : 'outline'}
         size="icon"
+        className="pointer-coarse:size-9"
         aria-label={label}
         aria-pressed={Boolean(selection.ids)}
         onClick={selection.toggleMode}
@@ -130,7 +146,7 @@ export function SelectionToggle({ selection }: { selection: Selection }) {
   );
 }
 
-export function SelectionBar({ selection, matches }: { selection: Selection; matches: Job[] }) {
+export function SelectionBar({ selection, matches }: { selection: Selection; matches: ArchiveEntry[] }) {
   const { t } = useI18n();
   const a = t.jobActions;
   const { ids, selected, working, toggle, pending, setPending, run, errors } = selection;

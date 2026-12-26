@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AlertTriangle, ArrowLeft, Copy, LineChart, Pencil, RotateCcw, Table2 } from 'lucide-react';
+import { ArrowLeft, Copy, LineChart, Pencil, Table2 } from 'lucide-react';
 import { QueueReasons } from './QueueReasons';
 import { RunDetails } from './job-detail/RunDetails';
 import { EditJobDialog } from './job-detail/EditJobDialog';
@@ -7,12 +7,12 @@ import { canEditJob } from '../jobConfig';
 import { api } from '../api';
 import { interpolate, useI18n } from '../i18n';
 import { useChartPrefs } from '../hooks/useChartPrefs';
-import { CancelJobButton } from './CancelJobButton';
-import { RestartJobButton } from './RestartJobButton';
+import type { RowActions } from '../hooks/useRowActions';
+import { JobActions } from './JobActions';
+import { FailureAlert } from './job-detail/FailureAlert';
 import { JobActivity } from './JobActivity';
 import { TemporaryBadge } from './TemporaryBadge';
 import type { Batch, Job, JobAttempt, Node } from '../types';
-import { canCancelJob, canRestartJob, isOOMOrSigkill, isTerminalStatus, isWriteRestricted } from '../utils';
 import { useJobLogs, useJobMetrics } from '../hooks/useJobData';
 import { FilesPanel } from './job-detail/FilesPanel';
 import { allLogs } from '../logViewer';
@@ -26,9 +26,9 @@ import { Card } from './ui/card';
 import { ProgressBar } from './ui/progress';
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
 import { Hint } from './ui/tooltip';
-import { errMessage, useFeedback } from './ui/feedback';
 
 interface JobDetailViewProps {
+  actions: RowActions;
   job: Job;
   nodes: Node[];
   batch?: Batch;
@@ -40,9 +40,8 @@ interface JobDetailViewProps {
 
 type DetailTab = 'logs' | 'messages' | 'metrics' | 'files';
 
-export function JobDetailView({ job, nodes, batch, connected, onClose, onCopyJob, onRefresh }: JobDetailViewProps) {
+export function JobDetailView({ actions, job, nodes, batch, connected, onClose, onCopyJob, onRefresh }: JobDetailViewProps) {
   const { t } = useI18n();
-  const feedback = useFeedback();
   const purgePending = batch?.purge_pending;
   const node = nodes.find(n => n.id === job.assigned_node);
   const [tab, setTab] = useState<DetailTab>('logs');
@@ -84,9 +83,6 @@ export function JobDetailView({ job, nodes, batch, connected, onClose, onCopyJob
   const { prefs, updatePrefs, canEdit } = useChartPrefs();
   const [metricSlot, setMetricSlot] = useState<HTMLDivElement | null>(null);
 
-  const oom = isOOMOrSigkill(job);
-  const writeRestricted = isWriteRestricted(job);
-
   useEffect(() => {
     if (tab === 'messages' && messageEntries.length === 0) {
       setTab('logs');
@@ -96,8 +92,8 @@ export function JobDetailView({ job, nodes, batch, connected, onClose, onCopyJob
   return (
     <Card className="@container flex h-full min-h-0 flex-col overflow-y-auto">
       <div className="flex shrink-0 flex-col gap-1.5 border-b border-[var(--border-hairline)] px-3 py-2.5 @min-[520px]:px-4">
-        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1.5">
-          <div className="contents @min-[540px]:flex @min-[540px]:flex-wrap @min-[540px]:items-center @min-[540px]:gap-x-4 @min-[540px]:gap-y-1.5">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 @min-[640px]:grid-cols-[minmax(0,1fr)_auto_auto]">
+          <div className="contents @min-[640px]:flex @min-[640px]:flex-wrap @min-[640px]:items-center @min-[640px]:gap-x-3 @min-[640px]:gap-y-1">
             <div className="flex min-h-7 min-w-0 items-center gap-2">
               <Hint text={t.jobDetail.backToList}>
                 <Button
@@ -111,21 +107,23 @@ export function JobDetailView({ job, nodes, batch, connected, onClose, onCopyJob
                   <ArrowLeft className="size-4 pointer-coarse:size-5" />
                 </Button>
               </Hint>
-              <JobStatusBadge status={job.status} restarting={job.restarting} requeuing={job.requeuing} />
-              <h2 className="line-clamp-2 min-w-0 text-sm font-semibold [overflow-wrap:anywhere]">
+              <h2 className="line-clamp-2 min-w-0 text-sm font-semibold [overflow-wrap:anywhere]" title={job.name}>
                 {job.name}
               </h2>
+            </div>
+            <div className="col-start-1 row-start-2 flex min-w-0 flex-wrap items-center gap-1.5">
+              <JobStatusBadge status={job.status} restarting={job.restarting} requeuing={job.requeuing} />
               {!!batch?.ttl_sec && <TemporaryBadge batch={batch} />}
               {job.priority !== 0 && <PriorityBadge priority={job.priority} />}
-            </div>
-            <div className="col-span-2 row-start-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[var(--text-muted)] empty:hidden">
-              <JobActivity job={job} node={node} connected={connected} />
               {job.attempt > 1 && (tab === 'files' || previous || !history.length) && (
-                <span>{interpolate(t.batches.retryCount, { n: job.attempt })}</span>
+                <span className="text-[11px] text-[var(--text-muted)]">{interpolate(t.batches.retryCount, { n: job.attempt })}</span>
               )}
             </div>
+            <div className="col-span-full row-start-3 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[var(--text-muted)] empty:hidden">
+              <JobActivity job={job} node={node} connected={connected} />
+            </div>
           </div>
-          <div className="col-start-2 row-start-1 flex items-center gap-1">
+          <div className="col-start-2 row-start-1 flex items-center justify-end gap-1 pointer-coarse:[&>button]:min-h-10 pointer-coarse:[&>button]:min-w-10">
             {onCopyJob && (
               <Hint text={t.jobActions.copy}>
                 <Button
@@ -157,30 +155,9 @@ export function JobDetailView({ job, nodes, batch, connected, onClose, onCopyJob
             )}
             <RunDetails job={job} purgePending={purgePending} nodes={nodes} onRefresh={onRefresh}
               selectedRevision={tab !== 'files' ? previous?.config_revision : undefined} />
-            {!purgePending && (canRestartJob(job) || job.restarting) && (
-              <RestartJobButton job={job} onRefresh={onRefresh} />
-            )}
-            {canCancelJob(job.status) && (
-              <CancelJobButton job={job} onRefresh={onRefresh} />
-            )}
-            {!purgePending && isTerminalStatus(job.status) && (
-              <Button
-                size="sm"
-                className="@max-[390px]:w-7 @max-[390px]:px-0"
-                variant="outline"
-                onClick={async () => {
-                  try {
-                    await api.retryJob(job.id);
-                    onRefresh();
-                  } catch (err) {
-                    feedback.error(`${t.common.actionFailed}: ${errMessage(err)}`);
-                  }
-                }}
-              >
-                <RotateCcw className="h-3 w-3" />
-                <span className="@max-[390px]:sr-only">{t.batches.retry}</span>
-              </Button>
-            )}
+          </div>
+          <div className="col-start-2 row-start-2 flex items-center justify-end gap-1 empty:hidden @min-[640px]:col-start-3 @min-[640px]:row-start-1">
+            <JobActions job={job} purgePending={purgePending} actions={actions} />
           </div>
         </div>
         <QueueReasons job={job} />
@@ -195,42 +172,7 @@ export function JobDetailView({ job, nodes, batch, connected, onClose, onCopyJob
         )}
       </div>
 
-      {/* Failure / OOM / Write Restriction Banner */}
-      {(job.failure_reason || oom) && (
-        <div
-          className={`flex shrink-0 items-start gap-2.5 border-b border-[var(--border-hairline)] px-3 py-2 @min-[520px]:px-4 text-xs ${
-            oom
-              ? 'bg-rose-500/12 text-[var(--danger-text)]'
-              : 'bg-amber-500/10 text-[var(--warning-text)]'
-          }`}
-        >
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-          <div className="min-w-0 space-y-1">
-            <div>
-              {oom && (
-                <span className="mr-2 rounded bg-[var(--critical-bg)] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--critical-text)]">
-                  {t.jobDetail.oomBanner}
-                </span>
-              )}
-              {writeRestricted && (
-                <span className="mr-2 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-[var(--warning-text)]">
-                  {t.jobDetail.writeRestrictedBanner}
-                </span>
-              )}
-              <span className="font-mono break-all">
-                {oom || writeRestricted
-                  ? (job.exit_code !== undefined ? `${t.jobDetail.exitCode} ${job.exit_code}` : job.failure_reason)
-                  : job.failure_reason}
-              </span>
-            </div>
-            {writeRestricted && (
-              <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
-                {t.jobDetail.writeRestrictedHint}
-              </p>
-            )}
-          </div>
-        </div>
-      )}
+      {(!previous || tab === 'files') && <FailureAlert job={job} />}
 
       {/* Tabs Bar */}
       <div className="shrink-0 border-b border-[var(--border-hairline)] px-3 py-2 @min-[520px]:px-4">

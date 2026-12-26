@@ -81,9 +81,9 @@ export function batchQueueActions(batch: Batch, busy: boolean, firstByBatch: Rea
 const temporary = new Set(['batch_paused', 'workspace', 'dependency', 'worker', 'gpu_busy', 'external', 'vram']);
 
 // A viable candidate can wait for resources even if other nodes are offline.
-export function queueWarnings(job: Job, labels: Record<string, string>): string[] {
+export function queueWarnings(job: Job, labels: Record<string, string>, details = false): string[] {
   if (job.status !== 'queued' || !job.queue_reasons?.length) return [];
-  if (job.queue_reasons.some(({ code }) => temporary.has(code))) return [];
+  if (!details && job.queue_reasons.some(({ code }) => temporary.has(code))) return [];
   const shownNode = job.assigned_node || targetNode(job);
   return job.queue_reasons.flatMap(({ code, node, detail }) => {
     if (!Object.hasOwn(labels, code)) return [];

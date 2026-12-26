@@ -1,21 +1,17 @@
-import type { useRowActions } from '../hooks/useRowActions';
-import { AlertTriangle, Copy, RotateCcw } from 'lucide-react';
-import { api } from '../api';
+import { useControllerNow } from '../hooks/useControllerNow';
+import type { RowActions } from '../hooks/useRowActions';
+import { AlertTriangle } from 'lucide-react';
 import { interpolate, useI18n } from '../i18n';
 import { stageEta, stageView } from '../stageProgress';
 import type { Batch, Job, Node } from '../types';
-import { canCancelJob, canRestartJob, isOOMOrSigkill, isTerminalStatus, isWriteRestricted } from '../utils';
+import { isOOMOrSigkill, isTerminalStatus, isWriteRestricted } from '../utils';
 import { queueWarnings } from './analytics/queue';
-import { CancelJobButton } from './CancelJobButton';
-import { JobActionsMenu } from './JobActionsMenu';
-import { RestartJobButton } from './RestartJobButton';
+import { JobRowActions } from './JobActions';
 import { JobActivity } from './JobActivity';
 import type { useJobSelection } from './JobSelection';
-import { QueueMenu } from './QueueMenu';
 import { JobStatusBadge, PriorityBadge } from './StatusBadge';
 import { TemporaryBadge } from './TemporaryBadge';
 import { Badge } from './ui/badge';
-import { Button } from './ui/button';
 import { StageBadge, StageValue } from './ui/progress';
 import { Hint } from './ui/tooltip';
 
@@ -27,24 +23,24 @@ interface BatchJobRowProps {
   canMove: boolean;
   canMoveWithinBatch: boolean;
   connected: boolean;
-  etaNow?: number;
   isSelected: boolean;
   selection: ReturnType<typeof useJobSelection>;
-  actions: ReturnType<typeof useRowActions>;
+  actions: RowActions;
   onSelectJob: (id: string) => void;
   onOpenNewJob: (batchId: string, job: Job) => void;
-  onRefresh: () => void;
 }
 
 export function BatchJobRow({
-  job, batch, node, position, canMove, canMoveWithinBatch, connected, etaNow,
-  isSelected, selection, actions, onSelectJob, onOpenNewJob, onRefresh,
+  job, batch, node, position, canMove, canMoveWithinBatch, connected,
+  isSelected, selection, actions, onSelectJob, onOpenNewJob,
 }: BatchJobRowProps) {
   const { t } = useI18n();
   const oom = isOOMOrSigkill(job);
   const writeRestricted = isWriteRestricted(job);
+  const failureBadge = oom ? t.batches.oomBadge : writeRestricted ? t.batches.writeRestrictedBadge : undefined;
   const running = job.status === 'running';
   const stage = running ? stageView(job.progress) : undefined;
+  const etaNow = useControllerNow(connected && running && (job.progress?.stage_eta_sec ?? 0) > 0);
   const eta = running ? stageEta(job.progress, etaNow, connected) : undefined;
   const [queueWarning] = queueWarnings(job, t.waiting);
   return (
@@ -68,23 +64,17 @@ export function BatchJobRow({
               disabled={selection.working}
               aria-pressed={!batch.purge_pending ? selection.ids?.has(job.id) : undefined}
               onClick={() => selection.ids && !batch.purge_pending ? selection.toggle([job]) : onSelectJob(job.id)}
-              className="cursor-pointer truncate text-left text-xs font-semibold text-[var(--text-primary)] after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-[var(--accent)]">
+              title={job.name} className="min-w-0 cursor-pointer line-clamp-2 break-all @min-[540px]/runtime:line-clamp-1 text-left text-xs font-semibold text-[var(--text-primary)] after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-[var(--accent)]">
               {job.name}
             </button>
             {running && !!batch.ttl_sec && <TemporaryBadge batch={batch} />}
             {!isTerminalStatus(job.status) && job.priority !== (batch.priority ?? 0) && (
               <PriorityBadge priority={job.priority} className="rounded" />
             )}
-            {oom && (
-              <Badge variant="destructive" className="shrink-0 rounded px-1.5 py-0 text-[10px] @max-[420px]:px-1">
+            {failureBadge && (
+              <Badge variant={oom ? 'destructive' : 'warning'} className="shrink-0 rounded px-1.5 py-0 text-[10px] @max-[420px]:px-1">
                 <AlertTriangle className="h-3 w-3" />
-                <span className="@max-[420px]:sr-only">{t.batches.oomBadge}</span>
-              </Badge>
-            )}
-            {writeRestricted && (
-              <Badge variant="warning" className="shrink-0 rounded px-1.5 py-0 text-[10px] @max-[420px]:px-1">
-                <AlertTriangle className="h-3 w-3" />
-                <span className="@max-[420px]:sr-only">{t.batches.writeRestrictedBadge}</span>
+                <span className="@max-[420px]:sr-only">{failureBadge}</span>
               </Badge>
             )}
             {job.attempt > 1 && (
@@ -102,9 +92,9 @@ export function BatchJobRow({
               <span className="truncate text-[var(--warning-text)]">{queueWarning}</span>
             ) : job.status === 'collecting' && job.exit_code !== undefined ? (
               <span className="truncate">{t.jobDetail.exitCode} {job.exit_code}</span>
-            ) : job.status === 'failed' && job.failure_reason ? (
+            ) : job.status === 'failed' && (job.failure_reason || failureBadge) ? (
               <span className="truncate text-[var(--danger-text)]/90">
-                {oom
+                {oom && job.exit_code !== undefined
                   ? `${t.jobDetail.exitCode} ${job.exit_code}`
                   : writeRestricted
                     ? t.batches.writeRestrictedReason
@@ -139,50 +129,14 @@ export function BatchJobRow({
               </div>
             )}
             {!selection.ids && (
-              <>
-                <div className="@min-[440px]/runtime:hidden">
-                  <JobActionsMenu
-                    job={job}
-                    batch={batch}
-                    canMove={canMove}
-                    canMoveWithinBatch={canMoveWithinBatch}
-                    actions={actions}
-                    onOpenNewJob={onOpenNewJob}
-                  />
-                </div>
-                <div className="hidden items-center justify-end gap-0.5 opacity-80 transition-opacity group-hover:opacity-100 @min-[440px]/runtime:flex">
-                  <Hint text={t.jobActions.copy}>
-                    <Button size="icon-sm" variant="ghost" aria-label={t.jobActions.copy}
-                      onClick={() => onOpenNewJob('', job)}>
-                      <Copy className="h-3.5 w-3.5" />
-                    </Button>
-                  </Hint>
-                  {canMove && (
-                    <QueueMenu target="job" disabled={actions.busy.size > 0}
-                      canMoveWithinBatch={canMoveWithinBatch}
-                      onMove={(action, scope) => actions.run(job.id, () => api.reorderJob(job.id, action, scope))} />
-                  )}
-                  {!batch.purge_pending && (canRestartJob(job) || job.restarting) && (
-                    <RestartJobButton compact job={job} disabled={actions.busy.has(job.id)} onRefresh={onRefresh} />
-                  )}
-                  {canCancelJob(job.status) && (
-                    <CancelJobButton compact job={job} disabled={actions.busy.has(job.id)} onRefresh={onRefresh} />
-                  )}
-                  {!batch.purge_pending && isTerminalStatus(job.status) && (
-                    <Hint text={t.batches.retryTooltip}>
-                      <Button
-                        size="icon-sm"
-                        aria-label={t.batches.retryTooltip}
-                        variant="ghost"
-                        disabled={actions.busy.has(job.id)}
-                        onClick={() => actions.run(job.id, () => api.retryJob(job.id))}
-                      >
-                        <RotateCcw className="h-3.5 w-3.5" />
-                      </Button>
-                    </Hint>
-                  )}
-                </div>
-              </>
+              <JobRowActions
+                job={job}
+                purgePending={batch.purge_pending}
+                canMove={canMove}
+                canMoveWithinBatch={canMoveWithinBatch}
+                actions={actions}
+                onCopy={() => onOpenNewJob('', job)}
+              />
             )}
           </div>
         )}

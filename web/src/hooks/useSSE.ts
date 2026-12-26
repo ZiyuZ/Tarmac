@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import type { Batch, Job, JobProgressEvent, Node, SystemSettings } from '../types';
 
 export interface SSEHandlers {
+  onNodeDeleted: (id: string) => void;
+  onResync: () => void;
   onNodeUpdated?: (node: Node) => void;
   onNotifiersChanged: () => void;
   onBatchesArchived?: (ids: string[]) => void;
@@ -11,7 +13,7 @@ export interface SSEHandlers {
   onJobUpdated?: (job: Job) => void;
   onJobProgress?: (ev: JobProgressEvent) => void;
   onSettingsUpdated: (settings: SystemSettings) => void;
-  onReconnect?: () => void;
+  onSubscribed: () => void;
 }
 
 export function useGlobalSSE(handlers: SSEHandlers) {
@@ -24,7 +26,6 @@ export function useGlobalSSE(handlers: SSEHandlers) {
     let reconnectTimer: number | null = null;
     let backoffMs = 1000;
     let disposed = false;
-    let hadConnectedOnce = false;
 
     const connect = () => {
       if (disposed) return;
@@ -34,10 +35,7 @@ export function useGlobalSSE(handlers: SSEHandlers) {
       source.onopen = () => {
         if (disposed || es !== source) return;
         setConnected(true);
-        if (hadConnectedOnce) {
-          handlersRef.current.onReconnect?.();
-        }
-        hadConnectedOnce = true;
+        handlersRef.current.onSubscribed();
         backoffMs = 1000;
       };
 
@@ -60,6 +58,10 @@ export function useGlobalSSE(handlers: SSEHandlers) {
       });
 
       source.addEventListener('notifiers_changed', () => handlersRef.current.onNotifiersChanged());
+
+      onJson<{ id?: unknown }>('node_deleted', ({ id }) => {
+        if (typeof id === 'string') handlersRef.current.onNodeDeleted(id);
+      });
 
       onJson<Node>('node_updated', (data) => {
         if (typeof data.id === 'string' && typeof data.status === 'string') handlersRef.current.onNodeUpdated?.(data);
@@ -98,7 +100,7 @@ export function useGlobalSSE(handlers: SSEHandlers) {
       });
 
       source.addEventListener('resync', () => {
-        handlersRef.current.onReconnect?.();
+        if (!disposed && es === source) handlersRef.current.onResync();
       });
 
       source.onerror = () => {

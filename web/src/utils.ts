@@ -84,11 +84,11 @@ export function formatBytes(bytes: number): string {
 // Match the worker's exit status. Text such as a path containing "137" or
 // the word "room" cannot establish the cause of a failure.
 export function isOOMOrSigkill(job: Job): boolean {
-  return job.status === 'failed' && job.exit_code === 137;
+  return job.status === 'failed' && (job.failure_kind === 'oom_suspected' || (!job.failure_kind && job.exit_code === 137));
 }
 
 export function isWriteRestricted(job: Job): boolean {
-  return job.status === 'failed' && Boolean(job.failure_reason?.includes('write restricted:'));
+  return job.status === 'failed' && job.failure_kind === 'write_restriction_suspected';
 }
 
 // Strip ANSI escape codes and process carriage returns (\r) cleanly for tqdm/rich progress bars.

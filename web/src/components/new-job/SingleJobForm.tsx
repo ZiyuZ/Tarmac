@@ -29,6 +29,19 @@ export function SingleJobForm({ form, nodes, notifiers, onClose }: Props) {
     setAdvancedOpen,
     submitting,
   } = form;
+  const summary = [
+    form.priorityText.trim() && t.newJob.priority + ' ' + form.priorityText.trim(),
+    form.maxRetries !== undefined && t.newJob.maxRetries + ' ' + form.maxRetries,
+    form.minVramMb > 0 && t.newJob.minVram + ' ' + form.minVramMb,
+    form.minDiskGb > 0 && t.jobActions.minDisk + ' ' + form.minDiskGb,
+    form.requireTagsText.trim() && t.jobConfig.tags,
+    form.dependsOnText.trim() && t.newJob.dependencyLabel,
+    form.envPairs.length > 0 && t.nodes.envVars + ' × ' + form.envPairs.length,
+    form.collectGlob.trim() && t.newJob.collectGlob,
+    form.cleanWorkspace && t.newJob.cleanWorkspace,
+    form.injectPython && t.newJob.injectPython,
+    form.notifyOn && t.newJob.notifyPolicy,
+  ].filter(Boolean).join(' · ');
   const unavailable = nodeReq !== 'auto' && !nodes.some((n) => n.id === nodeReq);
   return (
     <form onSubmit={form.handleSingleSubmit} className="space-y-4">
@@ -90,7 +103,7 @@ export function SingleJobForm({ form, nodes, notifiers, onClose }: Props) {
           type="button"
           aria-expanded={advancedOpen}
           onClick={() => setAdvancedOpen((v) => !v)}
-          className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+          className="flex min-h-8 flex-wrap items-center gap-1.5 text-left text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
         >
           {advancedOpen ? (
             <ChevronDown className="h-3.5 w-3.5" />
@@ -98,6 +111,7 @@ export function SingleJobForm({ form, nodes, notifiers, onClose }: Props) {
             <ChevronRight className="h-3.5 w-3.5" />
           )}
           {t.newJob.sectionAdvanced}
+          {!advancedOpen && summary && <span className="text-[11px] font-normal text-[var(--text-muted)]">{summary}</span>}
         </button>
 
         {advancedOpen && <AdvancedOptions form={form} notifiers={notifiers} />}

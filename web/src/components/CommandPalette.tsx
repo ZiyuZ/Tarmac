@@ -1,3 +1,4 @@
+import { useArchive } from '../hooks/useArchive';
 import { Hint } from './ui/tooltip';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Command, Search } from 'lucide-react';
@@ -77,16 +78,22 @@ export function CommandPalette({ jobs, actions, openJob, create, search }: Props
     { label: t.batches.filterPlaceholder, hint: '/', run: search },
     ...actions,
   ].filter((a) => a.label.toLowerCase().includes(q));
-  // Radix retains the dialog during its exit animation. Keep its rows until unmount.
-  for (const job of jobs) {
-    if (results.length >= 40) break;
-    if (!q || [job.name, job.batch_id, job.id].some((s) => s.toLowerCase().includes(q))) {
-      results.push({
-        label: job.name,
-        hint: job.batch_id + ' · ' + job.id,
-        run: () => openJob(job.id),
-      });
+  const activeMatches = [];
+  if (open) {
+    for (const job of jobs) {
+      if (results.length + activeMatches.length >= 40) break;
+      if (!q || [job.name, job.batch_id, job.id].some(s => s.toLowerCase().includes(q))) activeMatches.push(job);
     }
+  }
+  const archive = useArchive('palette', open && results.length + activeMatches.length < 40, new URLSearchParams({ q }).toString());
+  // Radix retains the dialog during its exit animation. Keep its rows until unmount.
+  for (const job of [...activeMatches.slice(0, 40), ...(archive.loading || archive.error ? [] : archive.rows)]) {
+    if (results.length >= 40) break;
+    results.push({
+      label: job.name,
+      hint: job.batch_id + ' · ' + job.id,
+      run: () => openJob(job.id),
+    });
   }
   const index = Math.max(0, Math.min(active, results.length - 1));
   function select(action: Action) {
@@ -177,7 +184,8 @@ export function CommandPalette({ jobs, actions, openJob, create, search }: Props
               </button>
             ))}
           </div>
-          {!results.length && <p className="p-3 text-xs">{t.jobActions.noResults}</p>}
+          {archive.error && <p className="p-3 text-xs text-[var(--danger-text)]" role="alert">{archive.error}</p>}
+          {!results.length && !archive.error && <p className="p-3 text-xs">{archive.loading ? t.app.loading : t.jobActions.noResults}</p>}
         </DialogBody>
       </DialogContent>
     </Dialog>

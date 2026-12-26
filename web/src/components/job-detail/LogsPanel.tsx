@@ -79,7 +79,8 @@ export function LogsPanel({
             </span>
           )}
           {previous.failure_reason && previous.failure_reason !== `exit ${previous.exit_code}` && (
-            <span>{previous.failure_reason}</span>
+            <span>{previous.failure_kind === 'write_restriction_suspected'
+              ? t.batches.writeRestrictedReason : previous.failure_reason}</span>
           )}
         </div>
       )}

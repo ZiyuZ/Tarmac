@@ -1,3 +1,4 @@
+import { EmptyState } from './ui/EmptyState';
 import { useRowActions } from '../hooks/useRowActions';
 import { lazy, Suspense, useState } from 'react';
 import {
@@ -13,7 +14,7 @@ import {
   Star,
   Trash2,
 } from 'lucide-react';
-import { api } from '../api';
+import { api, ApiError } from '../api';
 import { useI18n } from '../i18n';
 import type { Node } from '../types';
 import { formatRelativeTime } from '../utils';
@@ -46,6 +47,16 @@ export function NodesView({ nodes, onRefresh, onOpenJob }: NodesViewProps) {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingNode, setEditingNode] = useState<Node | null>(null);
   const actions = useRowActions(onRefresh);
+  const [blocked, setBlocked] = useState<{ node: string; ids: string[] }>();
+  const remove = async (id: string) => {
+    setBlocked(undefined);
+    try {
+      await api.deleteNode(id);
+    } catch (err) {
+      if (!(err instanceof ApiError && err.status === 409 && err.jobIds.length)) throw err;
+      setBlocked({ node: id, ids: err.jobIds });
+    }
+  };
   const [expandedUsage, setExpandedUsage] = useState<Record<string, boolean>>({});
 
   const addNodeButton = (
@@ -66,11 +77,7 @@ export function NodesView({ nodes, onRefresh, onOpenJob }: NodesViewProps) {
       <div className="min-h-0 flex-1 overflow-y-auto">
         {nodes.length > 0 && <ClusterOverview nodes={nodes} action={addNodeButton} />}
         {nodes.length === 0 ? (
-          <Card className="border-dashed px-6 py-12 text-center">
-            <p className="text-sm font-medium text-[var(--text-secondary)]">{t.nodes.emptyTitle}</p>
-            <p className="mt-1 text-xs text-[var(--text-muted)]">{t.nodes.emptyDesc}</p>
-            <div className="mt-4">{addNodeButton}</div>
-          </Card>
+          <EmptyState title={t.nodes.emptyTitle} description={t.nodes.emptyDesc}>{addNodeButton}</EmptyState>
         ) : (
           <div className="grid grid-cols-1 gap-4 pb-2 lg:grid-cols-2">
             {nodes.map((node) => {
@@ -123,7 +130,7 @@ export function NodesView({ nodes, onRefresh, onOpenJob }: NodesViewProps) {
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-1">
+                      <div className="flex flex-wrap items-center gap-1 pointer-coarse:[&>button]:min-h-10 pointer-coarse:[&>button]:min-w-10">
                         {!isOnline && node.status !== 'starting' && (
                           <Button
                             size="sm"
@@ -215,7 +222,7 @@ export function NodesView({ nodes, onRefresh, onOpenJob }: NodesViewProps) {
                                 confirmLabel: t.common.delete,
                                 destructive: true,
                               });
-                              if (ok) actions.run(node.id, () => api.deleteNode(node.id));
+                              if (ok) actions.run(node.id, () => remove(node.id));
                             }}
                             className="hover:bg-[var(--danger-soft)] hover:text-[var(--danger-text)]"
                           >
@@ -225,6 +232,17 @@ export function NodesView({ nodes, onRefresh, onOpenJob }: NodesViewProps) {
                       </div>
                     </div>
 
+                    {blocked?.node === node.id && (
+                      <Alert tone="warning" className="mt-2.5">
+                        <p>{t.nodes.deleteBusy}</p>
+                        <div className="flex flex-wrap gap-1">
+                          {blocked.ids.map((id) => (
+                            <Button key={id} size="sm" variant="outline" onClick={() => onOpenJob?.(id)}>{id}</Button>
+                          ))}
+                          <Button size="sm" variant="ghost" onClick={() => setBlocked(undefined)}>{t.common.close}</Button>
+                        </div>
+                      </Alert>
+                    )}
                     {node.last_error && (
                       <Alert tone="danger" className="mt-2.5 [overflow-wrap:anywhere] px-2.5 py-1.5 font-mono text-[11px]">
                         {node.last_error}

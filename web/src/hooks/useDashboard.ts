@@ -28,12 +28,12 @@ function useSection<T>(initial: T, request: () => Promise<T>) {
 }
 
 async function listQueue() {
-  const [batches, jobs] = await Promise.all([api.listBatches(), api.listJobs()]);
+  const [batches, jobs] = await Promise.all([api.listBatches(), api.listJobs({ archived: false })]);
   return { batches, jobs };
 }
 
 export function useDashboard(selectedJobId: string | null, clearSelection: () => void) {
-  const { receive, setConnected } = useSystemSettings();
+  const { receive, setConnected, reload } = useSystemSettings();
   const queue = useSection<{ batches: Batch[]; jobs: Job[] }>({ batches: [], jobs: [] }, listQueue);
   const nodes = useSection<Node[]>([], api.listNodes);
   const notifiers = useSection<Notifier[]>([], api.listNotifiers);
@@ -46,8 +46,6 @@ export function useDashboard(selectedJobId: string | null, clearSelection: () =>
   const refreshAll = useCallback(async () => {
     await Promise.all([refreshQueue(), refreshNodes(), refreshNotifiers(), refreshVersion()]);
   }, [refreshQueue, refreshNodes, refreshNotifiers, refreshVersion]);
-
-  useEffect(() => { void refreshAll(); }, [refreshAll]);
 
   // A newly submitted job can arrive without a batch event. Coalesce
   // missing-batch lookups across all rows in the same render.
@@ -64,8 +62,16 @@ export function useDashboard(selectedJobId: string | null, clearSelection: () =>
   const { connected } = useGlobalSSE({
     onSettingsUpdated: receive,
     onNotifiersChanged: refreshNotifiers,
+    onNodeDeleted: (id) => nodes.update((rows) => rows.filter((n) => n.id !== id)),
     onNodeUpdated: (node) => nodes.update((rows) => upsert(rows, node, true)),
-    onBatchUpdated: (batch) => queue.update((q) => ({ ...q, batches: upsert(q.batches, batch) })),
+    onBatchUpdated: (batch) => {
+      queue.update((q) => ({
+        batches: upsert(q.batches, batch),
+        jobs: batch.archived ? q.jobs.filter(j => j.batch_id !== batch.id) : q.jobs,
+      }));
+      // Restoring a batch brings back terminal siblings that emit no job event.
+      if (!batch.archived && batches.some(b => b.id === batch.id && b.archived)) void refreshQueue();
+    },
     onBatchDeleted: (id) => {
       queue.update((q) => ({
         batches: q.batches.filter((batch) => batch.id !== id),
@@ -76,14 +82,22 @@ export function useDashboard(selectedJobId: string | null, clearSelection: () =>
     onBatchesArchived: (ids) => {
       const archived = new Set(ids);
       queue.update((q) => ({
-        ...q, batches: q.batches.map((b) => archived.has(b.id) ? { ...b, archived: true } : b),
+        jobs: q.jobs.filter(j => !archived.has(j.batch_id)),
+        batches: q.batches.map((b) => archived.has(b.id) ? { ...b, archived: true } : b),
       }));
     },
     onQueueReordered: (priorities) => queue.update((q) => ({ ...q, jobs: applyPriorities(q.jobs, priorities) })),
     onJobUpdated: handleJobUpdated,
     onJobProgress: (event) => queue.update((q) => ({ ...q, jobs: applyProgress(q.jobs, event) })),
-    onReconnect: refreshAll,
+    onSubscribed: refreshAll,
+    onResync: () => { void refreshAll(); void reload(); },
   });
+  // Subscribe before reading. A proxy blocking SSE must not block HTTP views.
+  useEffect(() => {
+    if (connected || queue.ready) return;
+    const timer = window.setTimeout(refreshAll, 800);
+    return () => window.clearTimeout(timer);
+  }, [connected, queue.ready, refreshAll]);
   useEffect(() => setConnected(connected), [connected, setConnected]);
 
   return {

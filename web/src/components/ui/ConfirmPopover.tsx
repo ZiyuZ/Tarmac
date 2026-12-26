@@ -12,16 +12,22 @@ interface ConfirmPopoverProps {
   name: string;
   dismissLabel: string;
   confirmLabel: string;
+  disabled?: boolean;
   onConfirm: () => void;
+  alternative?: { label: string; disabled?: boolean; onSelect: () => void };
 }
 
 const actionStyle = 'h-9 rounded-none border-0 px-1 text-[13px] focus-visible:ring-inset pointer-coarse:h-11';
 
 export function ConfirmPopover({
-  children, hint, question, name, dismissLabel, confirmLabel, onConfirm,
+  children, hint, question, name, dismissLabel, confirmLabel, disabled, onConfirm, alternative,
 }: ConfirmPopoverProps) {
   const [open, setOpen] = useState(false);
   const id = useId();
+  const select = (action: () => void) => () => {
+    setOpen(false);
+    action();
+  };
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -36,19 +42,32 @@ export function ConfirmPopover({
           <ConfirmQuestion template={question} name={name} />
         </p>
         {/* Radix focuses the first button on open. Keep dismissal first. */}
-        <div className="grid grid-cols-[1fr_auto_1fr] items-center border-t border-[var(--border-hairline)]">
+        <div className={cn(
+          'grid border-t border-[var(--border-hairline)]',
+          alternative ? 'divide-y divide-[var(--border-hairline)]' : 'grid-cols-[1fr_auto_1fr] items-center',
+        )}>
           <Button type="button" variant="ghost" className={actionStyle} onClick={() => setOpen(false)}>
             {dismissLabel}
           </Button>
-          <span aria-hidden className="h-5 w-px bg-[var(--border-hairline)]" />
+          {alternative ? (
+            <Button
+              type="button"
+              variant="ghost"
+              className={cn(actionStyle, 'text-[var(--accent)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)]')}
+              disabled={disabled || alternative.disabled}
+              onClick={select(alternative.onSelect)}
+            >
+              {alternative.label}
+            </Button>
+          ) : (
+            <span aria-hidden className="h-5 w-px bg-[var(--border-hairline)]" />
+          )}
           <Button
             type="button"
             variant="ghost"
             className={cn(actionStyle, 'text-[var(--danger-text)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger-text)]')}
-            onClick={() => {
-              setOpen(false);
-              onConfirm();
-            }}
+            disabled={disabled}
+            onClick={select(onConfirm)}
           >
             {confirmLabel}
           </Button>

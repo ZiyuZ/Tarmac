@@ -210,6 +210,9 @@ export interface JobPatch extends Partial<JobConfig> {
   expected_attempt: number;
 }
 
+export type FailureKind = 'exit_code' | 'oom_suspected' | 'write_restriction_suspected' | 'sync_failed'
+  | 'admission_failed' | 'worker_lost' | 'dependency_failed';
+
 export interface Job extends Omit<JobConfig, 'node'> {
   config_revision: number;
   id: string;
@@ -227,6 +230,7 @@ export interface Job extends Omit<JobConfig, 'node'> {
   execution_id?: string;
   attempt: number;
   exit_code?: number;
+  failure_kind?: FailureKind;
   failure_reason?: string;
   git_commit?: string;
   git_dirty: boolean;
@@ -240,6 +244,8 @@ export interface Job extends Omit<JobConfig, 'node'> {
   updated_at: number;
 }
 
+export type ArchiveEntry = Pick<Job, 'id' | 'name' | 'batch_id' | 'status' | 'attempt' | 'execution_id'> & { match?: boolean };
+
 export interface JobAttempt {
   config_revision?: number;
   attempt: number;
@@ -247,6 +253,7 @@ export interface JobAttempt {
   status?: JobStatus;
   assigned_node?: string;
   exit_code?: number;
+  failure_kind?: FailureKind;
   failure_reason?: string;
   started_at?: number;
   finished_at?: number;

@@ -4,6 +4,7 @@ import {
 } from './resources';
 import { controllerClock } from './clock';
 import type {
+  ArchiveEntry,
   Batch,
   BatchMetricsSummary,
   BatchPatch,
@@ -11,6 +12,7 @@ import type {
   CreateJobRequest,
   Job,
   JobMetric,
+  JobStatus,
   JobAttempt,
   JobRevision,
   JobPatch,
@@ -29,23 +31,35 @@ import type {
   WorkerLogsResponse,
 } from './types';
 
+export interface ArchiveViews {
+  counts: { batch_id: string; status: JobStatus; name: string; total: number; matched: number };
+  selection: ArchiveEntry;
+  palette: ArchiveEntry;
+  page: Job;
+}
+
 export class ApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, readonly jobIds: string[] = []) {
     super(message);
     this.status = status;
   }
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  // Navigation can cancel a read sooner than the timeout.
+  let signal = init?.signal;
+  if (!init?.method || init.method === 'GET') {
+    const timeout = AbortSignal.timeout(30000);
+    signal = signal && AbortSignal.any ? AbortSignal.any([signal, timeout]) : signal ?? timeout;
+  }
   const res = await fetch(path, {
-    // Bound the initial read so an unresponsive controller exposes the retry action.
-    signal: !init?.method || init.method === 'GET' ? AbortSignal.timeout(30000) : undefined,
+    ...init,
+    signal,
     headers: {
       'Content-Type': 'application/json',
       ...(init?.headers ?? {}),
     },
-    ...init,
   });
   controllerClock.observe(res.headers.get('Tarmac-Time'));
   const text = await res.text();
@@ -63,7 +77,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       typeof data === 'object' && data !== null && 'error' in data
         ? String(data.error)
         : `HTTP ${res.status}`;
-    throw new ApiError(res.status, msg);
+    const ids = data && typeof data === 'object' && 'job_ids' in data && Array.isArray(data.job_ids)
+      ? data.job_ids.filter((id): id is string => typeof id === 'string') : [];
+    throw new ApiError(res.status, msg, ids);
   }
   return data as T;
 }
@@ -192,9 +208,13 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  archive: <K extends keyof ArchiveViews>(view: K, query: string, signal: AbortSignal) =>
+    request<ArchiveViews[K][]>(`/api/jobs?archive=${view}&${query}`, { signal }),
+
   // Jobs
-  listJobs: (params?: { batch_id?: string; status?: string }) => {
+  listJobs: (params?: { batch_id?: string; status?: string; archived?: boolean }) => {
     const sp = new URLSearchParams();
+    if (params?.archived !== undefined) sp.set('archived', params.archived ? '1' : '0');
     if (params?.batch_id) sp.set('batch_id', params.batch_id);
     if (params?.status) sp.set('status', params.status);
     const qs = sp.toString();
@@ -202,7 +222,7 @@ export const api = {
   },
   createJob: (payload: CreateJobRequest) =>
     request<Job>('/api/jobs', { method: 'POST', body: JSON.stringify(payload) }),
-  getJob: (id: string) => request<Job>(`/api/jobs/${encodeURIComponent(id)}`),
+  getJob: (id: string, signal?: AbortSignal) => request<Job>(`/api/jobs/${encodeURIComponent(id)}`, { signal }),
   updateJob: (id: string, patch: JobPatch) =>
     request<Job>(`/api/jobs/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   listJobRevisions: (id: string, signal: AbortSignal) =>

@@ -1,3 +1,4 @@
+import { EmptyState } from './ui/EmptyState';
 import { useState } from 'react';
 import { Bell, Plus, Send, Terminal, Trash2, Webhook } from 'lucide-react';
 import { api } from '../api';
@@ -124,13 +125,7 @@ export function NotifiersView({ notifiers, onRefresh, onOpenJob, onOpenBatch }: 
             </Button>
             <div className="col-span-2 min-h-0 overflow-y-auto pb-2">
               {notifiers.length === 0 ? (
-                <Card className="border-dashed px-6 py-12 text-center">
-                  <Bell className="mx-auto h-6 w-6 text-[var(--text-muted)]" />
-                  <p className="mt-2 text-sm font-medium text-[var(--text-secondary)]">
-                    {t.notifiers.emptyTitle}
-                  </p>
-                  <p className="mt-1 text-xs text-[var(--text-muted)]">{t.notifiers.emptyDesc}</p>
-                </Card>
+                <EmptyState icon={Bell} title={t.notifiers.emptyTitle} description={t.notifiers.emptyDesc} />
               ) : (
                 <Card className="divide-y divide-[var(--border-hairline)] overflow-hidden">
                   {notifiers.map((n) => (

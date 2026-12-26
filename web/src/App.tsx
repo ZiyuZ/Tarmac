@@ -30,16 +30,21 @@ import {
 import { useI18n } from './i18n';
 import type { Job } from './types';
 import { useTheme } from './hooks/useTheme';
+import { useRowActions } from './hooks/useRowActions';
+import { api } from './api';
+import { ErrorState } from './components/ui/ErrorState';
 import { useDashboard } from './hooks/useDashboard';
 import { useRoute, type NavTab } from './hooks/useRoute';
 import { CommandPalette } from './components/CommandPalette';
-import { JobDetailView } from './components/JobDetailView';
 import { BatchesView } from './components/BatchesView';
-import { NewJobModal } from './components/NewJobModal';
+
 import { Button } from './components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from './components/ui/tooltip';
 import { Alert } from './components/ui/alert';
 import { LoadingState } from './components/ui/loading-state';
+
+const JobDetailView = lazy(() => import('./components/JobDetailView').then(m => ({ default: m.JobDetailView })));
+const NewJobModal = lazy(() => import('./components/NewJobModal').then(m => ({ default: m.NewJobModal })));
 
 const SettingsView = lazy(() =>
   import('./components/SettingsView').then((m) => ({ default: m.SettingsView })),
@@ -102,13 +107,14 @@ export function App() {
   const {
     version, batches, jobs, nodes, notifiers, ready, failures, connected, refreshAll, refreshNotifiers, handleJobUpdated,
   } = useDashboard(selectedJobId, () => setSelectedJobId(null));
+  const jobActions = useRowActions(refreshAll);
   const section = nav === 'resources' ? 'nodes' : nav;
   const error = failures[section];
 
   const [focusBatch, setFocusBatch] = useState<{ id: string; archived?: boolean; seq: number } | null>(null);
   const [source, setSource] = useState<Job>();
   const [searchRequest, setSearchRequest] = useState(0);
-  const [newJobOpen, setNewJobOpen] = useState(false);
+  const [newJobOpen, setNewJobOpen] = useState<boolean>();
   const [newJobBatchId, setNewJobBatchId] = useState<string>('');
   const { canEdit, error: saveError } = useSystemSettings();
   const feedback = useFeedback();
@@ -122,18 +128,6 @@ export function App() {
     setNewJobBatchId(batchId);
     setNewJobOpen(true);
   };
-
-  const openJob = useCallback(
-    (jobId: string) => {
-      const target = jobs.find((j) => j.id === jobId);
-      const targetBatch = target ? batches.find((b) => b.id === target.batch_id) : undefined;
-      if (targetBatch?.archived) {
-        setFocusBatch((prev) => ({ id: targetBatch.id, archived: true, seq: (prev?.seq ?? 0) + 1 }));
-      }
-      setSelectedJobId(jobId);
-    },
-    [jobs, batches, setSelectedJobId],
-  );
 
   const openBatch = useCallback(
     (batchId: string) => {
@@ -161,10 +155,23 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [nav, selectedJobId, setSelectedJobId]);
 
-  const selectedJob = useMemo(
-    () => jobs.find((j) => j.id === selectedJobId) ?? null,
-    [jobs, selectedJobId],
-  );
+  const activeJob = jobs.find(j => j.id === selectedJobId);
+  const [archivedJob, setArchivedJob] = useState<Job>();
+  const selectedJob = activeJob ?? (archivedJob?.id === selectedJobId ? archivedJob : undefined);
+  const missingId = ready.batches && !activeJob ? selectedJobId : null;
+  useEffect(() => {
+    if (!missingId) return;
+    const controller = new AbortController();
+    api.getJob(missingId, controller.signal).then(job => {
+      if (!controller.signal.aborted) setArchivedJob(job);
+    }).catch(err => {
+      if (controller.signal.aborted) return;
+      feedback.error(err.message);
+      setArchivedJob(undefined);
+      setSelectedJobId(null);
+    });
+    return () => controller.abort();
+  }, [missingId, batches, feedback, setSelectedJobId]);
 
   const runningCount = useMemo(
     () =>
@@ -345,9 +352,7 @@ export function App() {
                 setSelectedJobId(null);
                 setSearchRequest((n) => n + 1);
               }}
-              openJob={(id) => {
-                openJob(id);
-              }}
+              openJob={setSelectedJobId}
               actions={[
                 ...navItems.map((item) => ({
                   label: item.label,
@@ -430,12 +435,7 @@ export function App() {
             />
           )}
           {error && (
-            <Alert tone="danger" className="mb-3 flex shrink-0 items-center justify-between gap-3">
-              <span>{error}</span>
-              <Button variant="outline" size="sm" onClick={refreshAll}>
-                {t.app.refresh}
-              </Button>
-            </Alert>
+            <ErrorState message={error} retry={refreshAll} />
           )}
 
           {!ready[section] ? (
@@ -466,6 +466,7 @@ export function App() {
                         }`}
                       >
                         <BatchesView
+                          actions={jobActions}
                           batches={batches}
                           notifiers={notifiers}
                           jobs={jobs}
@@ -473,6 +474,7 @@ export function App() {
                           connected={connected}
                           selectedJobId={selectedJobId}
                           focusBatch={focusBatch}
+                          archivedBatchId={!activeJob ? selectedJob?.batch_id : undefined}
                           onSelectJob={(id) => setSelectedJobId(id)}
                           onOpenNewJob={create}
                           searchRequest={searchRequest}
@@ -483,6 +485,7 @@ export function App() {
                       {selectedJob && (
                         <div className="min-h-0 overflow-hidden">
                           <JobDetailView
+                            actions={jobActions}
                             key={selectedJob.id}
                             job={selectedJob}
                             batch={batches.find((b) => b.id === selectedJob.batch_id)}
@@ -498,18 +501,18 @@ export function App() {
                   )}
 
                   {nav === 'nodes' && (
-                    <NodesView nodes={nodes} onRefresh={refreshAll} onOpenJob={openJob} />
+                    <NodesView nodes={nodes} onRefresh={refreshAll} onOpenJob={setSelectedJobId} />
                   )}
 
                   {nav === 'resources' && (
-                    <ResourcesView nodes={nodes} onOpenJob={openJob} />
+                    <ResourcesView nodes={nodes} onOpenJob={setSelectedJobId} />
                   )}
 
                   {nav === 'notifiers' && (
                     <NotifiersView
                       notifiers={notifiers}
                       onRefresh={connected ? undefined : refreshNotifiers}
-                      onOpenJob={openJob}
+                      onOpenJob={setSelectedJobId}
                       onOpenBatch={openBatch}
                     />
                   )}
@@ -524,24 +527,34 @@ export function App() {
         </main>
       </div>
 
-      <NewJobModal
-        key={source?.id ?? 'blank'}
-        source={source}
-        open={newJobOpen}
-        onClose={() => {
-          setNewJobOpen(false);
-          setSource(undefined);
-        }}
-        nodes={nodes}
-        notifiers={notifiers}
-        batches={batches}
-        defaultBatchId={newJobBatchId}
-        onCreated={(job) => {
-          setNav('batches');
-          handleJobUpdated(job);
-          setSelectedJobId(job.id);
-        }}
-      />
+      {newJobOpen !== undefined && (
+        <ViewBoundary route={nav} fallback={
+          <div className="fixed inset-x-3 top-3 z-50 mx-auto max-w-lg">
+            <Alert tone="danger" className="flex items-center justify-between gap-2">
+              {t.app.viewError}
+              <Button size="sm" onClick={() => window.location.reload()}>{t.settings.reload}</Button>
+              <Button size="sm" variant="outline" onClick={() => setNewJobOpen(undefined)}>{t.common.close}</Button>
+            </Alert>
+          </div>
+        }>
+          <Suspense fallback={<LoadingState className="fixed inset-x-0 top-0 z-50 bg-[var(--bg-surface)]" variant="logs" />}>
+            <NewJobModal
+              key={source?.id ?? 'blank'}
+              source={source}
+              open={newJobOpen}
+              onClose={() => setNewJobOpen(false)}
+              nodes={nodes}
+              notifiers={notifiers}
+              batches={batches}
+              defaultBatchId={newJobBatchId}
+              onCreated={(job) => {
+                handleJobUpdated(job);
+                setSelectedJobId(job.id);
+              }}
+            />
+          </Suspense>
+        </ViewBoundary>
+      )}
     </div>
   );
 }
