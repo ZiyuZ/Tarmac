@@ -1,4 +1,6 @@
 import { Hint } from './ui/tooltip';
+import { createPreference } from '../hooks/preference';
+import { statuses } from '../hooks/useBatchFilter';
 import { useState } from 'react';
 import { Bookmark, Trash2 } from 'lucide-react';
 import type { SavedFilter as Filter } from '../types';
@@ -6,17 +8,12 @@ import { interpolate, useI18n } from '../i18n';
 import { Button } from './ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
 
-const STORAGE_KEY = 'tarmac-saved-filters';
-
-function loadFilters(): Filter[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? (parsed as Filter[]) : [];
-  } catch {
-    return [];
-  }
-}
+const useFilters = createPreference<Filter[]>('tarmac-saved-filters', [], raw => {
+  const filters: Filter[] = JSON.parse(raw);
+  return filters.filter(f => typeof f?.search === 'string' &&
+    (f.tab === 'active' || f.tab === 'archived') &&
+    (f.status === 'all' || statuses.includes(f.status)));
+});
 
 export function SavedFilters({
   current,
@@ -26,19 +23,11 @@ export function SavedFilters({
   apply: (filter: Filter) => void;
 }) {
   const { t } = useI18n();
-  const [filters, setFilters] = useState<Filter[]>(loadFilters);
+  const [filters, write] = useFilters();
   const [open, setOpen] = useState(false);
   const exists = filters.some(
     (f) => f.search === current.search && f.tab === current.tab && f.status === current.status,
   );
-  const write = (next: Filter[]) => {
-    setFilters(next);
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      /* ignore */
-    }
-  };
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <Hint text={t.jobActions.saved}>

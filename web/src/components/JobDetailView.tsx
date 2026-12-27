@@ -80,7 +80,7 @@ export function JobDetailView({ actions, job, nodes, batch, connected, onClose, 
 
   // Metrics state
   const { metadata, curveMetrics, summaries, messageEntries, metricsLoading, metricsError } = useJobMetrics(job, attempt);
-  const { prefs, updatePrefs, canEdit } = useChartPrefs();
+  const { prefs, updatePrefs } = useChartPrefs();
   const [metricSlot, setMetricSlot] = useState<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -216,7 +216,6 @@ export function JobDetailView({ actions, job, nodes, batch, connected, onClose, 
                         variant="ghost"
                         size="icon-sm"
                         aria-label={label}
-                        disabled={!canEdit}
                         aria-pressed={prefs.metricsView === mode}
                         onClick={() => updatePrefs({ metricsView: mode })}
                         className="text-[var(--text-muted)] aria-pressed:bg-[var(--accent-soft)] aria-pressed:text-[var(--accent)]"

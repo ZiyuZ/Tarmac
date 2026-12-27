@@ -1,20 +1,10 @@
 import { Sliders } from 'lucide-react';
 import { useI18n } from '../../i18n';
-import type { SystemSettings } from '../../types';
-import type { SectionKey, UpdateSetting } from '../../hooks/useSystemSettings';
 import { Card } from '../ui/card';
-import { Tabs, TabsList, TabsTrigger } from '../ui/tabs';
 import { UnitNumberInput } from './inputs';
-import { SavedPill, SectionHeader, SettingRow } from './shared';
+import { SavedPill, SectionHeader, SettingRow, type SettingsSectionProps } from './shared';
 
-interface Props {
-  settings: SystemSettings;
-  disabled: boolean;
-  saved: SectionKey | null;
-  update: UpdateSetting;
-}
-
-export function MonitoringSection({ settings, disabled, saved, update }: Props) {
+export function MonitoringSection({ settings, disabled, saved, update }: SettingsSectionProps) {
   const { t } = useI18n();
   return (
     <Card className="divide-y divide-[var(--border-hairline)] overflow-hidden">
@@ -25,25 +15,15 @@ export function MonitoringSection({ settings, disabled, saved, update }: Props) 
       />
 
       <SettingRow label={t.settings.sampleIntervalLabel} tip={t.settings.sampleIntervalTip}>
-        <Tabs
-          value={String(settings.usage_sample_interval_sec)}
-          onValueChange={(v) => update('monitoring', 'usage_sample_interval_sec', Number(v))}
-        >
-          <TabsList aria-label={t.settings.sampleIntervalLabel} className="tabular-nums">
-            <TabsTrigger value="5" disabled={disabled}>
-              5s
-            </TabsTrigger>
-            <TabsTrigger value="10" disabled={disabled}>
-              10s
-            </TabsTrigger>
-            <TabsTrigger value="30" disabled={disabled}>
-              30s
-            </TabsTrigger>
-            <TabsTrigger value="60" disabled={disabled}>
-              60s
-            </TabsTrigger>
-          </TabsList>
-        </Tabs>
+        <UnitNumberInput
+          label={t.settings.sampleIntervalLabel}
+          value={settings.usage_sample_interval_sec}
+          min={5}
+          max={300}
+          unit={t.policies.secUnit}
+          disabled={disabled}
+          onCommit={(v) => update('monitoring', 'usage_sample_interval_sec', v)}
+        />
       </SettingRow>
 
       <SettingRow label={t.settings.retentionLabel}>

@@ -1,19 +1,11 @@
 import { Bell } from 'lucide-react';
 import { useI18n } from '../../i18n';
-import type { NotifyPolicy, SystemSettings } from '../../types';
-import type { SectionKey, UpdateSetting } from '../../hooks/useSystemSettings';
+import type { NotifyPolicy } from '../../types';
 import { Card } from '../ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { Switch } from '../ui/switch';
 import { UnitNumberInput } from './inputs';
-import { SavedPill, SectionHeader, SettingRow } from './shared';
-
-interface Props {
-  settings: SystemSettings;
-  disabled: boolean;
-  saved: SectionKey | null;
-  update: UpdateSetting;
-}
+import { SavedPill, SectionHeader, SettingRow, type SettingsSectionProps } from './shared';
 
 const NOTIFY_POLICIES: NotifyPolicy[] = [
   'smart',
@@ -23,7 +15,7 @@ const NOTIFY_POLICIES: NotifyPolicy[] = [
   'none',
 ];
 
-export function NotificationsSection({ settings, disabled, saved, update }: Props) {
+export function NotificationsSection({ settings, disabled, saved, update }: SettingsSectionProps) {
   const { t } = useI18n();
   const notifyOnDescriptionMap: Record<NotifyPolicy, string> = {
     smart: t.settings.notifyOnDesc_smart,

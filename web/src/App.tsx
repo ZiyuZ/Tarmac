@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import { useI18n } from './i18n';
 import type { Job } from './types';
+import { createPreference } from './hooks/preference';
 import { useTheme } from './hooks/useTheme';
 import { useRowActions } from './hooks/useRowActions';
 import { api } from './api';
@@ -62,7 +63,7 @@ const ResourcesView = lazy(() =>
   import('./components/ResourcesView').then((m) => ({ default: m.ResourcesView })),
 );
 
-const SIDEBAR_KEY = 'tarmac-sidebar-collapsed';
+const useSidebarCollapsed = createPreference('tarmac-sidebar-collapsed', window.innerWidth < 900);
 
 class ViewBoundary extends Component<{ route: NavTab; children: ReactNode; fallback: ReactNode }> {
   state = { failed: false };
@@ -86,28 +87,13 @@ export function App() {
   const [pending, transition] = useTransition();
   const { nav, selectedJobId, setNav: navigateRoute, setSelectedJobId } = useRoute();
   const setNav = (next: NavTab) => transition(() => navigateRoute(next));
-  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
-    try {
-      const saved = localStorage.getItem(SIDEBAR_KEY);
-      if (saved !== null) return saved === 'true';
-      return window.innerWidth < 900;
-    } catch {
-      return false;
-    }
-  });
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(SIDEBAR_KEY, String(sidebarCollapsed));
-    } catch {
-      // ignore
-    }
-  }, [sidebarCollapsed]);
+  const [sidebarCollapsed, setSidebarCollapsed] = useSidebarCollapsed();
 
   const {
-    version, batches, jobs, nodes, notifiers, ready, failures, connected, refreshAll, refreshNotifiers, handleJobUpdated,
+    version, batches, jobs, nodes, notifiers, ready, failures, connected,
+    refreshAll, refreshQueue, refreshNodes, refreshNotifiers, handleJobUpdated,
   } = useDashboard(selectedJobId, () => setSelectedJobId(null));
-  const jobActions = useRowActions(refreshAll);
+  const jobActions = useRowActions(refreshQueue);
   const section = nav === 'resources' ? 'nodes' : nav;
   const error = failures[section];
 
@@ -158,9 +144,16 @@ export function App() {
   const activeJob = jobs.find(j => j.id === selectedJobId);
   const [archivedJob, setArchivedJob] = useState<Job>();
   const selectedJob = activeJob ?? (archivedJob?.id === selectedJobId ? archivedJob : undefined);
+  // Archived jobs live outside the queue snapshot. Drop the selection when
+  // another client purges the batch, including while SSE was disconnected.
+  const purged = !!selectedJob && !activeJob && !batches.some(b => b.id === selectedJob.batch_id);
   const missingId = ready.batches && !activeJob ? selectedJobId : null;
   useEffect(() => {
-    if (!missingId) return;
+    if (!missingId || purged) {
+      setArchivedJob(undefined);
+      if (purged) setSelectedJobId(null);
+      return;
+    }
     const controller = new AbortController();
     api.getJob(missingId, controller.signal).then(job => {
       if (!controller.signal.aborted) setArchivedJob(job);
@@ -171,7 +164,7 @@ export function App() {
       setSelectedJobId(null);
     });
     return () => controller.abort();
-  }, [missingId, feedback, setSelectedJobId]);
+  }, [missingId, purged, feedback, setSelectedJobId]);
 
   const runningCount = useMemo(
     () =>
@@ -313,7 +306,7 @@ export function App() {
               <Button
                 variant="ghost"
                 size="sm"
-                onClick={() => setSidebarCollapsed((c) => !c)}
+                onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
                 aria-label={sidebarCollapsed ? t.app.expandSidebar : t.app.collapseSidebar}
                 className="hidden w-full min-w-0 justify-start overflow-hidden sm:inline-flex"
               >
@@ -478,7 +471,7 @@ export function App() {
                           onOpenNewJob={create}
                           searchRequest={searchRequest}
                           onSearchFocused={() => setSearchRequest(0)}
-                          onRefresh={refreshAll}
+                          onRefresh={refreshQueue}
                         />
                       </div>
                       {selectedJob && (
@@ -492,7 +485,7 @@ export function App() {
                             connected={connected}
                             onClose={() => setSelectedJobId(null)}
                             onCopyJob={(job) => create('', job)}
-                            onRefresh={refreshAll}
+                            onRefresh={refreshQueue}
                           />
                         </div>
                       )}
@@ -500,7 +493,7 @@ export function App() {
                   )}
 
                   {nav === 'nodes' && (
-                    <NodesView nodes={nodes} onRefresh={refreshAll} onOpenJob={setSelectedJobId} />
+                    <NodesView nodes={nodes} onRefresh={refreshNodes} onOpenJob={setSelectedJobId} />
                   )}
 
                   {nav === 'resources' && (

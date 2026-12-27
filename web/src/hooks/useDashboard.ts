@@ -95,14 +95,14 @@ export function useDashboard(selectedJobId: string | null, clearSelection: () =>
   // Subscribe before reading. A proxy blocking SSE must not block HTTP views.
   useEffect(() => {
     if (connected || queue.ready) return;
-    const timer = window.setTimeout(refreshAll, 800);
+    const timer = window.setTimeout(() => { void refreshAll(); void reload(); }, 800);
     return () => window.clearTimeout(timer);
-  }, [connected, queue.ready, refreshAll]);
+  }, [connected, queue.ready, refreshAll, reload]);
   useEffect(() => setConnected(connected), [connected, setConnected]);
 
   return {
     batches, jobs, nodes: nodes.data, notifiers: notifiers.data, version: version.data.version,
-    connected, refreshAll, refreshNotifiers, handleJobUpdated,
+    connected, refreshAll, refreshQueue, refreshNodes, refreshNotifiers, handleJobUpdated,
     ready: { batches: queue.ready, nodes: nodes.ready, notifiers: notifiers.ready, settings: true },
     failures: { batches: queue.error, nodes: nodes.error, notifiers: notifiers.error, settings: undefined },
   };

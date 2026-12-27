@@ -8,7 +8,7 @@ interface UnitNumberInputProps {
   min: number;
   max: number;
   unit: string;
-  label?: string;
+  label: string;
   disabled?: boolean;
   onCommit: (next: number) => void;
 }
@@ -23,34 +23,30 @@ export function UnitNumberInput({
   onCommit,
 }: UnitNumberInputProps) {
   const [draft, setDraft] = useState(String(value));
-  const debounceRef = useRef<number | null>(null);
+  const timer = useRef<number>(undefined);
 
+  // A newer controller value or a lost connection invalidates unsent input.
   useEffect(() => {
     setDraft(String(value));
-  }, [value]);
-
-  useEffect(() => {
     return () => {
-      if (debounceRef.current !== null) window.clearTimeout(debounceRef.current);
+      window.clearTimeout(timer.current);
+      timer.current = undefined;
     };
-  }, []);
+  }, [value, disabled]);
 
-  const commit = (raw: string) => {
-    if (disabled) return;
-    if (debounceRef.current !== null) {
-      window.clearTimeout(debounceRef.current);
-      debounceRef.current = null;
-    }
-    const parsed = Number(raw);
-    if (!raw || !Number.isInteger(parsed) || parsed < min || parsed > max) {
+  const valid = (raw: string) =>
+    raw !== '' && Number.isInteger(Number(raw)) && Number(raw) >= min && Number(raw) <= max;
+
+  function commit(raw: string) {
+    window.clearTimeout(timer.current);
+    timer.current = undefined;
+    if (disabled || !valid(raw)) {
       setDraft(String(value));
       return;
     }
-    setDraft(String(parsed));
-    if (parsed !== value) {
-      onCommit(parsed);
-    }
-  };
+    setDraft(String(Number(raw)));
+    if (Number(raw) !== value) onCommit(Number(raw));
+  }
 
   return (
     <div className="flex h-8 w-32 items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 focus-within:border-[var(--accent)]">
@@ -62,24 +58,16 @@ export function UnitNumberInput({
         value={draft}
         disabled={disabled}
         onChange={(e) => {
-          if (disabled) return;
-          const val = e.target.value;
-          setDraft(val);
-          if (debounceRef.current !== null) window.clearTimeout(debounceRef.current);
-          if (!val) return;
-          debounceRef.current = window.setTimeout(() => {
-            const parsed = Number(val);
-            if (Number.isInteger(parsed) && parsed >= min && parsed <= max && parsed !== value) {
-              onCommit(parsed);
-            }
-          }, 500);
+          const raw = e.target.value;
+          setDraft(raw);
+          window.clearTimeout(timer.current);
+          timer.current = valid(raw) ? window.setTimeout(() => commit(raw), 500) : undefined;
         }}
-        onBlur={() => commit(draft)}
+        onBlur={() => {
+          if (timer.current !== undefined || !valid(draft)) commit(draft);
+        }}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') {
-            e.preventDefault();
-            (e.currentTarget as HTMLInputElement).blur();
-          }
+          if (e.key === 'Enter') e.currentTarget.blur();
         }}
         className="w-full bg-transparent text-right font-mono text-xs tabular-nums text-[var(--text-primary)] focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
       />
@@ -98,7 +86,7 @@ export function NumericStepper({
   disabled,
   onChange,
 }: {
-  label?: string;
+  label: string;
   value: number;
   min: number;
   max: number;

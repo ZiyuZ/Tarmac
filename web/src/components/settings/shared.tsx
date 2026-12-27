@@ -3,9 +3,15 @@ import { Check } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import { Badge } from '../ui/badge';
 import { InfoTip } from '../ui/InfoTip';
-import type { SectionKey } from '../../hooks/useSystemSettings';
+import type { SystemSettings } from '../../types';
+import type { SectionKey, UpdateSetting } from '../../hooks/useSystemSettings';
 
-export { InfoTip };
+export interface SettingsSectionProps {
+  settings: SystemSettings;
+  disabled: boolean;
+  saved: SectionKey | null;
+  update: UpdateSetting;
+}
 
 export function SavedPill({ saved, section }: { saved: SectionKey | null; section: SectionKey }) {
   const { t } = useI18n();

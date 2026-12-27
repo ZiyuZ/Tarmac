@@ -1,21 +1,13 @@
 import { Cpu } from 'lucide-react';
 import { interpolate, useI18n } from '../../i18n';
-import type { BatchFailurePolicy, SystemSettings } from '../../types';
-import type { SectionKey, UpdateSetting } from '../../hooks/useSystemSettings';
+import type { BatchFailurePolicy } from '../../types';
 import { Card } from '../ui/card';
 import { Switch } from '../ui/switch';
 import { Tabs, TabsList, TabsTrigger } from '../ui/tabs';
 import { NumericStepper, UnitNumberInput } from './inputs';
-import { SavedPill, SectionHeader, SettingRow } from './shared';
+import { SavedPill, SectionHeader, SettingRow, type SettingsSectionProps } from './shared';
 
-interface Props {
-  settings: SystemSettings;
-  disabled: boolean;
-  saved: SectionKey | null;
-  update: UpdateSetting;
-}
-
-export function SchedulingSection({ settings, disabled, saved, update }: Props) {
+export function SchedulingSection({ settings, disabled, saved, update }: SettingsSectionProps) {
   const { t } = useI18n();
   const guard = settings.vram_guard;
   const onFailureDescription = [
@@ -39,6 +31,7 @@ export function SchedulingSection({ settings, disabled, saved, update }: Props) 
         }
       >
         <NumericStepper
+          label={t.settings.defaultMaxRetriesLabel}
           value={settings.default_max_retries}
           min={0}
           max={10}

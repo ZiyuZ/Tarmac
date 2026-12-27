@@ -717,7 +717,7 @@ export const zh: TranslationKeys = {
     autoLang: '跟随浏览器',
     retryRead: '重新加载设置',
     appearanceTitle: '外观与语言',
-    appearanceDesc: '控制器配置会在多设备间同步；视图布局与明暗主题偏好仅保存在当前设备。',
+    appearanceDesc: '控制器设置跨设备同步。外观、图表和筛选偏好保存在当前浏览器。',
     install: {
       title: '安装 Tarmac',
       error: '无法打开安装提示，请使用浏览器菜单。',
@@ -774,7 +774,7 @@ export const zh: TranslationKeys = {
     restrictWritesTip: '开启后，Linux 节点上的任务无法向工作目录、用户主目录或其他宿主机路径写入文件，越界写入会直接报权限错误。会自动放行 .venv、uv 缓存、/dev/shm 及 CUDA/Triton 编译缓存。仅对后续新启动的任务生效。',
     monitoringTitle: '监控与采样',
     sampleIntervalLabel: '资源采样间隔',
-    sampleIntervalTip: '控制器按此间隔记录节点的 CPU、内存和 GPU 使用情况。',
+    sampleIntervalTip: '控制器按此间隔记录节点的 CPU、内存和 GPU 使用情况，可设为 5 到 300 秒。',
     retentionLabel: '历史数据保留时长',
     notificationsTitle: '通知策略',
     dataRetentionTitle: '数据、产物与保留',

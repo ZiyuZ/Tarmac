@@ -19,7 +19,8 @@
         let language = navigator.language
         try {
           root.classList.toggle('dark', localStorage.getItem('tarmac-theme') === 'dark')
-          language = localStorage.getItem('tarmac-lang') || language
+          const saved = localStorage.getItem('tarmac-lang')
+          if (saved === 'en' || saved === 'zh-CN') language = saved
         } catch {}
         root.lang = language.startsWith('zh') ? 'zh-CN' : 'en'
         const color = document.querySelector('meta[name="theme-color"]')

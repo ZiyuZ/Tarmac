@@ -1,21 +1,14 @@
-import { createContext, useCallback, useContext, useLayoutEffect, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useLayoutEffect, type ReactNode } from 'react';
+import { createPreference } from '../hooks/preference';
 import { en, type TranslationKeys } from './en';
 import { zh } from './zh';
 
 export type Lang = 'en' | 'zh-CN';
 export type LangPref = 'auto' | Lang;
 
-const STORAGE_KEY = 'tarmac-lang';
-
-function loadLangPref(): LangPref {
-  try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved === 'en' || saved === 'zh-CN' || saved === 'auto') return saved;
-  } catch {
-    /* ignore */
-  }
-  return 'auto';
-}
+const useLangPreference = createPreference<LangPref>('tarmac-lang', 'auto', raw =>
+  raw === 'en' || raw === 'zh-CN' ? raw : 'auto',
+);
 
 function resolveLang(pref: LangPref): Lang {
   if (pref !== 'auto') return pref;
@@ -33,18 +26,8 @@ interface I18nContextValue {
 const I18nContext = createContext<I18nContextValue | null>(null);
 
 export function I18nProvider({ children }: { children: ReactNode }) {
-  const [langPref, setLangPrefState] = useState<LangPref>(loadLangPref);
+  const [langPref, setLangPref] = useLangPreference();
   const lang = resolveLang(langPref);
-
-  const setLangPref = useCallback((pref: LangPref) => {
-    setLangPrefState(pref);
-    try {
-      if (pref === 'auto') localStorage.removeItem(STORAGE_KEY);
-      else localStorage.setItem(STORAGE_KEY, pref);
-    } catch {
-      /* ignore */
-    }
-  }, []);
 
   useLayoutEffect(() => {
     document.documentElement.lang = lang;

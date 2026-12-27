@@ -3,21 +3,13 @@ import { ApiError, api } from '../../api';
 import { scanOptions } from '../../storage';
 import type { Node, StorageSnapshot } from '../../types';
 import { errMessage } from '../ui/feedback';
+import { createPreference } from '../../hooks/preference';
 
-const EXTERNAL_PREF_KEY = 'tarmac-storage-include-external';
+const useIncludeExternal = createPreference('tarmac-storage-include-external', true);
 
 // Track targets that have already triggered a first-visit auto-scan in this browser
 // session so failures or user cancellations never cause retry loops.
 const autoScannedTargets = new Set<string>();
-
-function loadExternalPref(): boolean {
-  try {
-    const saved = localStorage.getItem(EXTERNAL_PREF_KEY);
-    return saved === null ? true : saved === 'true';
-  } catch {
-    return true;
-  }
-}
 
 export interface NodeStorageState {
   targetId: string;
@@ -39,20 +31,11 @@ export function useNodeStorage(node?: Node, enabled = true): NodeStorageState {
   const [scanning, setScanning] = useState(false);
   const [failure, setFailure] = useState('');
   const [reloadSeq, setReloadSeq] = useState(0);
-  const [includeExternal, setIncludeExternalState] = useState<boolean>(loadExternalPref);
+  const [includeExternal, setIncludeExternal] = useIncludeExternal();
 
   const scanRef = useRef<AbortController | null>(null);
   const targetRef = useRef(id);
   targetRef.current = id;
-
-  const setIncludeExternal = useCallback((value: boolean) => {
-    setIncludeExternalState(value);
-    try {
-      localStorage.setItem(EXTERNAL_PREF_KEY, String(value));
-    } catch {
-      // ignore storage errors
-    }
-  }, []);
 
   const runScan = useCallback(async (targetId: string, withExternal: boolean, automatic: boolean) => {
     scanRef.current?.abort();

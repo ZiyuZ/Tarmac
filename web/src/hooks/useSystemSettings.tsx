@@ -81,6 +81,7 @@ function useControllerSettings() {
           setSavedSection(section);
           fadeTimer.current = window.setTimeout(() => setSavedSection(null), 1600);
         } catch (err) {
+          setVerified(false);
           setError(err instanceof Error ? err.message : String(err));
           void reload();
         }

@@ -1,4 +1,5 @@
-import { useCallback, useSyncExternalStore } from 'react';
+import { useCallback } from 'react';
+import { createPreference } from './preference';
 
 export interface ChartPrefs {
   metricsView: 'chart' | 'table';
@@ -9,8 +10,6 @@ export interface ChartPrefs {
   sort: { key: string; ascending: boolean };
 }
 
-const STORAGE_KEY = 'tarmac-chart-prefs';
-
 const defaults: ChartPrefs = {
   metricsView: 'chart',
   layout: 'auto',
@@ -20,42 +19,23 @@ const defaults: ChartPrefs = {
   sort: { key: '', ascending: true },
 };
 
-function load(): ChartPrefs {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return defaults;
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === 'object') {
-      return { ...defaults, ...parsed };
-    }
-  } catch {
-    /* ignore */
-  }
-  return defaults;
-}
-
-let state: ChartPrefs = load();
-const listeners = new Set<() => void>();
-
-function subscribe(cb: () => void) {
-  listeners.add(cb);
-  return () => {
-    listeners.delete(cb);
+const usePreferences = createPreference<ChartPrefs>('tarmac-chart-prefs', defaults, raw => {
+  const data = JSON.parse(raw);
+  return {
+    metricsView: data.metricsView === 'table' ? 'table' : 'chart',
+    layout: ['split', 'overlay'].includes(data.layout) ? data.layout : 'auto',
+    metricDecimals: Number.isInteger(data.metricDecimals) && data.metricDecimals >= 1 && data.metricDecimals <= 6
+      ? data.metricDecimals : defaults.metricDecimals,
+    emaEnabled: data.emaEnabled === true,
+    emaAlpha: Number.isFinite(data.emaAlpha) && data.emaAlpha >= 0.1 && data.emaAlpha <= 0.95
+      ? data.emaAlpha : defaults.emaAlpha,
+    sort: typeof data.sort?.key === 'string' && typeof data.sort.ascending === 'boolean'
+      ? data.sort : defaults.sort,
   };
-}
-
-function write(patch: Partial<ChartPrefs>) {
-  state = { ...state, ...patch };
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  } catch {
-    /* ignore */
-  }
-  listeners.forEach((cb) => cb());
-}
+});
 
 export function useChartPrefs() {
-  const prefs = useSyncExternalStore(subscribe, () => state);
-  const updatePrefs = useCallback((patch: Partial<ChartPrefs>) => write(patch), []);
-  return { prefs, updatePrefs, canEdit: true };
+  const [prefs, setPrefs] = usePreferences();
+  const updatePrefs = useCallback((patch: Partial<ChartPrefs>) => setPrefs(current => ({ ...current, ...patch })), [setPrefs]);
+  return { prefs, updatePrefs };
 }

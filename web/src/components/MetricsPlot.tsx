@@ -35,7 +35,7 @@ export function MetricsPlot({
   const { t } = useI18n();
   const { metricsView, metricDecimals, emaEnabled, emaAlpha } = prefs;
   const [group, setGroup] = useState<string | null | symbol>(null);
-  const { focus, save, canEdit } = useMetricFocus(project);
+  const { focus, save } = useMetricFocus(project);
   const [pin, setPin] = useState<{ axis: string; x: number } | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [highlight, setHighlight] = useState<string | null>(null);
@@ -133,7 +133,7 @@ export function MetricsPlot({
       {metricSlot &&
         createPortal(
           <div className="flex min-w-0 items-center gap-1">
-            <MetricFocus columns={columns} focus={focus} save={save} canEdit={canEdit} />
+            <MetricFocus columns={columns} focus={focus} save={save} />
           </div>,
           metricSlot,
         )}
@@ -201,14 +201,14 @@ export function MetricsPlot({
             }}
           >
             <TabsList aria-label={t.metrics.layout} className="h-7">
-              <TabsTrigger disabled={!canEdit} value="auto" className="px-2 text-[11px]">
+              <TabsTrigger value="auto" className="px-2 text-[11px]">
                 {t.metrics.auto}
               </TabsTrigger>
-              <TabsTrigger disabled={!canEdit} value="overlay" className="px-2 text-[11px]">
+              <TabsTrigger value="overlay" className="px-2 text-[11px]">
                 <ChartSpline className="size-3.5" />
                 {t.metrics.overlap}
               </TabsTrigger>
-              <TabsTrigger disabled={!canEdit} value="split" className="px-2 text-[11px]">
+              <TabsTrigger value="split" className="px-2 text-[11px]">
                 <Grid2X2 className="size-3.5" />
                 {t.metrics.split}
               </TabsTrigger>

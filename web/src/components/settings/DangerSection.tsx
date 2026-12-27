@@ -1,20 +1,12 @@
 import { TriangleAlert } from 'lucide-react';
-import type { SectionKey, UpdateSetting } from '../../hooks/useSystemSettings';
 import { interpolate, useI18n } from '../../i18n';
 import type { SystemSettings } from '../../types';
 import { Card } from '../ui/card';
 import { useFeedback } from '../ui/feedback';
 import { Tabs, TabsList, TabsTrigger } from '../ui/tabs';
-import { SavedPill, SectionHeader, SettingRow } from './shared';
+import { SavedPill, SectionHeader, SettingRow, type SettingsSectionProps } from './shared';
 
-interface Props {
-  settings: SystemSettings;
-  disabled: boolean;
-  saved: SectionKey | null;
-  update: UpdateSetting;
-}
-
-export function DangerSection({ settings, disabled, saved, update }: Props) {
+export function DangerSection({ settings, disabled, saved, update }: SettingsSectionProps) {
   const { t } = useI18n();
   const { confirm } = useFeedback();
   const current = settings.auto_purge_days;

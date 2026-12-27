@@ -2,21 +2,13 @@ import { useEffect, useState } from 'react';
 import { Database } from 'lucide-react';
 import { interpolate, useI18n } from '../../i18n';
 import type { SystemSettings } from '../../types';
-import type { SectionKey, UpdateSetting } from '../../hooks/useSystemSettings';
 import { Card } from '../ui/card';
 import { Tabs, TabsList, TabsTrigger } from '../ui/tabs';
 import { NumericStepper, UnitNumberInput } from './inputs';
 import { Switch } from '../ui/switch';
-import { SavedPill, SectionHeader, SettingRow } from './shared';
+import { SavedPill, SectionHeader, SettingRow, type SettingsSectionProps } from './shared';
 
-interface Props {
-  settings: SystemSettings;
-  disabled: boolean;
-  saved: SectionKey | null;
-  update: UpdateSetting;
-}
-
-export function DataRetentionSection({ settings, disabled, saved, update }: Props) {
+export function DataRetentionSection({ settings, disabled, saved, update }: SettingsSectionProps) {
   const { t } = useI18n();
   const digits = settings.report_significant_digits;
   const [lastDigits, setLastDigits] = useState(digits || 6);

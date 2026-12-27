@@ -715,7 +715,7 @@ export const en = {
     autoLang: 'Browser',
     retryRead: 'Reload settings',
     appearanceTitle: 'Appearance & Language',
-    appearanceDesc: 'Controller settings sync across devices; view layout and light/dark preferences stay local.',
+    appearanceDesc: 'Controller settings sync across devices. Appearance, charts and filters stay in this browser.',
     install: {
       title: 'Install Tarmac',
       error: 'Could not open the install prompt. Try the browser menu.',
@@ -772,7 +772,7 @@ export const en = {
     restrictWritesTip: 'When enabled on Linux workers, jobs cannot write to the synced workspace, home directory, or arbitrary host paths; out-of-bounds writes fail immediately with permission denied. Automatically allows .venv, uv cache, /dev/shm, and CUDA/Triton runtime caches. Applies to newly dispatched jobs.',
     monitoringTitle: 'Monitoring & Retention',
     sampleIntervalLabel: 'Sample interval',
-    sampleIntervalTip: 'How often the controller records CPU, RAM and GPU usage for each node.',
+    sampleIntervalTip: 'The controller records CPU, RAM and GPU usage for each node every 5 to 300 seconds.',
     retentionLabel: 'History Retention',
     notificationsTitle: 'Notifications',
     dataRetentionTitle: 'Data, Artifacts & Retention',

@@ -1,4 +1,4 @@
-import { useCallback, useSyncExternalStore } from 'react';
+import { createPreference } from '../hooks/preference';
 import { Hint } from './ui/tooltip';
 import type { MetricFocusPrefs as Focus } from '../types';
 import { ArrowDown, ArrowUp, Check, ChevronDown, Star, Target } from 'lucide-react';
@@ -7,55 +7,24 @@ import { cn } from '../lib/utils';
 import type { MetricColumn } from './analytics/metrics';
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
 
-const STORAGE_KEY = 'tarmac-metric-focus';
+const useProjects = createPreference<Record<string, Focus>>('tarmac-metric-focus', {});
 const empty: Focus = { favorites: [] };
 
-function loadProjects(): Record<string, Focus> {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    const parsed = raw ? JSON.parse(raw) : {};
-    return parsed && typeof parsed === 'object' ? (parsed as Record<string, Focus>) : {};
-  } catch {
-    return {};
-  }
-}
-
-let projectMap: Record<string, Focus> = loadProjects();
-const listeners = new Set<() => void>();
-
-function subscribe(cb: () => void) {
-  listeners.add(cb);
-  return () => {
-    listeners.delete(cb);
-  };
-}
-
 export function useMetricFocus(project: string) {
-  const projects = useSyncExternalStore(subscribe, () => projectMap);
-  const focus = Object.hasOwn(projects, project) ? projects[project] : empty;
-  const save = useCallback(
-    (next: Focus) => {
-      projectMap = { ...projectMap, [project]: next };
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(projectMap));
-      } catch {
-        /* ignore */
-      }
-      listeners.forEach((cb) => cb());
-    },
-    [project],
-  );
-  return { focus, save, canEdit: true };
+  const [projects, setProjects] = useProjects();
+  const current = Object.hasOwn(projects, project) ? projects[project] : undefined;
+  const focus = Array.isArray(current?.favorites) ? current : empty;
+  const save = (next: Focus) => setProjects(prev => ({ ...prev, [project]: next }));
+  return { focus, save };
 }
 
 interface Props {
   columns: MetricColumn[];
   focus: Focus;
-  canEdit: boolean;
   save: (next: Focus) => void;
 }
 
-export function MetricFocus({ columns, focus, save, canEdit }: Props) {
+export function MetricFocus({ columns, focus, save }: Props) {
   const { t } = useI18n();
   const primary = columns.find((c) => c.id === focus.primary?.id);
   return (
@@ -65,8 +34,7 @@ export function MetricFocus({ columns, focus, save, canEdit }: Props) {
           <button
             type="button"
             aria-label={t.metrics.primary}
-            disabled={!canEdit}
-            className="flex h-7 min-w-7 max-w-36 cursor-pointer items-center justify-center gap-1 rounded-md px-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
+            className="flex h-7 min-w-7 max-w-36 cursor-pointer items-center justify-center gap-1 rounded-md px-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
           >
             <Target className={cn('size-3.5 shrink-0', primary && 'text-[var(--accent)]')} />
             <span className="hidden truncate @min-[620px]:block">
