@@ -2,7 +2,6 @@ package controller
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"strings"
 
@@ -36,9 +35,7 @@ func (c *Controller) handleReorderBatch(w http.ResponseWriter, r *http.Request) 
 	var req struct {
 		Action string `json:"action"`
 	}
-	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil {
+	if err := decodeRequest(r.Body, &req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -63,9 +60,7 @@ func (c *Controller) handleReorderJob(w http.ResponseWriter, r *http.Request) {
 		Position *int   `json:"position"`
 		Scope    string `json:"scope"`
 	}
-	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil {
+	if err := decodeRequest(r.Body, &req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}

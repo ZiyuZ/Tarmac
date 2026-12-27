@@ -2,7 +2,6 @@ package controller
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -22,7 +21,7 @@ import (
 
 func (c *Controller) handlePurge(w http.ResponseWriter, r *http.Request) {
 	var req model.PurgeRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.IDs) == 0 {
+	if err := decodeRequest(r.Body, &req); err != nil || len(req.IDs) == 0 {
 		writeJSONError(w, 400, "provide batch ids")
 		return
 	}
@@ -80,7 +79,7 @@ func (c *Controller) purgeBatch(ctx context.Context, id string, dry, automatic b
 			result.Error = "retention period has not elapsed"
 			return result
 		}
-		err = c.store.ClaimPurge(ctx, id, automatic)
+		err = c.store.ClaimPurge(ctx, b, automatic)
 		c.settingsWriteMu.Unlock()
 		if err != nil {
 			result.Error = err.Error()
@@ -181,6 +180,9 @@ func (c *Controller) cleanOutput(ctx context.Context, target outputTarget, dry b
 	out, err := client.PurgeOutput(ctx, req)
 	if err != nil || dry {
 		return out.Bytes, err
+	}
+	if !out.Removed {
+		return out.Bytes, errors.New("worker did not confirm output removal")
 	}
 	return out.Bytes, c.store.ConfirmOutputRemoval(ctx, target.jobID, target.node, req.OutputDir)
 }

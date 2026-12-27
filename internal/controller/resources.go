@@ -184,9 +184,7 @@ func (c *Controller) handleExternalResources(w http.ResponseWriter, r *http.Requ
 		Name    string  `json:"name"`
 		Path    string  `json:"path"`
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10))
-	dec.DisallowUnknownFields()
-	if dec.Decode(&body) != nil || dec.Decode(new(any)) != io.EOF || body.Project == nil || !model.ValidExternalName(body.Name) ||
+	if decodeRequest(http.MaxBytesReader(w, r.Body, 128<<10), &body) != nil || body.Project == nil || !model.ValidExternalName(body.Name) ||
 		(*body.Project != "" && !model.ValidProjectName(*body.Project)) {
 		writeJSONError(w, http.StatusBadRequest, "expected project (empty for shared) and a resource name")
 		return
@@ -269,9 +267,7 @@ func (c *Controller) handlePromoteResource(w http.ResponseWriter, r *http.Reques
 		Scope      string `json:"scope"`
 		Project    string `json:"project"`
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10))
-	dec.DisallowUnknownFields()
-	if dec.Decode(&body) != nil || dec.Decode(new(any)) != io.EOF {
+	if decodeRequest(http.MaxBytesReader(w, r.Body, 128<<10), &body) != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}

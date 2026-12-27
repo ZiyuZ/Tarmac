@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -16,6 +17,7 @@ type placementClient struct {
 	transport.WorkerClient
 	status  *model.WorkerStatusResponse
 	started []model.WorkerExecRequest
+	execErr error
 }
 
 func (c *placementClient) Status(context.Context) (*model.WorkerStatusResponse, error) {
@@ -24,6 +26,9 @@ func (c *placementClient) Status(context.Context) (*model.WorkerStatusResponse, 
 
 func (c *placementClient) Exec(_ context.Context, request model.WorkerExecRequest) (*model.WorkerExecResponse, error) {
 	c.started = append(c.started, request)
+	if c.execErr != nil {
+		return nil, c.execErr
+	}
 	return &model.WorkerExecResponse{ExecutionID: request.ExecutionID}, nil
 }
 
@@ -113,7 +118,13 @@ func TestDispatchRechecksReservedGPUBeforeExecution(t *testing.T) {
 	}
 }
 
-func TestAcceptedExecutionSurvivesRunningWriteFailure(t *testing.T) {
+func TestAcceptedExecutionRetainsReservation(t *testing.T) {
+	t.Run("running write failed", func(t *testing.T) { checkExecutionRecovery(t, nil) })
+	t.Run("exec response lost", func(t *testing.T) { checkExecutionRecovery(t, io.ErrUnexpectedEOF) })
+}
+
+func checkExecutionRecovery(t *testing.T, execErr error) {
+	t.Helper()
 	root := t.TempDir()
 	db, err := store.Open(filepath.Join(root, "controller.db"))
 	if err != nil {
@@ -138,7 +149,7 @@ func TestAcceptedExecutionSurvivesRunningWriteFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := New(Config{DataDir: root}, db, nil, nil, nil)
-	client := &placementClient{status: &model.WorkerStatusResponse{GPUs: node.GPUSnapshot, GPUSampledAt: 100, WorkerTime: 101}}
+	client := &placementClient{execErr: execErr, status: &model.WorkerStatusResponse{GPUs: node.GPUSnapshot, GPUSampledAt: 100, WorkerTime: 101}}
 	c.transport.RegisterDirect(node, client)
 	c.nodeStatuses[node.ID] = client.status
 	events, stop := c.events.Subscribe()

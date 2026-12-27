@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"path/filepath"
 	"testing"
 
@@ -206,7 +207,10 @@ func TestExternalResourcesPurgeAndNotificationReceipts(t *testing.T) {
 	}
 
 	// Notification receipts & retry queries.
-	_ = st.CreateBatch(ctx, &model.Batch{ID: "b-notif"})
+	batch := &model.Batch{ID: "b-notif", NotifierRef: "hook", TTLSec: 60}
+	if err := st.CreateBatch(ctx, batch); err != nil {
+		t.Fatal(err)
+	}
 	_ = st.CreateJob(ctx, &model.Job{ID: "j-a", BatchID: "b-notif", Name: "a", Command: []string{"true"}, Status: model.JobStatusSucceeded, Attempt: 1, ExecutionID: "e-a"})
 	_ = st.CreateJob(ctx, &model.Job{ID: "j-b", BatchID: "b-notif", Name: "b", Command: []string{"true"}, Status: model.JobStatusFailed, Attempt: 1, ExecutionID: "e-b"})
 
@@ -218,7 +222,7 @@ func TestExternalResourcesPurgeAndNotificationReceipts(t *testing.T) {
 		BatchID: "b-notif", NotifierName: "hook", EventType: "failure_batch",
 		Status: "pending", Payload: `{}`, Attempts: 1, NextRetryAt: 50,
 	}
-	if err := st.InsertNotificationLog(ctx, entry, NotificationReceipt{
+	if err := st.InsertNotificationLog(ctx, entry, model.NotifySmart, NotificationReceipt{
 		JobID: "j-b", Attempt: 1, ExecutionID: "e-b", Status: model.JobStatusFailed,
 	}); err != nil {
 		t.Fatal(err)
@@ -227,19 +231,39 @@ func TestExternalResourcesPurgeAndNotificationReceipts(t *testing.T) {
 	if len(unreported) != 1 || unreported[0].ID != "j-a" {
 		t.Fatalf("expected only j-a unreported, got %+v", unreported)
 	}
-	due, err := st.ListDueNotifications(ctx, 100)
-	if err != nil || len(due) != 1 || due[0].ID != entry.ID {
+	due, err := st.NextDueNotification(ctx, 100)
+	if err != nil || due == nil || due.ID != entry.ID {
 		t.Fatalf("due notifications: %+v err=%v", due, err)
 	}
 
-	// Purge lifecycle: automatic purge requires archived -> archive -> claim -> finish.
-	if err := st.ClaimPurge(ctx, "b-notif", true); err == nil {
+	if err := st.ClaimPurge(ctx, batch, true); err == nil {
 		t.Fatal("expected automatic purge on unarchived batch to fail")
 	}
 	if archived, err := st.ArchiveCompletedBatches(ctx, []string{"b-notif"}, nil); err != nil || len(archived) != 1 {
 		t.Fatalf("ArchiveCompletedBatches: %v %v", archived, err)
 	}
-	if err := st.ClaimPurge(ctx, "b-notif", true); err != nil {
+	candidate, err := st.PurgeCandidate(ctx, batch.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ClaimPurge(ctx, candidate, true); err == nil {
+		t.Fatal("automatic purge discarded a pending notification")
+	}
+	if err := st.UpdateNotificationDelivery(ctx, entry.ID, "sent", 2, 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	edit := BatchEdit{Expected: &BatchFields{TTLSec: &candidate.TTLSec}, BatchFields: BatchFields{TTLSec: new(int64)}}
+	kept, _, err := st.EditBatch(ctx, batch.ID, edit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.EditBatch(ctx, batch.ID, edit); !errors.Is(err, model.ErrConflict) {
+		t.Fatalf("stale batch edit: %v", err)
+	}
+	if err := st.ClaimPurge(ctx, candidate, true); err == nil {
+		t.Fatal("stale automatic purge ignored cleared retention")
+	}
+	if err := st.ClaimPurge(ctx, kept, false); err != nil {
 		t.Fatalf("ClaimPurge: %v", err)
 	}
 	if err := st.FinishPurge(ctx, "b-notif"); err != nil {

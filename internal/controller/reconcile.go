@@ -82,14 +82,15 @@ func (c *Controller) reconcileOrphanedJobs(ctx context.Context, nodeID string, a
 
 func (c *Controller) reconcileRunningExec(ctx context.Context, client transport.WorkerClient, exec model.WorkerExecSummary, offset workerOffset) {
 	job, err := c.store.GetJob(ctx, exec.JobID)
-	if err != nil || job.ExecutionID != exec.ExecutionID {
+	if err != nil || job.ExecutionID != exec.ExecutionID || job.Status.IsTerminal() {
 		return
 	}
 	if job.Status == model.JobStatusQueued || job.Status == model.JobStatusSyncing {
-		job.Status = model.JobStatusRunning
-		if exec.StartedAt > 0 {
-			job.StartedAt = offset.at(exec.StartedAt)
+		if exec.StartedAt == 0 {
+			return // The worker has reserved a slot but has not started the process.
 		}
+		job.Status = model.JobStatusRunning
+		job.StartedAt = offset.at(exec.StartedAt)
 		if err := c.store.UpdateJob(ctx, job); err != nil {
 			log.Printf("persist running execution %s during reconciliation: %v", exec.ExecutionID, err)
 			return

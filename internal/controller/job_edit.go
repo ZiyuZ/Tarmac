@@ -2,7 +2,6 @@ package controller
 
 import (
 	"context"
-	"encoding/json"
 	"maps"
 	"net/http"
 	"path/filepath"
@@ -11,15 +10,9 @@ import (
 	"github.com/ZiyuZ/Tarmac/internal/store"
 )
 
-func decodeEdit(r *http.Request, edit any) error {
-	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
-	return dec.Decode(edit)
-}
-
 func (c *Controller) handleEditBatch(w http.ResponseWriter, r *http.Request) {
 	var edit store.BatchEdit
-	if err := decodeEdit(r, &edit); err != nil {
+	if err := decodeRequest(r.Body, &edit); err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -39,27 +32,19 @@ func (c *Controller) handleEditBatch(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "project_dir must be an absolute path on the controller")
 		return
 	}
-	var (
-		batch           *model.Batch
-		priorityChanges map[string]int
-		err             error
-	)
 	if edit.Priority != nil {
 		c.queueMu.Lock()
-		batch, priorityChanges, err = c.store.EditBatch(r.Context(), r.PathValue("id"), edit)
-		if err == nil {
-			if len(priorityChanges) > 0 {
-				c.queueRevision++
-				c.events.Publish("queue_reordered", priorityChanges)
-			}
-			c.events.Publish("batch_updated", batch)
+	}
+	batch, changes, err := c.store.EditBatch(r.Context(), r.PathValue("id"), edit)
+	if err == nil {
+		if len(changes) > 0 {
+			c.queueRevision++
+			c.events.Publish("queue_reordered", changes)
 		}
+		c.events.Publish("batch_updated", batch)
+	}
+	if edit.Priority != nil {
 		c.queueMu.Unlock()
-	} else {
-		batch, _, err = c.store.EditBatch(r.Context(), r.PathValue("id"), edit)
-		if err == nil {
-			c.events.Publish("batch_updated", batch)
-		}
 	}
 	if err != nil {
 		writeErr(w, err)
@@ -70,7 +55,7 @@ func (c *Controller) handleEditBatch(w http.ResponseWriter, r *http.Request) {
 
 func (c *Controller) handleEditJob(w http.ResponseWriter, r *http.Request) {
 	var edit store.JobEdit
-	if err := decodeEdit(r, &edit); err != nil {
+	if err := decodeRequest(r.Body, &edit); err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}

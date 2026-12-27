@@ -39,9 +39,7 @@ func (c *Controller) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 		batchOptions
 		createJobRequest
 	}
-	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil {
+	if err := decodeRequest(r.Body, &req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -64,9 +62,7 @@ func (c *Controller) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 
 func (c *Controller) handleSubmitBatch(w http.ResponseWriter, r *http.Request) {
 	var req submitBatchRequest
-	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil {
+	if err := decodeRequest(r.Body, &req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -109,6 +105,12 @@ func (c *Controller) submitJobs(ctx context.Context, opts batchOptions, batchPri
 	}
 	if opts.NotifyOn == "" {
 		opts.NotifyOn = model.NotifyPolicy(settings.DefaultNotifyOn)
+	}
+	if !isValidOnFailure(string(opts.OnFailure)) {
+		return nil, fmt.Errorf("%w: on_failure must be continue or stop_batch", model.ErrInvalidInput)
+	}
+	if opts.NotifyDebounceSec < 0 || opts.NotifyDebounceSec > 600 {
+		return nil, fmt.Errorf("%w: notify_debounce_sec must be between 0 and 600", model.ErrInvalidInput)
 	}
 	if !isValidNotifyOn(string(opts.NotifyOn)) {
 		return nil, fmt.Errorf("%w: notify_on must be smart, batch_only, every_job, failure_only, or none", model.ErrInvalidInput)
@@ -290,7 +292,7 @@ func (c *Controller) cancelSingleJob(ctx context.Context, id string, batch *mode
 		receiver, destination := model.ParseNotifierRef(batch.NotifierRef)
 		silent = name == receiver && target == destination
 	}
-	// Worker-queued jobs, like running ones, become terminal on acknowledgement.
+	// A queued job with an execution ID may already be running on the worker.
 	if job.AwaitingDispatch() || job.Status == model.JobStatusSyncing {
 		job.SilentCancel = job.SilentCancel || silent
 		job.Status = model.JobStatusCancelled

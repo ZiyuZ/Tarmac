@@ -87,9 +87,7 @@ curl -fsSG "$base/api/notifications" --data-urlencode "batch_id=${batch_id:?use 
 
 The query includes archived receipts. Filter with `archived=false` or `archived=true` and page by `before_id`. On request, send `PUT /api/notifications/archive` with `{"ids":[12,13],"archived":true}` or set `archived` to false to restore. Archiving preserves delivery deduplication and does not resend the notification.
 
-For temporary failures, the controller retries pending deliveries about every 30 seconds. The notification lifetime (`notify_ttl_minutes`) defaults to 30 minutes from job or batch completion. Expired notifications stay in history without further delivery. Changing the route or policy skips the old backlog. A manual retry supersedes the previous attempt.
-
-Pending results for the same channel and target can arrive together as one `digest`, including after a worker reconnects. Read each listed batch with `tarmac result <batch_id>`. A digest includes `batch_id` on each job and leaves the top-level `batch_id` empty when it spans batches. History keeps a receipt for each original event.
+Automatic notifications are persisted before delivery. The controller resumes pending work on startup and checks for retries every five seconds. Temporary errors allow up to four retries after delays of 5, 15, 45 and 120 seconds. The notification lifetime (`notify_ttl_minutes`) defaults to 30 minutes from job or batch completion. Expired notifications stay in history. Changing the route or policy skips the old backlog. Each delivery belongs to one batch.
 
 A sent record means the command succeeded or the webhook returned HTTP 2xx. It does not confirm that the agent read the message. Use `tarmac result "$batch_id"` for results and `tarmac diagnose <job_id>` for failure details.
 

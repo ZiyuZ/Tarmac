@@ -2,9 +2,7 @@ package controller
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -133,9 +131,7 @@ func (c *Controller) handleStorageScan(w http.ResponseWriter, r *http.Request) {
 		Node     *string `json:"node"`
 		External bool    `json:"external"`
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
-	dec.DisallowUnknownFields()
-	if dec.Decode(&request) != nil || dec.Decode(new(any)) != io.EOF || request.Node == nil {
+	if decodeRequest(http.MaxBytesReader(w, r.Body, 4096), &request) != nil || request.Node == nil {
 		writeJSONError(w, 400, "specify a node or an empty string for the controller")
 		return
 	}

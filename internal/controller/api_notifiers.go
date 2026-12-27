@@ -26,9 +26,7 @@ func (c *Controller) handleListNotifiers(w http.ResponseWriter, r *http.Request)
 
 func (c *Controller) handleUpsertNotifier(w http.ResponseWriter, r *http.Request) {
 	var n model.Notifier
-	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&n); err != nil {
+	if err := decodeRequest(r.Body, &n); err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}

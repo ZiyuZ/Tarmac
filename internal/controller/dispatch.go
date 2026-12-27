@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
 	"path/filepath"
 	"time"
@@ -148,19 +149,30 @@ func (c *Controller) finishDispatch(ctx context.Context, job *model.Job, plan *p
 		return errors.New("job is no longer awaiting execution")
 	}
 	job = current
-	if c.markRestartReady(job.ID, execID) {
+
+	// No process was admitted. Return the slot without spending a retry or
+	// losing a pending restart when the worker is temporarily busy.
+	release := func(reason error) error {
 		job.ResetForQueue()
 		job.Attempt--
-		if saveErr := c.store.UpdateJob(ctx, job); saveErr != nil {
-			return saveErr
+		if err := c.store.UpdateJob(ctx, job); err != nil {
+			return errors.Join(reason, err)
+		}
+		if !c.markRestartReady(job.ID, execID) && plan.restarting {
+			c.setRestart(job.ID, &pendingRestart{requestedAt: model.NowUnix()})
 		}
 		c.publishJob(job)
-		return errQueueChanged
+		return reason
 	}
 
+	if err == nil {
+		job.WorkspaceCleaned = job.CleanWorkspace
+	}
 	currentClient, connected := c.transport.Client(node.ID)
-	invalidated := changed || !connected || currentClient != client || (!plan.restarting && job.BatchPaused)
-	if err != nil && !invalidated {
+	if changed || !connected || currentClient != client || (!plan.restarting && job.BatchPaused) || c.isRestartingExec(job.ID, execID) {
+		return release(errQueueChanged)
+	}
+	if err != nil {
 		job.Status = model.JobStatusFailed
 		job.FailureKind = model.FailureSync
 		job.FailureReason = fmt.Sprintf("sync failed: %v", err)
@@ -174,23 +186,8 @@ func (c *Controller) finishDispatch(ctx context.Context, job *model.Job, plan *p
 		}
 		return err
 	}
-	if err == nil {
-		job.WorkspaceCleaned = job.CleanWorkspace
-	}
-	if invalidated || (job.GPUs > 0 && !placementStillValid(job, gpus, status, c.getSettings())) {
-		job.ResetForQueue()
-		job.Attempt--
-		if err := c.store.UpdateJob(ctx, job); err != nil {
-			return err
-		}
-		if plan.restarting {
-			c.setRestart(job.ID, &pendingRestart{requestedAt: model.NowUnix()})
-		}
-		c.publishJob(job)
-		if invalidated {
-			return errQueueChanged
-		}
-		return errors.New("GPU placement changed during sync")
+	if job.GPUs > 0 && !placementStillValid(job, gpus, status, c.getSettings()) {
+		return release(errors.New("GPU placement changed during sync"))
 	}
 
 	job.GitCommit = syncRes.Git.Commit
@@ -210,12 +207,8 @@ func (c *Controller) finishDispatch(ctx context.Context, job *model.Job, plan *p
 	}
 
 	mergedEnv := make(map[string]string, len(node.Env)+len(job.Env))
-	for k, v := range node.Env {
-		mergedEnv[k] = v
-	}
-	for k, v := range job.Env {
-		mergedEnv[k] = v
-	}
+	maps.Copy(mergedEnv, node.Env)
+	maps.Copy(mergedEnv, job.Env)
 
 	settings := c.getSettings()
 	request := model.WorkerExecRequest{
@@ -249,19 +242,21 @@ func (c *Controller) finishDispatch(ctx context.Context, job *model.Job, plan *p
 	resLock.RUnlock()
 	if err == nil {
 		_, err = client.Exec(ctx, request)
+		if err != nil {
+			httpErr, ok := errors.AsType[*transport.HTTPStatusError](err)
+			if !ok || httpErr.StatusCode == http.StatusBadGateway || httpErr.StatusCode == http.StatusGatewayTimeout {
+				// A lost response can hide a live process. Keep the persisted
+				// reservation until the next successful worker status poll.
+				log.Printf("awaiting worker confirmation for %s: %v", execID, err)
+				c.publishJob(job)
+				return nil
+			}
+			if httpErr.StatusCode == http.StatusConflict {
+				return release(nil)
+			}
+		}
 	}
 	if err != nil {
-		// If the worker slot became busy (409), release without spending a retry.
-		var httpErr *transport.HTTPStatusError
-		if errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusConflict {
-			job.ResetForQueue()
-			job.Attempt--
-			if saveErr := c.store.UpdateJob(ctx, job); saveErr != nil {
-				return errors.Join(err, saveErr)
-			}
-			c.publishJob(job)
-			return nil
-		}
 		job.Status = model.JobStatusFailed
 		job.FailureKind = model.FailureAdmission
 		job.FailureReason = fmt.Sprintf("worker exec failed: %v", err)

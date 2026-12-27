@@ -96,7 +96,7 @@ func TestPurgeRestartWithPartialWorkerAcknowledgements(t *testing.T) {
 	if err := st.InsertJobMetric(ctx, &model.JobMetric{JobID: job.ID, Metrics: map[string]float64{"loss": 1}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.InsertNotificationLog(ctx, &model.NotificationLog{BatchID: "b", JobID: job.ID, EventType: "job_done", Status: "sent"}); err != nil {
+	if err := st.InsertNotificationLog(ctx, &model.NotificationLog{BatchID: "b", JobID: job.ID, EventType: "job_done", Status: "sent"}, model.NotifySmart); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.ArchiveCompletedBatches(ctx, nil, nil); err != nil {

@@ -27,17 +27,6 @@ var retryBackoffs = [...]time.Duration{
 	15 * time.Second,
 	45 * time.Second,
 	2 * time.Minute,
-	5 * time.Minute,
-}
-
-const maxRetryAttempts = len(retryBackoffs)
-
-type backgroundKey struct{}
-
-// BackgroundDelivery lets the scheduler persist a receipt and leave network
-// I/O to the retry consumer. Explicit tests still deliver synchronously.
-func BackgroundDelivery(ctx context.Context) context.Context {
-	return context.WithValue(ctx, backgroundKey{}, true)
 }
 
 type transientError struct{ error }
@@ -333,7 +322,9 @@ func (e *Engine) send(ctx context.Context, batch *model.Batch, p Payload) {
 		p.Message = fmt.Sprintf("Batch %s: %d job(s) failed", batch.ID, len(p.Jobs))
 	}
 	p.explainFailures()
-	_ = e.deliverAndLog(ctx, name, p)
+	if err := e.record(ctx, name, batch.NotifyOn, p); err != nil {
+		log.Printf("record notification for batch %s: %v", batch.ID, err)
+	}
 }
 
 func (p *Payload) explainFailures() {
@@ -365,7 +356,7 @@ func (p *Payload) countJobs() {
 }
 
 func (e *Engine) SendTest(ctx context.Context, notifierName string) error {
-	return e.deliverAndLog(ctx, notifierName, Payload{
+	return e.record(ctx, notifierName, "", Payload{
 		EventType: "test",
 		BatchID:   "test",
 		Message:   fmt.Sprintf("Tarmac test notification for %s", notifierName),
@@ -374,7 +365,9 @@ func (e *Engine) SendTest(ctx context.Context, notifierName string) error {
 	})
 }
 
-func (e *Engine) deliverAndLog(ctx context.Context, name string, payload Payload) error {
+// Persist automatic notifications and their receipts before doing any network
+// or command I/O. Only an explicit probe needs a synchronous response.
+func (e *Engine) record(ctx context.Context, name string, policy model.NotifyPolicy, payload Payload) error {
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return err
@@ -410,25 +403,14 @@ func (e *Engine) deliverAndLog(ctx context.Context, name string, payload Payload
 		}
 	case now-payload.Timestamp >= e.ttlSeconds.Load():
 		entry.Status = "expired"
-	case ctx.Value(backgroundKey{}) == true:
+	default:
 		entry.Status = "pending"
 		entry.NextRetryAt = now
-	default:
-		if err = e.deliver(ctx, name, payload, body); err == nil {
-			entry.Status = "sent"
-		} else if isTransient(err) {
-			entry.Status = "pending"
-			entry.Attempts = 1
-			entry.NextRetryAt = now + int64(retryBackoffs[0]/time.Second)
-			entry.Error = err.Error()
-		} else {
-			entry.Status, entry.Error = "failed", err.Error()
-		}
 	}
 
 	logCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
-	if saveErr := e.store.InsertNotificationLog(logCtx, entry, receipts...); saveErr != nil {
+	if saveErr := e.store.InsertNotificationLog(logCtx, entry, policy, receipts...); saveErr != nil {
 		return errors.Join(err, saveErr)
 	}
 	if entry.Status == "pending" {
@@ -440,8 +422,8 @@ func (e *Engine) deliverAndLog(ctx context.Context, name string, payload Payload
 	return err
 }
 
-// StartRetries runs the single background delivery/retry consumer.
-func (e *Engine) StartRetries(parent context.Context) func() {
+// StartDelivery drains persisted notifications on startup, on enqueue and when retries are due.
+func (e *Engine) StartDelivery(parent context.Context) func() {
 	ctx, cancel := context.WithCancel(parent)
 	done := make(chan struct{})
 	go func() {
@@ -449,13 +431,11 @@ func (e *Engine) StartRetries(parent context.Context) func() {
 		ticker := time.NewTicker(5 * time.Second)
 		defer ticker.Stop()
 		for ctx.Err() == nil {
+			e.processDue(ctx)
 			select {
 			case <-ctx.Done():
-				return
 			case <-e.wake:
-				e.processDue(ctx)
 			case <-ticker.C:
-				e.processDue(ctx)
 			}
 		}
 	}()
@@ -463,47 +443,49 @@ func (e *Engine) StartRetries(parent context.Context) func() {
 }
 
 func (e *Engine) processDue(ctx context.Context) {
-	now := model.NowUnix()
-	rows, err := e.store.ListDueNotifications(ctx, now)
-	if err != nil {
-		if ctx.Err() == nil {
-			log.Printf("list due notifications: %v", err)
-		}
-		return
-	}
-	for _, row := range rows {
-		if ctx.Err() != nil {
+	// Re-read after each delivery. A route edit or purge can invalidate
+	// the remaining backlog while a slow webhook is in flight.
+	for ctx.Err() == nil {
+		row, err := e.store.NextDueNotification(ctx, model.NowUnix())
+		if err == nil && row == nil {
 			return
 		}
-		e.deliverPendingRow(ctx, row)
+		if err == nil {
+			err = e.deliverPendingRow(ctx, row)
+		}
+		if err != nil {
+			if ctx.Err() == nil {
+				log.Printf("process pending notification: %v", err)
+			}
+			return
+		}
 	}
 }
 
-func (e *Engine) deliverPendingRow(ctx context.Context, row *model.NotificationLog) {
+func (e *Engine) deliverPendingRow(ctx context.Context, row *model.NotificationLog) error {
 	var p Payload
-	if json.Unmarshal([]byte(row.Payload), &p) != nil || p.EventType == "test" {
-		_ = e.store.UpdateNotificationDelivery(ctx, row.ID, "failed", row.Attempts, 0, "invalid pending notification")
-		return
+	body := []byte(row.Payload)
+	if json.Unmarshal(body, &p) != nil || p.EventType == "test" {
+		return e.store.UpdateNotificationDelivery(ctx, row.ID, "failed", row.Attempts, 0, "invalid pending notification")
 	}
-	now := model.NowUnix()
-	if now-p.Timestamp >= e.ttlSeconds.Load() {
-		_ = e.store.UpdateNotificationDelivery(ctx, row.ID, "expired", row.Attempts, 0, "")
-		return
+	if model.NowUnix()-p.Timestamp >= e.ttlSeconds.Load() {
+		return e.store.UpdateNotificationDelivery(ctx, row.ID, "expired", row.Attempts, 0, "")
 	}
-	err := e.deliver(ctx, row.NotifierName, p, []byte(row.Payload))
+	err := e.deliver(ctx, row.NotifierName, p, body)
+	if err != nil && ctx.Err() != nil {
+		return ctx.Err() // Shutdown is not a delivery failure. Leave it for the next startup.
+	}
 	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
-	if err == nil {
-		_ = e.store.UpdateNotificationDelivery(recordCtx, row.ID, "sent", row.Attempts+1, 0, "")
-		return
-	}
 	attempts := row.Attempts + 1
-	if isTransient(err) && attempts < maxRetryAttempts {
-		delay := retryBackoffs[min(attempts-1, len(retryBackoffs)-1)]
-		_ = e.store.UpdateNotificationDelivery(recordCtx, row.ID, "pending", attempts, now+int64(delay/time.Second), err.Error())
-		return
+	if err == nil {
+		return e.store.UpdateNotificationDelivery(recordCtx, row.ID, "sent", attempts, 0, "")
 	}
-	_ = e.store.UpdateNotificationDelivery(recordCtx, row.ID, "failed", attempts, 0, err.Error())
+	if isTransient(err) && attempts <= len(retryBackoffs) {
+		next := model.NowUnix() + int64(retryBackoffs[attempts-1]/time.Second)
+		return e.store.UpdateNotificationDelivery(recordCtx, row.ID, "pending", attempts, next, err.Error())
+	}
+	return e.store.UpdateNotificationDelivery(recordCtx, row.ID, "failed", attempts, 0, err.Error())
 }
 
 func (e *Engine) deliver(ctx context.Context, name string, payload Payload, body []byte) error {

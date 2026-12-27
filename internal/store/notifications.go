@@ -110,7 +110,7 @@ type NotificationReceipt struct {
 	Status      model.JobStatus
 }
 
-func (s *Store) InsertNotificationLog(ctx context.Context, l *model.NotificationLog, receipts ...NotificationReceipt) error {
+func (s *Store) InsertNotificationLog(ctx context.Context, l *model.NotificationLog, policy model.NotifyPolicy, receipts ...NotificationReceipt) error {
 	if l == nil || l.EventType == "" || l.Status == "" {
 		return fmt.Errorf("%w: event_type and status are required", model.ErrInvalidInput)
 	}
@@ -123,9 +123,18 @@ func (s *Store) InsertNotificationLog(ctx context.Context, l *model.Notification
 	}
 	defer tx.Rollback()
 	if l.BatchID != "" && l.EventType != "test" {
-		var present bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM batches WHERE id = ?)`, l.BatchID).Scan(&present); err != nil || !present {
+		batch, err := getBatch(ctx, tx, l.BatchID)
+		if errors.Is(err, model.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
 			return err
+		}
+		// A batch edit skips pending rows in its own transaction. Cover
+		// the reverse ordering, where the edit committed before this insert.
+		name, target := model.ParseNotifierRef(batch.NotifierRef)
+		if l.Status == "pending" && (batch.PurgePending || batch.NotifyOn != policy || name != l.NotifierName || target != l.Target) {
+			l.Status, l.NextRetryAt = "skipped", 0
 		}
 	}
 	res, err := tx.ExecContext(ctx, `
@@ -183,17 +192,16 @@ func (s *Store) UnreportedJobs(ctx context.Context, batchID string) ([]*model.Jo
 	return jobs, rows.Err()
 }
 
-func (s *Store) ListDueNotifications(ctx context.Context, now int64) ([]*model.NotificationLog, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, batch_id, job_id, notifier_name, target, event_type, status, attempts, next_retry_at, payload, error, created_at, archived
-		FROM notification_logs
+func (s *Store) NextDueNotification(ctx context.Context, now int64) (*model.NotificationLog, error) {
+	var l model.NotificationLog
+	err := s.db.QueryRowContext(ctx, `
+		SELECT id, notifier_name, attempts, payload FROM notification_logs
 		WHERE status = 'pending' AND next_retry_at <= ?
-		ORDER BY id ASC`, now)
-	if err != nil {
-		return nil, err
+		ORDER BY next_retry_at, id LIMIT 1`, now).Scan(&l.ID, &l.NotifierName, &l.Attempts, &l.Payload)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
 	}
-	defer rows.Close()
-	return scanNotificationLogs(rows)
+	return &l, err
 }
 
 func (s *Store) UpdateNotificationDelivery(ctx context.Context, id int64, status string, attempts int, nextRetryAt int64, detail string) error {
@@ -204,11 +212,10 @@ func (s *Store) UpdateNotificationDelivery(ctx context.Context, id int64, status
 }
 
 type NotificationFilter struct {
-	PendingOnly bool
-	BatchID     string
-	Archived    *bool
-	BeforeID    int64
-	Limit       int
+	BatchID  string
+	Archived *bool
+	BeforeID int64
+	Limit    int
 }
 
 func (s *Store) ListNotificationLogs(ctx context.Context, filter NotificationFilter) ([]*model.NotificationLog, error) {
@@ -223,9 +230,6 @@ func (s *Store) ListNotificationLogs(ctx context.Context, filter NotificationFil
 	if filter.Archived != nil {
 		query += " AND archived = ?"
 		args = append(args, *filter.Archived)
-	}
-	if filter.PendingOnly {
-		query += " AND status = 'pending'"
 	}
 	if filter.BeforeID > 0 {
 		query += " AND id < ?"

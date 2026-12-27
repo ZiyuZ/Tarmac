@@ -79,6 +79,7 @@ func TestWebhookDeliveryAndSmartSummaryNoDuplicates(t *testing.T) {
 
 	// j1 succeeds while j2 still running -> no notification yet.
 	eng.OnJobTerminal(ctx, j1)
+	eng.processDue(ctx)
 	mu.Lock()
 	if len(got) != 0 {
 		t.Fatalf("expected 0 payloads while batch incomplete, got %d", len(got))
@@ -95,6 +96,7 @@ func TestWebhookDeliveryAndSmartSummaryNoDuplicates(t *testing.T) {
 
 	// Calling again must not duplicate because receipts are persisted.
 	eng.OnJobTerminal(ctx, j2)
+	eng.processDue(ctx)
 
 	mu.Lock()
 	defer mu.Unlock()
@@ -109,6 +111,10 @@ func TestWebhookRetryBackoffAndPermanentFailure(t *testing.T) {
 
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/bad" {
+			w.WriteHeader(400)
+			return
+		}
 		if calls.Add(1) == 1 {
 			w.WriteHeader(503)
 			return
@@ -134,17 +140,18 @@ func TestWebhookRetryBackoffAndPermanentFailure(t *testing.T) {
 	defer eng.Close()
 
 	// Transient 503 enters pending, then succeeds on processDue once due.
-	if err := st.CreateBatch(ctx, &model.Batch{ID: "b1"}); err != nil {
+	if err := st.CreateBatch(ctx, &model.Batch{ID: "b1", NotifierRef: "flaky"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.CreateJob(ctx, &model.Job{ID: "j1", BatchID: "b1", Name: "j1", Command: []string{"true"}, Status: model.JobStatusSucceeded, Attempt: 1, ExecutionID: "e1"}); err != nil {
 		t.Fatal(err)
 	}
 	now := model.NowUnix()
-	_ = eng.deliverAndLog(ctx, "flaky", Payload{
+	_ = eng.record(ctx, "flaky", model.NotifySmart, Payload{
 		EventType: "job_done", BatchID: "b1", Timestamp: now,
 		Jobs: []JobSummary{{ID: "j1", Status: model.JobStatusSucceeded, Attempt: 1, ExecutionID: "e1"}},
 	})
+	eng.processDue(ctx)
 	logs, err := st.ListNotificationLogs(ctx, store.NotificationFilter{Limit: 10})
 	if err != nil || len(logs) != 1 || logs[0].Status != "pending" || logs[0].Attempts != 1 {
 		t.Fatalf("expected pending retry log, got %+v err=%v", logs, err)
@@ -159,6 +166,21 @@ func TestWebhookRetryBackoffAndPermanentFailure(t *testing.T) {
 	logs, err = st.ListNotificationLogs(ctx, store.NotificationFilter{Limit: 10})
 	if err != nil || logs[0].Status != "sent" || logs[0].Attempts != 2 {
 		t.Fatalf("expected sent after retry, got %+v err=%v", logs, err)
+	}
+
+	route := "bad400"
+	if _, _, err := st.EditBatch(ctx, "b1", store.BatchEdit{BatchFields: store.BatchFields{NotifierRef: &route}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"flaky", route} {
+		if err := eng.record(ctx, name, model.NotifySmart, Payload{EventType: "job_done", BatchID: "b1", Timestamp: now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	eng.processDue(ctx)
+	logs, err = st.ListNotificationLogs(ctx, store.NotificationFilter{Limit: 2})
+	if err != nil || len(logs) != 2 || logs[0].Status != "failed" || logs[1].Status != "skipped" || calls.Load() != 2 {
+		t.Fatalf("expected permanent failure and stale route skipped: %+v err=%v", logs, err)
 	}
 }
 
@@ -190,7 +212,7 @@ func TestTTLExpirationAndSecretRedaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	eng.SetTTLMinutes(1)
-	_ = eng.deliverAndLog(ctx, "secret", Payload{
+	_ = eng.record(ctx, "secret", model.NotifySmart, Payload{
 		EventType: "job_done", BatchID: "b-old", Timestamp: model.NowUnix() - 120,
 		Jobs: []JobSummary{{ID: "j-old", Status: model.JobStatusSucceeded, Attempt: 1}},
 	})

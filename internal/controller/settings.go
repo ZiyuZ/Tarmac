@@ -158,9 +158,7 @@ func (c *Controller) handleUpdateSettings(w http.ResponseWriter, r *http.Request
 
 	previous := c.getSettings()
 	cur := previous
-	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&cur); err != nil {
+	if err := decodeRequest(r.Body, &cur); err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}

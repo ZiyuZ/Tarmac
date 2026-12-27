@@ -45,12 +45,16 @@ func (s *Store) PurgeCandidate(ctx context.Context, id string) (*model.Batch, er
 	return b, err
 }
 
-func (s *Store) ClaimPurge(ctx context.Context, id string, automatic bool) error {
+// Retention may have been cleared while the controller was building the plan.
+// An automatic cleanup must also leave pending callbacks time to finish.
+func (s *Store) ClaimPurge(ctx context.Context, b *model.Batch, automatic bool) error {
 	res, err := s.db.ExecContext(ctx, `UPDATE batches SET purge_pending = 1, archived = 1,
         archived_at = CASE WHEN archived = 1 THEN archived_at ELSE ? END
-        WHERE id = ?
-          AND (NOT ? OR archived = 1)
-          AND `+purgeEligible, model.NowUnix(), id, automatic)
+        WHERE id = ? AND created_at = ? AND archived = ? AND archived_at = ? AND ttl_sec = ? AND expires_at = ?
+          AND (NOT ? OR (archived = 1 AND NOT EXISTS (
+              SELECT 1 FROM notification_logs WHERE batch_id = batches.id AND status = 'pending'
+          )))
+          AND `+purgeEligible, model.NowUnix(), b.ID, b.CreatedAt, b.Archived, b.ArchivedAt, b.TTLSec, b.ExpiresAt, automatic)
 	if err != nil {
 		return err
 	}

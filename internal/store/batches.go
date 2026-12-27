@@ -193,6 +193,16 @@ type BatchEdit struct {
 	Expected *BatchFields `json:"expected,omitempty"`
 }
 
+func (f BatchFields) matches(b *model.Batch) bool {
+	return (f.TTLSec == nil || *f.TTLSec == b.TTLSec) &&
+		(f.ProjectDir == nil || *f.ProjectDir == b.ProjectDir) &&
+		(f.Priority == nil || *f.Priority == b.Priority) &&
+		(f.OnFailure == nil || *f.OnFailure == b.OnFailure) &&
+		(f.NotifyOn == nil || *f.NotifyOn == b.NotifyOn) &&
+		(f.NotifierRef == nil || *f.NotifierRef == b.NotifierRef) &&
+		(f.NotifyDebounceSec == nil || *f.NotifyDebounceSec == b.NotifyDebounceSec)
+}
+
 func (s *Store) EditBatch(ctx context.Context, id string, edit BatchEdit) (*model.Batch, map[string]int, error) {
 	if edit.BatchFields == (BatchFields{}) {
 		return nil, nil, fmt.Errorf("%w: no batch settings supplied", model.ErrInvalidInput)
@@ -208,6 +218,9 @@ func (s *Store) EditBatch(ctx context.Context, id string, edit BatchEdit) (*mode
 	}
 	if batch.PurgePending {
 		return nil, nil, fmt.Errorf("%w: batch is pending deletion", model.ErrConflict)
+	}
+	if edit.Expected != nil && !edit.Expected.matches(batch) {
+		return nil, nil, fmt.Errorf("%w: batch settings changed, reload before editing", model.ErrConflict)
 	}
 	if edit.TTLSec != nil && *edit.TTLSec != batch.TTLSec {
 		if *edit.TTLSec != 0 {
