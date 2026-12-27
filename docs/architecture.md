@@ -68,7 +68,7 @@ CLI / 浏览器 ── HTTP ──▶ 控制器 ── SQLite
 
 SQLite [表结构](../internal/store/schema.go)与[迁移逻辑](../internal/store/migrations.go)分别维护。更新任务时，运行状态与配置使用独立写入路径。[执行历史](../internal/store/jobs.go)与重试后的下一状态在同一事务中保存。
 
-数据库 v21 在任务和执行历史中保存 `failure_kind`。控制台、CLI 和通知使用这个字段区分失败类型，`failure_reason` 保存可读说明。开启写限制后，权限错误日志只能提示可能的写入限制，仍需核实目标目录与文件权限。
+数据库 v22 通过 `nodes.extra_disk_paths_json` 保存额外监测路径。各路径的可用空间由 Worker 实时上报。数据库在任务和执行历史中保存 `failure_kind`。控制台、CLI 和通知使用这个字段区分失败类型，`failure_reason` 保存可读说明。开启写限制后，权限错误日志只能提示可能的写入限制，仍需核实目标目录与文件权限。
 
 [通知引擎](../internal/notify/) 根据批次的触发策略，通过控制器上的命令或 Webhook 向指定目标投递。自动通知先将待发记录和任务回执写入同一事务，后台逐条读取并投递。切换收件人或通知策略会跳过旧的待发记录。后台启动时恢复待发通知，每 5 秒检查到期的重试。手动测试通知同步返回结果。详见[会话回调](../skills/tarmac/references/callbacks.md)。
 

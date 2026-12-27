@@ -9,9 +9,10 @@ import (
 )
 
 type groupSample struct {
-	ticks            uint64
-	members, stopped int
-	blocked          bool
+	ticks, writes      uint64
+	trackIO, ioMissing bool
+	members, stopped   int
+	blocked            bool
 }
 
 // One sampler for all jobs. Never wait for procfs or the workspace filesystem
@@ -37,7 +38,7 @@ func (s *Server) sampleActivity() {
 		ex.mu.Lock()
 		if !ex.done && ex.pgid > 0 {
 			active = append(active, ex)
-			groups[ex.pgid] = &groupSample{}
+			groups[ex.pgid] = &groupSample{trackIO: ex.req.DiskGuard.Enabled}
 		}
 		ex.mu.Unlock()
 	}
@@ -49,13 +50,18 @@ func (s *Server) sampleActivity() {
 	now := model.NowUnix()
 	readGroups(groups)
 	for _, ex := range active {
+		low := ex.lowDisk()
 		var logAt int64
 		if info, err := os.Stat(ex.logPath); err == nil && info.Size() > 0 {
 			logAt = info.ModTime().Unix()
 		}
 		ex.mu.Lock()
 		if !ex.done {
-			ex.recordActivity(now, logAt, groups[ex.pgid])
+			group := groups[ex.pgid]
+			ex.recordActivity(now, logAt, group)
+			if group.trackIO {
+				ex.checkDisk(low, group)
+			}
 		}
 		ex.mu.Unlock()
 	}

@@ -21,9 +21,17 @@ Check `queue_reasons`. With automatic placement, each candidate can have a diffe
 | `workspace` | Another job holds the target directory on this node. Sync or execution can reserve it even when GPUs are free. |
 | `no_node`, `tags` | Check the node ID and all required tags. |
 | `disabled`, `paused`, `offline`, `upgrading` | Check availability, connection and upgrade status under **Nodes**. |
-| `disk` | Compare free space with `--min-disk`. |
+| `disk`, `disk_probe` | Check guard limits, `--min-disk` and monitored paths. Check the worker version if readings stay pending. |
 | `gpu_probe`, `vram_capacity` | Check `nvidia-smi` and probe errors. An online worker may lack valid memory samples. |
 | `gpu_count`, `gpu_busy`, `external`, `vram`, `vram_limit` | Check card count, reservations, external memory usage and free memory per card. |
+
+## Disk space guard
+
+Enabled by default. Use **Settings → Scheduling & Execution** or `tarmac settings --disk-guard=true --disk-guard-min-free-gb 10 --disk-guard-pause-batch=true`. Dispatch stops below **10 GiB** free on the workspace, output or additional disks and resumes when space recovers. Per-job `--min-disk` still applies.
+
+Under **Nodes → Edit → Advanced settings**, enter absolute directories on the worker, one per line. For WSL, include the mounted Windows volume hosting the virtual disk, such as `/mnt/e`. An unreadable path produces a warning. Tarmac never mounts drives. Check `disk_spaces` in `tarmac node ls`. Upgrade direct workers manually.
+
+Linux workers use settings captured at dispatch. Every two seconds they check free space and process group writes. After **16 MiB** of writes under low space the worker kills the job. A `disk_guard` failure skips automatic retries and follows the VRAM guard notification and batch pause rules below. Investigate the writer and free space before retrying or resuming. Writes count across disks, so unrelated checkpoint writes can trigger a stop. Sampling cannot prevent all bursts. Other operating systems only enforce admission checks.
 
 ## Job VRAM guard
 

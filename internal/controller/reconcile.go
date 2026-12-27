@@ -36,11 +36,11 @@ func (c *Controller) reconcileOrphanedJobs(ctx context.Context, nodeID string, a
 		delete(c.metricCursors, job.ExecutionID)
 		c.mu.Unlock()
 		job.Status = model.JobStatusFailed
-		if job.FailureKind != model.FailureVRAMGuard {
+		if !job.FailureKind.IsGuard() {
 			job.FailureKind = model.FailureWorkerLost
 		}
 		save := c.store.UpdateJob
-		if job.FailureKind == model.FailureVRAMGuard {
+		if job.FailureKind.IsGuard() {
 			// Keep the confirmed stop even if the worker disappears during collection.
 			restarting = false
 			c.clearRestart(job.ID)
@@ -119,20 +119,20 @@ func (c *Controller) reconcileCompletedExec(ctx context.Context, client transpor
 	job.ExitCode = exec.ExitCode
 	job.StartedAt = offset.at(exec.StartedAt)
 	job.FinishedAt = offset.at(exec.FinishedAt)
+	kind, reason, pause := exec.GuardFailure()
 	if job.Status != model.JobStatusCollecting {
 		job.Status = model.JobStatusCollecting
 		job.FailureReason = ""
-		if trip := exec.VRAMTrip; trip != nil {
+		if kind.IsGuard() {
 			// Gate the next handoff before collecting logs or artifacts. The
 			// collecting transition also prevents re-pausing after manual resume.
-			if trip.PauseBatch {
+			if pause {
 				if _, err := c.setBatchPaused(ctx, job.BatchID, true); err != nil {
-					log.Printf("pause batch %s on VRAM guard: %v", job.BatchID, err)
+					log.Printf("pause batch %s on %s: %v", job.BatchID, kind, err)
 					return
 				}
 			}
-			job.FailureKind = model.FailureVRAMGuard
-			job.FailureReason = trip.Reason()
+			job.FailureKind, job.FailureReason = kind, reason
 		}
 		if err := c.store.UpdateJob(ctx, job); err != nil {
 			return
@@ -152,10 +152,10 @@ func (c *Controller) reconcileCompletedExec(ctx context.Context, client transpor
 		log.Printf("archive log for execution %s: %v", exec.ExecutionID, err)
 	}
 
-	if job.FailureKind == model.FailureVRAMGuard {
+	if job.FailureKind.IsGuard() {
 		// Keep the pause policy even if collection spanned multiple polls
 		// and the user has already resumed the batch.
-		if exec.VRAMTrip != nil && exec.VRAMTrip.PauseBatch {
+		if pause {
 			job.BatchPaused = true
 		}
 		job.Status = model.JobStatusFailed
@@ -186,7 +186,7 @@ func (c *Controller) reconcileCompletedExec(ctx context.Context, client transpor
 	lock := c.dispatchLock(job.ID)
 	lock.Lock()
 	restarting := c.isRestartingExec(job.ID, exec.ExecutionID)
-	if restarting && job.FailureKind == model.FailureVRAMGuard {
+	if restarting && job.FailureKind.IsGuard() {
 		c.clearRestart(job.ID)
 		restarting = false
 	}
@@ -218,7 +218,7 @@ func (c *Controller) reconcileCompletedExec(ctx context.Context, client transpor
 // Persist the attempt and its next state together. Only an exhausted failure
 // becomes visible to dependencies, batch policies and notification delivery.
 func (c *Controller) saveExecutionOutcome(ctx context.Context, job *model.Job) error {
-	if job.Status == model.JobStatusFailed && job.FailureKind != model.FailureVRAMGuard && job.Attempt-job.RetryBase <= job.MaxRetries {
+	if job.Status == model.JobStatusFailed && !job.FailureKind.IsGuard() && job.Attempt-job.RetryBase <= job.MaxRetries {
 		return c.store.RequeueFailedJob(ctx, job)
 	}
 	return c.store.UpdateJob(ctx, job)

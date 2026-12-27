@@ -60,7 +60,7 @@ func summarize(job *model.Job) JobSummary {
 		FailureKind:     job.FailureKind,
 		WriteRestricted: job.Status == model.JobStatusFailed && job.FailureKind == model.FailureWriteRestriction,
 	}
-	if job.FailureKind == model.FailureVRAMGuard {
+	if job.FailureKind.IsGuard() {
 		s.FailureReason = job.FailureReason
 		s.BatchPaused = job.BatchPaused
 	}
@@ -191,7 +191,7 @@ func (e *Engine) OnJobTerminal(ctx context.Context, job *model.Job) {
 		e.sendJob(ctx, batch, current, last)
 	case model.NotifySmart, model.NotifyBatchOnly:
 		if !complete {
-			if current != nil && current.Status == model.JobStatusFailed && current.FailureKind == model.FailureVRAMGuard {
+			if current != nil && current.Status == model.JobStatusFailed && current.FailureKind.IsGuard() {
 				e.sendBatch(ctx, batch, "failure_batch", []*model.Job{current})
 			} else if batch.NotifyOn == model.NotifySmart && current != nil && current.Status == model.JobStatusFailed {
 				e.scheduleSmartFailure(batch, current)
@@ -331,7 +331,7 @@ func (p *Payload) explainFailures() {
 	var restricted bool
 	for _, j := range p.Jobs {
 		restricted = restricted || j.WriteRestricted
-		if j.FailureKind == model.FailureVRAMGuard {
+		if j.FailureKind.IsGuard() {
 			p.Message += fmt.Sprintf(". %s: %s. No automatic retry.", j.ID, j.FailureReason)
 			if j.BatchPaused {
 				p.Message += " Batch paused."

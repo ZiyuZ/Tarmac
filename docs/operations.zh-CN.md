@@ -21,9 +21,17 @@ tarmac node ls -t
 | `workspace` | 同一节点的目标目录已被占用。查看正在同步或执行的任务，即使有空闲 GPU 也要等目录释放。 |
 | `no_node`、`tags` | 核对节点 ID 和全部必需标签。 |
 | `disabled`、`paused`、`offline`、`upgrading` | 在「节点」查看是否已启用、暂停、断线或正在升级。 |
-| `disk` | 核对节点剩余空间和 `--min-disk`。 |
+| `disk`、`disk_probe` | 核对磁盘保护阈值、`--min-disk` 和节点监测路径。长时间没有采样请检查 Worker 版本。 |
 | `gpu_probe`、`vram_capacity` | 检查节点上的 `nvidia-smi` 和采样错误。节点在线时仍可能缺少有效的显存数据。 |
 | `gpu_count`、`gpu_busy`、`external`、`vram`、`vram_limit` | 核对卡数、已分配的卡、外部显存占用和每张卡的空闲显存。 |
+
+## 磁盘空间保护
+
+默认开启。在「设置 → 调度与执行」调整，或运行 `tarmac settings --disk-guard=true --disk-guard-min-free-gb 10 --disk-guard-pause-batch=true`。工作区、输出盘或额外监测路径低于 **10 GiB** 时暂停向该节点派发任务，空间恢复后自动解除。单个任务的 `--min-disk` 仍独立生效。
+
+在「节点 → 编辑 → 高级设置」逐行填写节点上已挂载的绝对目录。WSL 可填虚拟磁盘所在的 Windows 盘，如 `/mnt/e`。不自动挂载，无法读取时仅提示异常。`tarmac node ls` 返回各路径的 `disk_spaces`。直连 Worker 需手动升级。
+
+运行时策略随派发下发。Linux Worker 每 2 秒检查磁盘和进程组写入量，低空间时累计写入达到 **16 MiB** 就强制终止该任务，标记 `failure_kind=disk_guard`，跳过自动重试，按显存保护的规则通知并默认暂停批次。检查写入源、释放空间后再手动重试及恢复批次。进程组写入量跨盘统计，无法精确归因到某块盘，普通检查点也可能触发。采样无法保证拦住瞬时写满，非 Linux 节点仅做派发检查。
 
 ## 任务显存保护
 

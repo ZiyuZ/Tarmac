@@ -131,7 +131,7 @@ func (c *Controller) finishDispatch(ctx context.Context, job *model.Job, plan *p
 	syncRes, err := c.syncer.SyncWithReset(ctx, client, node, job.WorkDir, plan.targetDir, job.NeedsWorkspaceReset())
 	var status *model.WorkerStatusResponse
 	if err == nil && job.GPUs > 0 {
-		status, _ = client.Status(ctx)
+		status, _ = client.Status(ctx, nil)
 	}
 
 	lock := c.dispatchLock(job.ID)
@@ -230,6 +230,10 @@ func (c *Controller) finishDispatch(ctx context.Context, job *model.Job, plan *p
 		OutputDir:               outputDir,
 		ArtifactsDir:            filepath.Join(outputDir, "artifacts"),
 		DepOutputs:              c.resolveDepOutputs(ctx, job, node.ID),
+	}
+	if settings.DiskGuard.Enabled {
+		request.DiskGuard = settings.DiskGuard
+		request.ExtraDiskPaths = node.ExtraDiskPaths
 	}
 	if len(gpus) > 0 && settings.VRAMGuard.Enabled {
 		request.VRAMGuard = &settings.VRAMGuard

@@ -37,8 +37,9 @@ export function BatchJobRow({
   const { t } = useI18n();
   const oom = isOOMOrSigkill(job);
   const writeRestricted = isWriteRestricted(job);
-  const guard = job.failure_kind === 'vram_guard';
-  const failureBadge = guard ? t.batches.vramGuardBadge : oom ? t.batches.oomBadge : writeRestricted ? t.batches.writeRestrictedBadge : undefined;
+  const disk = job.failure_kind === 'disk_guard';
+  const guard = disk || job.failure_kind === 'vram_guard';
+  const failureBadge = disk ? t.batches.diskGuardBadge : guard ? t.batches.vramGuardBadge : oom ? t.batches.oomBadge : writeRestricted ? t.batches.writeRestrictedBadge : undefined;
   const running = job.status === 'running';
   const stage = running ? stageView(job.progress) : undefined;
   const etaNow = useControllerNow(connected && running && (job.progress?.stage_eta_sec ?? 0) > 0);

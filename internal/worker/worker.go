@@ -52,30 +52,33 @@ type ackedRecord struct {
 }
 
 type execution struct {
-	mu            sync.Mutex
-	owner         string
-	reportToken   string
-	req           model.WorkerExecRequest
-	pythonDir     string
-	tmpDir        string
-	logPath       string
-	metricsPath   string
-	metricsStart  int64
-	logFile       *os.File
-	lockFile      *os.File
-	cmd           *exec.Cmd
-	pgid          int
-	startedAt     int64
-	finishedAt    int64
-	done          bool
-	cancelled     bool
-	exitInfo      *model.WorkerExitInfo
-	vramTrip      *model.VRAMTrip
-	vramSince     map[string]time.Time
-	vramSample    time.Time
-	activity      model.ExecutionActivity
-	previousTicks uint64
-	doneCh        chan struct{}
+	mu                        sync.Mutex
+	owner                     string
+	reportToken               string
+	req                       model.WorkerExecRequest
+	pythonDir                 string
+	tmpDir                    string
+	logPath                   string
+	metricsPath               string
+	metricsStart              int64
+	logFile                   *os.File
+	lockFile                  *os.File
+	cmd                       *exec.Cmd
+	pgid                      int
+	startedAt                 int64
+	finishedAt                int64
+	done                      bool
+	cancelled                 bool
+	exitInfo                  *model.WorkerExitInfo
+	vramTrip                  *model.VRAMTrip
+	diskTrip                  *model.DiskTrip
+	previousWrites, lowWrites uint64
+	lowPath                   string
+	vramSince                 map[string]time.Time
+	vramSample                time.Time
+	activity                  model.ExecutionActivity
+	previousTicks             uint64
+	doneCh                    chan struct{}
 }
 
 // Server implements the Tarmac Worker HTTP API and subprocess lifecycle.
@@ -349,6 +352,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	diskFree, diskTotal := readDiskGB(s.cfg.DiskPath)
 	hostname, _ := os.Hostname()
 	writeJSON(w, http.StatusOK, model.WorkerStatusResponse{
+		DiskSpaces:    s.diskSpaces(caller, r.URL.Query()),
 		WorkerTime:    model.NowUnix(),
 		GPUs:          gpus,
 		GPUProbeError: probeErr,
@@ -395,6 +399,7 @@ func (ex *execution) summaryLocked() model.WorkerExecSummary {
 		s.ExitCode = &code
 		s.Signal = ex.exitInfo.Signal
 		s.VRAMTrip = ex.exitInfo.VRAMTrip
+		s.DiskTrip = ex.exitInfo.DiskTrip
 		s.OOMSuspect = ex.exitInfo.OOMSuspected
 		s.WriteRestricted = ex.exitInfo.WriteRestricted
 		s.Cancelled = ex.exitInfo.Cancelled

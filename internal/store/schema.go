@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS nodes (
 	paused INTEGER DEFAULT 0,
 	auto_connect INTEGER NOT NULL DEFAULT 0,
 	tags_json TEXT DEFAULT '[]',
+	extra_disk_paths_json TEXT NOT NULL DEFAULT '[]',
 	env_json TEXT DEFAULT '{}',
 	token TEXT NOT NULL,
 	worker_port INTEGER DEFAULT 0,

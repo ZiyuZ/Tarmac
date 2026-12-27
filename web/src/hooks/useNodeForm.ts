@@ -43,6 +43,7 @@ export function useNodeForm({ open, editingNode, onClose, onSaved }: UseNodeForm
   const [nvidiaSmi, setNvidiaSmi] = useState(editingNode?.nvidia_smi || 'nvidia-smi');
   const [priorityText, setPriorityText] = useState(String(editingNode?.priority || 0));
   const [isDefault, setIsDefault] = useState(!!editingNode?.is_default);
+  const [diskPaths, setDiskPaths] = useState((editingNode?.extra_disk_paths ?? []).join('\n'));
   const [tagsText, setTagsText] = useState((editingNode?.tags ?? []).join(', '));
   const [envPairs, setEnvPairs] = useState<EnvPair[]>(() =>
     Object.entries(editingNode?.env ?? {}).map(([key, value]) => ({ key, value })),
@@ -134,6 +135,7 @@ export function useNodeForm({ open, editingNode, onClose, onSaved }: UseNodeForm
       nvidia_smi: nvidiaSmi.trim() || 'nvidia-smi',
       priority: parseOptionalSignedInt(priorityText).value ?? 0,
       is_default: isDefault,
+      extra_disk_paths: [...new Set(diskPaths.split('\n').map((p) => p.trim()).filter(Boolean))],
       tags,
       env,
     };
@@ -221,7 +223,7 @@ export function useNodeForm({ open, editingNode, onClose, onSaved }: UseNodeForm
     workerToken, setWorkerToken, rotateToken, setRotateToken, sshMode, setSshMode,
     sshHost, setSshHost, sshUser, setSshUser, sshPort, setSshPort,
     resourceRoot, setResourceRoot, workRoot, setWorkRoot, dataDir, setDataDir, nvidiaSmi, setNvidiaSmi,
-    priorityText, setPriorityText, isDefault, setIsDefault, tagsText, setTagsText, envPairs, setEnvPairs,
+    diskPaths, setDiskPaths, priorityText, setPriorityText, isDefault, setIsDefault, tagsText, setTagsText, envPairs, setEnvPairs,
     showAdvanced, setShowAdvanced, submitting, testing, testResult, error,
     selectableHosts, handleTestConnection, handleSubmit, handleSelectConfigHost,
   };

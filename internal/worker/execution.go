@@ -26,6 +26,10 @@ func (s *Server) handleExec(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "execution_id, job_id, command, and output_dir are required")
 		return
 	}
+	if req.DiskGuard.Enabled && (req.DiskGuard.Validate() != nil || model.ValidateDiskPaths(req.ExtraDiskPaths) != nil) {
+		writeJSONError(w, http.StatusBadRequest, "invalid disk guard")
+		return
+	}
 	if guard := req.VRAMGuard; guard != nil && guard.Enabled && guard.Validate() != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid VRAM guard")
 		return
@@ -87,6 +91,10 @@ func (s *Server) handleExec(w http.ResponseWriter, r *http.Request) {
 		doneCh:      make(chan struct{}),
 	}
 
+	if low := ex.lowDisk(); low != nil {
+		writeJSONError(w, http.StatusConflict, "insufficient disk space on "+low.Path)
+		return
+	}
 	if err := s.reserveExecution(ex); err != nil {
 		writeJSONError(w, http.StatusConflict, err.Error())
 		return
@@ -235,11 +243,14 @@ func (ex *execution) wait() {
 	ex.mu.Lock()
 	ex.cmd = nil
 	close(ex.doneCh)
-	trip := ex.vramTrip
-	cancelled := ex.cancelled && trip == nil
+	trip, diskTrip := ex.vramTrip, ex.diskTrip
+	guarded := trip != nil || diskTrip != nil
+	cancelled := ex.cancelled && !guarded
 	ex.mu.Unlock()
 	if trip != nil {
 		_, _ = fmt.Fprintln(ex.logFile, "\n[tarmac]", trip.Reason())
+	} else if diskTrip != nil {
+		_, _ = fmt.Fprintln(ex.logFile, "\n[tarmac]", diskTrip.Reason())
 	}
 	exitCode := 0
 	sigName := ""
@@ -249,13 +260,14 @@ func (ex *execution) wait() {
 		exitCode, sigName = extractExitStatus(err)
 	}
 
-	oomSuspected := trip == nil && isOOMExit(cancelled, exitCode, sigName)
-	writeRestricted := trip == nil && ex.req.RestrictWrites && !cancelled && !oomSuspected && exitCode != 0 && logHasPermissionDenied(ex.logPath)
+	oomSuspected := !guarded && isOOMExit(cancelled, exitCode, sigName)
+	writeRestricted := !guarded && ex.req.RestrictWrites && !cancelled && !oomSuspected && exitCode != 0 && logHasPermissionDenied(ex.logPath)
 	info := &model.WorkerExitInfo{
 		ExecutionID:     ex.req.ExecutionID,
 		ExitCode:        exitCode,
 		Signal:          sigName,
 		VRAMTrip:        trip,
+		DiskTrip:        diskTrip,
 		OOMSuspected:    oomSuspected,
 		WriteRestricted: writeRestricted,
 		Cancelled:       cancelled,

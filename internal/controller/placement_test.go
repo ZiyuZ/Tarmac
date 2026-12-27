@@ -20,7 +20,7 @@ type placementClient struct {
 	execErr error
 }
 
-func (c *placementClient) Status(context.Context) (*model.WorkerStatusResponse, error) {
+func (c *placementClient) Status(context.Context, *model.Node) (*model.WorkerStatusResponse, error) {
 	return c.status, nil
 }
 

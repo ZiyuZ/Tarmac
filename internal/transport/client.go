@@ -24,7 +24,7 @@ type WorkerClient interface {
 	ScanStorage(context.Context, model.WorkerStorageRequest) (model.WorkerStorageResponse, error)
 	Resources(ctx context.Context, method string, query url.Values, body io.Reader, length int64) (*http.Response, error)
 	Health(ctx context.Context) (*model.WorkerHealthResponse, error)
-	Status(ctx context.Context) (*model.WorkerStatusResponse, error)
+	Status(ctx context.Context, node *model.Node) (*model.WorkerStatusResponse, error)
 	Shutdown(ctx context.Context, force bool) error
 	Exec(ctx context.Context, req model.WorkerExecRequest) (*model.WorkerExecResponse, error)
 	Cancel(ctx context.Context, execID string, graceSeconds int) error
@@ -80,9 +80,13 @@ func (c *HTTPWorkerClient) Health(ctx context.Context) (*model.WorkerHealthRespo
 	return &out, nil
 }
 
-func (c *HTTPWorkerClient) Status(ctx context.Context) (*model.WorkerStatusResponse, error) {
+func (c *HTTPWorkerClient) Status(ctx context.Context, node *model.Node) (*model.WorkerStatusResponse, error) {
 	var out model.WorkerStatusResponse
-	if err := c.doJSON(ctx, http.MethodGet, "/status", nil, &out); err != nil {
+	path := "/status"
+	if node != nil {
+		path += "?" + url.Values{"root": {node.WorkRoot, node.DataDir}, "disk": node.ExtraDiskPaths}.Encode()
+	}
+	if err := c.doJSON(ctx, http.MethodGet, path, nil, &out); err != nil {
 		return nil, err
 	}
 	if out.WorkerTime <= 0 {

@@ -89,7 +89,8 @@ Subcommands:
 		nvidiaSMI := fs.String("nvidia-smi", "nvidia-smi", "Path to nvidia-smi")
 		priority := fs.Int("priority", 0, "Scheduling priority")
 		isDefault := fs.Bool("default", false, "Set as default node")
-		var tags stringSliceFlag
+		var tags, diskPaths stringSliceFlag
+		fs.Var(&diskPaths, "extra-disk-paths", "Additional disk paths on the worker (comma-separated)")
 		fs.Var(&tags, "tags", "Comma-separated tags")
 		textOut := fs.Bool("text", false, "Human-readable text output (default: JSON)")
 		fs.BoolVar(textOut, "t", false, "Shorthand for --text")
@@ -107,22 +108,23 @@ Subcommands:
 			}
 		}
 		payload := map[string]any{
-			"id":            *id,
-			"kind":          *kind,
-			"worker_url":    *workerURL,
-			"token":         *token,
-			"password":      *password,
-			"rotate_token":  *rotateToken,
-			"ssh_host":      *host,
-			"ssh_user":      *user,
-			"ssh_port":      *port,
-			"work_root":     wr,
-			"resource_root": *resourceRoot,
-			"data_dir":      dd,
-			"nvidia_smi":    *nvidiaSMI,
-			"priority":      *priority,
-			"is_default":    *isDefault,
-			"tags":          []string(tags),
+			"id":               *id,
+			"kind":             *kind,
+			"worker_url":       *workerURL,
+			"token":            *token,
+			"password":         *password,
+			"rotate_token":     *rotateToken,
+			"ssh_host":         *host,
+			"ssh_user":         *user,
+			"ssh_port":         *port,
+			"work_root":        wr,
+			"resource_root":    *resourceRoot,
+			"data_dir":         dd,
+			"nvidia_smi":       *nvidiaSMI,
+			"priority":         *priority,
+			"is_default":       *isDefault,
+			"tags":             []string(tags),
+			"extra_disk_paths": []string(diskPaths),
 		}
 		client := newAPIClient(*address)
 		_, raw, err := client.doJSON(context.Background(), http.MethodPost, "/api/nodes", payload, nil)

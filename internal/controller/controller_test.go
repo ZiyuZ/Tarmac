@@ -538,12 +538,14 @@ func TestSettingsAPI(t *testing.T) {
 		s.DefaultNotifyDebounceSec != 30 ||
 		s.CancelGraceSeconds != 5 ||
 		s.ExternalGPUBusyPercent != 50 || !s.VRAMGuard.Enabled ||
+		s.DiskGuard != (model.DiskGuard{Enabled: true, MinFreeGB: 10, PauseBatch: true}) ||
 		s.ArtifactMaxMB != 100 {
 		t.Fatalf("unexpected default settings: %s (err=%v)", string(data), err)
 	}
 
 	// Out-of-range / invalid enum validation.
 	for _, badBody := range []map[string]any{
+		{"disk_guard": map[string]int{"min_free_gb": 0}},
 		{"report_significant_digits": -1},
 		{"report_significant_digits": 2},
 		{"report_significant_digits": 13},

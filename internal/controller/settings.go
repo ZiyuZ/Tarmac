@@ -25,6 +25,7 @@ func defaultSettings() model.Settings {
 		NotifyTTLMinutes:         notify.DefaultTTLMinutes,
 		DefaultNotifyDebounceSec: 30,
 		CancelGraceSeconds:       5,
+		DiskGuard:                model.DiskGuard{Enabled: true, MinFreeGB: 10, PauseBatch: true},
 		VRAMGuard:                model.VRAMGuard{Enabled: true, Percent: 90, Seconds: 30, PauseBatch: true},
 		ExternalGPUBusyPercent:   gpu.DefaultExternalBusyPercent,
 		ArtifactMaxMB:            100,
@@ -60,6 +61,9 @@ func validateSettings(s model.Settings) error {
 		return errors.New("external_gpu_busy_percent must be between 0 and 100")
 	case s.ArtifactMaxMB < 1 || s.ArtifactMaxMB > 2048:
 		return errors.New("artifact_max_mb must be between 1 and 2048")
+	}
+	if err := s.DiskGuard.Validate(); err != nil {
+		return err
 	}
 	return s.VRAMGuard.Validate()
 }

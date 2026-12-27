@@ -10,6 +10,7 @@ import { SavedPill, SectionHeader, SettingRow, type SettingsSectionProps } from 
 export function SchedulingSection({ settings, disabled, saved, update }: SettingsSectionProps) {
   const { t } = useI18n();
   const guard = settings.vram_guard;
+  const disk = settings.disk_guard;
   const onFailureDescription = [
     t.policies.continue + ' · ' + t.settings.onFailureDesc_continue,
     t.policies.stop_batch + ' · ' + t.settings.onFailureDesc_stop_batch,
@@ -84,6 +85,38 @@ export function SchedulingSection({ settings, disabled, saved, update }: Setting
         />
       </SettingRow>
 
+      <SettingRow label={t.settings.diskGuard} desc={t.settings.diskGuardDesc} tip={t.settings.diskGuardTip}>
+        <Switch
+          aria-label={t.settings.diskGuard}
+          checked={disk.enabled}
+          disabled={disabled}
+          onCheckedChange={(enabled) => update('scheduling', 'disk_guard', { enabled })}
+        />
+      </SettingRow>
+      {disk.enabled && (
+        <div className="divide-y divide-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 pl-3">
+          <SettingRow label={t.settings.diskMinimum}>
+            <UnitNumberInput
+              label={t.settings.diskMinimum}
+              value={disk.min_free_gb}
+              min={1}
+              max={1048576}
+              unit="GiB"
+              disabled={disabled}
+              onCommit={(min_free_gb) => update('scheduling', 'disk_guard', { min_free_gb })}
+            />
+          </SettingRow>
+          <SettingRow label={t.settings.guardPause} desc={t.settings.guardPauseDesc}>
+            <Switch
+              aria-label={t.settings.diskGuard + ' · ' + t.settings.guardPause}
+              checked={disk.pause_batch}
+              disabled={disabled}
+              onCheckedChange={(pause_batch) => update('scheduling', 'disk_guard', { pause_batch })}
+            />
+          </SettingRow>
+        </div>
+      )}
+
       <SettingRow label={t.settings.vramGuard} desc={t.settings.vramGuardDesc} tip={t.settings.vramGuardTip}>
         <Switch
           aria-label={t.settings.vramGuard}
@@ -116,9 +149,9 @@ export function SchedulingSection({ settings, disabled, saved, update }: Setting
               onCommit={(seconds) => update('scheduling', 'vram_guard', { seconds })}
             />
           </SettingRow>
-          <SettingRow label={t.settings.vramPause} desc={t.settings.vramPauseDesc}>
+          <SettingRow label={t.settings.guardPause} desc={t.settings.guardPauseDesc}>
             <Switch
-              aria-label={t.settings.vramPause}
+              aria-label={t.settings.guardPause}
               checked={guard.pause_batch}
               disabled={disabled}
               onCheckedChange={(pause_batch) => update('scheduling', 'vram_guard', { pause_batch })}

@@ -95,6 +95,20 @@ export function AdvancedSettings({ form }: { form: NodeForm }) {
             </div>
           </div>
 
+          <div>
+            <FieldLabel htmlFor="node-disk-paths">{t.nodes.extraDiskPaths}</FieldLabel>
+            <textarea
+              id="node-disk-paths"
+              rows={2}
+              className="w-full rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-xs"
+              placeholder="/mnt/e"
+              value={form.diskPaths}
+              aria-describedby="node-disk-hint"
+              onChange={(e) => form.setDiskPaths(e.target.value)}
+            />
+            <p id="node-disk-hint" className="mt-1 text-[11px] text-[var(--text-muted)]">{t.nodes.diskHint}</p>
+          </div>
+
           <EnvPairsEditor envPairs={envPairs} setEnvPairs={setEnvPairs} />
         </div>
       )}

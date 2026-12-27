@@ -2,6 +2,7 @@ package worker
 
 import (
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -27,6 +28,11 @@ func readGroups(groups map[int]*groupSample) {
 		data, err := os.ReadFile("/proc/" + entry.Name() + "/stat")
 		if err == nil {
 			group.addProcess(string(data), pgid)
+			if group.trackIO {
+				n, ok := processWrites(entry.Name())
+				group.writes += n
+				group.ioMissing = group.ioMissing || !ok
+			}
 		}
 	}
 }
@@ -55,4 +61,28 @@ func (g *groupSample) addProcess(stat string, pgid int) {
 	case "D":
 		g.blocked = true
 	}
+}
+
+func processWrites(pid string) (uint64, bool) {
+	data, err := os.ReadFile("/proc/" + pid + "/io")
+	if err != nil {
+		return 0, false
+	}
+	for line := range strings.SplitSeq(string(data), "\n") {
+		if v, ok := strings.CutPrefix(line, "write_bytes: "); ok {
+			n, err := strconv.ParseUint(v, 10, 64)
+			return n, err == nil
+		}
+	}
+	return 0, false
+}
+
+// An unmounted /mnt/<drive> may still exist as an empty directory on /.
+func missingDriveMount(path string, info os.FileInfo) bool {
+	path = filepath.Clean(path)
+	if len(path) != len("/mnt/x") || !strings.HasPrefix(path, "/mnt/") {
+		return false
+	}
+	parent, err := os.Stat("/mnt")
+	return err != nil || parent.Sys().(*syscall.Stat_t).Dev == info.Sys().(*syscall.Stat_t).Dev
 }

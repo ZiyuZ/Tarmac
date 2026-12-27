@@ -30,7 +30,7 @@ type restartFakeWorker struct {
 	syncFilesCount int
 }
 
-func (w *restartFakeWorker) Status(context.Context) (*model.WorkerStatusResponse, error) {
+func (w *restartFakeWorker) Status(context.Context, *model.Node) (*model.WorkerStatusResponse, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	now := model.NowUnix()

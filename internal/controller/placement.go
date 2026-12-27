@@ -8,6 +8,7 @@ import (
 
 	"github.com/ZiyuZ/Tarmac/internal/gpu"
 	"github.com/ZiyuZ/Tarmac/internal/model"
+	"github.com/ZiyuZ/Tarmac/internal/safefs"
 	"github.com/ZiyuZ/Tarmac/internal/syncer"
 )
 
@@ -68,7 +69,7 @@ func (c *Controller) matchAvailable(job *model.Job, nodes []*model.Node, held re
 			continue
 		}
 		reason := model.QueueReason{Node: node.ID}
-		free := node.DiskFreeGB
+		free, total := node.DiskFreeGB, node.DiskTotalGB
 		gpus := node.GPUSnapshot
 		targetDir := workspaceDir(node, job.WorkDir, project)
 		c.mu.RLock()
@@ -76,8 +77,8 @@ func (c *Controller) matchAvailable(job *model.Job, nodes []*model.Node, held re
 		settings := c.settings
 		c.mu.RUnlock()
 		if st != nil {
-			if st.DiskFreeGB > 0 {
-				free = st.DiskFreeGB
+			if st.DiskTotalGB > 0 || st.DiskFreeGB > 0 {
+				free, total = st.DiskFreeGB, st.DiskTotalGB
 			}
 			if st.GPUs != nil {
 				gpus = st.GPUs
@@ -100,11 +101,13 @@ func (c *Controller) matchAvailable(job *model.Job, nodes []*model.Node, held re
 			reason.Code = "workspace"
 		case job.GPUs > 0 && gpuProbeProblem(st) != "":
 			reason.Code = "gpu_probe"
-		case job.MinDiskGB > 0 && free > 0 && free < float64(job.MinDiskGB):
+		case job.MinDiskGB > 0 && (free > 0 || total > 0) && free < float64(job.MinDiskGB):
 			reason.Code = "disk"
 			reason.Detail = fmt.Sprintf("%.1f / %d GB", free, job.MinDiskGB)
 		default:
-			if _, ok := c.transport.Client(node.ID); !ok {
+			if wait := diskWait(node, st, settings.DiskGuard, targetDir, free, total); wait.Code != "" {
+				reason = wait
+			} else if _, ok := c.transport.Client(node.ID); !ok {
 				reason.Code = "offline"
 			} else {
 				ids, why := selectGPUs(job, gpus, held.gpus[node.ID], settings)
@@ -121,6 +124,38 @@ func (c *Controller) matchAvailable(job *model.Job, nodes []*model.Node, held re
 		reasons = append(reasons, model.QueueReason{Code: "no_node", Detail: job.NodeReq})
 	}
 	return nil, reasons
+}
+
+func diskWait(node *model.Node, st *model.WorkerStatusResponse, guard model.DiskGuard, target string, free, total float64) model.QueueReason {
+	if !guard.Enabled {
+		return model.QueueReason{}
+	}
+	var spaces []model.DiskSpace
+	if st != nil {
+		spaces = st.DiskSpaces
+	}
+	// Wait for a fresh sample after adding paths. An explicit unavailable
+	// result is a warning, never a zero-space reading.
+	for _, path := range node.ExtraDiskPaths {
+		if !slices.ContainsFunc(spaces, func(d model.DiskSpace) bool { return d.Path == path }) {
+			return model.QueueReason{Node: node.ID, Code: "disk_probe", Detail: path}
+		}
+	}
+	for _, d := range spaces {
+		if guard.Low(d) {
+			return model.QueueReason{Node: node.ID, Code: "disk", Detail: fmt.Sprintf("%s · %.2f / %d GiB", d.Path, d.FreeGB, guard.MinFreeGB)}
+		}
+	}
+	if len(spaces) == 0 && (total > 0 || free > 0) && free < float64(guard.MinFreeGB) {
+		return model.QueueReason{Node: node.ID, Code: "disk", Detail: fmt.Sprintf("%.2f / %d GiB", free, guard.MinFreeGB)}
+	}
+	// Local jobs may run directly from a source tree outside work_root.
+	if node.Kind == model.NodeKindLocal && target != "" {
+		if avail, err := safefs.DiskFreeGB(target); err == nil && avail < float64(guard.MinFreeGB) {
+			return model.QueueReason{Node: node.ID, Code: "disk", Detail: fmt.Sprintf("%s · %.2f / %d GiB", target, avail, guard.MinFreeGB)}
+		}
+	}
+	return model.QueueReason{}
 }
 
 func gpuProbeProblem(st *model.WorkerStatusResponse) string {

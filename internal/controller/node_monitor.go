@@ -45,7 +45,7 @@ func (c *Controller) reconcileNode(ctx context.Context, node *model.Node) {
 	}
 	nc.Unlock()
 
-	status, err := client.Status(ctx)
+	status, err := client.Status(ctx, node)
 	if !nc.TryLock() {
 		return
 	}
@@ -173,6 +173,10 @@ func (c *Controller) decorateNode(node *model.Node) {
 		node.CPUPercent = st.CPUPercent
 		node.MemUsedMB = st.MemUsedMB
 		node.MemTotalMB = st.MemTotalMB
+		node.DiskSpaces = append([]model.DiskSpace(nil), st.DiskSpaces...)
+		for i, d := range node.DiskSpaces {
+			node.DiskSpaces[i].Low = c.settings.DiskGuard.Low(d)
+		}
 		node.DiskFreeGB = st.DiskFreeGB
 		node.DiskTotalGB = st.DiskTotalGB
 		offset := workerOffset(node.LastSeenAt - st.WorkerTime)

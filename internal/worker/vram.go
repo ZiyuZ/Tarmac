@@ -29,7 +29,7 @@ func (s *Server) probeGPUs(ctx context.Context) ([]model.GPUInfo, error) {
 func (ex *execution) checkVRAM(devices []model.GPUInfo, now time.Time) {
 	ex.mu.Lock()
 	defer ex.mu.Unlock()
-	if ex.cmd == nil || ex.cancelled || ex.vramTrip != nil {
+	if ex.cmd == nil || ex.cancelled || ex.vramTrip != nil || ex.diskTrip != nil {
 		return
 	}
 	guard := ex.req.VRAMGuard

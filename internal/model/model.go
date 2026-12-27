@@ -110,6 +110,8 @@ type GPUInfo struct {
 
 // Node represents a compute node (local or remote SSH).
 type Node struct {
+	ExtraDiskPaths []string    `json:"extra_disk_paths,omitempty"`
+	DiskSpaces     []DiskSpace `json:"disk_spaces,omitempty"`
 	// Live telemetry only, keyed by execution ID to isolate retries.
 	ExecutionActivity map[string]ExecutionActivity `json:"execution_activity,omitempty"`
 
@@ -185,6 +187,7 @@ type Settings struct {
 	ArtifactMaxMB            int    `json:"artifact_max_mb"`
 	RestrictWrites           bool   `json:"restrict_writes"`
 
+	DiskGuard DiskGuard `json:"disk_guard"`
 	VRAMGuard VRAMGuard `json:"vram_guard"`
 }
 
@@ -471,6 +474,7 @@ type WorkerExecSummary struct {
 	FinishedAt      int64              `json:"finished_at,omitempty"`
 	ExitCode        *int               `json:"exit_code,omitempty"`
 	Signal          string             `json:"signal,omitempty"`
+	DiskTrip        *DiskTrip          `json:"disk_trip,omitempty"`
 	VRAMTrip        *VRAMTrip          `json:"vram_trip,omitempty"`
 	OOMSuspect      bool               `json:"oom_suspected,omitempty"`
 	WriteRestricted bool               `json:"write_restricted,omitempty"`
@@ -480,9 +484,10 @@ type WorkerExecSummary struct {
 
 // WorkerStatusResponse is returned by GET /status.
 type WorkerStatusResponse struct {
-	WorkerTime    int64  `json:"worker_time"`
-	GPUProbeError string `json:"gpu_probe_error,omitempty"`
-	GPUSampledAt  int64  `json:"gpu_sampled_at,omitempty"`
+	DiskSpaces    []DiskSpace `json:"disk_spaces,omitempty"`
+	WorkerTime    int64       `json:"worker_time"`
+	GPUProbeError string      `json:"gpu_probe_error,omitempty"`
+	GPUSampledAt  int64       `json:"gpu_sampled_at,omitempty"`
 
 	GPUs        []GPUInfo           `json:"gpus"`
 	DiskFreeGB  float64             `json:"disk_free_gb"`
@@ -498,6 +503,8 @@ type WorkerStatusResponse struct {
 
 // WorkerExecRequest is the payload for POST /exec.
 type WorkerExecRequest struct {
+	DiskGuard               DiskGuard          `json:"disk_guard,omitzero"`
+	ExtraDiskPaths          []string           `json:"extra_disk_paths,omitempty"`
 	VRAMGuard               *VRAMGuard         `json:"vram_guard,omitempty"`
 	ReportSignificantDigits int                `json:"report_significant_digits"`
 	References              []ExternalResource `json:"references,omitempty"`
@@ -567,6 +574,7 @@ type FailureKind string
 
 const (
 	FailureExit             FailureKind = "exit_code"
+	FailureDiskGuard        FailureKind = "disk_guard"
 	FailureVRAMGuard        FailureKind = "vram_guard"
 	FailureOOM              FailureKind = "oom_suspected"
 	FailureWriteRestriction FailureKind = "write_restriction_suspected"
@@ -582,6 +590,7 @@ type WorkerExitInfo struct {
 	ExecutionID     string    `json:"execution_id"`
 	ExitCode        int       `json:"exit_code"`
 	Signal          string    `json:"signal,omitempty"`
+	DiskTrip        *DiskTrip `json:"disk_trip,omitempty"`
 	VRAMTrip        *VRAMTrip `json:"vram_trip,omitempty"`
 	OOMSuspected    bool      `json:"oom_suspected"`
 	WriteRestricted bool      `json:"write_restricted,omitempty"`

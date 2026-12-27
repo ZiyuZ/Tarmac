@@ -29,6 +29,9 @@ func cmdSettings(args []string, stdout, stderr io.Writer) error {
 	restrictWrites := fs.Bool("restrict-writes", false, "Restrict Linux job writes to output, temp, and resource directories (true|false)")
 	sampleInterval := fs.Int("sample-interval", 0, "Resource sampling interval in seconds (5–300)")
 	usageRetention := fs.Int("usage-retention-hours", 0, "Node usage history retention in hours (1–720)")
+	diskGuard := fs.Bool("disk-guard", false, "Protect against low disk space (true|false)")
+	diskMin := fs.Int("disk-guard-min-free-gb", 0, "Minimum available disk space in GiB")
+	diskPause := fs.Bool("disk-guard-pause-batch", false, "Pause batch on disk guard stop (true|false)")
 	vramGuard := fs.Bool("vram-guard", false, "Stop jobs on sustained device VRAM pressure (true|false)")
 	vramPercent := fs.Int("vram-guard-percent", 0, "VRAM guard threshold percent (50–99)")
 	vramSeconds := fs.Int("vram-guard-seconds", 0, "VRAM guard sustained duration in seconds (5–600)")
@@ -42,6 +45,7 @@ func cmdSettings(args []string, stdout, stderr io.Writer) error {
 	}
 
 	patch := map[string]any{}
+	diskPatch := map[string]any{}
 	vramPatch := map[string]any{}
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
@@ -75,6 +79,12 @@ func cmdSettings(args []string, stdout, stderr io.Writer) error {
 			patch["usage_sample_interval_sec"] = *sampleInterval
 		case "usage-retention-hours":
 			patch["usage_retention_hours"] = *usageRetention
+		case "disk-guard":
+			diskPatch["enabled"] = *diskGuard
+		case "disk-guard-min-free-gb":
+			diskPatch["min_free_gb"] = *diskMin
+		case "disk-guard-pause-batch":
+			diskPatch["pause_batch"] = *diskPause
 		case "vram-guard":
 			vramPatch["enabled"] = *vramGuard
 		case "vram-guard-percent":
@@ -85,6 +95,9 @@ func cmdSettings(args []string, stdout, stderr io.Writer) error {
 			vramPatch["pause_batch"] = *vramPauseBatch
 		}
 	})
+	if len(diskPatch) > 0 {
+		patch["disk_guard"] = diskPatch
+	}
 	if len(vramPatch) > 0 {
 		patch["vram_guard"] = vramPatch
 	}

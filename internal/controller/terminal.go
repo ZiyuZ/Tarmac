@@ -24,7 +24,7 @@ func (c *Controller) handleJobTerminal(ctx context.Context, job *model.Job) {
 	}
 
 	// A guard pause preserves queued work even for stop_batch batches.
-	if job.Status == model.JobStatusFailed && !(job.FailureKind == model.FailureVRAMGuard && job.BatchPaused) {
+	if job.Status == model.JobStatusFailed && !(job.FailureKind.IsGuard() && job.BatchPaused) {
 		if batch, err := c.store.GetBatch(ctx, job.BatchID); err == nil && batch.OnFailure == model.OnFailureStopBatch {
 			c.stopBatchQueuedJobs(ctx, batch.ID)
 		}

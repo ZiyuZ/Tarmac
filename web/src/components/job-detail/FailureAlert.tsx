@@ -9,8 +9,9 @@ export function FailureAlert({ job }: { job: Job }) {
   const { t } = useI18n();
   const oom = isOOMOrSigkill(job);
   const writeRestricted = isWriteRestricted(job);
-  const guard = job.failure_kind === 'vram_guard';
-  const label = guard ? t.batches.vramGuardBadge : oom ? t.jobDetail.oomBanner : writeRestricted ? t.jobDetail.writeRestrictedBanner : '';
+  const disk = job.failure_kind === 'disk_guard';
+  const guard = disk || job.failure_kind === 'vram_guard';
+  const label = disk ? t.batches.diskGuardBadge : guard ? t.batches.vramGuardBadge : oom ? t.jobDetail.oomBanner : writeRestricted ? t.jobDetail.writeRestrictedBanner : '';
   if (!job.failure_reason && !label) return null;
 
   return (
@@ -30,7 +31,7 @@ export function FailureAlert({ job }: { job: Job }) {
         </div>
         {(guard || writeRestricted) && (
           <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
-            {guard ? t.jobDetail.vramGuardHint : t.jobDetail.writeRestrictedHint}
+            {disk ? t.jobDetail.diskGuardHint : guard ? t.jobDetail.vramGuardHint : t.jobDetail.writeRestrictedHint}
           </p>
         )}
       </div>

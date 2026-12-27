@@ -261,6 +261,23 @@ export function NodesView({ nodes, onRefresh, onOpenJob }: NodesViewProps) {
 
                     <div className="mt-4 space-y-2.5">
                       <NodeResources node={node} />
+                      {node.disk_spaces?.map((d, i) => {
+                        if (d.unavailable || d.low) {
+                          return (
+                            <Alert key={i} tone={d.low ? 'danger' : 'warning'} className="[overflow-wrap:anywhere]">
+                              <span className="font-mono">{d.path}</span> · {d.unavailable
+                                ? t.nodes.diskUnavailable
+                                : d.free_gb.toFixed(2) + ' GiB · ' + t.nodes.diskLow}
+                            </Alert>
+                          );
+                        }
+                        return node.extra_disk_paths?.includes(d.path) && (
+                          <div key={i} className="flex justify-between gap-2 text-xs text-[var(--text-secondary)]">
+                            <span className="font-mono [overflow-wrap:anywhere]">{d.path}</span>
+                            <span className="shrink-0">{t.nodes.diskAvailable} {d.free_gb.toFixed(1)} GiB</span>
+                          </div>
+                        );
+                      })}
 
                       {node.gpu_probe_error && (
                         <Alert tone="warning" className="break-words">

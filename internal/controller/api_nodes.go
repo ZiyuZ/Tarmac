@@ -38,25 +38,26 @@ func (c *Controller) handleListNodes(w http.ResponseWriter, r *http.Request) {
 }
 
 type nodePayload struct {
-	ID           string            `json:"id"`
-	Kind         model.NodeKind    `json:"kind"`
-	WorkerURL    string            `json:"worker_url"`
-	Token        string            `json:"token"`
-	RotateToken  bool              `json:"rotate_token"`
-	SSHHost      string            `json:"ssh_host"`
-	SSHUser      *string           `json:"ssh_user"`
-	SSHPort      *int              `json:"ssh_port"`
-	Password     string            `json:"password"` // One-time Direct Worker enrollment password (never persisted).
-	WorkRoot     string            `json:"work_root"`
-	ResourceRoot *string           `json:"resource_root"`
-	DataDir      string            `json:"data_dir"`
-	NvidiaSMI    string            `json:"nvidia_smi"`
-	Priority     *int              `json:"priority"`
-	IsDefault    *bool             `json:"is_default"`
-	Enabled      *bool             `json:"enabled"`
-	Tags         []string          `json:"tags"`
-	Env          map[string]string `json:"env"`
-	WorkerPort   int               `json:"worker_port"`
+	ExtraDiskPaths []string          `json:"extra_disk_paths"`
+	ID             string            `json:"id"`
+	Kind           model.NodeKind    `json:"kind"`
+	WorkerURL      string            `json:"worker_url"`
+	Token          string            `json:"token"`
+	RotateToken    bool              `json:"rotate_token"`
+	SSHHost        string            `json:"ssh_host"`
+	SSHUser        *string           `json:"ssh_user"`
+	SSHPort        *int              `json:"ssh_port"`
+	Password       string            `json:"password"` // One-time Direct Worker enrollment password (never persisted).
+	WorkRoot       string            `json:"work_root"`
+	ResourceRoot   *string           `json:"resource_root"`
+	DataDir        string            `json:"data_dir"`
+	NvidiaSMI      string            `json:"nvidia_smi"`
+	Priority       *int              `json:"priority"`
+	IsDefault      *bool             `json:"is_default"`
+	Enabled        *bool             `json:"enabled"`
+	Tags           []string          `json:"tags"`
+	Env            map[string]string `json:"env"`
+	WorkerPort     int               `json:"worker_port"`
 }
 
 func (c *Controller) applyNodePayload(ctx context.Context, n *model.Node, req nodePayload, isCreate bool) (int, error) {
@@ -97,6 +98,12 @@ func (c *Controller) applyNodePayload(ctx context.Context, n *model.Node, req no
 	}
 	if req.Enabled != nil {
 		n.Enabled = *req.Enabled
+	}
+	if req.ExtraDiskPaths != nil {
+		if err := model.ValidateDiskPaths(req.ExtraDiskPaths); err != nil {
+			return http.StatusBadRequest, err
+		}
+		n.ExtraDiskPaths = req.ExtraDiskPaths
 	}
 	if req.Tags != nil {
 		n.Tags = req.Tags
@@ -467,7 +474,7 @@ func (c *Controller) testDirectNode(ctx context.Context, req nodePayload) nodeTe
 	if err != nil {
 		return nodeTestResult{Error: err.Error()}
 	}
-	status, err := client.Status(ctx)
+	status, err := client.Status(ctx, nil)
 	if err != nil {
 		return nodeTestResult{Error: err.Error()}
 	}

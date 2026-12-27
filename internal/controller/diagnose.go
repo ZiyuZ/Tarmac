@@ -119,8 +119,8 @@ func (c *Controller) handleDiagnose(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	} else if job.ExecutionID != "" {
-		if job.FailureKind == model.FailureVRAMGuard {
-			d.Observations = append(d.Observations, "vram_guard")
+		if job.FailureKind.IsGuard() {
+			d.Observations = append(d.Observations, string(job.FailureKind))
 		} else if job.Status == model.JobStatusFailed && job.ExitCode != nil && *job.ExitCode == 137 {
 			d.Observations = append(d.Observations, "possible_oom_or_sigkill")
 		}

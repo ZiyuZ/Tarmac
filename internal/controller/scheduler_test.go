@@ -28,6 +28,11 @@ func TestQueueReasons(t *testing.T) {
 	check(model.Job{GPUs: 1, MinVRAMMB: 900}, "vram")
 	n.GPUSnapshot[0].AssignedJobID = "other"
 	check(model.Job{GPUs: 1}, "gpu_busy")
+	scheduler.nodeStatuses["local"].DiskSpaces = []model.DiskSpace{{Path: "/mnt/e"}}
+	n.ExtraDiskPaths = []string{"/mnt/e"}
+	check(model.Job{}, "disk")
+	scheduler.nodeStatuses["local"].DiskSpaces[0].Unavailable = true
+	check(model.Job{GPUs: 1}, "gpu_busy")
 	n.Paused = true
 	check(model.Job{}, "paused")
 	n.Paused = false

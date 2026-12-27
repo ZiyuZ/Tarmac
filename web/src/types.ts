@@ -47,6 +47,8 @@ export interface Node {
   ssh_host?: string;
   ssh_user?: string;
   ssh_port: number;
+  extra_disk_paths?: string[];
+  disk_spaces?: { path: string; free_gb: number; low?: boolean; unavailable?: boolean }[];
   work_root: string;
   resource_root?: string;
   data_dir: string;
@@ -98,6 +100,7 @@ export interface NodePayload {
   ssh_user?: string;
   ssh_port?: number;
   password?: string;
+  extra_disk_paths?: string[];
   work_root?: string;
   resource_root?: string;
   data_dir?: string;
@@ -204,7 +207,7 @@ export interface JobPatch extends Partial<JobConfig> {
   expected_attempt: number;
 }
 
-export type FailureKind = 'exit_code' | 'vram_guard' | 'oom_suspected' | 'write_restriction_suspected' | 'sync_failed'
+export type FailureKind = 'exit_code' | 'vram_guard' | 'disk_guard' | 'oom_suspected' | 'write_restriction_suspected' | 'sync_failed'
   | 'admission_failed' | 'worker_lost' | 'dependency_failed';
 
 export interface Job extends Omit<JobConfig, 'node'> {
@@ -398,7 +401,8 @@ export interface SavedFilter {
   search: string;
 }
 
-export type SettingsPatch = Partial<Omit<SystemSettings, 'vram_guard'>> & {
+export type SettingsPatch = Partial<Omit<SystemSettings, 'vram_guard' | 'disk_guard'>> & {
+  disk_guard?: Partial<SystemSettings['disk_guard']>;
   vram_guard?: Partial<SystemSettings['vram_guard']>;
 };
 
@@ -412,6 +416,7 @@ export interface SystemSettings {
   default_on_failure: BatchFailurePolicy;
   cancel_grace_seconds: number;
   external_gpu_busy_percent: number;
+  disk_guard: { enabled: boolean; min_free_gb: number; pause_batch: boolean };
   vram_guard: { enabled: boolean; percent: number; seconds: number; pause_batch: boolean };
   default_notify_on: NotifyPolicy;
   notify_on_web_cancel: boolean;
