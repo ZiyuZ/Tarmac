@@ -42,6 +42,8 @@ just build
 ./tarmac server
 ```
 
+`just build` 和 `just install` 默认生成 `vX.Y.Z-dev+<提交号>` 开发版。已跟踪文件有未提交修改时，版本号会带上 `-dirty`。使用 `just dev-restart` 时，请将 `GOBIN` 设为服务实际使用的可执行文件所在目录。
+
 在仓库根目录运行 `just check` 可以构建前端并测试 CLI、后端和 SDK。
 
 ## 升级

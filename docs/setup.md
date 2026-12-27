@@ -42,6 +42,8 @@ just build
 ./tarmac server
 ```
 
+Source builds from `just build` and `just install` use `vX.Y.Z-dev+<commit>` with a `-dirty` suffix for uncommitted tracked changes. For `just dev-restart`, set `GOBIN` to the directory containing the executable used by your service.
+
 Run `just check` from the checkout to build the dashboard and test the CLI, backend and SDK.
 
 ## Upgrade

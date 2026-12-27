@@ -8,6 +8,7 @@ These notes describe each release at the time it shipped. Check intervening rele
 
 | 版本 · Version | 重点 · Highlights |
 | --- | --- |
+| [v0.16.1](v0.16.1.md) | 避免重复派发，修复过期批次编辑、自动清理、回调投递、断流下载和 SDK 子进程上报 · Dispatch recovery, batch edit conflicts, retention, notification delivery, atomic downloads and SDK fork fixes |
 | [v0.16.0](v0.16.0.md) | 默认开启显存保护、控制器统一排队、Worker 协议 4、数据库 v21 和 SSH 密钥认证 · Default VRAM guard, controller queue, worker protocol 4, schema v21 and key-based SSH |
 | [v0.15.0](v0.15.0.md) | 并发调度与节点删除保护、归档分页、操作组件统一和结构化失败原因 · Concurrent node scheduling, guarded deletion, paged archives, shared job actions and structured failure reporting |
 | [v0.14.1](v0.14.1.md) | 写限制拦截失败原因在前端列表/详情、诊断与通知回调中显式展示 · Surface write-restriction failure reasons in Web UI, diagnostics, and notifications |

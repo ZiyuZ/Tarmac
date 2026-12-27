@@ -1,7 +1,11 @@
 export CGO_ENABLED := "0"
 
 binary := "tarmac"
-version := `git describe --tags --always --dirty 2>/dev/null || echo dev`
+# Only the release workflow produces plain vX.Y.Z binaries.
+tag := `git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' 2>/dev/null || echo v0.0.0`
+revision := `git describe --always --dirty --exclude '*' --abbrev=7 2>/dev/null || echo unknown`
+version := tag + "-dev+" + revision
+ldflags := "-s -w -X github.com/ZiyuZ/Tarmac/internal/cli.Version=" + version
 
 default:
     @just --list
@@ -13,14 +17,15 @@ web-build:
     cd web && pnpm run build
 
 build-go:
-    go build -trimpath -ldflags="-s -w -X github.com/ZiyuZ/Tarmac/internal/cli.Version={{version}}" -o {{binary}} ./cmd/tarmac
+    go build -trimpath -ldflags="{{ldflags}}" -o {{binary}} ./cmd/tarmac
 
 build: web build-go
 
-# Build web UI, install binary via go install, and restart the local server daemon
+# Install a source build into GOBIN.
 install: web
-    go install -ldflags="-X github.com/ZiyuZ/Tarmac/internal/cli.Version={{version}}" ./cmd/tarmac
+    go install -trimpath -ldflags="{{ldflags}}" ./cmd/tarmac
 
+# Install and restart a controller that runs the binary in GOBIN.
 dev-restart: install
     tarmac service restart server
 
