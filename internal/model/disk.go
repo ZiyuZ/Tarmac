@@ -11,6 +11,14 @@ type DiskGuard struct {
 	PauseBatch bool `json:"pause_batch"`
 }
 
+// ForNode returns a copy so one node's override cannot affect another.
+func (g DiskGuard) ForNode(n *Node) DiskGuard {
+	if n.DiskGuardMinFreeGB > 0 {
+		g.MinFreeGB = n.DiskGuardMinFreeGB
+	}
+	return g
+}
+
 func (g DiskGuard) Validate() error {
 	if g.MinFreeGB < 1 || g.MinFreeGB > 1048576 {
 		return fmt.Errorf("disk_guard.min_free_gb must be between 1 and 1048576 GiB")

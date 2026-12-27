@@ -38,6 +38,8 @@ func (c *Controller) handleListNodes(w http.ResponseWriter, r *http.Request) {
 }
 
 type nodePayload struct {
+	DiskGuardMinFreeGB *int `json:"disk_guard_min_free_gb"`
+
 	ExtraDiskPaths []string          `json:"extra_disk_paths"`
 	ID             string            `json:"id"`
 	Kind           model.NodeKind    `json:"kind"`
@@ -98,6 +100,14 @@ func (c *Controller) applyNodePayload(ctx context.Context, n *model.Node, req no
 	}
 	if req.Enabled != nil {
 		n.Enabled = *req.Enabled
+	}
+	if v := req.DiskGuardMinFreeGB; v != nil {
+		if *v != 0 {
+			if err := (model.DiskGuard{MinFreeGB: *v}).Validate(); err != nil {
+				return http.StatusBadRequest, err
+			}
+		}
+		n.DiskGuardMinFreeGB = *v
 	}
 	if req.ExtraDiskPaths != nil {
 		if err := model.ValidateDiskPaths(req.ExtraDiskPaths); err != nil {

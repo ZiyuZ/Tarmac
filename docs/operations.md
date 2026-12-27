@@ -29,7 +29,9 @@ Check `queue_reasons`. With automatic placement, each candidate can have a diffe
 
 Enabled by default. Use **Settings → Scheduling & Execution** or `tarmac settings --disk-guard=true --disk-guard-min-free-gb 10 --disk-guard-pause-batch=true`. Dispatch stops below **10 GiB** free on the workspace, output or additional disks and resumes when space recovers. Per-job `--min-disk` still applies.
 
-Under **Nodes → Edit → Advanced settings**, enter absolute directories on the worker, one per line. For WSL, include the mounted Windows volume hosting the virtual disk, such as `/mnt/e`. An unreadable path produces a warning. Tarmac never mounts drives. Check `disk_spaces` in `tarmac node ls`. Upgrade direct workers manually.
+Under **Nodes → Edit → Advanced settings**, override the minimum for all monitored paths on a node or leave it blank to inherit the global value. Overrides only apply when the global guard is enabled. Use `tarmac node add --disk-guard-min-free-gb 2` when creating a node from the CLI.
+
+For additional paths, enter absolute directories on the worker, one per line. For WSL, include the mounted Windows volume hosting the virtual disk, such as `/mnt/e`. An unreadable path produces a warning. Tarmac never mounts drives. Check `disk_spaces` in `tarmac node ls`. Upgrade direct workers manually.
 
 Linux workers use settings captured at dispatch. Every two seconds they check free space and process group writes. After **16 MiB** of writes under low space the worker kills the job. A `disk_guard` failure skips automatic retries and follows the VRAM guard notification and batch pause rules below. Investigate the writer and free space before retrying or resuming. Writes count across disks, so unrelated checkpoint writes can trigger a stop. Sampling cannot prevent all bursts. Other operating systems only enforce admission checks.
 

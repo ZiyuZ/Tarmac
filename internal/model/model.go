@@ -110,8 +110,10 @@ type GPUInfo struct {
 
 // Node represents a compute node (local or remote SSH).
 type Node struct {
-	ExtraDiskPaths []string    `json:"extra_disk_paths,omitempty"`
-	DiskSpaces     []DiskSpace `json:"disk_spaces,omitempty"`
+	DiskGuardMinFreeGB     int         `json:"disk_guard_min_free_gb,omitempty"`     // Zero inherits the global threshold.
+	EffectiveDiskMinFreeGB int         `json:"effective_disk_min_free_gb,omitempty"` // Live when the guard is enabled.
+	ExtraDiskPaths         []string    `json:"extra_disk_paths,omitempty"`
+	DiskSpaces             []DiskSpace `json:"disk_spaces,omitempty"`
 	// Live telemetry only, keyed by execution ID to isolate retries.
 	ExecutionActivity map[string]ExecutionActivity `json:"execution_activity,omitempty"`
 

@@ -162,6 +162,10 @@ func (c *Controller) publishNode(node *model.Node) {
 func (c *Controller) decorateNode(node *model.Node) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
+	guard := c.settings.DiskGuard.ForNode(node)
+	if guard.Enabled {
+		node.EffectiveDiskMinFreeGB = guard.MinFreeGB
+	}
 	node.ExecutionActivity = nil
 	node.GPUSampledAt = 0
 	st := c.nodeStatuses[node.ID]
@@ -175,7 +179,7 @@ func (c *Controller) decorateNode(node *model.Node) {
 		node.MemTotalMB = st.MemTotalMB
 		node.DiskSpaces = append([]model.DiskSpace(nil), st.DiskSpaces...)
 		for i, d := range node.DiskSpaces {
-			node.DiskSpaces[i].Low = c.settings.DiskGuard.Low(d)
+			node.DiskSpaces[i].Low = guard.Low(d)
 		}
 		node.DiskFreeGB = st.DiskFreeGB
 		node.DiskTotalGB = st.DiskTotalGB

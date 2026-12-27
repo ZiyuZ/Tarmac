@@ -89,6 +89,7 @@ Subcommands:
 		nvidiaSMI := fs.String("nvidia-smi", "nvidia-smi", "Path to nvidia-smi")
 		priority := fs.Int("priority", 0, "Scheduling priority")
 		isDefault := fs.Bool("default", false, "Set as default node")
+		diskMin := fs.Int("disk-guard-min-free-gb", 0, "Minimum available disk space in GiB (0 inherits the global threshold)")
 		var tags, diskPaths stringSliceFlag
 		fs.Var(&diskPaths, "extra-disk-paths", "Additional disk paths on the worker (comma-separated)")
 		fs.Var(&tags, "tags", "Comma-separated tags")
@@ -108,23 +109,24 @@ Subcommands:
 			}
 		}
 		payload := map[string]any{
-			"id":               *id,
-			"kind":             *kind,
-			"worker_url":       *workerURL,
-			"token":            *token,
-			"password":         *password,
-			"rotate_token":     *rotateToken,
-			"ssh_host":         *host,
-			"ssh_user":         *user,
-			"ssh_port":         *port,
-			"work_root":        wr,
-			"resource_root":    *resourceRoot,
-			"data_dir":         dd,
-			"nvidia_smi":       *nvidiaSMI,
-			"priority":         *priority,
-			"is_default":       *isDefault,
-			"tags":             []string(tags),
-			"extra_disk_paths": []string(diskPaths),
+			"id":                     *id,
+			"kind":                   *kind,
+			"worker_url":             *workerURL,
+			"token":                  *token,
+			"password":               *password,
+			"rotate_token":           *rotateToken,
+			"ssh_host":               *host,
+			"ssh_user":               *user,
+			"ssh_port":               *port,
+			"work_root":              wr,
+			"resource_root":          *resourceRoot,
+			"data_dir":               dd,
+			"nvidia_smi":             *nvidiaSMI,
+			"priority":               *priority,
+			"is_default":             *isDefault,
+			"tags":                   []string(tags),
+			"extra_disk_paths":       []string(diskPaths),
+			"disk_guard_min_free_gb": *diskMin,
 		}
 		client := newAPIClient(*address)
 		_, raw, err := client.doJSON(context.Background(), http.MethodPost, "/api/nodes", payload, nil)

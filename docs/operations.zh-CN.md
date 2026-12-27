@@ -29,7 +29,9 @@ tarmac node ls -t
 
 默认开启。在「设置 → 调度与执行」调整，或运行 `tarmac settings --disk-guard=true --disk-guard-min-free-gb 10 --disk-guard-pause-batch=true`。工作区、输出盘或额外监测路径低于 **10 GiB** 时暂停向该节点派发任务，空间恢复后自动解除。单个任务的 `--min-disk` 仍独立生效。
 
-在「节点 → 编辑 → 高级设置」逐行填写节点上已挂载的绝对目录。WSL 可填虚拟磁盘所在的 Windows 盘，如 `/mnt/e`。不自动挂载，无法读取时仅提示异常。`tarmac node ls` 返回各路径的 `disk_spaces`。直连 Worker 需手动升级。
+在「节点 → 编辑 → 高级设置」中可单独设置该节点的最低可用空间，留空则继承全局值。节点阈值适用于所有监测路径，不能单独开启已全局关闭的保护。新建节点时也可用 `tarmac node add --disk-guard-min-free-gb 2` 指定。
+
+额外监测路径逐行填写节点上已挂载的绝对目录。WSL 可填虚拟磁盘所在的 Windows 盘，如 `/mnt/e`。不自动挂载，无法读取时仅提示异常。`tarmac node ls` 返回各路径的 `disk_spaces`。直连 Worker 需手动升级。
 
 运行时策略随派发下发。Linux Worker 每 2 秒检查磁盘和进程组写入量，低空间时累计写入达到 **16 MiB** 就强制终止该任务，标记 `failure_kind=disk_guard`，跳过自动重试，按显存保护的规则通知并默认暂停批次。检查写入源、释放空间后再手动重试及恢复批次。进程组写入量跨盘统计，无法精确归因到某块盘，普通检查点也可能触发。采样无法保证拦住瞬时写满，非 Linux 节点仅做派发检查。
 

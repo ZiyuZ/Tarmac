@@ -47,7 +47,9 @@ export interface Node {
   ssh_host?: string;
   ssh_user?: string;
   ssh_port: number;
+  disk_guard_min_free_gb?: number;
   extra_disk_paths?: string[];
+  effective_disk_min_free_gb?: number;
   disk_spaces?: { path: string; free_gb: number; low?: boolean; unavailable?: boolean }[];
   work_root: string;
   resource_root?: string;
@@ -100,6 +102,7 @@ export interface NodePayload {
   ssh_user?: string;
   ssh_port?: number;
   password?: string;
+  disk_guard_min_free_gb?: number;
   extra_disk_paths?: string[];
   work_root?: string;
   resource_root?: string;

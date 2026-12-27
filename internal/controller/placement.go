@@ -105,7 +105,7 @@ func (c *Controller) matchAvailable(job *model.Job, nodes []*model.Node, held re
 			reason.Code = "disk"
 			reason.Detail = fmt.Sprintf("%.1f / %d GB", free, job.MinDiskGB)
 		default:
-			if wait := diskWait(node, st, settings.DiskGuard, targetDir, free, total); wait.Code != "" {
+			if wait := diskWait(node, st, settings.DiskGuard.ForNode(node), targetDir, free, total); wait.Code != "" {
 				reason = wait
 			} else if _, ok := c.transport.Client(node.ID); !ok {
 				reason.Code = "offline"

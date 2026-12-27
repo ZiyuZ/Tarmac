@@ -13,7 +13,7 @@ import (
 const nodeSelectCols = `
 	id, kind, worker_url, ssh_host, ssh_user, ssh_port,
 	work_root, resource_root, data_dir, nvidia_smi, priority, is_default, enabled, paused, auto_connect,
-	tags_json, extra_disk_paths_json, env_json, token, worker_port, status, last_error, last_seen_at,
+	tags_json, extra_disk_paths_json, disk_guard_min_free_gb, env_json, token, worker_port, status, last_error, last_seen_at,
 	gpu_snapshot_json, cpu_percent, mem_used_mb, mem_total_mb, disk_free_gb, disk_total_gb, os_info, hostname, created_at, updated_at`
 
 func encodeNode(n *model.Node) (tags, paths, env, gpus string, err error) {
@@ -61,10 +61,10 @@ func (s *Store) CreateNode(ctx context.Context, n *model.Node) error {
 
 	_, err = s.db.ExecContext(ctx, `
 		INSERT INTO nodes (`+nodeSelectCols+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		n.ID, string(n.Kind), n.WorkerURL, n.SSHHost, n.SSHUser, n.SSHPort,
 		n.WorkRoot, n.ResourceRoot, n.DataDir, n.NvidiaSMI, n.Priority, n.IsDefault, n.Enabled, n.Paused, n.AutoConnect,
-		tagsJSON, pathsJSON, envJSON, n.Token, n.WorkerPort, string(n.Status), n.LastError, n.LastSeenAt,
+		tagsJSON, pathsJSON, n.DiskGuardMinFreeGB, envJSON, n.Token, n.WorkerPort, string(n.Status), n.LastError, n.LastSeenAt,
 		gpuJSON, n.CPUPercent, n.MemUsedMB, n.MemTotalMB, n.DiskFreeGB, n.DiskTotalGB, n.OSInfo, n.Hostname, n.CreatedAt, n.UpdatedAt,
 	)
 	if err != nil {
@@ -117,12 +117,12 @@ func (s *Store) UpdateNode(ctx context.Context, n *model.Node) error {
 		UPDATE nodes SET
 			kind = ?, worker_url = ?, ssh_host = ?, ssh_user = ?, ssh_port = ?,
 			work_root = ?, resource_root = ?, data_dir = ?, nvidia_smi = ?, priority = ?, is_default = ?, enabled = ?, paused = ?, auto_connect = ?,
-			tags_json = ?, extra_disk_paths_json = ?, env_json = ?, token = ?, worker_port = ?, status = ?, last_error = ?, last_seen_at = ?,
+			tags_json = ?, extra_disk_paths_json = ?, disk_guard_min_free_gb = ?, env_json = ?, token = ?, worker_port = ?, status = ?, last_error = ?, last_seen_at = ?,
 			gpu_snapshot_json = ?, cpu_percent = ?, mem_used_mb = ?, mem_total_mb = ?, disk_free_gb = ?, disk_total_gb = ?, os_info = ?, hostname = ?, updated_at = ?
 		WHERE id = ?`,
 		string(n.Kind), n.WorkerURL, n.SSHHost, n.SSHUser, n.SSHPort,
 		n.WorkRoot, n.ResourceRoot, n.DataDir, n.NvidiaSMI, n.Priority, n.IsDefault, n.Enabled, n.Paused, n.AutoConnect,
-		tagsJSON, pathsJSON, envJSON, n.Token, n.WorkerPort, string(n.Status), n.LastError, n.LastSeenAt,
+		tagsJSON, pathsJSON, n.DiskGuardMinFreeGB, envJSON, n.Token, n.WorkerPort, string(n.Status), n.LastError, n.LastSeenAt,
 		gpuJSON, n.CPUPercent, n.MemUsedMB, n.MemTotalMB, n.DiskFreeGB, n.DiskTotalGB, n.OSInfo, n.Hostname, n.UpdatedAt, n.ID,
 	)
 	if err != nil {
@@ -210,7 +210,7 @@ func scanNode(row scanner) (*model.Node, error) {
 	err := row.Scan(
 		&n.ID, &kind, &n.WorkerURL, &n.SSHHost, &n.SSHUser, &n.SSHPort,
 		&n.WorkRoot, &n.ResourceRoot, &n.DataDir, &n.NvidiaSMI, &n.Priority, &n.IsDefault, &n.Enabled, &n.Paused, &n.AutoConnect,
-		&tagsJSON, &pathsJSON, &envJSON, &n.Token, &n.WorkerPort, &status, &n.LastError, &n.LastSeenAt,
+		&tagsJSON, &pathsJSON, &n.DiskGuardMinFreeGB, &envJSON, &n.Token, &n.WorkerPort, &status, &n.LastError, &n.LastSeenAt,
 		&gpuJSON, &n.CPUPercent, &n.MemUsedMB, &n.MemTotalMB, &n.DiskFreeGB, &n.DiskTotalGB, &n.OSInfo, &n.Hostname, &n.CreatedAt, &n.UpdatedAt,
 	)
 	if err != nil {

@@ -31,6 +31,12 @@ func TestQueueReasons(t *testing.T) {
 	scheduler.nodeStatuses["local"].DiskSpaces = []model.DiskSpace{{Path: "/mnt/e"}}
 	n.ExtraDiskPaths = []string{"/mnt/e"}
 	check(model.Job{}, "disk")
+	scheduler.nodeStatuses["local"].DiskSpaces[0].FreeGB = 3
+	check(model.Job{}, "disk")
+	n.DiskGuardMinFreeGB = 2
+	check(model.Job{GPUs: 1}, "gpu_busy")
+	n.DiskGuardMinFreeGB = 0
+	check(model.Job{}, "disk")
 	scheduler.nodeStatuses["local"].DiskSpaces[0].Unavailable = true
 	check(model.Job{GPUs: 1}, "gpu_busy")
 	n.Paused = true

@@ -5,7 +5,7 @@ import (
 	"fmt"
 )
 
-const currentSchemaVersion = 22
+const currentSchemaVersion = 23
 
 func initOrValidateSchema(db *sql.DB, dsn string) error {
 	dbLoc := displayDBPath(dsn)
@@ -49,9 +49,14 @@ func initOrValidateSchema(db *sql.DB, dsn string) error {
 		if _, err := tx.Exec("ALTER TABLE nodes ADD COLUMN extra_disk_paths_json TEXT NOT NULL DEFAULT '[]'"); err != nil {
 			return fmt.Errorf("upgrade node disk paths in %s: %w", dbLoc, err)
 		}
+		fallthrough
+	case 22:
+		if _, err := tx.Exec("ALTER TABLE nodes ADD COLUMN disk_guard_min_free_gb INTEGER NOT NULL DEFAULT 0"); err != nil {
+			return fmt.Errorf("upgrade node disk thresholds in %s: %w", dbLoc, err)
+		}
 	case currentSchemaVersion:
 	default:
-		return fmt.Errorf("unsupported database schema version %d at %s (expected v19–v22): check the database path or upgrade through v0.14.1", version, dbLoc)
+		return fmt.Errorf("unsupported database schema version %d at %s (expected v19–v23): check the database path or upgrade through v0.14.1", version, dbLoc)
 	}
 
 	// Early v21 builds retained a NOT NULL token without a default, blocking

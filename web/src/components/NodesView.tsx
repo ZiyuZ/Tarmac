@@ -261,6 +261,12 @@ export function NodesView({ nodes, onRefresh, onOpenJob }: NodesViewProps) {
 
                     <div className="mt-4 space-y-2.5">
                       <NodeResources node={node} />
+                      {node.effective_disk_min_free_gb !== undefined && (
+                        <div className="flex justify-between gap-2 text-xs text-[var(--text-secondary)]">
+                          <span>{t.settings.diskMinimum} · {node.disk_guard_min_free_gb ? t.nodes.diskCustom : t.nodes.diskInherited}</span>
+                          <span className="shrink-0 font-mono">{node.effective_disk_min_free_gb} GiB</span>
+                        </div>
+                      )}
                       {node.disk_spaces?.map((d, i) => {
                         if (d.unavailable || d.low) {
                           return (

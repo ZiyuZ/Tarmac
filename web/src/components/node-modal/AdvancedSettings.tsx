@@ -1,11 +1,13 @@
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useI18n } from '../../i18n';
+import { useSystemSettings } from '../../hooks/useSystemSettings';
 import type { NodeForm } from '../../hooks/useNodeForm';
 import { FieldLabel, Input } from '../ui/input';
 import { EnvPairsEditor } from '../EnvPairsEditor';
 
 export function AdvancedSettings({ form }: { form: NodeForm }) {
   const { t } = useI18n();
+  const { settings } = useSystemSettings();
   const {
     showAdvanced,
     setShowAdvanced,
@@ -93,6 +95,22 @@ export function AdvancedSettings({ form }: { form: NodeForm }) {
                 placeholder="4090, wsl2"
               />
             </div>
+          </div>
+
+          <div>
+            <FieldLabel htmlFor="node-disk-minimum">{t.settings.diskMinimum} (GiB)</FieldLabel>
+            <Input
+              id="node-disk-minimum"
+              type="number"
+              min={1}
+              max={1048576}
+              step={1}
+              placeholder={String(settings?.disk_guard.min_free_gb ?? '')}
+              value={form.diskMinimum}
+              onChange={(e) => form.setDiskMinimum(e.target.value)}
+              aria-describedby="node-disk-minimum-hint"
+            />
+            <p id="node-disk-minimum-hint" className="mt-1 text-[11px] text-[var(--text-muted)]">{t.nodes.diskMinimumHint}</p>
           </div>
 
           <div>

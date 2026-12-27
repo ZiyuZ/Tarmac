@@ -232,7 +232,7 @@ func (c *Controller) finishDispatch(ctx context.Context, job *model.Job, plan *p
 		DepOutputs:              c.resolveDepOutputs(ctx, job, node.ID),
 	}
 	if settings.DiskGuard.Enabled {
-		request.DiskGuard = settings.DiskGuard
+		request.DiskGuard = settings.DiskGuard.ForNode(node)
 		request.ExtraDiskPaths = node.ExtraDiskPaths
 	}
 	if len(gpus) > 0 && settings.VRAMGuard.Enabled {
