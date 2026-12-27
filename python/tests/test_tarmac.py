@@ -315,8 +315,10 @@ class TarmacTest(unittest.TestCase):
             send = job._post
             def delayed(body):
                 if os.getpid() == parent:
-                    entered.set()
-                    assert release.wait(5)
+                    # Fork while the sender owns the HTTP connection.
+                    with job._poster._lock:
+                        entered.set()
+                        assert release.wait(5)
                 return send(body)
             job._post = delayed
             assert job.message("parent") and entered.wait(2)
@@ -370,6 +372,7 @@ class TarmacTest(unittest.TestCase):
         self.run_job(
             """
             import threading
+            tarmac._MAX_REPORT_BYTES = 100
             entered, release = threading.Event(), threading.Event()
             send = job._post
             def delayed(body):
@@ -380,6 +383,7 @@ class TarmacTest(unittest.TestCase):
             assert job.message("first") and entered.wait(2)
             assert job.metrics({"loss": 0.5}, step=1)
             assert job.metrics({"loss": 0.25}, step=2)
+            assert job.message("x" * 70)
             release.set()
             assert job.flush(timeout=4)
             """,
@@ -393,6 +397,7 @@ class TarmacTest(unittest.TestCase):
                     {"step": 1, "metrics": {"loss": 0.5}},
                     {"step": 2, "metrics": {"loss": 0.25}},
                 ],
+                {"message": "x" * 70},
             ],
         )
 

@@ -28,10 +28,7 @@ func (s *Server) resourcePath(owner, configured string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	base := s.cfg.DataDir
-	if owner != "" {
-		base = filepath.Join(base, "owners", owner)
-	}
+	base := s.ownerDir(owner)
 	rel, err := filepath.Rel(base, dir)
 	if err == nil && filepath.IsLocal(rel) {
 		if !model.ValidResourceSubtree(filepath.ToSlash(rel)) {

@@ -81,10 +81,7 @@ func (s *Server) handlePurgeOutput(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) outputLocation(owner, raw, batch, name string) (string, string, error) {
-	base := s.cfg.DataDir
-	if owner != "" {
-		base = filepath.Join(base, "owners", owner)
-	}
+	base := s.ownerDir(owner)
 	dir, err := s.resolveWorkerPath(owner, raw)
 	if err != nil || dir == "" || !model.ValidPathComponent(batch) || !model.ValidPathComponent(name) {
 		return "", "", errors.New("invalid output identity")

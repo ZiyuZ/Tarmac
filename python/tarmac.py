@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import TypeVar
 from urllib.parse import urlsplit
 
-__version__ = "0.15.0"
+__version__ = "0.16.1"
 
 __all__ = [
     "Job",
@@ -46,7 +46,7 @@ __all__ = [
 ]
 
 _TIMEOUT = 2.0
-_MAX_BATCH = 64
+_MAX_REPORT_BYTES = 4 * 1024 * 1024
 _MAX_COUNT = (1 << 53) - 1
 _T = TypeVar("_T")
 
@@ -239,14 +239,9 @@ class _Outbox:
     def __init__(self, owner: Job, capacity: int = 64):
         self._owner = owner
         self.capacity = capacity
-        self.reset()
-
-    def reset(self) -> None:
-        # A forked child inherits the parent's pending data but no sender thread.
         self.ready = threading.Condition()
         self.pending: deque[tuple[tuple | None, bytes]] = deque()
         self.started = self.busy = self.failed = False
-        self._owner._poster.reset()
 
     def put(self, key: tuple | None, body: bytes) -> bool:
         with self.ready:
@@ -277,14 +272,17 @@ class _Outbox:
         while True:
             with self.ready:
                 self.ready.wait_for(lambda: self.pending)
-                if self._owner._batch_enabled and len(self.pending) > 1:
-                    batch: list[bytes] = []
-                    while self.pending and len(batch) < _MAX_BATCH:
-                        _, item = self.pending.popleft()
-                        batch.append(item)
-                    body = b"[" + b",".join(batch) + b"]"
-                else:
-                    _, body = self.pending.popleft()
+                _, body = self.pending.popleft()
+                if self._owner._batch_enabled and self.pending:
+                    batch = [body]
+                    size = len(body) + 2  # JSON brackets
+                    while self.pending:
+                        size += 1 + len(self.pending[0][1])  # comma and next item
+                        if size > _MAX_REPORT_BYTES:
+                            break
+                        batch.append(self.pending.popleft()[1])
+                    if len(batch) > 1:
+                        body = b"[" + b",".join(batch) + b"]"
                 self.busy = True
                 self.ready.notify_all()
             try:
@@ -382,6 +380,10 @@ class Job:
             _parse_int(os.getenv("TARMAC_REPORT_DIGITS"), 6) if self.enabled else 0
         )
         self._batch_enabled = os.getenv("TARMAC_REPORT_BATCH", "").strip() == "1"
+        self._reset_reporting()
+
+    def _reset_reporting(self) -> None:
+        # After fork the parent's sender is gone and may have held either lock.
         self._position = threading.local()
         self._poster = _KeepAlivePoster()
         self._outbox = _Outbox(self)
@@ -423,9 +425,10 @@ class Job:
         return self.enabled and self._outbox.put(key, body)
 
     def _finish(self) -> None:
-        if not self.flush(timeout=5):
+        if self.flush(timeout=5):
+            self._poster.reset()
+        else:
             print("Tarmac could not deliver all queued reports", file=sys.stderr)
-        self._poster.reset()
 
     def config(self, values: Mapping[str, object]) -> bool:
         """Replace the run configuration with an arbitrary JSON object."""
@@ -660,5 +663,5 @@ class LogHandler(logging.Handler):
 
 if job.enabled:
     if hasattr(os, "register_at_fork"):
-        os.register_at_fork(after_in_child=job._outbox.reset)
+        os.register_at_fork(after_in_child=job._reset_reporting)
     atexit.register(job._finish)

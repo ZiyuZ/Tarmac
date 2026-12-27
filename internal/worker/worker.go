@@ -56,16 +56,14 @@ type execution struct {
 	owner         string
 	reportToken   string
 	req           model.WorkerExecRequest
-	artifactsDir  string
 	pythonDir     string
 	tmpDir        string
 	logPath       string
 	metricsPath   string
 	metricsStart  int64
-	exitPath      string
+	logFile       *os.File
 	lockFile      *os.File
 	cmd           *exec.Cmd
-	pid           int
 	pgid          int
 	startedAt     int64
 	finishedAt    int64
@@ -266,7 +264,7 @@ func (s *Server) handleShutdown(w http.ResponseWriter, r *http.Request) {
 	if force {
 		for _, ex := range s.execs {
 			ex.mu.Lock()
-			if !ex.done && ex.pgid > 0 {
+			if ex.cmd != nil {
 				pgids = append(pgids, ex.pgid)
 			}
 			ex.mu.Unlock()

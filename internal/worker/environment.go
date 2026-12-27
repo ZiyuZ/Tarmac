@@ -30,17 +30,8 @@ func preparePython() (string, error) {
 	return dir, nil
 }
 
-func (ex *execution) cleanupPython() {
-	if ex.pythonDir != "" {
-		_ = os.RemoveAll(ex.pythonDir)
-	}
-}
-
 func (s *Server) prepareTmpDir(owner string) (string, error) {
-	base := s.cfg.DataDir
-	if owner != "" {
-		base = filepath.Join(base, "owners", owner)
-	}
+	base := s.ownerDir(owner)
 	root := filepath.Join(base, "tmp")
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return "", err
@@ -49,10 +40,7 @@ func (s *Server) prepareTmpDir(owner string) (string, error) {
 }
 
 func (s *Server) prepareRuntimeCacheDir(owner string) (string, error) {
-	base := s.cfg.DataDir
-	if owner != "" {
-		base = filepath.Join(base, "owners", owner)
-	}
+	base := s.ownerDir(owner)
 	root := filepath.Join(base, "cache", "runtime")
 	for _, sub := range []string{"triton", "cuda", "inductor"} {
 		if err := os.MkdirAll(filepath.Join(root, sub), 0o700); err != nil {
@@ -125,12 +113,6 @@ func collectWritableDirs(req model.WorkerExecRequest, tmpDir, runtimeCacheDir st
 	return out
 }
 
-func (ex *execution) cleanupTmp() {
-	if ex.tmpDir != "" {
-		_ = os.RemoveAll(ex.tmpDir)
-	}
-}
-
 func randomReportToken() string {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
@@ -142,7 +124,7 @@ func randomReportToken() string {
 func buildEnv(req model.WorkerExecRequest, listenAddr, pythonDir, tmpDir, runtimeCacheDir, reportToken string) []string {
 	envMap := make(map[string]string)
 	for _, entry := range os.Environ() {
-		if k, v, ok := strings.Cut(entry, "="); ok {
+		if k, v, ok := strings.Cut(entry, "="); ok && !strings.EqualFold(k, "TARMAC_WORKER_TOKEN") && !strings.EqualFold(k, "TARMAC_WORKER_PASSWORD") {
 			envMap[k] = v
 		}
 	}

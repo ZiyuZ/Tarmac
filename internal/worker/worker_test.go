@@ -255,6 +255,11 @@ echo "artifact-data" > "$TARMAC_ARTIFACTS_DIR/result.txt"
 	if dResp.StatusCode != http.StatusOK || strings.TrimSpace(string(dBytes)) != "artifact-data" {
 		t.Fatalf("unexpected download: status=%d body=%q", dResp.StatusCode, string(dBytes))
 	}
+	directory := doAuthReq(t, "GET", baseURL+"/files/exec-1?path=artifacts&download=1", "tok-abc", nil)
+	directory.Body.Close()
+	if directory.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected directory download rejection, got %d", directory.StatusCode)
+	}
 
 	// Path traversal blocked.
 	tResp := doAuthReq(t, "GET", baseURL+"/files/exec-1?path=../../etc/passwd", "tok-abc", nil)
@@ -788,13 +793,18 @@ func TestSyncResetWipesWorkspaceExceptLock(t *testing.T) {
 	}
 }
 
-func TestLocalReportAddress(t *testing.T) {
+func TestJobReportEnvironment(t *testing.T) {
+	t.Setenv("TARMAC_WORKER_TOKEN", "worker-secret")
+	t.Setenv("TARMAC_WORKER_PASSWORD", "worker-password")
 	for bind, dest := range map[string]string{
 		"0.0.0.0:7701":   "127.0.0.1:7701",
 		"[::]:7701":      "[::1]:7701",
 		"192.0.2.1:7701": "192.0.2.1:7701",
 	} {
 		env := buildEnv(model.WorkerExecRequest{ExecutionID: "sample"}, bind, "", "", "", "tok123")
+		if slices.Contains(env, "TARMAC_WORKER_TOKEN=worker-secret") || slices.Contains(env, "TARMAC_WORKER_PASSWORD=worker-password") {
+			t.Fatal("job inherited worker credentials")
+		}
 		want := "TARMAC_REPORT_URL=http://" + dest + "/report/sample?token=tok123"
 		if !slices.Contains(env, want) {
 			t.Errorf("bind %q missing %q", bind, want)

@@ -183,4 +183,8 @@ func TestReportAuthBatchLimitAndIncrementalMetrics(t *testing.T) {
 	if len(rows3) != 1 || rows3[0].Metrics["loss"] != 0.1 || off3 == off1 {
 		t.Fatalf("delta fetch: rows=%+v off3=%q off1=%q", rows3, off3, off1)
 	}
+	s.execs["run"].done = true
+	if rec := send("/report/run", "secret-tok", `{"message":"late"}`); rec.Code != http.StatusConflict {
+		t.Fatalf("late report from previous execution: %d", rec.Code)
+	}
 }

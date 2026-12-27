@@ -94,66 +94,62 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var reports []model.WorkerReportRequest
+	reports := make([]model.WorkerReportRequest, 1)
+	var dst any = &reports[0]
+	if trimmed[0] == '[' {
+		dst = &reports
+	}
 	decoder := json.NewDecoder(bytes.NewReader(trimmed))
 	decoder.DisallowUnknownFields()
-	if trimmed[0] == '[' {
-		if err := decoder.Decode(&reports); err != nil {
-			writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid json: %v", err))
-			return
-		}
-		if decoder.Decode(new(json.RawMessage)) != io.EOF {
-			writeJSONError(w, http.StatusBadRequest, "expected a single JSON payload")
-			return
-		}
-		if len(reports) == 0 {
-			writeJSONError(w, http.StatusBadRequest, "empty report")
-			return
-		}
-		if len(reports) > maxReportBatchSize {
-			writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("report batch exceeds limit of %d", maxReportBatchSize))
-			return
-		}
-	} else {
-		var single model.WorkerReportRequest
-		if err := decoder.Decode(&single); err != nil {
-			writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid json: %v", err))
-			return
-		}
-		if decoder.Decode(new(json.RawMessage)) != io.EOF {
-			writeJSONError(w, http.StatusBadRequest, "expected a single JSON report")
-			return
-		}
-		reports = []model.WorkerReportRequest{single}
+	if err := decoder.Decode(dst); err != nil {
+		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid json: %v", err))
+		return
+	}
+	if decoder.Decode(new(json.RawMessage)) != io.EOF {
+		writeJSONError(w, http.StatusBadRequest, "expected a single JSON payload")
+		return
+	}
+	if len(reports) == 0 {
+		writeJSONError(w, http.StatusBadRequest, "empty report")
+		return
+	}
+	if len(reports) > maxReportBatchSize {
+		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("report batch exceeds limit of %d", maxReportBatchSize))
+		return
 	}
 
 	now := model.NowUnix()
 	var buf bytes.Buffer
-	for i := range reports {
-		if err := validateAndNormalizeReport(&reports[i], ex.req.ReportSignificantDigits); err != nil {
+	encoder := json.NewEncoder(&buf)
+	for _, report := range reports {
+		if err := validateAndNormalizeReport(&report, ex.req.ReportSignificantDigits); err != nil {
 			writeJSONError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 		record := model.WorkerMetricEntry{
-			Config:        reports[i].Config,
-			Conclusion:    reports[i].Conclusion,
+			Config:        report.Config,
+			Conclusion:    report.Conclusion,
 			Timestamp:     now,
-			Phase:         reports[i].Phase,
-			Step:          reports[i].Step,
-			StageProgress: reports[i].StageProgress,
-			Message:       reports[i].Message,
-			Metrics:       reports[i].Metrics,
+			Phase:         report.Phase,
+			Step:          report.Step,
+			StageProgress: report.StageProgress,
+			Message:       report.Message,
+			Metrics:       report.Metrics,
 		}
-		line, err := json.Marshal(record)
-		if err != nil {
+		if err := encoder.Encode(record); err != nil {
 			writeJSONError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		buf.Write(line)
-		buf.WriteByte('\n')
 	}
 
 	ex.mu.Lock()
+	// A late request may have been reading its body while the controller
+	// acknowledged this attempt and started another in the same directory.
+	if ex.done {
+		ex.mu.Unlock()
+		writeJSONError(w, http.StatusConflict, "execution already completed")
+		return
+	}
 	f, err := os.OpenFile(ex.metricsPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err == nil {
 		_, err = f.Write(buf.Bytes())
@@ -193,8 +189,7 @@ func (s *Server) handleGetMetrics(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ex.mu.Lock()
-	// A cancelled queue entry never established a start offset. Its shared
-	// output directory may still hold reports from previous attempts.
+	// A starting execution may still see files from a previous attempt.
 	if ex.startedAt == 0 {
 		ex.mu.Unlock()
 		w.Header().Set("Tarmac-Metrics-Offset", "0")
@@ -222,28 +217,12 @@ func (s *Server) handleGetMetrics(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	available := info.Size() - start
-	if available < 0 {
-		available = 0
-	}
-	if afterOffset >= available {
-		w.Header().Set("Tarmac-Metrics-Offset", strconv.FormatInt(available, 10))
-		writeJSON(w, http.StatusOK, []json.RawMessage{})
-		return
-	}
-	if _, err := f.Seek(start+afterOffset, io.SeekStart); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	raw, err := io.ReadAll(f)
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	// Reports can exceed the default 64 KiB token limit of bufio.Scanner.
+	// Decode only the bytes present at Stat. New appends belong to the next
+	// poll, and a reconnect need not buffer an extra copy of the whole log.
+	available := max(0, info.Size()-start)
+	afterOffset = min(afterOffset, available)
+	decoder := json.NewDecoder(io.NewSectionReader(f, start+afterOffset, available-afterOffset))
 	items := make([]json.RawMessage, 0)
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	var consumed int64
 	for {
 		var item json.RawMessage
 		if err := decoder.Decode(&item); errors.Is(err, io.EOF) {
@@ -253,11 +232,7 @@ func (s *Server) handleGetMetrics(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		items = append(items, item)
-		consumed = decoder.InputOffset()
 	}
-	for consumed < int64(len(raw)) && (raw[consumed] == '\n' || raw[consumed] == '\r' || raw[consumed] == ' ' || raw[consumed] == '\t') {
-		consumed++
-	}
-	w.Header().Set("Tarmac-Metrics-Offset", strconv.FormatInt(afterOffset+consumed, 10))
+	w.Header().Set("Tarmac-Metrics-Offset", strconv.FormatInt(available, 10))
 	writeJSON(w, http.StatusOK, items)
 }
