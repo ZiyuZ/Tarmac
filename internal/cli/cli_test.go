@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -188,6 +189,9 @@ func TestCLIEndToEndWorkflow(t *testing.T) {
 	if b, err := os.ReadFile(filepath.Join(pullDir, "results", "res.txt")); err != nil || strings.TrimSpace(string(b)) != "art2" {
 		t.Fatalf("unexpected nested file: err=%v content=%q", err, string(b))
 	}
+	if Run([]string{"pull", "-a", serverURL, "-o", pullDir, job.ID, "artifacts"}, io.Discard, io.Discard) == 0 {
+		t.Fatal("downloaded a directory listing as a file")
+	}
 
 	// 5. tarmac submit (YAML) + cancel + retry + archive
 	yamlPath := filepath.Join(t.TempDir(), "batch.yaml")
@@ -281,6 +285,54 @@ jobs:
 	}
 }
 
+func TestPullPreservesCheckpointOnWorkerDisconnect(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("path") == "saved/model.pt" {
+			io.WriteString(w, "previous")
+			return
+		}
+		w.Header().Set("Content-Length", "100000")
+		w.Write(make([]byte, 65536))
+	}))
+	defer upstream.Close()
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	job := &model.Job{ID: "j", Name: "train", BatchID: "b", Command: []string{"true"}, ExecutionID: "e", AssignedNode: "n"}
+	if _, err := st.SubmitJobs(t.Context(), &model.Batch{ID: "b"}, []store.JobSubmission{{Job: job}}); err != nil {
+		t.Fatal(err)
+	}
+	tm := transport.NewManager(transport.ManagerConfig{})
+	tm.RegisterDirect(&model.Node{ID: "n"}, transport.NewHTTPWorkerClient(upstream.URL, "", nil))
+	api := httptest.NewServer(controller.New(controller.Config{DataDir: dir}, st, tm, nil, nil).Handler())
+	defer api.Close()
+
+	runCLI(t, "pull", "j", "saved/model.pt", "-o", dir, "-a", api.URL)
+	if Run([]string{"pull", "j", "model.pt", "-o", dir, "-a", api.URL}, io.Discard, io.Discard) == 0 {
+		t.Fatal("interrupted worker download succeeded")
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "model.pt")); err != nil || string(data) != "previous" {
+		t.Fatalf("previous checkpoint lost: %d bytes, err=%v", len(data), err)
+	}
+}
+
+func TestCancelBatchPartialFailure(t *testing.T) {
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"batch_id":"b","cancelled":1,"errors":["train: worker unavailable"]}`)
+	}))
+	defer api.Close()
+	for _, mode := range []string{"--text", "--text=false"} {
+		var out, stderr bytes.Buffer
+		code := Run([]string{"cancel", "-a", api.URL, "--batch", "b", mode}, &out, &stderr)
+		if code == 0 || !strings.Contains(stderr.String(), "worker unavailable") || !strings.Contains(out.String(), "cancelled") {
+			t.Fatalf("partial cancellation reported incorrectly: %d %s %s", code, &out, &stderr)
+		}
+	}
+}
+
 func TestCLISkillAndHelpFlags(t *testing.T) {
 	// Root help: -h, --help, help
 	for _, args := range [][]string{{"-h"}, {"--help"}, {"help"}} {
@@ -303,6 +355,15 @@ func TestCLISkillAndHelpFlags(t *testing.T) {
 		{"help", "purge"},
 	} {
 		runCLI(t, args...)
+	}
+
+	t.Setenv("TARMAC_WORKER_TOKEN", "private-token")
+	t.Setenv("TARMAC_WORKER_PASSWORD", "private-password")
+	for _, args := range [][]string{{"worker", "--help"}, {"service", "install", "worker", "--help"}} {
+		var help bytes.Buffer
+		if Run(args, &help, &help) != 0 || !strings.Contains(help.String(), "-password") || strings.Contains(help.String(), "private-") {
+			t.Fatalf("invalid or unredacted worker help for %v", args)
+		}
 	}
 
 	// The CLI guide preserves the skill header and gives runnable follow-up commands.

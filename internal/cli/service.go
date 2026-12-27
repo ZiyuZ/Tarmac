@@ -105,8 +105,8 @@ func buildServiceInstallSpec(role string, args []string, exePath string, stderr 
 
 	listen := fs.String("listen", "0.0.0.0:7701", "Worker listen address")
 	fs.StringVar(listen, "l", "0.0.0.0:7701", "Shorthand for --listen")
-	defPassword := os.Getenv("TARMAC_WORKER_PASSWORD")
-	password := fs.String("password", defPassword, "Required password for client token enrollment")
+	password := fs.String("password", "", "Required enrollment password (TARMAC_WORKER_PASSWORD)")
+	*password = os.Getenv("TARMAC_WORKER_PASSWORD")
 	maxCPUJobs := fs.Int("max-cpu-jobs", 1, "Max concurrent CPU jobs on this worker")
 	dataDir := fs.String("data-dir", defData, "Worker runtime directory")
 	fs.StringVar(dataDir, "d", defData, "Shorthand for --data-dir")

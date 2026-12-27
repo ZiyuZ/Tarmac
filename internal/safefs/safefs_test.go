@@ -2,8 +2,10 @@ package safefs
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/ZiyuZ/Tarmac/internal/model"
@@ -17,14 +19,13 @@ func TestInspectProcessAndConfinedCreate(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// CreateConfined writes nested files safely and blocks traversal.
-	f, err := CreateConfined(base, "batch1/job1/result.txt")
-	if err != nil {
-		t.Fatalf("CreateConfined: %v", err)
+	write := func(w io.Writer) (int64, error) {
+		return io.Copy(w, strings.NewReader("hello"))
 	}
-	_, _ = f.WriteString("hello")
-	_ = f.Close()
-	if _, err := CreateConfined(base, "../escape.txt"); err == nil {
+	if _, err := WriteConfined(base, "batch1/job1/result.txt", true, write); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := WriteConfined(base, "../escape.txt", true, write); err == nil {
 		t.Fatal("expected traversal error")
 	}
 

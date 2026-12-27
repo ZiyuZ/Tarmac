@@ -134,29 +134,39 @@ func (c *apiClient) streamLogsSSE(ctx context.Context, jobID string, query logpa
 	return sc.Err()
 }
 
-func (c *apiClient) downloadToFile(ctx context.Context, jobID, relPath, destDir, name string) error {
-	q := url.Values{}
-	q.Set("path", relPath)
-	q.Set("download", "1")
-	u := fmt.Sprintf("%s/api/jobs/%s/files?%s", c.baseURL, url.PathEscape(jobID), q.Encode())
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+// Large files can take longer than the JSON client's whole-request timeout.
+func (c *apiClient) transfer(method, endpoint string, body io.Reader) (*http.Response, error) {
+	req, err := http.NewRequest(method, c.baseURL+endpoint, body)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	resp, err := c.http.Do(req)
+	req.Header.Set("Accept-Encoding", "identity")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/octet-stream")
+	}
+	client := *c.http
+	client.Timeout = 0
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	return resp, nil
+}
+
+func (c *apiClient) download(endpoint, destDir, name string, replace bool) error {
+	resp, err := c.transfer(http.MethodGet, endpoint, nil)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
-	}
-	f, err := safefs.CreateConfined(destDir, name)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	_, err = io.Copy(f, resp.Body)
+	_, err = safefs.WriteConfined(destDir, name, replace, func(w io.Writer) (int64, error) {
+		return io.Copy(w, resp.Body)
+	})
 	return err
 }

@@ -3,6 +3,7 @@
 package safefs
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -50,25 +51,42 @@ func WalkArtifacts(entries []model.WorkerFileEntry, list ListFunc, visit func(st
 	return walk("", entries)
 }
 
-// CreateConfined creates a file inside dest at relative path rel, refusing
-// symlink escapes along intermediate directories.
-func CreateConfined(dest, rel string) (*os.File, error) {
+// WriteConfined publishes a complete file beneath dest only after write and
+// Close succeed. Link preserves the no-overwrite guarantee for resource downloads.
+func WriteConfined(dest, rel string, replace bool, write func(io.Writer) (int64, error)) (int64, error) {
 	name, err := filepath.Localize(rel)
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
 	if err := os.MkdirAll(dest, 0o755); err != nil {
-		return nil, err
+		return 0, err
 	}
 	root, err := os.OpenRoot(dest)
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
 	defer root.Close()
-	if err := root.MkdirAll(filepath.Dir(name), 0o755); err != nil {
-		return nil, err
+	dir := filepath.Dir(name)
+	if err := root.MkdirAll(dir, 0o755); err != nil {
+		return 0, err
 	}
-	return root.Create(name)
+	tmp := filepath.Join(dir, ".tarmac-download-"+rand.Text())
+	f, err := root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return 0, err
+	}
+	defer root.Remove(tmp)
+	n, err := write(f)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return 0, err
+	}
+	if replace {
+		return n, root.Rename(tmp, name)
+	}
+	return n, root.Link(tmp, name)
 }
 
 // FileSHA256Hex returns the lowercase hex SHA-256 digest of a file.

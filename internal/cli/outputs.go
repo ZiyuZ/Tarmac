@@ -102,24 +102,22 @@ func cmdPull(args []string, stdout, stderr io.Writer) error {
 	fs.StringVar(address, "a", "", "Shorthand for --address")
 	dest := fs.String("output", ".", "Destination directory")
 	fs.StringVar(dest, "o", ".", "Shorthand for --output")
-	if err := fs.Parse(args); err != nil {
+	pos, err := parseFlagsInterleaved(fs, args)
+	if err != nil {
 		return err
 	}
-	if fs.NArg() < 1 {
+	if len(pos) < 1 || len(pos) > 2 {
 		return fmt.Errorf("usage: tarmac pull [-o dest] <job_id> [subpath]")
 	}
-	jobID := fs.Arg(0)
-	subpath := ""
-	if fs.NArg() >= 2 {
-		subpath = fs.Arg(1)
-	}
-
+	filesURL := "/api/jobs/" + url.PathEscape(pos[0]) + "/files?path="
 	client := newAPIClient(*address)
-	ctx := context.Background()
-
-	if subpath != "" {
+	download := func(path, name string) error {
+		return client.download(filesURL+url.QueryEscape(path)+"&download=1", *dest, name, true)
+	}
+	if len(pos) == 2 && pos[1] != "" {
+		subpath := pos[1]
 		dstFile := filepath.Join(*dest, filepath.Base(subpath))
-		if err := client.downloadToFile(ctx, jobID, subpath, *dest, filepath.Base(subpath)); err != nil {
+		if err := download(subpath, filepath.Base(subpath)); err != nil {
 			return err
 		}
 		fmt.Fprintf(stdout, "Downloaded %s -> %s\n", subpath, dstFile)
@@ -128,8 +126,7 @@ func cmdPull(args []string, stdout, stderr io.Writer) error {
 
 	var list safefs.ListFunc = func(dir string) (*model.WorkerFilesListResponse, error) {
 		var result model.WorkerFilesListResponse
-		endpoint := "/api/jobs/" + url.PathEscape(jobID) + "/files?path=" + url.QueryEscape(dir)
-		_, _, err := client.doJSON(ctx, http.MethodGet, endpoint, nil, &result)
+		_, _, err := client.doJSON(context.Background(), http.MethodGet, filesURL+url.QueryEscape(dir), nil, &result)
 		return &result, err
 	}
 	files, err := list("artifacts")
@@ -142,7 +139,7 @@ func cmdPull(args []string, stdout, stderr io.Writer) error {
 	}
 	count := 0
 	err = safefs.WalkArtifacts(files.Entries, list, func(rel string, entry model.WorkerFileEntry) error {
-		if err := client.downloadToFile(ctx, jobID, entry.Path, *dest, rel); err != nil {
+		if err := download(entry.Path, rel); err != nil {
 			return err
 		}
 		count++

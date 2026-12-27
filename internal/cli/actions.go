@@ -56,10 +56,13 @@ func cmdCancel(args []string, stdout, stderr io.Writer) error {
 			if resp.Archived {
 				suffix = " (archived)"
 			}
-			fmt.Fprintf(stdout, "Batch %s: cancelled %d, stopping %d%s\n", resp.BatchID, resp.Cancelled, resp.Cancelling, suffix)
-			return nil
+			_, err = fmt.Fprintf(stdout, "Batch %s: cancelled %d, stopping %d, collecting %d%s\n", resp.BatchID, resp.Cancelled, resp.Cancelling, resp.Collecting, suffix)
+		} else {
+			_, err = fmt.Fprintln(stdout, strings.TrimSpace(string(raw)))
 		}
-		_, err = fmt.Fprintln(stdout, strings.TrimSpace(string(raw)))
+		if err == nil && len(resp.Errors) > 0 {
+			return fmt.Errorf("batch cancellation incomplete (%s)", strings.Join(resp.Errors, ", "))
+		}
 		return err
 	}
 	var body any

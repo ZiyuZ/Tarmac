@@ -109,6 +109,10 @@ func (s *Server) handleFiles(w http.ResponseWriter, r *http.Request) {
 	listMode := r.URL.Query().Get("list") == "1"
 	downloadMode := r.URL.Query().Get("download") == "1"
 
+	if downloadMode && info.IsDir() {
+		writeJSONError(w, http.StatusBadRequest, "cannot download a directory as a file")
+		return
+	}
 	if info.IsDir() || listMode {
 		if !info.IsDir() {
 			writeJSONError(w, http.StatusBadRequest, "path is not a directory")

@@ -251,7 +251,8 @@ func (c *Controller) handleJobFiles(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if dw.wrote {
-				return
+				// A normal return would mark the truncated response complete.
+				panic(http.ErrAbortHandler)
 			}
 		} else {
 			if list, err := client.FilesList(r.Context(), job.ExecutionID, relPath); err == nil {
@@ -316,13 +317,15 @@ func (c *Controller) serveLocalJobFiles(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
-	if download && !info.IsDir() {
-		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filepath.Base(targetPath)}))
-		http.ServeFile(w, r, targetPath)
+	if download && info.IsDir() {
+		writeJSONError(w, http.StatusBadRequest, "cannot download a directory as a file")
 		return
 	}
 
 	if !info.IsDir() {
+		if download {
+			w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filepath.Base(targetPath)}))
+		}
 		http.ServeFile(w, r, targetPath)
 		return
 	}

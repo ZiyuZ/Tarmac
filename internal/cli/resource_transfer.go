@@ -10,35 +10,9 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/ZiyuZ/Tarmac/internal/model"
 )
-
-// Large resources can take longer than the JSON client's whole-request timeout.
-func (c *apiClient) resourceStream(method, endpoint string, body io.Reader) (*http.Response, error) {
-	req, err := http.NewRequest(method, c.baseURL+endpoint, body)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Accept-Encoding", "identity")
-	if body != nil {
-		req.Header.Set("Content-Type", "application/octet-stream")
-	}
-	client := *c.http
-	client.Timeout = 0
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode != http.StatusOK {
-		defer resp.Body.Close()
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
-	}
-	return resp, nil
-}
 
 func (c *apiClient) putResource(base string, q url.Values, local string) ([]byte, error) {
 	info, err := os.Lstat(local)
@@ -59,7 +33,7 @@ func (c *apiClient) putResource(base string, q url.Values, local string) ([]byte
 		w.CloseWithError(err)
 		done <- err
 	}()
-	resp, err := c.resourceStream(http.MethodPut, base+q.Encode(), r)
+	resp, err := c.transfer(http.MethodPut, base+q.Encode(), r)
 	r.Close() // Unblock the writer if the server rejected the request early.
 	if resp != nil {
 		defer resp.Body.Close()
@@ -143,25 +117,5 @@ func (c *apiClient) getResource(endpoint, dest string) error {
 	} else if !os.IsNotExist(err) {
 		return err
 	}
-	f, err := os.CreateTemp(filepath.Dir(dest), ".tarmac-download-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	resp, err := c.resourceStream(http.MethodGet, endpoint, nil)
-	if err != nil {
-		f.Close()
-		return err
-	}
-	defer resp.Body.Close()
-	_, err = io.Copy(f, resp.Body)
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return err
-	}
-	// Link publishes the complete file atomically and cannot replace a file
-	// created by another process while this request was in flight.
-	return os.Link(f.Name(), dest)
+	return c.download(endpoint, filepath.Dir(dest), filepath.Base(dest), false)
 }

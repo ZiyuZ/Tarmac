@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,12 +31,9 @@ func (c *Controller) collectArtifacts(ctx context.Context, client transport.Work
 		if entry.SizeBytes < 0 || entry.SizeBytes > limitBytes-totalBytes {
 			return nil
 		}
-		f, err := safefs.CreateConfined(destBase, rel)
-		if err != nil {
-			return nil
-		}
-		defer f.Close()
-		n, err := client.DownloadFile(ctx, execID, entry.Path, f)
+		n, err := safefs.WriteConfined(destBase, rel, true, func(w io.Writer) (int64, error) {
+			return client.DownloadFile(ctx, execID, entry.Path, w)
+		})
 		if err == nil {
 			totalBytes += n
 			collected = append(collected, model.ArtifactInfo{Path: rel, SizeBytes: n})
