@@ -52,7 +52,7 @@ The installers and `tarmac update` only upgrade from one `vX.Y.Z` release to a n
 
 The default database is `~/.local/share/tarmac/tarmac.db`. Check the running service for `TARMAC_DATA_DIR`, `--data-dir` or `--db` overrides. Use a SQLite online backup or stop the controller and back up the complete data directory and any external database.
 
-The source build migrates schema v19–v22 to v23 to store monitored disk paths and free space thresholds per node. Back up the database before upgrading.
+Tarmac v0.17.0 migrates schema v19–v22 to v23 to store monitored disk paths and free space thresholds per node. Back up the database before upgrading.
 
 **Upgrading to v0.16.0** requires schema v19 or v20 for migration to v21. Upgrade older databases through v0.14.1 first. Configure key-based access for SSH nodes before the migration removes saved SSH passwords. To roll back, restore the pre-upgrade database.
 

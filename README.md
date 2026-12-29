@@ -17,6 +17,7 @@ Tarmac is a self-hosted GPU job queue for individual developers and coding agent
 - **Single binary, SSH setup**: The CLI, controller, worker, and web dashboard ship in one executable. Remote Linux GPU hosts connect over standard SSH without Kubernetes or Slurm.
 - **Coding agent integration**: Jobs submit asynchronously with structured JSON output, and completion callbacks notify the submitting agent or webhook once a batch finishes.
 - **GPU-aware scheduling**: Inspects live VRAM usage and external GPU processes before dispatch, enforces job dependencies, and prevents concurrent runs from conflicting in the same workspace.
+- **[Disk space protection](docs/operations.md#disk-space-guard)** blocks dispatch on low space and can stop Linux jobs that keep writing. Set a minimum per node and monitor additional volumes, including WSL2 host drives.
 - **Incremental sync and local datasets**: Transfers only changed project files before remote execution while referencing large datasets and caches stored on each node.
 - **Integrated logs and metrics**: Provides live structured logs, stage progress, multi-phase metric curves, and side-by-side batch comparison in the dashboard.
 

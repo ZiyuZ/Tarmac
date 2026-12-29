@@ -27,6 +27,7 @@ Replace angle brackets with actual IDs or paths. Most query and control commands
 | 取消、重排、重启或重试 · Cancel, requeue, restart or retry | `tarmac cancel <job_id>`, `tarmac requeue <job_id>`, `tarmac restart <job_id>`, `tarmac retry <job_id>` |
 | 节点管理 · Manage nodes | `tarmac node start\|stop\|pause\|resume\|default\|rm <node_id>` |
 | 通知渠道 · Notifiers | `tarmac notifier ls -t`, `tarmac notifier test <name>`, `tarmac notifier rm <name>` |
+| 磁盘空间保护 · Disk space guard | `tarmac settings --disk-guard-min-free-gb 10`, `tarmac node ls` · [节点阈值](operations.zh-CN.md#磁盘空间保护) / [Node thresholds](operations.md#disk-space-guard) |
 | 控制器配置 · Controller settings | `tarmac settings`, `tarmac settings --default-max-retries 2 --report-digits 6` |
 | 归档或恢复 · Archive or restore | `tarmac archive <batch_id>`, `tarmac unarchive <batch_id>` |
 | 预览清理 · Preview deletion | `tarmac purge --dry-run -t <batch_id>` |
