@@ -92,6 +92,15 @@ export interface Observation {
   values: Map<string, number>;
 }
 
+export function metricMatcher(query: string) {
+  const terms = query.toLowerCase().match(/[\p{L}\p{N}]+/gu);
+  if (!terms) return null;
+  return ({ phase, key }: { phase: string; key: string }) => {
+    const name = (phase + key).toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+    return terms.every((term) => name.includes(term));
+  };
+}
+
 export function metricColumns(entries: { phase: string; key: string }[]): MetricColumn[] {
   const columns = new Map<string, MetricColumn>();
   const phases = new Set(entries.map(({ phase }) => phase));

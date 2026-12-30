@@ -442,6 +442,8 @@ export const zh: TranslationKeys = {
     expand: '单独查看',
     emptyTitle: '暂未上报指标数据',
     emptyHint: '向 $TARMAC_REPORT_URL 发送 POST JSON，例如 {"step": 10, "metrics": {"loss": 0.42}}',
+    search: '搜索指标，如 val loss（可省略 / 和 _）',
+    noMatches: '没有匹配的指标',
     allSeries: '全部',
     currentAttempt: '当前执行',
     downloadHistory: '下载所有执行的指标与消息 (JSON)',

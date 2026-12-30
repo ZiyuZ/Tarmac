@@ -10,6 +10,8 @@ import { SeriesLegend, SeriesPicker } from './SeriesLegend';
 import { MetricGrid } from './MetricGrid';
 import { bestObservation, metricGroups, preferSplit, trainingView } from './analytics/metrics';
 import { MetricChart, palette, type MetricSeries } from './MetricChart';
+import type { metricMatcher } from './analytics/metrics';
+import { NoMatchingMetrics } from './MetricSearch';
 import { MetricTable } from './MetricTable';
 import { Hint } from './ui/tooltip';
 import { Card } from './ui/card';
@@ -17,6 +19,8 @@ import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
 
 interface MetricsPlotProps {
   metricSlot: HTMLDivElement | null;
+  matches: ReturnType<typeof metricMatcher>;
+  hasSummary: boolean;
   metrics: JobMetric[];
   project: string;
   updatePrefs: (patch: Partial<ChartPrefs>) => void;
@@ -29,6 +33,8 @@ export function MetricsPlot({
   metricSlot,
   project,
   metrics,
+  matches,
+  hasSummary,
   prefs,
   updatePrefs,
 }: MetricsPlotProps) {
@@ -45,29 +51,30 @@ export function MetricsPlot({
     () => trainingView(metrics, t.analytics.sample),
     [metrics, t.analytics.sample],
   );
-  const primary = columns.find((c) => c.id === focus.primary?.id);
+  const results = useMemo(() => matches ? columns.filter(matches) : columns, [columns, matches]);
+  const primary = results.find((c) => c.id === focus.primary?.id);
   const best = useMemo(
     () => primary && focus.primary && bestObservation(observations, primary.id, focus.primary.goal),
     [observations, primary, focus.primary],
   );
   const groups = useMemo(() => {
-    const groups = new Map<string | symbol, typeof columns>(metricGroups(columns));
-    const starred = columns.filter((c) => focus.favorites.includes(c.id));
+    const groups = new Map<string | symbol, typeof columns>(metricGroups(results));
+    const starred = results.filter((c) => focus.favorites.includes(c.id));
     if (starred.length) groups.set(favorites, starred);
     return groups;
-  }, [columns, focus.favorites]);
+  }, [results, focus.favorites]);
   const activeGroup = group !== null && groups.has(group) ? group : null;
-  const keys = activeGroup === null ? columns : groups.get(activeGroup)!;
+  const keys = activeGroup === null ? results : groups.get(activeGroup)!;
   const visibleColumns = useMemo(
     () => keys.map((c) => (focus.primary?.id === c.id ? { ...c, goal: focus.primary.goal } : c)),
     [keys, focus.primary],
   );
   const rows = useMemo(
     () =>
-      activeGroup === null
+      keys === columns
         ? observations
         : observations.filter((row) => keys.some((c) => row.values.has(c.id))),
-    [activeGroup, keys, observations],
+    [columns, keys, observations],
   );
   const pinned = pin?.axis === axis && rows.some((row) => row.x === pin.x) ? pin.x : null;
   const onPin = useCallback(
@@ -107,6 +114,7 @@ export function MetricsPlot({
     setSelected([]);
     setExpanded(null);
   };
+  if (matches && !results.length) return hasSummary ? null : <NoMatchingMetrics />;
   if (!metrics.length || !columns.length) {
     return (
       <Card className="border-dashed px-5 py-8 text-center text-xs">
@@ -185,13 +193,13 @@ export function MetricsPlot({
                       : name || t.metrics.other}
                 </span>
                 <span className="text-[10px] tabular-nums opacity-75">
-                  {name === null ? columns.length : groups.get(name)!.length}
+                  {name === null ? results.length : groups.get(name)!.length}
                 </span>
               </button>
             ))}
           </div>
         )}
-        {chart && columns.length > 1 && (
+        {chart && results.length > 1 && (
           <Tabs
             className="ml-auto"
             value={prefs.layout}

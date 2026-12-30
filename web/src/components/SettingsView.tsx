@@ -26,10 +26,10 @@ export function SettingsView({
   const sections = [
     [t.settings.appearanceTitle, <AppearanceSection theme={theme} onSetTheme={onSetTheme} />],
     [t.settings.chartsTitle, <ChartSection />],
-    [t.settings.monitoringTitle, operations && <MonitoringSection {...operations} />],
-    [t.settings.schedulingTitle, operations && <SchedulingSection {...operations} />],
     [t.settings.dataRetentionTitle, operations && <DataRetentionSection {...operations} />],
     [t.settings.notificationsTitle, operations && <NotificationsSection {...operations} />],
+    [t.settings.monitoringTitle, operations && <MonitoringSection {...operations} />],
+    [t.settings.schedulingTitle, operations && <SchedulingSection {...operations} />],
     [t.settings.dangerTitle, operations && <DangerSection {...operations} />],
   ] as const;
   const panels = sections.map(([title, panel], index) => (
@@ -38,7 +38,7 @@ export function SettingsView({
       tabIndex={-1}
       id={`settings-${index}`}
       aria-label={title}
-      className="scroll-mt-14 rounded-xl focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+      className="break-inside-avoid scroll-mt-14 rounded-xl focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
     >
       {panel}
     </section>
@@ -82,11 +82,10 @@ export function SettingsView({
             ) : null,
           )}
         </nav>
-        <div className="grid items-start gap-3 @min-[900px]:grid-cols-2">
-          <div className="space-y-3">{panels.slice(0, 3)}</div>
-          <div className="space-y-3">{panels.slice(3, 6)}</div>
-          {operations && <div className="@min-[900px]:col-span-2">{panels[6]}</div>}
+        <div className="space-y-3 gap-3 @min-[900px]:columns-2">
+          {panels.slice(0, -1)}
         </div>
+        {operations && panels.at(-1)}
       </div>
     </div>
   );

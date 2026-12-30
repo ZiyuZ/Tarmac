@@ -1,5 +1,7 @@
 import { Hint } from '../ui/tooltip';
-import { lazy, Suspense } from 'react';
+import { MetricSearch, NoMatchingMetrics } from '../MetricSearch';
+import { metricMatcher } from '../analytics/metrics';
+import { lazy, Suspense, useMemo, useState } from 'react';
 import { useI18n } from '../../i18n';
 import { api } from '../../api';
 import type { Job, JobMetric, ReportMetadata } from '../../types';
@@ -35,6 +37,14 @@ export function MetricsPanel({
   prefs,
 }: MetricsPanelProps) {
   const { t } = useI18n();
+  const [query, setQuery] = useState('');
+  const matches = useMemo(() => metricMatcher(query), [query]);
+  const results = matches
+    ? summaries.map(({ phase, entries }) => ({
+        phase,
+        entries: entries.filter(([key]) => matches({ phase, key })),
+      })).filter(({ entries }) => entries.length)
+    : summaries;
   const project = job.work_dir || job.batch_id;
   const showPlot =
     curveMetrics.length > 0 || (!summaries.length && !error && !config && !conclusion);
@@ -76,7 +86,11 @@ export function MetricsPanel({
           </pre>
         </details>
       )}
-      {summaries.map(({ phase, entries }) => (
+      {(curveMetrics.length > 0 || summaries.length > 0 || query) && (
+        <MetricSearch value={query} onChange={setQuery} />
+      )}
+      {matches && !loading && !results.length && !showPlot && <NoMatchingMetrics />}
+      {results.map(({ phase, entries }) => (
         <div
           key={phase}
           className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 px-4 py-3"
@@ -109,6 +123,8 @@ export function MetricsPanel({
                 key={project}
                 metricSlot={metricSlot}
                 project={project}
+                matches={matches}
+                hasSummary={results.length > 0}
                 metrics={curveMetrics}
                 updatePrefs={updatePrefs}
                 prefs={prefs}

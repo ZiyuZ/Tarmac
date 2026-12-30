@@ -2,6 +2,8 @@ import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { ExportCsvButton } from './analytics/ExportCsvButton';
 import { exportCsv } from './analytics/csv';
 import { useChartPrefs } from '../hooks/useChartPrefs';
+import { MetricSearch, NoMatchingMetrics } from './MetricSearch';
+import { metricMatcher } from './analytics/metrics';
 import type { Goal } from './analytics/metrics';
 import { comparisonColumns, configColumns, comparisonCsv } from './analytics/comparison';
 import { ComparisonTable } from './analytics/ComparisonTable';
@@ -38,6 +40,7 @@ export function BatchCompareModal({ batchId, onClose, onSelectJob }: BatchCompar
   const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
   const [summary, setSummary] = useState<BatchMetricsSummary | null>(null);
   const [error, setError] = useState('');
+  const [query, setQuery] = useState('');
   const [selection, setMode] = useState<ComparisonMode | null>(null);
   const [sortCol, setSortCol] = useState<string>('job_name');
   const [sortAsc, setSortAsc] = useState(true);
@@ -46,6 +49,7 @@ export function BatchCompareModal({ batchId, onClose, onSelectJob }: BatchCompar
     if (!batchId) return;
     let cancelled = false;
     setSummary(null);
+    setQuery('');
     setError('');
     api
       .getBatchMetricsSummary(batchId)
@@ -71,7 +75,11 @@ export function BatchCompareModal({ batchId, onClose, onSelectJob }: BatchCompar
   const latest = useMemo(() => (summary ? comparisonColumns(summary, 'latest') : []), [summary]);
   const config = useMemo(() => configColumns(summary?.rows ?? []), [summary]);
   const mode = selection ?? (final.length ? 'test' : latest.length ? 'latest' : 'config');
-  const columns = mode === 'test' ? final : latest;
+  const allColumns = mode === 'test' ? final : latest;
+  const columns = useMemo(() => {
+    const matches = metricMatcher(query);
+    return matches ? allColumns.filter(matches) : allColumns;
+  }, [allColumns, query]);
   const fields = mode === 'config' ? config : columns;
 
   const sortedRows = useMemo(() => {
@@ -124,11 +132,19 @@ export function BatchCompareModal({ batchId, onClose, onSelectJob }: BatchCompar
     setSortAsc(true);
     setMode(value as ComparisonMode);
   };
-  const hasData = !!summary?.rows.length && fields.length > 0;
+  const hasData = !!summary?.rows.length && (mode === 'config' ? config : allColumns).length > 0;
 
   return (
     <Dialog open={!!batchId} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="h-[min(88dvh,48rem)] max-w-6xl">
+      <DialogContent
+        className="h-[min(88dvh,48rem)] max-w-6xl"
+        onEscapeKeyDown={(event) => {
+          if (query && event.target instanceof HTMLInputElement) {
+            event.preventDefault();
+            setQuery('');
+          }
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{t.batches.compareTitle}</DialogTitle>
           <DialogDescription>
@@ -163,7 +179,7 @@ export function BatchCompareModal({ batchId, onClose, onSelectJob }: BatchCompar
                 </SelectContent>
               </Select>
               <div className="ml-auto flex shrink-0 items-center gap-1.5" ref={setExportSlot}>
-                {mode !== 'curves' && (
+                {mode !== 'curves' && fields.length > 0 && (
                   <ExportCsvButton
                     onClick={() =>
                       exportCsv(
@@ -176,6 +192,7 @@ export function BatchCompareModal({ batchId, onClose, onSelectJob }: BatchCompar
               </div>
             </div>
           )}
+          {hasData && mode !== 'config' && <MetricSearch value={query} onChange={setQuery} />}
           {error ? (
             <Alert tone="danger">{error}</Alert>
           ) : !summary ? (
@@ -184,6 +201,8 @@ export function BatchCompareModal({ batchId, onClose, onSelectJob }: BatchCompar
             <div className="rounded-lg border border-dashed border-[var(--border-hairline)] py-12 text-center text-xs text-[var(--text-muted)]">
               {t.batches.compareEmpty}
             </div>
+          ) : !fields.length ? (
+            <NoMatchingMetrics />
           ) : mode === 'curves' ? (
             <Suspense
               fallback={

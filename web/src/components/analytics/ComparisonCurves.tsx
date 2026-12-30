@@ -25,8 +25,8 @@ interface Props {
 
 export function ComparisonCurves({ exportSlot, summary, columns }: Props) {
   const { t } = useI18n();
-  const [metricIndex, setMetricIndex] = useState(0);
-  const metric = columns[metricIndex] ?? columns[0];
+  const [metricId, setMetricId] = useState('');
+  const metric = columns.find((column) => column.id === metricId) ?? columns[0];
   const candidates = useMemo(
     () => summary.rows.filter((row) => Number.isFinite(metric.sample(row)?.value)),
     [summary, metric],
@@ -35,10 +35,10 @@ export function ComparisonCurves({ exportSlot, summary, columns }: Props) {
   const [selection, setSelection] = useState<string[] | null>(null);
   const jobs = useMemo(
     () =>
-      selection
+      selection && metric.id === metricId
         ? candidates.filter((j) => selection.includes(j.job_name))
         : candidates.slice(0, colors.length),
-    [selection, candidates],
+    [selection, candidates, metric.id, metricId],
   );
 
   const [entries, setEntries] = useState(new Map<string, JobMetric[]>());
@@ -127,9 +127,9 @@ export function ComparisonCurves({ exportSlot, summary, columns }: Props) {
     <div className="min-h-0 space-y-3 overflow-y-auto text-xs">
       <div className="flex flex-wrap items-center gap-2">
         <Select
-          value={String(metricIndex)}
-          onValueChange={(index) => {
-            setMetricIndex(Number(index));
+          value={metric.id}
+          onValueChange={(id) => {
+            setMetricId(id);
             setSelection(null);
             setHighlight(null);
           }}
@@ -138,8 +138,8 @@ export function ComparisonCurves({ exportSlot, summary, columns }: Props) {
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {columns.map((column, i) => (
-              <SelectItem key={column.id} value={String(i)}>
+            {columns.map((column) => (
+              <SelectItem key={column.id} value={column.id}>
                 {column.name}
               </SelectItem>
             ))}
@@ -167,7 +167,10 @@ export function ComparisonCurves({ exportSlot, summary, columns }: Props) {
           names={candidates.map((j) => j.job_name)}
           selected={jobs.map((j) => j.job_name)}
           limit={colors.length}
-          onChange={setSelection}
+          onChange={(names) => {
+            setMetricId(metric.id);
+            setSelection(names);
+          }}
         />
       </div>
       <SeriesLegend items={series} onFocusChange={setHighlight} />

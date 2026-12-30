@@ -440,6 +440,8 @@ export const en = {
     expand: 'View separately',
     emptyTitle: 'No metrics reported yet',
     emptyHint: 'POST JSON to $TARMAC_REPORT_URL with {"step": 10, "metrics": {"loss": 0.42}}',
+    search: 'Search metrics, e.g. val loss (ignore / and _)',
+    noMatches: 'No matching metrics',
     allSeries: 'All',
     currentAttempt: 'Current attempt',
     downloadHistory: 'Download metrics and messages for all attempts (JSON)',
