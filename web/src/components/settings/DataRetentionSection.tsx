@@ -26,7 +26,6 @@ export function DataRetentionSection({ settings, disabled, saved, update }: Sett
 
       <SettingRow
         label={t.settings.reportDigits}
-        desc={t.settings.reportDigitsDesc}
         tip={t.settings.reportDigitsTip}
       >
         <div className="flex items-center gap-2">
@@ -65,7 +64,6 @@ export function DataRetentionSection({ settings, disabled, saved, update }: Sett
 
       <SettingRow
         label={t.settings.autoArchiveLabel}
-        desc={t.settings.autoArchiveDesc}
         tip={t.settings.autoArchiveTip}
       >
         <Tabs

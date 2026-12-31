@@ -61,14 +61,11 @@ export function BatchCancelDialog({ batch, cancellable, runningOrCollecting, onC
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Ban className="h-4 w-4 text-[var(--danger-text)]" />
-            {t.batches.cancelBatchTitle}
+            {interpolate(t.batches.cancelBatchTitle, { count: cancellable })}
           </DialogTitle>
           <DialogDescription className="font-mono">{batch.id}</DialogDescription>
         </DialogHeader>
         <DialogBody className="space-y-3 text-xs">
-          <p className="text-[var(--text-secondary)]">
-            {interpolate(t.batches.cancelBatchDesc, { count: cancellable })}
-          </p>
           {runningOrCollecting > 0 ? (
             <Alert tone="warning">
               {interpolate(t.batches.cancelBatchRunningNote, { count: runningOrCollecting })}
@@ -79,13 +76,9 @@ export function BatchCancelDialog({ batch, cancellable, runningOrCollecting, onC
                 <label htmlFor="cancel-batch-archive" className="font-medium text-[var(--text-primary)]">
                   {t.batches.cancelBatchArchive}
                 </label>
-                <p id="cancel-batch-archive-hint" className="mt-0.5 text-[11px] text-[var(--text-muted)]">
-                  {t.batches.cancelBatchArchiveHint}
-                </p>
               </div>
               <Switch
                 id="cancel-batch-archive"
-                aria-describedby="cancel-batch-archive-hint"
                 checked={archive}
                 disabled={working}
                 onCheckedChange={setArchive}

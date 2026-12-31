@@ -95,12 +95,7 @@ export function QueueMenu(props: QueueMenuProps) {
                 disabled={disabled}
                 onClick={select(props.onTogglePause)}
               >
-                <span>
-                  {props.paused ? t.batches.resumeBatch : t.batches.pauseBatch}
-                  <span className="mt-0.5 block text-[11px] font-normal text-[var(--text-muted)]">
-                    {props.paused ? t.batches.resumeBatchHint : t.batches.pauseBatchHint}
-                  </span>
-                </span>
+                {props.paused ? t.batches.resumeBatch : t.batches.pauseBatch}
               </ActionMenuItem>
             )}
             {onMove && (!batch || props.canSchedule) && (

@@ -57,7 +57,7 @@ export function MetricGrid({
     <div className="space-y-2" onPointerLeave={() => setCursor(null)}>
       <div className="sticky top-0 z-10 flex items-center justify-between bg-[var(--bg-surface)] py-1 text-[11px] tabular-nums text-[var(--text-muted)]">
         <span>
-          {cursor === null ? axis + ' · ' + t.metrics.sharedAxis : detail || t.metrics.sharedAxis}
+          {cursor === null ? axis : detail}
         </span>
         <span className="font-medium text-[var(--text-secondary)]">
           {smooth && 'EMA · '}

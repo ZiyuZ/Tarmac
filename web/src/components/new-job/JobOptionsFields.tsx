@@ -9,21 +9,17 @@ export function WorkDirField({ form, mode }: { form: JobFields; mode: 'create' |
   const { t } = useI18n();
   return (
     <div className={mode === 'batch' ? undefined : 'col-span-full'}>
-      <FieldLabel htmlFor="job-work-dir">
+      <FieldLabel htmlFor="job-work-dir" tip={mode === 'edit' ? t.jobConfig.workDirHint : t.newJob.workDirHint}>
         {mode === 'batch' ? t.newJob.batchProjectDir : t.newJob.workDir}
       </FieldLabel>
       <Input
         id="job-work-dir"
         value={form.workDir}
         onChange={(e) => form.updateFields({ workDir: e.target.value })}
-        aria-describedby="job-work-dir-hint"
         placeholder="/home/user/project"
         spellCheck={false}
         className="font-mono"
       />
-      <p id="job-work-dir-hint" className="mt-1 text-[11px] text-[var(--text-muted)]">
-        {mode === 'edit' ? t.jobConfig.workDirHint : t.newJob.workDirHint}
-      </p>
     </div>
   );
 }
@@ -34,7 +30,7 @@ export function JobOptionsFields({ form }: { form: JobFields }) {
     <>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div>
-          <FieldLabel htmlFor="job-depends-on">{t.newJob.dependsOn}</FieldLabel>
+          <FieldLabel htmlFor="job-depends-on" tip={t.newJob.dependsOnHint}>{t.newJob.dependsOn}</FieldLabel>
           <Input
             id="job-depends-on"
             value={form.dependsOnText}

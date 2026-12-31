@@ -17,7 +17,7 @@ export function CommandEditor({ command, script, onChange }: Props) {
   if (script >= 0) {
     return (
       <div>
-        <FieldLabel htmlFor="edit-command">{c.script}{script === 2 && ' · bash -lc'}</FieldLabel>
+        <FieldLabel htmlFor="edit-command">{script === 2 ? c.script + ' · bash -lc' : c.script}</FieldLabel>
         <Textarea id="edit-command" value={command[script]} onChange={e => update(script, e.target.value)}
           rows={4} autoComplete="off" spellCheck={false} className="font-mono" />
       </div>

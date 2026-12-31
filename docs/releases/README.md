@@ -8,6 +8,7 @@ These notes describe each release at the time it shipped. Check intervening rele
 
 | 版本 · Version | 重点 · Highlights |
 | --- | --- |
+| [v0.17.1](v0.17.1.md) | 任务与批次指标搜索、宽屏设置布局和中英文界面精简 · Metric search, balanced settings columns and shorter dashboard labels |
 | [v0.17.0](v0.17.0.md) | 默认开启磁盘保护、节点独立阈值、额外监测路径和数据库 v23 · Disk space guard, per-node thresholds, additional monitored paths and schema v23 |
 | [v0.16.1](v0.16.1.md) | 避免重复派发，修复过期批次编辑、自动清理、回调投递、断流下载和 SDK 子进程上报 · Dispatch recovery, batch edit conflicts, retention, notification delivery, atomic downloads and SDK fork fixes |
 | [v0.16.0](v0.16.0.md) | 默认开启显存保护、控制器统一排队、Worker 协议 4、数据库 v21 和 SSH 密钥认证 · Default VRAM guard, controller queue, worker protocol 4, schema v21 and key-based SSH |

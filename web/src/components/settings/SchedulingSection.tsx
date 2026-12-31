@@ -25,7 +25,7 @@ export function SchedulingSection({ settings, disabled, saved, update }: Setting
 
       <SettingRow
         label={t.settings.defaultMaxRetriesLabel}
-        desc={
+        tip={
           settings.default_max_retries === 0
             ? t.settings.noAutomaticRetry
             : interpolate(t.settings.defaultMaxRetriesDesc, { count: settings.default_max_retries + 1 })
@@ -72,7 +72,6 @@ export function SchedulingSection({ settings, disabled, saved, update }: Setting
       <SettingRow
         label={t.settings.externalBusyLabel}
         tip={t.settings.externalBusyTip}
-        desc={t.settings.externalBusyDesc}
       >
         <UnitNumberInput
           label={t.settings.externalBusyLabel}
@@ -85,7 +84,7 @@ export function SchedulingSection({ settings, disabled, saved, update }: Setting
         />
       </SettingRow>
 
-      <SettingRow label={t.settings.diskGuard} desc={t.settings.diskGuardDesc} tip={t.settings.diskGuardTip}>
+      <SettingRow label={t.settings.diskGuard} tip={t.settings.diskGuardTip}>
         <Switch
           aria-label={t.settings.diskGuard}
           checked={disk.enabled}
@@ -106,7 +105,7 @@ export function SchedulingSection({ settings, disabled, saved, update }: Setting
               onCommit={(min_free_gb) => update('scheduling', 'disk_guard', { min_free_gb })}
             />
           </SettingRow>
-          <SettingRow label={t.settings.guardPause} desc={t.settings.guardPauseDesc}>
+          <SettingRow label={t.settings.guardPause} tip={t.settings.guardPauseDesc}>
             <Switch
               aria-label={t.settings.diskGuard + ' · ' + t.settings.guardPause}
               checked={disk.pause_batch}
@@ -117,7 +116,7 @@ export function SchedulingSection({ settings, disabled, saved, update }: Setting
         </div>
       )}
 
-      <SettingRow label={t.settings.vramGuard} desc={t.settings.vramGuardDesc} tip={t.settings.vramGuardTip}>
+      <SettingRow label={t.settings.vramGuard} tip={t.settings.vramGuardTip}>
         <Switch
           aria-label={t.settings.vramGuard}
           checked={guard.enabled}
@@ -127,7 +126,7 @@ export function SchedulingSection({ settings, disabled, saved, update }: Setting
       </SettingRow>
       {guard.enabled && (
         <div className="divide-y divide-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 pl-3">
-          <SettingRow label={t.settings.vramPercent} desc={t.settings.vramPercentDesc}>
+          <SettingRow label={t.settings.vramPercent} tip={t.settings.vramPercentDesc}>
             <UnitNumberInput
               label={t.settings.vramPercent}
               value={guard.percent}
@@ -149,7 +148,7 @@ export function SchedulingSection({ settings, disabled, saved, update }: Setting
               onCommit={(seconds) => update('scheduling', 'vram_guard', { seconds })}
             />
           </SettingRow>
-          <SettingRow label={t.settings.guardPause} desc={t.settings.guardPauseDesc}>
+          <SettingRow label={t.settings.guardPause} tip={t.settings.guardPauseDesc}>
             <Switch
               aria-label={t.settings.guardPause}
               checked={guard.pause_batch}
@@ -162,7 +161,6 @@ export function SchedulingSection({ settings, disabled, saved, update }: Setting
 
       <SettingRow
         label={t.settings.restrictWritesLabel}
-        desc={t.settings.restrictWritesDesc}
         tip={t.settings.restrictWritesTip}
       >
         <Switch

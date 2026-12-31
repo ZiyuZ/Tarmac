@@ -132,7 +132,7 @@ export function CommandPalette({ jobs, actions, openJob, create, search }: Props
       >
         <DialogHeader>
           <DialogTitle>{t.jobActions.commands} · Ctrl / ⌘ K</DialogTitle>
-          <DialogDescription>{t.jobActions.commandHint}</DialogDescription>
+          <DialogDescription className="sr-only">{t.jobActions.commandHint}</DialogDescription>
           <div className="relative pt-2">
             <Search className="absolute left-2 top-4 h-4 w-4 text-[var(--text-muted)]" />
             <Input

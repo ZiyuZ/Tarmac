@@ -1,3 +1,4 @@
+import { InfoTip } from './ui/InfoTip';
 import { createPreference } from '../hooks/preference';
 import { Hint } from './ui/tooltip';
 import type { MetricFocusPrefs as Focus } from '../types';
@@ -48,7 +49,10 @@ export function MetricFocus({ columns, focus, save }: Props) {
       </Hint>
       <PopoverContent align="end" className="w-72 p-2 text-xs">
         <div className="flex items-center justify-between gap-2 px-1.5 py-1.5">
-          <span className="font-medium">{t.metrics.primary}</span>
+          <span className="flex items-center gap-1 font-medium">
+            {t.metrics.primary}
+            <InfoTip label={t.metrics.primary} text={t.metrics.focusHint} />
+          </span>
           {primary && (
             <button
               type="button"
@@ -59,7 +63,6 @@ export function MetricFocus({ columns, focus, save }: Props) {
             </button>
           )}
         </div>
-        <p className="mb-2 px-1.5 text-[11px] text-[var(--text-muted)]">{t.metrics.focusHint}</p>
         <div className="max-h-64 overflow-y-auto">
           {columns.map((c) => {
             const chosen = primary?.id === c.id;

@@ -43,7 +43,7 @@ export function JobPolicies({ form, notifiers, editing = false }: Props) {
         </Select>
       </div>
       <div>
-        <FieldLabel htmlFor="job-notify-policy">{t.newJob.notifyPolicy}</FieldLabel>
+        <FieldLabel htmlFor="job-notify-policy" tip={notifyOn && t.settings[`notifyOnDesc_${notifyOn}`]}>{t.newJob.notifyPolicy}</FieldLabel>
         <Select
           disabled={locked}
           value={notifyOn ?? 'inherit'}
@@ -62,11 +62,6 @@ export function JobPolicies({ form, notifiers, editing = false }: Props) {
           </SelectContent>
         </Select>
       </div>
-      {editing && notifyOn && (
-        <p className="-mt-1.5 text-[11px] text-[var(--text-muted)] sm:col-span-2">
-          {t.settings[`notifyOnDesc_${notifyOn}`]}
-        </p>
-      )}
       <div>
         <FieldLabel htmlFor="job-notifier">{t.newJob.notifierChannel}</FieldLabel>
         <Select disabled={locked} value={channel ? ':' + channel : 'unset'} onValueChange={value =>

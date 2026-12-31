@@ -36,7 +36,7 @@ export function ExternalDialog({ entry, entries, project: selected, files, savin
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle>{entry ? r.editPath : r.register}</DialogTitle>
-          <DialogDescription>{r.externalHint}</DialogDescription>
+          <DialogDescription className="sr-only">{r.externalHint}</DialogDescription>
         </DialogHeader>
         <DialogBody>
           <form className="space-y-3" onSubmit={e => {
@@ -45,9 +45,8 @@ export function ExternalDialog({ entry, entries, project: selected, files, savin
           }}>
             {selected === undefined ? (
               <div>
-                <FieldLabel htmlFor="external-project">{r.projectName}</FieldLabel>
+                <FieldLabel htmlFor="external-project" tip={r.projectHint}>{r.projectName}</FieldLabel>
                 <Input id="external-project" value={project} autoComplete="off" onChange={e => setProject(e.target.value)} />
-                <p className="mt-1 text-xs text-[var(--text-muted)]">{r.projectHint}</p>
               </div>
             ) : (
               <p className="text-xs font-medium [overflow-wrap:anywhere]">
@@ -61,7 +60,7 @@ export function ExternalDialog({ entry, entries, project: selected, files, savin
               </div>
             )}
             <div>
-              <FieldLabel htmlFor="external-path">{r.absolutePath}</FieldLabel>
+              <FieldLabel htmlFor="external-path" tip={r.externalHint}>{r.absolutePath}</FieldLabel>
               <Input id="external-path" className="font-mono" autoComplete="off" spellCheck={false}
                 value={path} placeholder="/mnt/data/dataset" onChange={e => setPath(e.target.value)} />
             </div>

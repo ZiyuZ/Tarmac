@@ -26,7 +26,7 @@ export function FolderDialog({ projects, entries, onClose, onSubmit }: Props) {
       <DialogContent className="max-w-sm">
         <DialogHeader>
           <DialogTitle>{projects ? r.newProject : r.newFolder}</DialogTitle>
-          <DialogDescription className={projects ? '' : 'sr-only'}>
+          <DialogDescription className="sr-only">
             {projects ? r.projectHint : r.folderName}
           </DialogDescription>
         </DialogHeader>
@@ -35,7 +35,7 @@ export function FolderDialog({ projects, entries, onClose, onSubmit }: Props) {
             e.preventDefault();
             if (name && !error) onSubmit(name, exists);
           }}>
-            <FieldLabel htmlFor="resource-name">{projects ? r.projectName : r.folderName}</FieldLabel>
+            <FieldLabel htmlFor="resource-name" tip={projects ? r.projectHint : undefined}>{projects ? r.projectName : r.folderName}</FieldLabel>
             <Input id="resource-name" autoFocus value={input} autoComplete="off" aria-invalid={!!error}
               onChange={(e) => setInput(e.target.value)} />
             {error && <p role="alert" className="mt-1 text-xs text-[var(--danger-text)] [overflow-wrap:anywhere]">{error}</p>}

@@ -1,3 +1,4 @@
+import { InfoTip } from './ui/InfoTip';
 import { useState, type FormEvent } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
@@ -84,7 +85,7 @@ export function NotifierDialog({ channel, onClose, onRefresh }: NotifierDialogPr
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{t.notifiers.modalTitle}</DialogTitle>
-          <DialogDescription>{t.notifiers.modalSubtitle}</DialogDescription>
+          <DialogDescription className="sr-only">{t.notifiers.modalSubtitle}</DialogDescription>
         </DialogHeader>
         <DialogBody>
           <form onSubmit={handleSubmit} className="space-y-4">
@@ -148,7 +149,7 @@ export function NotifierDialog({ channel, onClose, onRefresh }: NotifierDialogPr
                   />
                 </div>
                 <div>
-                  <FieldLabel htmlFor="notifier-headers">{t.notifiers.headers}</FieldLabel>
+                  <FieldLabel htmlFor="notifier-headers" tip={t.notifiers.headersHint}>{t.notifiers.headers}</FieldLabel>
                   <Textarea
                     id="notifier-headers"
                     rows={2}
@@ -166,16 +167,14 @@ export function NotifierDialog({ channel, onClose, onRefresh }: NotifierDialogPr
                 <Switch checked={enabled} onCheckedChange={setEnabled} />
                 {t.notifiers.enabled}
               </label>
-              <label className="inline-flex cursor-pointer items-center gap-2">
-                <Switch checked={requireTarget} onCheckedChange={setRequireTarget} />
-                {t.notifiers.targetRequired}
-              </label>
+              <div className="flex items-center gap-1">
+                <label className="inline-flex cursor-pointer items-center gap-2">
+                  <Switch checked={requireTarget} onCheckedChange={setRequireTarget} />
+                  {t.notifiers.targetRequired}
+                </label>
+                <InfoTip label={t.notifiers.targetRequired} text={t.notifiers.targetHint + ' ' + (name.trim() || 'paseo') + ':<target>'} />
+              </div>
             </div>
-            {requireTarget && (
-              <p className="text-xs text-[var(--text-muted)]">
-                {t.notifiers.targetHint} <code>{name.trim() || 'paseo'}:&lt;target&gt;</code>
-              </p>
-            )}
 
             <div className="sticky -bottom-4 -mx-5 flex items-center justify-end gap-2 border-t border-[var(--border-hairline)] bg-[var(--bg-raised)] px-5 py-3">
               <Button type="button" variant="outline" onClick={() => onClose()}>

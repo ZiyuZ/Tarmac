@@ -1,6 +1,6 @@
 import { useLayoutEffect, useState } from 'react';
 import { ListFilter } from 'lucide-react';
-import { useI18n } from '../i18n';
+import { interpolate, useI18n } from '../i18n';
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
 
 interface LegendProps {
@@ -76,21 +76,10 @@ export function SeriesLegend({ items, onFocusChange }: LegendProps) {
           </button>
         ))}
       </div>
-      {canFocus && (
-        <div className="grid min-h-7 items-center px-2 text-[11px] text-[var(--text-muted)]">
-          <span className="col-start-1 row-start-1" style={{ visibility: locked ? 'hidden' : 'visible' }}>
-            {t.metrics.solo}
-          </span>
-          {locked && (
-            <button
-              type="button"
-              onClick={clear}
-              className="col-start-1 row-start-1 cursor-pointer justify-self-start py-1 font-medium text-[var(--accent)]"
-            >
-              {t.metrics.reset}
-            </button>
-          )}
-        </div>
+      {canFocus && locked && (
+        <button type="button" onClick={clear} className="cursor-pointer px-2 py-1 font-medium text-[var(--accent)]">
+          {t.metrics.reset}
+        </button>
       )}
     </div>
   );
@@ -122,8 +111,10 @@ export function SeriesPicker({
         </button>
       </PopoverTrigger>
       <PopoverContent className="w-64 p-2">
-        {limit && (
-          <p className="mb-1 p-1 text-[11px] text-[var(--text-muted)]">{t.analytics.pick}</p>
+        {limit && names.length > limit && (
+          <p className="mb-1 p-1 text-[11px] text-[var(--text-muted)]">
+            {interpolate(t.analytics.pick, { count: limit })}
+          </p>
         )}
         <div className="max-h-60 overflow-y-auto">
           {names.map((name) => {

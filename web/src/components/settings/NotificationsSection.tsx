@@ -58,7 +58,6 @@ export function NotificationsSection({ settings, disabled, saved, update }: Sett
 
       <SettingRow
         label={t.settings.notifyOnWebCancel}
-        desc={t.settings.notifyOnWebCancelDesc}
         tip={t.settings.notifyOnWebCancelTip}
       >
         <Switch
@@ -71,7 +70,6 @@ export function NotificationsSection({ settings, disabled, saved, update }: Sett
 
       <SettingRow
         label={t.settings.notifyTTL}
-        desc={t.settings.notifyTTLDesc}
         tip={t.settings.notifyTTLTip}
       >
         <UnitNumberInput

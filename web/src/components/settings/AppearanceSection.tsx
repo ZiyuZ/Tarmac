@@ -1,3 +1,4 @@
+import { InfoTip } from '../ui/InfoTip';
 import { useEffect, useState } from 'react';
 import { Globe, Moon, Sun, ChartSpline } from 'lucide-react';
 import { useI18n, type LangPref } from '../../i18n';
@@ -22,6 +23,7 @@ export function AppearanceSection({
       <SectionHeader
         icon={<Globe className="h-3.5 w-3.5 text-[var(--text-muted)]" />}
         title={t.settings.appearanceTitle}
+        right={<InfoTip label={t.settings.appearanceTitle} text={t.settings.appearanceDesc} />}
       />
 
       <SettingRow label={t.settings.themeLabel}>
@@ -73,7 +75,7 @@ export function ChartSection() {
         title={t.settings.chartsTitle}
       />
 
-      <SettingRow label={t.settings.metricDecimals} desc={t.settings.metricDecimalsDesc}>
+      <SettingRow label={t.settings.metricDecimals} tip={t.settings.metricDecimalsDesc}>
         <NumericStepper
           label={t.settings.metricDecimals}
           min={1}

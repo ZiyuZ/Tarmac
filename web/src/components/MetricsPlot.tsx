@@ -1,3 +1,4 @@
+import { InfoTip } from './ui/InfoTip';
 import { createPortal } from 'react-dom';
 import { useCallback, useMemo, useState } from 'react';
 import { ArrowLeft, ChartSpline, Grid2X2 } from 'lucide-react';
@@ -118,10 +119,10 @@ export function MetricsPlot({
   if (!metrics.length || !columns.length) {
     return (
       <Card className="border-dashed px-5 py-8 text-center text-xs">
-        <p>{t.metrics.emptyTitle}</p>
-        <p className="mt-1 break-words text-[11px] text-[var(--text-muted)]">
-          {t.metrics.emptyHint}
-        </p>
+        <div className="flex items-center justify-center gap-1">
+          {t.metrics.emptyTitle}
+          <InfoTip label={t.metrics.emptyTitle} text={t.metrics.emptyHint} />
+        </div>
       </Card>
     );
   }

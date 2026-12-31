@@ -9,7 +9,7 @@ export function InfoTip({ text, label }: { text: string; label: string }) {
       <PopoverTrigger asChild>
         <button
           type="button"
-          className="inline-flex size-6 items-center justify-center text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)] cursor-help"
+          className="inline-flex size-6 shrink-0 items-center justify-center text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)] cursor-help"
           {...preview.trigger}
           aria-label={label}
         >
@@ -18,8 +18,9 @@ export function InfoTip({ text, label }: { text: string; label: string }) {
       </PopoverTrigger>
       <PopoverContent
         {...preview.panel}
+        aria-label={label}
         align="start"
-        className="max-w-xs text-xs whitespace-pre-line leading-relaxed"
+        className="[overflow-wrap:anywhere] text-xs whitespace-pre-line leading-relaxed"
       >
         {text}
       </PopoverContent>

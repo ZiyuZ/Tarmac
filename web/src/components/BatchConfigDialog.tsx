@@ -101,7 +101,7 @@ export function BatchConfigDialog({ batch, notifiers, onClose, onRefresh }: Prop
               )}
               {smart && (
                 <div className="flex items-center justify-between gap-3">
-                  <label className="text-xs text-[var(--text-secondary)]" htmlFor="batch-window">{t.settings.debounceLabel}</label>
+                  <FieldLabel htmlFor="batch-window" tip={t.settings.debounceTip}>{t.settings.debounceLabel}</FieldLabel>
                   <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
                     <Input id="batch-window" className="w-20 tabular-nums" type="number" min={0} max={600}
                       required value={seconds} onChange={e => setSeconds(e.target.value)} />
@@ -109,33 +109,30 @@ export function BatchConfigDialog({ batch, notifiers, onClose, onRefresh }: Prop
                   </div>
                 </div>
               )}
-              {smart && seconds === '0' && <p className="text-xs text-[var(--text-muted)]">{t.settings.debounceTip}</p>}
               <div className="border-t border-[var(--border-hairline)] pt-3">
                 <div className="flex items-center justify-between gap-3">
-                  <label className="text-xs font-medium text-[var(--text-secondary)]" htmlFor="batch-priority">
-                    {t.newJob.priority}
-                  </label>
+                  <FieldLabel htmlFor="batch-priority" tip={t.batches.priorityHint}>{t.newJob.priority}</FieldLabel>
                   <Input
                     id="batch-priority"
                     type="text"
                     inputMode="numeric"
                     className="w-24 font-mono tabular-nums"
-                    aria-describedby="batch-priority-desc"
+                    aria-invalid={!priorityValid}
+                    aria-describedby={priorityValid ? undefined : 'batch-priority-desc'}
                     value={priorityText}
                     onChange={e => setPriorityText(e.target.value)}
                   />
                 </div>
-                <p id="batch-priority-desc" className="mt-1.5 text-[11px] text-[var(--text-muted)]">
-                  {priorityValid ? t.batches.priorityHint : (
-                    <span className="text-[var(--danger-text)]">{t.newJob.priorityInvalid}</span>
-                  )}
-                </p>
+                {!priorityValid && (
+                  <p id="batch-priority-desc" role="alert" className="mt-1.5 text-[11px] text-[var(--danger-text)]">
+                    {t.newJob.priorityInvalid}
+                  </p>
+                )}
               </div>
               <div className="border-t border-[var(--border-hairline)] pt-3">
-                <FieldLabel htmlFor="batch-dir">{t.newJob.batchProjectDir}</FieldLabel>
+                <FieldLabel htmlFor="batch-dir" tip={t.batches.projectHint}>{t.newJob.batchProjectDir}</FieldLabel>
                 <Input id="batch-dir" className="font-mono" spellCheck={false} value={directory}
                   onChange={e => setDirectory(e.target.value)} placeholder="/home/user/project" />
-                <p className="mt-1.5 text-[11px] text-[var(--text-muted)]">{t.batches.projectHint}</p>
               </div>
             </fieldset>
           </form>

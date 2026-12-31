@@ -1,3 +1,4 @@
+import { InfoTip } from '../ui/InfoTip';
 import { lazy, Suspense, useState, type ReactNode } from 'react';
 import { Activity, ChevronDown, ChevronRight } from 'lucide-react';
 import { useI18n } from '../../i18n';
@@ -46,24 +47,26 @@ export function ClusterOverview({ nodes, action }: { nodes: Node[]; action?: Rea
               <ChevronRight className="h-3.5 w-3.5" />
             )}
           </button>
+          {open && <InfoTip label={t.analytics.trend} text={t.analytics.trendHint} />}
           {action}
         </div>
       </div>
       <dl className="grid grid-cols-2 gap-3 @min-[680px]:grid-cols-[1.4fr_1fr_1fr_1fr_1.6fr]">
         {statsList.map(([title, value], index) => (
           <div key={title} className={index === statsList.length - 1 ? 'col-span-2 @min-[680px]:col-span-1' : ''}>
-            <dt className="text-[11px] text-[var(--text-muted)]">{title}</dt>
+            <dt className="flex min-h-6 items-center gap-1 text-[11px] text-[var(--text-muted)]">
+              {title}
+              {index === 0 && <InfoTip label={title} text={t.analytics.availableHint} />}
+            </dt>
             <dd className="mt-1 text-sm font-semibold tabular-nums">{value}</dd>
           </div>
         ))}
       </dl>
-      <p className="text-[11px] text-[var(--text-muted)]">{t.analytics.availableHint}</p>
       {open && (
         <Suspense
           fallback={<LoadingState variant="chart" label={t.nodes.usageLoading} className="h-64" />}
         >
           <NodeUsagePlot clusterIds={nodes.map((n) => n.id)} />
-          <p className="text-[11px] text-[var(--text-muted)]">{t.analytics.trendHint}</p>
         </Suspense>
       )}
     </Card>

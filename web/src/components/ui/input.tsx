@@ -1,17 +1,19 @@
+import { InfoTip } from './InfoTip';
 import * as React from 'react';
 import { cn } from '../../lib/utils';
 
 interface FieldLabelProps {
   htmlFor: string;
-  children: React.ReactNode;
+  children: string;
   required?: boolean;
+  tip?: string;
 }
 
-export function FieldLabel({ htmlFor, children, required }: FieldLabelProps) {
-  return (
+export function FieldLabel({ htmlFor, children, required, tip }: FieldLabelProps) {
+  const label = (
     <label
       htmlFor={htmlFor}
-      className="mb-1 block text-xs font-medium text-[var(--text-secondary)]"
+      className={cn('block text-xs font-medium text-[var(--text-secondary)]', !tip && 'mb-1')}
     >
       {children}
       {required && (
@@ -21,6 +23,13 @@ export function FieldLabel({ htmlFor, children, required }: FieldLabelProps) {
         </span>
       )}
     </label>
+  );
+  if (!tip) return label;
+  return (
+    <div className="flex items-center gap-1">
+      {label}
+      <InfoTip label={children} text={tip} />
+    </div>
   );
 }
 

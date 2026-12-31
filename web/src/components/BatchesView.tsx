@@ -250,7 +250,6 @@ export function BatchesView({
             title={filtering ? t.batches.noMatches : interpolate(t.batches.emptyTitle, {
               tab: tab === 'active' ? t.batches.active : t.batches.archived,
             })}
-            description={!filtering && tab === 'active' ? t.batches.emptyDesc : undefined}
           >
             {filtering && <Button size="sm" variant="outline" onClick={reset}>{t.batches.reset}</Button>}
           </EmptyState>

@@ -152,7 +152,6 @@ export function NotificationHistory({ archived, saving, setSaving, onOpenJob, on
           <EmptyState
             icon={archived ? Archive : Bell}
             title={archived ? t.notifiers.archiveEmpty : t.notifiers.historyEmpty}
-            description={archived ? undefined : t.notifiers.historyEmptyDesc}
           />
         )}
         {history.length > 0 && (

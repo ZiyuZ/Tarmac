@@ -35,7 +35,7 @@ export function SingleJobForm({ form, nodes, notifiers, onClose }: Props) {
     form.minVramMb > 0 && t.newJob.minVram + ' ' + form.minVramMb,
     form.minDiskGb > 0 && t.jobActions.minDisk + ' ' + form.minDiskGb,
     form.requireTagsText.trim() && t.jobConfig.tags,
-    form.dependsOnText.trim() && t.newJob.dependencyLabel,
+    form.dependsOnText.trim() && t.newJob.dependsOn,
     form.envPairs.length > 0 && t.nodes.envVars + ' × ' + form.envPairs.length,
     form.collectGlob.trim() && t.newJob.collectGlob,
     form.cleanWorkspace && t.newJob.cleanWorkspace,
@@ -48,22 +48,18 @@ export function SingleJobForm({ form, nodes, notifiers, onClose }: Props) {
       {/* Core Section */}
       <div className="space-y-3">
         <div>
-          <FieldLabel htmlFor="job-command" required>
+          <FieldLabel htmlFor="job-command" tip={t.newJob.commandHint} required>
             {t.newJob.command}
           </FieldLabel>
           <Textarea
             id="job-command"
             aria-required="true"
-            aria-describedby="job-command-hint"
             rows={2}
             value={commandText}
             onChange={(e) => setCommandText(e.target.value)}
             placeholder="uv run python train.py --epochs 50 --lr 3e-4"
             className="font-mono"
           />
-          <p id="job-command-hint" className="mt-1 text-[11px] text-[var(--text-muted)]">
-            {t.newJob.commandHint}
-          </p>
         </div>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

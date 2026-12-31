@@ -77,7 +77,7 @@ export function NodesView({ nodes, onRefresh, onOpenJob }: NodesViewProps) {
       <div className="min-h-0 flex-1 overflow-y-auto">
         {nodes.length > 0 && <ClusterOverview nodes={nodes} action={addNodeButton} />}
         {nodes.length === 0 ? (
-          <EmptyState title={t.nodes.emptyTitle} description={t.nodes.emptyDesc}>{addNodeButton}</EmptyState>
+          <EmptyState title={t.nodes.emptyTitle}>{addNodeButton}</EmptyState>
         ) : (
           <div className="grid grid-cols-1 gap-4 pb-2 lg:grid-cols-2">
             {nodes.map((node) => {

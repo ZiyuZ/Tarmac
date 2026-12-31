@@ -46,7 +46,6 @@ export function SettingsView({
   return (
     <div className="@container h-full min-h-0 overflow-y-auto pb-4">
       <div className="mx-auto max-w-5xl space-y-3">
-        <p className="text-xs text-[var(--text-muted)]">{t.settings.appearanceDesc}</p>
         {(!connected || fetchFailed) && (
           <Alert tone="warning" className="flex items-center gap-2.5">
             <WifiOff className="size-3.5 shrink-0" />

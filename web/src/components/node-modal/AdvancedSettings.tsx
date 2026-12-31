@@ -66,13 +66,9 @@ export function AdvancedSettings({ form }: { form: NodeForm }) {
           </div>
 
           <div>
-            <FieldLabel htmlFor="node-resource-root">{t.nodes.resourceRoot}</FieldLabel>
-            <Input id="node-resource-root" value={form.resourceRoot} className="font-mono"
-              aria-describedby="node-resource-root-hint" placeholder={t.nodes.resourceDefault}
+            <FieldLabel htmlFor="node-resource-root" tip={form.kind === 'direct' ? t.nodes.resourceRelative + ' ' + t.nodes.resourceHint : t.nodes.resourceHint}>{t.nodes.resourceRoot}</FieldLabel>
+            <Input id="node-resource-root" value={form.resourceRoot} className="font-mono" placeholder={t.nodes.resourceDefault}
               onChange={(e) => form.setResourceRoot(e.target.value)} />
-            <p id="node-resource-root-hint" className="mt-1 text-[11px] text-[var(--text-muted)]">
-              {form.kind === 'direct' && <>{t.nodes.resourceRelative} </>}{t.nodes.resourceHint}
-            </p>
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -98,7 +94,7 @@ export function AdvancedSettings({ form }: { form: NodeForm }) {
           </div>
 
           <div>
-            <FieldLabel htmlFor="node-disk-minimum">{t.settings.diskMinimum} (GiB)</FieldLabel>
+            <FieldLabel htmlFor="node-disk-minimum" tip={t.nodes.diskMinimumHint}>{t.settings.diskMinimum + ' · GiB'}</FieldLabel>
             <Input
               id="node-disk-minimum"
               type="number"
@@ -108,23 +104,19 @@ export function AdvancedSettings({ form }: { form: NodeForm }) {
               placeholder={String(settings?.disk_guard.min_free_gb ?? '')}
               value={form.diskMinimum}
               onChange={(e) => form.setDiskMinimum(e.target.value)}
-              aria-describedby="node-disk-minimum-hint"
             />
-            <p id="node-disk-minimum-hint" className="mt-1 text-[11px] text-[var(--text-muted)]">{t.nodes.diskMinimumHint}</p>
           </div>
 
           <div>
-            <FieldLabel htmlFor="node-disk-paths">{t.nodes.extraDiskPaths}</FieldLabel>
+            <FieldLabel htmlFor="node-disk-paths" tip={t.nodes.diskHint}>{t.nodes.extraDiskPaths}</FieldLabel>
             <textarea
               id="node-disk-paths"
               rows={2}
               className="w-full rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-xs"
               placeholder="/mnt/e"
               value={form.diskPaths}
-              aria-describedby="node-disk-hint"
               onChange={(e) => form.setDiskPaths(e.target.value)}
             />
-            <p id="node-disk-hint" className="mt-1 text-[11px] text-[var(--text-muted)]">{t.nodes.diskHint}</p>
           </div>
 
           <EnvPairsEditor envPairs={envPairs} setEnvPairs={setEnvPairs} />

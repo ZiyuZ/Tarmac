@@ -1,3 +1,4 @@
+import { InfoTip } from '../ui/InfoTip';
 import { Plus, Trash2 } from 'lucide-react';
 import type { Notifier } from '../../types';
 import { useI18n } from '../../i18n';
@@ -46,20 +47,16 @@ export function BatchForm({ form, notifiers, onClose }: Props) {
           />
         </div>
         <div>
-          <FieldLabel htmlFor="batch-priority">{t.newJob.priority}</FieldLabel>
+          <FieldLabel htmlFor="batch-priority" tip={t.newJob.priorityHint}>{t.newJob.priority}</FieldLabel>
           <Input
             id="batch-priority"
             type="text"
             inputMode="numeric"
             value={priorityText}
             onChange={(e) => setPriorityText(e.target.value)}
-            aria-describedby="batch-priority-hint"
             placeholder={existingBatch ? `${t.newJob.inherit} · ${existingBatch.priority ?? 0}` : '0'}
             className="font-mono tabular-nums"
           />
-          <p id="batch-priority-hint" className="mt-1 text-[11px] text-[var(--text-muted)]">
-            {t.newJob.priorityHint}
-          </p>
         </div>
       </div>
 
@@ -79,6 +76,9 @@ export function BatchForm({ form, notifiers, onClose }: Props) {
               <TabsTrigger value="json">{t.newJob.batchModeJson}</TabsTrigger>
             </TabsList>
           </Tabs>
+          {batchInputMode === 'json' && (
+            <InfoTip label={t.newJob.batchModeJson} text={t.newJob.jsonExample} />
+          )}
           {batchInputMode === 'rows' && (
             <Button
               type="button"
@@ -180,7 +180,6 @@ export function BatchForm({ form, notifiers, onClose }: Props) {
             aria-label={t.newJob.batchModeJson}
             value={batchJsonText}
             onChange={(e) => setBatchJsonText(e.target.value)}
-            placeholder={t.newJob.jsonPlaceholder}
             className="font-mono"
           />
         )}

@@ -14,7 +14,7 @@ export function AdvancedOptions({ form, notifiers }: { form: NewJobForm; notifie
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <LimitFields form={form} />
         <div>
-          <FieldLabel htmlFor="job-priority">{t.newJob.priority}</FieldLabel>
+          <FieldLabel htmlFor="job-priority" tip={t.newJob.priorityHint}>{t.newJob.priority}</FieldLabel>
           <Input
             id="job-priority"
             type="text"

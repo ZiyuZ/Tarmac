@@ -8,7 +8,7 @@ import type { Goal } from './analytics/metrics';
 import { comparisonColumns, configColumns, comparisonCsv } from './analytics/comparison';
 import { ComparisonTable } from './analytics/ComparisonTable';
 import { api } from '../api';
-import { interpolate, useI18n } from '../i18n';
+import { useI18n } from '../i18n';
 import type { BatchMetricsSummary } from '../types';
 import {
   Dialog,
@@ -148,7 +148,7 @@ export function BatchCompareModal({ batchId, onClose, onSelectJob }: BatchCompar
         <DialogHeader>
           <DialogTitle>{t.batches.compareTitle}</DialogTitle>
           <DialogDescription>
-            {interpolate(t.batches.compareSubtitle, { id: batchId ?? '' })}
+            {batchId}
           </DialogDescription>
         </DialogHeader>
         <DialogBody className="flex min-w-0 flex-col gap-3">

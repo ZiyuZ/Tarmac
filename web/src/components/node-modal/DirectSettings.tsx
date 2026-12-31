@@ -75,7 +75,6 @@ export function DirectSettings({ form }: { form: NodeForm }) {
             autoComplete="new-password"
             value={workerPassword}
             onChange={(e) => setWorkerPassword(e.target.value)}
-            placeholder={t.nodes.workerPasswordPlaceholder}
             className="bg-[var(--bg-surface)]"
           />
         </div>
@@ -92,7 +91,6 @@ export function DirectSettings({ form }: { form: NodeForm }) {
             autoComplete="off"
             value={workerToken}
             onChange={(e) => setWorkerToken(e.target.value)}
-            placeholder={t.nodes.workerTokenPlaceholder}
             className="bg-[var(--bg-surface)] font-mono"
           />
         </div>

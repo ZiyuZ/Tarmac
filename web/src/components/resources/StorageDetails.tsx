@@ -1,3 +1,4 @@
+import { InfoTip } from '../ui/InfoTip';
 import { useMemo, useState, type ReactNode } from 'react';
 import { Archive, ChevronDown, ChevronRight, ExternalLink, File, Folder, Layers, Link2, Search, X } from 'lucide-react';
 import { interpolate, useI18n } from '../../i18n';
@@ -142,7 +143,12 @@ export function StorageDetails({
 
       {mode === 'resources' && resourceScope === 'external' && !snapshot.external_scanned ? (
         <Card className="px-4 py-8 text-center text-xs text-[var(--text-muted)]">
-          {canExternal ? s.externalHint : s.unsupported}
+          {canExternal ? (
+            <div className="flex items-center justify-center gap-1">
+              {s.notScanned}
+              <InfoTip label={s.externalOption} text={s.externalHint} />
+            </div>
+          ) : s.unsupported}
         </Card>
       ) : (
         <Card className="divide-y divide-[var(--border-hairline)] overflow-hidden text-xs">

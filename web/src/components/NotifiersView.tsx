@@ -125,7 +125,7 @@ export function NotifiersView({ notifiers, onRefresh, onOpenJob, onOpenBatch }: 
             </Button>
             <div className="col-span-2 min-h-0 overflow-y-auto pb-2">
               {notifiers.length === 0 ? (
-                <EmptyState icon={Bell} title={t.notifiers.emptyTitle} description={t.notifiers.emptyDesc} />
+                <EmptyState icon={Bell} title={t.notifiers.emptyTitle} />
               ) : (
                 <Card className="divide-y divide-[var(--border-hairline)] overflow-hidden">
                   {notifiers.map((n) => (

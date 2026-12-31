@@ -161,10 +161,9 @@ export function JobDetailView({ actions, job, nodes, batch, connected, onClose, 
           </div>
         </div>
         <QueueReasons job={job} />
-        {job.status === 'collecting' && (
+        {job.status === 'collecting' && job.exit_code !== undefined && (
           <p role="status" className="text-xs text-[var(--text-secondary)]">
-            {job.exit_code !== undefined && `${t.jobDetail.exitCode} ${job.exit_code} · `}
-            {t.jobDetail.collectingHint}
+            {t.jobDetail.exitCode} {job.exit_code}
           </p>
         )}
         {job.status === 'running' && job.progress && (

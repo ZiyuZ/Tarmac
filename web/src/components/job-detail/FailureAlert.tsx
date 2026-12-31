@@ -1,3 +1,4 @@
+import { InfoTip } from '../ui/InfoTip';
 import { AlertTriangle } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import type { Job } from '../../types';
@@ -28,12 +29,13 @@ export function FailureAlert({ job }: { job: Job }) {
               ? `${t.jobDetail.exitCode} ${job.exit_code}`
               : job.failure_reason}
           </span>
+          {(guard || writeRestricted) && (
+            <InfoTip
+              label={label}
+              text={disk ? t.jobDetail.diskGuardHint : guard ? t.jobDetail.vramGuardHint : t.jobDetail.writeRestrictedHint}
+            />
+          )}
         </div>
-        {(guard || writeRestricted) && (
-          <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
-            {disk ? t.jobDetail.diskGuardHint : guard ? t.jobDetail.vramGuardHint : t.jobDetail.writeRestrictedHint}
-          </p>
-        )}
       </div>
     </Alert>
   );
