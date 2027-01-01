@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"text/tabwriter"
@@ -17,12 +19,15 @@ import (
 	"github.com/ZiyuZ/Tarmac/internal/model"
 )
 
-// The controller runs this preset outside the submitting chat. Pin the Orca
-// executable and host, but take the recipient only from the batch. A channel
+//go:embed kettu.py
+var kettuScript string
+
+// The controller runs this preset outside the submitting chat. Pin the CLI
+// path, but take the recipient only from the batch. A channel
 // test must never turn into a chat message.
-func orcaPreset(path string) (model.Notifier, error) {
+func agentPreset(name, path string) (model.Notifier, error) {
 	if !filepath.IsAbs(path) || strings.Contains(path, "{{") || strings.ContainsAny(path, "\x00\r\n") {
-		return model.Notifier{}, errors.New("provide the absolute Orca CLI path on the controller with --cli or ORCA_CLI_COMMAND")
+		return model.Notifier{}, errors.New("provide the absolute controller CLI path with --cli")
 	}
 	quoted := "'" + strings.ReplaceAll(path, "'", "'\\''") + "'"
 	command := `cli=` + quoted + `
@@ -31,8 +36,11 @@ if [ "$TARMAC_NOTIFY_EVENT" = test ]; then
 fi
 id="${TARMAC_NOTIFY_TARGET#orca_session_id:}"
 exec "$cli" agent send --environment local --id "orca_session_id:${id:?missing Orca session ID}" --text "Tarmac notification: $TARMAC_NOTIFY_MESSAGE" </dev/null`
+	if name == "kettu" {
+		command = "exec python3 - " + quoted + " <<'TARMAC_KETTU'\n" + kettuScript + "TARMAC_KETTU"
+	}
 	return model.Notifier{
-		Name: "orca", Kind: model.NotifierKindCommand, Enabled: true,
+		Name: name, Kind: model.NotifierKindCommand, Enabled: true,
 		Config: model.NotifierConfig{RequireTarget: true, CommandTemplate: command},
 	}, nil
 }
@@ -42,7 +50,7 @@ func cmdNotifier(args []string, stdout, stderr io.Writer) error {
   tarmac notifier list [-t]
   tarmac notifier test <name>
   tarmac notifier rm <name>
-  tarmac notifier install [--cli /absolute/path/to/orca] orca`
+  tarmac notifier install [--cli /absolute/path] <orca|kettu>`
 	if len(args) == 0 {
 		return fmt.Errorf("usage: %s", usage)
 	}
@@ -125,28 +133,35 @@ func cmdNotifier(args []string, stdout, stderr io.Writer) error {
 	default:
 		return fmt.Errorf("usage: %s", usage)
 	}
-	const installUsage = "tarmac notifier install [--cli /absolute/path/to/orca] orca"
+	const installUsage = "tarmac notifier install [--cli /absolute/path] <orca|kettu>"
 	fs := flag.NewFlagSet("notifier install", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, installUsage)
-		fmt.Fprintln(stderr, "Register a shared Orca chat channel and check connectivity without sending a message.")
+		fmt.Fprintln(stderr, "Register a shared chat channel and check connectivity without sending a message.")
 		fs.PrintDefaults()
 	}
 	address := fs.String("address", "", "Controller URL")
 	fs.StringVar(address, "a", "", "Shorthand for --address")
-	path := fs.String("cli", "", "Orca CLI path on the controller (defaults to ORCA_CLI_COMMAND)")
+	path := fs.String("cli", "", "Controller CLI path (defaults to ORCA_CLI_COMMAND or local kettu)")
 	pos, err := parseFlagsInterleaved(fs, rest)
 	if err != nil {
 		return err
 	}
-	if len(pos) != 1 || pos[0] != "orca" {
+	if len(pos) != 1 || (pos[0] != "orca" && pos[0] != "kettu") {
 		return fmt.Errorf("usage: %s", installUsage)
 	}
 	if *path == "" {
-		*path = os.Getenv("ORCA_CLI_COMMAND")
+		if pos[0] == "kettu" {
+			*path, err = exec.LookPath("kettu")
+			if err != nil {
+				return err
+			}
+		} else {
+			*path = os.Getenv("ORCA_CLI_COMMAND")
+		}
 	}
-	preset, err := orcaPreset(*path)
+	preset, err := agentPreset(pos[0], *path)
 	if err != nil {
 		return err
 	}
@@ -163,7 +178,7 @@ func cmdNotifier(args []string, stdout, stderr io.Writer) error {
 			continue
 		}
 		if !n.Enabled || n.Kind != preset.Kind || !n.Config.RequireTarget || n.Config.CommandTemplate != preset.Config.CommandTemplate {
-			return errors.New("the orca channel already exists with different settings. Review it in Notifications")
+			return fmt.Errorf("the %s channel already exists with different settings. Review it in Notifications", preset.Name)
 		}
 		found = true
 		break
@@ -176,11 +191,11 @@ func cmdNotifier(args []string, stdout, stderr io.Writer) error {
 	var probe struct {
 		OK bool `json:"ok"`
 	}
-	if _, _, err := client.doJSON(ctx, http.MethodPost, "/api/notifiers/orca/test", nil, &probe); err != nil {
+	if _, _, err := client.doJSON(ctx, http.MethodPost, "/api/notifiers/"+preset.Name+"/test", nil, &probe); err != nil {
 		return err
 	}
 	if !probe.OK {
-		return errors.New("orca channel registered but unreachable. Check the CLI path and local Orca runtime as the controller user")
+		return fmt.Errorf("%s channel registered but unreachable. Check the CLI and runtime as the controller user", preset.Name)
 	}
 	return json.NewEncoder(stdout).Encode(map[string]any{"name": preset.Name, "created": !found, "ok": true})
 }

@@ -9,8 +9,9 @@ Check enabled channels on the controller with `tarmac notifier ls` (or `tarmac n
 Use `--notify-self` on **one** submission. It defaults to `batch_only` unless the file or `--notify-on` specifies a policy. Environment variables alone never enable callbacks.
 
 - An explicit `TARMAC_NOTIFY_REF=name:target` takes priority. Check that it belongs to the current task.
+- In Kettu on Linux, Tarmac matches CODEX_THREAD_ID to a unique desktop session in the local Kettu state. KETTU_MCP_SESSION is only a marker. If discovery fails, supply a verified TARMAC_NOTIFY_REF=kettu:<session-id>. The controller must run on the receiving Kettu host with Python 3 and the local stdio bridge enabled via `kettu mcp on` (allows local MCP clients to access Kettu tools, obtain permission first). Register once with `tarmac notifier install kettu`. Testing checks tool availability without sending a prompt.
 - In an Orca chat, `ORCA_AGENT_SESSION_ID` selects `orca:<session-id>`. In Paseo, `PASEO_AGENT_ID` selects `paseo:<agent-id>`.
-- When both identities are set, choose explicitly. For Orca, prefix the submission with `TARMAC_NOTIFY_REF="orca:${ORCA_AGENT_SESSION_ID:?}"`. If neither is available, ask for a destination or use the CLI to check results.
+- When multiple identities are set, choose explicitly. For Orca, prefix the submission with `TARMAC_NOTIFY_REF="orca:${ORCA_AGENT_SESSION_ID:?}"`. If neither is available, ask for a destination or use the CLI to check results.
 
 ```bash
 tarmac run --notify-self -- uv run python train.py

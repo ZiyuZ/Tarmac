@@ -1,9 +1,11 @@
 package cli
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/ZiyuZ/Tarmac/internal/model"
@@ -17,7 +19,7 @@ type callbackFlags struct {
 
 func addCallbackFlags(fs *flag.FlagSet) *callbackFlags {
 	var flags callbackFlags
-	fs.BoolVar(&flags.self, "notify-self", false, "Notify TARMAC_NOTIFY_REF or this Orca chat or Paseo agent")
+	fs.BoolVar(&flags.self, "notify-self", false, "Notify TARMAC_NOTIFY_REF or this Kettu, Orca or Paseo session")
 	fs.StringVar(&flags.ref, "notify", "", "Registered notification channel, optionally with a target (name:target)")
 	fs.StringVar(&flags.policy, "notify-on", "", "Notification policy (smart|batch_only|every_job|failure_only|none)")
 	return &flags
@@ -84,9 +86,12 @@ func selfRef() (string, error) {
 	}
 	orca := strings.TrimSpace(os.Getenv("ORCA_AGENT_SESSION_ID"))
 	paseo := strings.TrimSpace(os.Getenv("PASEO_AGENT_ID"))
+	kettu := os.Getenv("KETTU_MCP_SESSION") != ""
 	switch {
-	case orca != "" && paseo != "":
-		return "", fmt.Errorf("both Orca and Paseo identities are present. Set TARMAC_NOTIFY_REF=name:target to choose the receiver")
+	case (orca != "" && paseo != "") || (kettu && (orca != "" || paseo != "")):
+		return "", fmt.Errorf("multiple agent identities are present. Set TARMAC_NOTIFY_REF=name:target to choose the receiver")
+	case kettu:
+		return kettuRef()
 	case orca != "":
 		id := strings.TrimPrefix(orca, "orca_session_id:")
 		if id == "" || strings.ContainsAny(id, ": \t\r\n") {
@@ -98,4 +103,39 @@ func selfRef() (string, error) {
 	default:
 		return "", fmt.Errorf("--notify-self requires TARMAC_NOTIFY_REF=name:target, ORCA_AGENT_SESSION_ID or PASEO_AGENT_ID. Alternatively use --notify name:target")
 	}
+}
+
+// KETTU_MCP_SESSION is a marker. The desktop session ID differs from the Codex thread ID.
+func kettuRef() (string, error) {
+	thread := os.Getenv("CODEX_THREAD_ID")
+	dir := os.Getenv("XDG_DATA_HOME")
+	if dir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		dir = filepath.Join(home, ".local", "share")
+	}
+	var state struct {
+		Sessions []struct {
+			ID           string
+			ACPSessionID string
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "kettu", "state", "sessions.json"))
+	if thread != "" && err == nil && json.Unmarshal(data, &state) == nil {
+		id := ""
+		for _, s := range state.Sessions {
+			if s.ACPSessionID == thread {
+				if id != "" {
+					return "", fmt.Errorf("multiple Kettu sessions match. Use --notify kettu:<session-id>")
+				}
+				id = s.ID
+			}
+		}
+		if id != "" && !strings.ContainsAny(id, ": \t\r\n") {
+			return "kettu:" + id, nil
+		}
+	}
+	return "", fmt.Errorf("cannot identify this Kettu session. Use --notify kettu:<session-id> or set TARMAC_NOTIFY_REF")
 }
